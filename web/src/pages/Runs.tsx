@@ -263,7 +263,7 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
                 </Button>
                 {pickState.data?.waiting && (
                   <span role="status" className="text-[13px] text-muted-foreground">
-                    The AI reads what changed in the repository…
+                    {askPick.data?.message ?? 'The AI reads what changed in the repository…'}
                   </span>
                 )}
                 {pick && !pickState.data?.waiting && <span className="text-[13px] text-muted-foreground">Picked {formatDateTime(pick.created_at)}</span>}

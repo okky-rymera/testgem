@@ -263,10 +263,12 @@ func (s *Server) jobPickCases(ctx context.Context, j job, call *aiCall) error {
 		return err
 	}
 
-	// The commit of the last run of this type that has one.
+	// The commit of the last run of this type that a person started from a
+	// pick. A run that CI reported with the name of this type does not count:
+	// it ran the automated tests only, so the manual cases did not see its commit.
 	var base string
 	var baseRun int
-	err = s.pool.QueryRow(ctx, `select commit_sha, number from runs where run_type_id = $1 and commit_sha <> '' order by number desc limit 1`,
+	err = s.pool.QueryRow(ctx, `select commit_sha, number from runs where run_type_id = $1 and source = 'manual' and commit_sha <> '' order by number desc limit 1`,
 		j.Payload.RunTypeID).Scan(&base, &baseRun)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -275,18 +277,29 @@ func (s *Server) jobPickCases(ctx context.Context, j job, call *aiCall) error {
 	var picks []casePick
 	note := ""
 	files := 0
+	// With nothing to compare with, the list has all cases.
+	all := func(why string) {
+		note = why + " The list has all cases."
+		picks = nil
+		for _, c := range cases {
+			picks = append(picks, casePick{Number: c.Number, Why: "No earlier commit to compare with: the run takes all cases."})
+		}
+	}
 	switch {
 	case base == "":
-		// Nothing to compare with: the first run of the type takes all cases.
-		note = "This is the first run of this type, so testgem has no earlier commit to compare with. The run takes all cases."
-		for _, c := range cases {
-			picks = append(picks, casePick{Number: c.Number, Why: "The first run of this type takes all cases."})
-		}
+		all("No run of this type has a commit to compare with yet.")
 	case base == head:
 		note = fmt.Sprintf("The repository has no new commit since RUN-%d.", baseRun)
 		picks = mergePicks(cases, nil, always)
 	default:
 		changed, err := gh.Compare(ctx, repo, base, head)
+		if errors.Is(err, github.ErrNotFound) {
+			// The commit of the last run is not in the repository: the project has
+			// another repository now, or the history of the branch changed.
+			base = ""
+			all(fmt.Sprintf("GitHub does not have the commit of RUN-%d any more.", baseRun))
+			break
+		}
 		if err != nil {
 			return &aiNoAnswer{"testgem cannot read what changed from GitHub: " + err.Error()}
 		}

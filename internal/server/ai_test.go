@@ -299,6 +299,7 @@ type fakeGitHub struct {
 	head     string
 	changed  []string
 	compared []string // each "base...head" that testgem asked for
+	lostBase bool     // a compare answers "not found"
 }
 
 func (g *fakeGitHub) handler() http.Handler {
@@ -337,6 +338,10 @@ func (g *fakeGitHub) handler() http.Handler {
 			return
 		}
 		g.compared = append(g.compared, r.PathValue("basehead"))
+		if g.lostBase {
+			w.WriteHeader(404)
+			return
+		}
 		files := []map[string]any{}
 		for _, f := range g.changed {
 			files = append(files, map[string]any{"filename": f, "status": "modified"})

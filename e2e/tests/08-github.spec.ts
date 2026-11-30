@@ -532,7 +532,7 @@ test('the AI picks the cases of a run for what changed in the repository, and a 
   await dialog.getByRole('button', { name: 'Ask the AI to pick the cases' }).click()
   let list = dialog.getByRole('list', { name: 'Cases that the AI picked' })
   await expect(list.getByRole('listitem')).toHaveCount(3, { timeout: 20_000 })
-  await expect(dialog.getByText('This is the first run of this type')).toBeVisible()
+  await expect(dialog.getByText('No run of this type has a commit to compare with yet. The list has all cases.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Start run' }).click()
   await expect(page).toHaveURL(/\/p\/GHP\/runs\/1$/)
 
