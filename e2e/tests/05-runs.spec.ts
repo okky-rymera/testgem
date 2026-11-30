@@ -10,6 +10,9 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => api.dispose())
 
+/** The messages in the corner of the page ("Saved"). */
+const toasts = (page: Page) => page.getByRole('region', { name: /^Notifications/ }).getByRole('listitem')
+
 /** The list of cases on the left of a run. */
 const runList = (page: Page) => page.getByRole('complementary', { name: 'Cases in this run' })
 /** A result button of the open case: Pass, Fail, Blocked or Skip. */
@@ -66,7 +69,10 @@ test('a project starts with two run types, and a lead can add, change and delete
   await expect(row).toContainText('2 cases today')
   await expect(row).toContainText('80% or more of the cases pass, and no High-priority case fails')
 
-  // Change it.
+  // Change it. The "Saved" message in the corner can cover the button of the
+  // row. While the mouse is on the message, it stays, so the click waits for it
+  // to go first.
+  await expect(toasts(page)).toHaveCount(0)
   await row.getByRole('button', { name: 'Edit' }).click()
   dialog = page.getByRole('dialog', { name: 'Edit Release check' })
   await dialog.getByLabel('Which cases').click()
@@ -77,6 +83,7 @@ test('a project starts with two run types, and a lead can add, change and delete
   await expect(row).toContainText('1 case today')
 
   // Delete it.
+  await expect(toasts(page)).toHaveCount(0)
   await row.getByRole('button', { name: 'Edit' }).click()
   page.once('dialog', (d) => d.accept())
   await page.getByRole('dialog', { name: 'Edit Release check' }).getByRole('button', { name: 'Delete' }).click()
