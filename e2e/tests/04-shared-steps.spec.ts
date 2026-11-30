@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { Api, type T } from './lib'
+import { Api, pageAs, type T } from './lib'
 
 // Shared steps: steps that many cases use.
 
@@ -134,4 +134,99 @@ test('a change to a shared step does not erase the text that a person types in a
   await expect(page.getByText('Saved as version 2')).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('A title that is not saved yet')
   await expect(page.getByText('Open the new sign-in page. → The form shows.')).toBeVisible()
+})
+
+test('shared steps have folders, copies and old versions, and a lead converts one back to steps', async ({ page }) => {
+  await api.project('Shared More', 'SHM')
+  await api.call('POST', '/projects/SHM/shared-steps', {
+    folder_id: null,
+    title: 'Sign in',
+    owner_id: null,
+    steps: [{ action: 'Open {base_url}/login.', expected: 'The form shows.' }, { action: 'Sign in.', expected: 'The home page shows.' }],
+    params: [{ key: 'base_url', type: 'text', options: [], default: 'https://staging.acme.dev' }],
+  })
+  await api.call('POST', '/projects/SHM/shared-steps', { folder_id: null, title: 'Empty the cart', owner_id: null, steps: [{ action: 'Remove all items.', expected: '' }], params: [] })
+  await api.call('POST', '/projects/SHM/cases', {
+    title: 'Pay after sign-in',
+    steps: [
+      { kind: 'shared', shared_number: 1, action: '', expected: '' },
+      { kind: 'inline', action: 'Pay.', expected: 'The order is confirmed.' },
+    ],
+  })
+
+  // ---- Folders ----
+  await page.goto('/p/SHM/shared')
+  const folders = page.getByRole('complementary', { name: 'Folders of shared steps' })
+  const list = page.getByRole('complementary', { name: 'Shared steps', exact: true })
+  await folders.getByRole('button', { name: 'New folder' }).click()
+  await page.getByRole('dialog').getByLabel('Folder name').fill('Account')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create folder' }).click()
+  await list.getByRole('link', { name: /Sign in/ }).click()
+  await page.getByRole('combobox', { name: 'Folder' }).click()
+  await page.getByRole('option', { name: 'Account' }).click()
+  await expect(page.getByText('Moved')).toBeVisible()
+  await folders.getByRole('button', { name: 'Account', exact: true }).click()
+  await expect(list.getByRole('link', { name: /Sign in/ })).toBeVisible()
+  await expect(list.getByRole('link', { name: /Empty the cart/ })).toBeHidden()
+  await folders.getByRole('button', { name: 'No folder' }).click()
+  await expect(list.getByRole('link', { name: /Empty the cart/ })).toBeVisible()
+  await expect(list.getByRole('link', { name: /Sign in/ })).toBeHidden()
+  await folders.getByRole('button', { name: 'All shared steps' }).click()
+  // The search finds a shared step by its title.
+  await list.getByLabel('Search shared steps').fill('cart')
+  await expect(list.getByRole('link', { name: /Empty the cart/ })).toBeVisible()
+  await expect(list.getByRole('link', { name: /Sign in/ })).toBeHidden()
+  await list.getByLabel('Search shared steps').fill('')
+
+  // ---- A copy ----
+  await list.getByRole('link', { name: /Sign in/ }).click()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Duplicate' }).click()
+  await expect(page.getByText('Made the copy SHM-S3')).toBeVisible()
+  await expect(page.getByLabel('Title')).toHaveValue('Copy of Sign in')
+  await expect(page.getByText(/used in 0 cases/).first()).toBeVisible()
+
+  // ---- Compare and restore ----
+  await list.getByRole('link', { name: /^Sign in/ }).click()
+  // Wait for the form of this shared step. Text that goes into the form of the copy is lost.
+  await expect(page.getByLabel('Title')).toHaveValue('Sign in')
+  await page.getByLabel('Step 2 action').fill('Sign in with the saved password.')
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await page.getByRole('button', { name: 'Compare version 1 with the current version' }).click()
+  const compare = page.getByRole('dialog', { name: 'Version 1 and version 2' })
+  await expect(compare.getByRole('row', { name: 'Step 1, the same' })).toContainText('Open {base_url}/login.')
+  const changed = compare.getByRole('row', { name: 'Step 2, changed' })
+  await expect(changed).toContainText('Sign in.')
+  await expect(changed).toContainText('Sign in with the saved password.')
+  await compare.getByRole('button', { name: 'Close' }).first().click()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Restore version 1' }).click()
+  await expect(page.getByText('Restored as version 3')).toBeVisible()
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('Sign in.')
+  await expect(page.getByRole('list', { name: 'Versions' }).getByRole('listitem').first()).toContainText('Restored version 1')
+
+  // ---- Back to steps: the case gets the lines, with the default in place of the name ----
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Convert back to steps' }).click()
+  await expect(page.getByText('Wrote the steps out in 1 case')).toBeVisible()
+  await expect(list.getByRole('link', { name: /^Sign in/ })).toBeHidden()
+  await page.goto('/p/SHM/cases/1')
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Open https://staging.acme.dev/login.')
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('Sign in.')
+  await expect(page.getByLabel('Step 3 action')).toHaveValue('Pay.')
+  await expect(page.getByText(/Version 2 · saved/)).toBeVisible()
+})
+
+test('a tester cannot convert a shared step back to steps', async ({ browser }) => {
+  await api.project('Shared Roles', 'SHROL')
+  await api.call('POST', '/projects/SHROL/shared-steps', { folder_id: null, title: 'Sign in', owner_id: null, steps: [{ action: 'Sign in.', expected: '' }], params: [] })
+  await api.member('Tia Shared', 'tia.shared@example.test', 'tester', 'tester pass 123')
+  const page = await pageAs(browser, 'tia.shared@example.test', 'tester pass 123')
+  await page.goto('/p/SHROL/shared/1')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Duplicate' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Convert back to steps' })).toBeHidden()
+  await page.context().close()
 })

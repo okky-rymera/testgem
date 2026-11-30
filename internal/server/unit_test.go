@@ -463,3 +463,23 @@ func TestProjectHealth(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteOut(t *testing.T) {
+	x := api.SharedStep{SharedContent: api.SharedContent{
+		Steps: []api.SharedLine{{Action: "Open {url} as {user}.", Expected: "{user} sees {url}."}, {Action: "Type {pin}."}},
+		Params: []api.SharedParam{
+			{Key: "url", Type: api.ParamText, Default: "https://shop.test"},
+			{Key: "user", Type: api.ParamText, Default: "anna"},
+			{Key: "pin", Type: api.ParamSecret, Default: "0420"},
+			{Key: "empty", Type: api.ParamText},
+		},
+	}}
+	got := writeOut(x, []api.Param{{Key: "user", Type: api.ParamText}})
+	want := []api.Step{
+		{Kind: api.StepInline, Action: "Open https://shop.test as {user}.", Expected: "{user} sees https://shop.test."},
+		{Kind: api.StepInline, Action: "Type {pin}."}, // a secret default never goes into the text
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("writeOut: %+v, want %+v", got, want)
+	}
+}

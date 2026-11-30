@@ -182,6 +182,11 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/shared-steps/{number}", s.getShared)
 				r.With(write).Put("/shared-steps/{number}", s.saveShared)
 				r.Get("/shared-steps/{number}/usage", s.sharedUsage)
+				r.With(write).Patch("/shared-steps/{number}", s.moveShared)
+				r.With(write).Post("/shared-steps/{number}/duplicate", s.duplicateShared)
+				r.Get("/shared-steps/{number}/versions/{version}", s.getSharedVersion)
+				r.With(write).Post("/shared-steps/{number}/restore", s.restoreShared)
+				r.With(manage).Post("/shared-steps/{number}/inline", s.inlineShared)
 			})
 		})
 

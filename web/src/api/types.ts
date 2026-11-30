@@ -479,6 +479,13 @@ export interface SharedCreate extends SharedContent {
 export interface SharedSave extends SharedContent {
   base_version: number /* int */;
 }
+/**
+ * SharedMove puts a shared step in a folder, or in no folder.
+ */
+export interface SharedMove {
+  folder_id: number /* int64 */ | null;
+  no_folder: boolean | null;
+}
 export interface SharedUsage {
   number: number /* int */;
   title: string;

@@ -585,3 +585,119 @@ func TestProjectCards(t *testing.T) {
 		t.Fatalf("STO has no run: %+v", c)
 	}
 }
+
+// A shared step: folder, copy, old versions, and back to steps.
+func TestSharedStepActions(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	lena := a.tester(t)
+
+	var shared api.SharedStep
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{
+		Title: "Sign in",
+		Steps: []api.SharedLine{{Action: "Open {base_url}/login.", Expected: "The form shows."}, {Action: "Sign in as {email} with {password}.", Expected: "{email} is signed in."}},
+		Params: []api.SharedParam{
+			{Key: "base_url", Type: api.ParamText, Default: "https://staging.acme.dev"},
+			{Key: "email", Type: api.ParamText, Default: "default@example.test"},
+			{Key: "password", Type: api.ParamSecret, Default: "hunter22"},
+		},
+	}}, &shared)
+	one := shared.Number
+
+	// Folder: a folder for shared steps only.
+	var folder, caseFolder api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Account", Kind: api.FolderShared}, &folder)
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Cases", Kind: api.FolderCase}, &caseFolder)
+	lena.must(200, "PATCH", "/api/projects/CHK/shared-steps/1", api.SharedMove{FolderID: &folder.ID}, &shared)
+	if shared.FolderID == nil || *shared.FolderID != folder.ID || shared.Version != 1 {
+		t.Fatalf("after the move: %+v", shared)
+	}
+	lena.must(422, "PATCH", "/api/projects/CHK/shared-steps/1", api.SharedMove{FolderID: &caseFolder.ID}, nil)
+	lena.must(400, "PATCH", "/api/projects/CHK/shared-steps/1", api.SharedMove{}, nil)
+
+	// Copy: a new shared step in the same folder, that no case uses.
+	var dup api.SharedStep
+	lena.must(201, "POST", "/api/projects/CHK/shared-steps/1/duplicate", nil, &dup)
+	if dup.Number != 2 || dup.Title != "Copy of Sign in" || dup.Version != 1 || len(dup.Steps) != 2 || dup.UsedIn != 0 || dup.FolderID == nil {
+		t.Fatalf("the copy: %+v", dup)
+	}
+
+	// Two cases use the shared step. One has its own "email" parameter.
+	mk := func(title string, params []api.Param, rows []api.DataRow) {
+		t.Helper()
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, Params: params, Rows: rows,
+			Steps: []api.Step{{Kind: api.StepInline, Action: "Start."}, {Kind: api.StepShared, SharedNumber: &one}, {Kind: api.StepInline, Action: "End."}}}}, nil)
+	}
+	mk("Default user", nil, nil)
+	mk("Own user", []api.Param{{Key: "email", Type: api.ParamText}}, []api.DataRow{{Values: map[string]string{"email": "vip@example.test"}}})
+
+	// Versions: change, read the old one, restore it.
+	content := shared.SharedContent
+	content.Steps = []api.SharedLine{{Action: "Changed."}}
+	lena.must(200, "PUT", "/api/projects/CHK/shared-steps/1", api.SharedSave{BaseVersion: 1, SharedContent: content}, &shared)
+	var old api.SharedContent
+	lena.must(200, "GET", "/api/projects/CHK/shared-steps/1/versions/1", nil, &old)
+	if len(old.Steps) != 2 || old.Steps[0].Action != "Open {base_url}/login." || old.Params[2].Default != "hunter22" {
+		t.Fatalf("version 1: %+v", old)
+	}
+	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Vic", Email: "vic@example.test", Role: api.RoleViewer, Password: "viewer pass 1"}, nil)
+	vic := newClient(t, a.base)
+	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
+	var masked api.SharedContent
+	vic.must(200, "GET", "/api/projects/CHK/shared-steps/1/versions/1", nil, &masked)
+	if masked.Params[2].Default == "hunter22" || masked.Params[0].Default != "https://staging.acme.dev" {
+		t.Fatalf("a viewer must get a mask for the secret default of an old version: %+v", masked.Params)
+	}
+	lena.must(404, "GET", "/api/projects/CHK/shared-steps/1/versions/9", nil, nil)
+	lena.must(409, "POST", "/api/projects/CHK/shared-steps/1/restore", api.RestoreRequest{Version: 2}, nil)
+	vic.must(403, "POST", "/api/projects/CHK/shared-steps/1/restore", api.RestoreRequest{Version: 1}, nil)
+	var restored api.SharedStep
+	lena.must(200, "POST", "/api/projects/CHK/shared-steps/1/restore", api.RestoreRequest{Version: 1}, &restored)
+	if restored.Version != 3 || len(restored.Steps) != 2 || restored.UsedIn != 2 {
+		t.Fatalf("after the restore: %+v", restored)
+	}
+	var versions []api.SharedVersion
+	a.must(200, "GET", "/api/projects/CHK/shared-steps/1/versions", nil, &versions)
+	if len(versions) != 3 || versions[0].Summary != "Restored version 1" || !versions[0].Current {
+		t.Fatalf("versions: %+v", versions)
+	}
+
+	// Back to steps: a lead or an admin only. Each case gets the lines, and the shared step is gone.
+	lena.must(403, "POST", "/api/projects/CHK/shared-steps/1/inline", nil, nil)
+	var res api.CaseBulkResult
+	a.must(200, "POST", "/api/projects/CHK/shared-steps/1/inline", nil, &res)
+	if res.Cases != 2 || res.Versions != 2 {
+		t.Fatalf("result of the convert: %+v", res)
+	}
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	want := []string{"Start.", "Open https://staging.acme.dev/login.", "Sign in as default@example.test with {password}.", "End."}
+	got := []string{}
+	for _, st := range c.Steps {
+		if st.Kind != api.StepInline {
+			t.Fatalf("case 1 still has a shared step: %+v", st)
+		}
+		got = append(got, st.Action)
+	}
+	if !reflect.DeepEqual(got, want) || c.Version != 2 || c.Steps[2].Expected != "default@example.test is signed in." {
+		t.Fatalf("case 1 after the convert: v%d %v", c.Version, got)
+	}
+	// The case with its own "email" keeps the name: its test data gives the value.
+	a.must(200, "GET", "/api/projects/CHK/cases/2", nil, &c)
+	if c.Steps[2].Action != "Sign in as {email} with {password}." {
+		t.Fatalf("case 2 has the parameter, so the name must stay: %q", c.Steps[2].Action)
+	}
+	a.must(404, "GET", "/api/projects/CHK/shared-steps/1", nil, nil)
+	var list []api.SharedSummary
+	a.must(200, "GET", "/api/projects/CHK/shared-steps", nil, &list)
+	if len(list) != 1 || list[0].Number != 2 {
+		t.Fatalf("only the copy must stay: %+v", list)
+	}
+	// The history of the case still loads, with the old version that used the shared step.
+	var history []api.Version
+	a.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &history)
+	if len(history) != 2 || !strings.Contains(history[0].Summary, "Wrote out the shared step CHK-S1") {
+		t.Fatalf("history of case 1: %+v", history)
+	}
+}

@@ -1,0 +1,258 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+// More actions for a shared step: move to a folder, duplicate, read and
+// restore an old version, and write the steps back into the cases.
+
+func (s *Server) moveShared(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number := caseNumber(r)
+	var in api.SharedMove
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !in.NoFolder && in.FolderID == nil {
+		respondErr(w, r, errStatus(http.StatusBadRequest, "Choose a folder."))
+		return
+	}
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		if err := folderInProject(ctx, tx, p.ID, api.FolderShared, in.FolderID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `update shared_steps set folder_id = $3 where project_id = $1 and number = $2 and archived_at is null`,
+			p.ID, number, in.FolderID)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errStatus(http.StatusNotFound, "No such shared step.")
+		}
+		return err
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	x, err := s.readShared(r.Context(), p, number)
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, x)
+}
+
+// sharedVersionContent reads the content of one version of a shared step.
+func sharedVersionContent(r *http.Request, q querier, projectID int64, number, version int) (id int64, current int, c api.SharedContent, err error) {
+	err = q.QueryRow(r.Context(), `
+		select x.id, cur.version, v.title, v.owner_id, v.steps, v.params
+		from shared_steps x join shared_step_versions cur on cur.id = x.current_version_id
+		join shared_step_versions v on v.shared_step_id = x.id and v.version = $3
+		where x.project_id = $1 and x.number = $2 and x.archived_at is null`, projectID, number, version).
+		Scan(&id, &current, &c.Title, &c.OwnerID, &c.Steps, &c.Params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errStatus(http.StatusNotFound, "No such version of this shared step.")
+	}
+	return
+}
+
+// getSharedVersion gives the content of one version, to compare it with
+// another version.
+func (s *Server) getSharedVersion(w http.ResponseWriter, r *http.Request) {
+	version, _ := pathInt(r, "version")
+	_, _, c, err := sharedVersionContent(r, s.pool, currentProject(r).ID, caseNumber(r), int(version))
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	if currentUser(r).Role == api.RoleViewer {
+		maskSharedParams(c.Params)
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+// restoreShared adds a new version with the content of an old one. Each case
+// that uses the shared step shows the restored steps at once.
+func (s *Server) restoreShared(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number := caseNumber(r)
+	var in api.RestoreRequest
+	if !readJSON(w, r, &in) {
+		return
+	}
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		// The lock makes two restores at the same time take two version numbers.
+		if _, err := tx.Exec(ctx, `select 1 from shared_steps where project_id = $1 and number = $2 for update`, p.ID, number); err != nil {
+			return err
+		}
+		id, current, c, err := sharedVersionContent(r, tx, p.ID, number, in.Version)
+		if err != nil {
+			return err
+		}
+		if in.Version == current {
+			return errStatus(http.StatusConflict, "This is the current version already.")
+		}
+		if err := cleanShared(ctx, tx, &c); err != nil {
+			return err
+		}
+		m := userEdit(currentUser(r).ID, fmt.Sprintf("Restored version %d", in.Version))
+		m.Source = "restore"
+		return insertSharedVersion(ctx, tx, id, current+1, c, m)
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	x, err := s.readShared(r.Context(), p, number)
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, x)
+}
+
+// duplicateShared makes a copy of a shared step as a new one, with version 1.
+// No case uses the copy.
+func (s *Server) duplicateShared(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	src, err := s.readShared(r.Context(), p, caseNumber(r))
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	var number int
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		c := src.SharedContent
+		c.Title = "Copy of " + c.Title
+		if err := cleanShared(ctx, tx, &c); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			update projects set next_shared_number = next_shared_number + 1 where id = $1
+			returning next_shared_number - 1`, p.ID).Scan(&number); err != nil {
+			return err
+		}
+		var id int64
+		if err := tx.QueryRow(ctx, `insert into shared_steps (project_id, number, folder_id) values ($1, $2, $3) returning id`,
+			p.ID, number, src.FolderID).Scan(&id); err != nil {
+			return err
+		}
+		m := userEdit(currentUser(r).ID, fmt.Sprintf("Copied from %s-S%d", p.Key, src.Number))
+		m.Source = "duplicate"
+		return insertSharedVersion(ctx, tx, id, 1, c, m)
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	x, err := s.readShared(r.Context(), p, number)
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, x)
+}
+
+// writeOut gives the lines of a shared step as steps of a case. A parameter
+// of the shared step that the case does not have gets its default value in
+// the text. A secret default never goes into the text: its {name} stays.
+func writeOut(x api.SharedStep, caseParams []api.Param) []api.Step {
+	has := map[string]bool{}
+	for _, p := range caseParams {
+		has[p.Key] = true
+	}
+	pairs := []string{}
+	for _, p := range x.Params {
+		if !has[p.Key] && p.Default != "" && p.Type != api.ParamSecret {
+			pairs = append(pairs, "{"+p.Key+"}", p.Default)
+		}
+	}
+	fill := strings.NewReplacer(pairs...)
+	out := make([]api.Step, 0, len(x.Steps))
+	for _, line := range x.Steps {
+		out = append(out, api.Step{Kind: api.StepInline, Action: fill.Replace(line.Action), Expected: fill.Replace(line.Expected)})
+	}
+	return out
+}
+
+// inlineShared converts a shared step back to steps: each case that uses it
+// gets the steps written out, as a new version of the case. Then the shared
+// step goes out of the lists. All cases change, or none.
+func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	x, err := s.readShared(r.Context(), p, caseNumber(r))
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	out := api.CaseBulkResult{}
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		// Archived cases too: a case that comes out of the archive must not
+		// point to a shared step that is gone.
+		rows, err := tx.Query(ctx, `
+			select distinct c.number from shared_steps x
+			join case_version_steps s on s.shared_step_id = x.id
+			join test_cases c on c.current_version_id = s.version_id
+			where x.project_id = $1 and x.number = $2 order by c.number`, p.ID, x.Number)
+		if err != nil {
+			return err
+		}
+		numbers, err := pgx.CollectRows(rows, pgx.RowTo[int])
+		if err != nil {
+			return err
+		}
+		for _, number := range numbers {
+			id, version, vid, err := lockCase(ctx, tx, p.ID, number)
+			if err != nil {
+				return err
+			}
+			c, err := loadContent(ctx, tx, vid)
+			if err != nil {
+				return err
+			}
+			steps := []api.Step{}
+			for _, st := range c.Steps {
+				if st.Kind == api.StepShared && st.SharedNumber != nil && *st.SharedNumber == x.Number {
+					steps = append(steps, writeOut(x, c.Params)...)
+				} else {
+					steps = append(steps, st)
+				}
+			}
+			c.Steps = steps
+			sharedIDs, err := cleanContent(ctx, tx, p.ID, &c)
+			if err != nil {
+				return err
+			}
+			summary := fmt.Sprintf("Wrote out the shared step %s-S%d", p.Key, x.Number)
+			if err := insertVersion(ctx, tx, id, version+1, c, sharedIDs, userEdit(currentUser(r).ID, summary)); err != nil {
+				return err
+			}
+			if err := supersede(ctx, tx, p.ID, number, 0); err != nil {
+				return err
+			}
+			out.Versions++
+		}
+		out.Cases = len(numbers)
+		if _, err := tx.Exec(ctx, `update shared_steps set archived_at = now() where project_id = $1 and number = $2`, p.ID, x.Number); err != nil {
+			return err
+		}
+		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf("Converted the shared step %s-S%d back to steps in %d %s",
+			p.Key, x.Number, len(numbers), plural(len(numbers), "case", "cases")))
+		return nil
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}

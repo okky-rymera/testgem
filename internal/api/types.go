@@ -477,6 +477,12 @@ type SharedSave struct {
 	SharedContent `tstype:",extends"`
 }
 
+// SharedMove puts a shared step in a folder, or in no folder.
+type SharedMove struct {
+	FolderID *int64 `json:"folder_id,omitempty"`
+	NoFolder bool   `json:"no_folder,omitempty"`
+}
+
 type SharedUsage struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`

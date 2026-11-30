@@ -49,6 +49,7 @@ import type {
   RunType,
   RunTypeInput,
   Session,
+  SharedContent,
   SharedCreate,
   SharedSave,
   SharedStep,
@@ -186,6 +187,7 @@ export function useFolderActions(key: string) {
   const done = () => {
     qc.invalidateQueries({ queryKey: ['folders', key] })
     qc.invalidateQueries({ queryKey: ['cases', key] })
+    qc.invalidateQueries({ queryKey: ['shared', key] })
   }
   return {
     create: useMutation({
@@ -193,8 +195,8 @@ export function useFolderActions(key: string) {
       onSuccess: done,
     }),
     rename: useMutation({
-      mutationFn: ({ id, name }: { id: number; name: string }) =>
-        api<void>('PATCH', `/projects/${key}/folders/${id}`, { name, kind: 'case', parent_id: null }),
+      mutationFn: ({ id, name, kind = 'case' }: { id: number; name: string; kind?: 'case' | 'shared' }) =>
+        api<void>('PATCH', `/projects/${key}/folders/${id}`, { name, kind, parent_id: null }),
       onSuccess: done,
     }),
     remove: useMutation({
@@ -358,6 +360,36 @@ export function useSaveShared(key: string) {
       for (const k of ['shared', 'case', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
     },
   })
+}
+
+/** The content of one version of a shared step, to compare it with the current one. */
+export const useSharedVersion = (key: string, number: number, version: number | null) =>
+  useQuery({
+    queryKey: ['shared', key, number, 'version', version],
+    queryFn: () => api<SharedContent>('GET', `/projects/${key}/shared-steps/${number}/versions/${version}`),
+    enabled: version !== null,
+  })
+
+/** Move, duplicate, restore and "convert back to steps" for a shared step. */
+export function useSharedMore(key: string) {
+  const qc = useQueryClient()
+  const done = () => {
+    for (const k of ['shared', 'case', 'cases', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
+  }
+  const base = `/projects/${key}/shared-steps`
+  return {
+    move: useMutation({
+      mutationFn: ({ number, folder }: { number: number; folder: number | null }) =>
+        api<SharedStep>('PATCH', `${base}/${number}`, folder === null ? { no_folder: true } : { folder_id: folder }),
+      onSuccess: done,
+    }),
+    duplicate: useMutation({ mutationFn: (number: number) => api<SharedStep>('POST', `${base}/${number}/duplicate`), onSuccess: done }),
+    restore: useMutation({
+      mutationFn: ({ number, version }: { number: number; version: number }) => api<SharedStep>('POST', `${base}/${number}/restore`, { version }),
+      onSuccess: done,
+    }),
+    inline: useMutation({ mutationFn: (number: number) => api<CaseBulkResult>('POST', `${base}/${number}/inline`), onSuccess: done }),
+  }
 }
 
 // ---- Runs ------------------------------------------------------------------

@@ -29,7 +29,7 @@ These are in the design, are not in that list, and are not built:
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, the "/" AI command.
-- **Shared steps:** folders in the screens, convert back to steps, duplicate, compare or restore a version, two approvals.
+- **Shared steps:** two approvals for a change.
 - **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
 - **Automation:** the CI pipelines list, quarantine of flaky tests (the flaky rule and the "Flaky" view exist; the rule is fixed).
 - **Admin:** General, Security, the audit log as its own page (the AI tab shows the last 12 entries), members for each project, the guardrail switches (the behavior is fixed: secrets and media never go to the model).
@@ -174,6 +174,9 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - The health word on a project card comes from the last closed run (`projectHealth` in `projects.go`): "Needs triage" when a failure has no cause label, then "Failing" when the pass rule is not met, else "Healthy". A project with no closed run has no health word. The card data (`ProjectCard`) is in the list of projects only.
 - A lead or an admin drags a project card onto a group, or onto "No group". A group with no projects shows for them as a place to drop. The group field in the project settings does the same without a mouse.
 - The list of projects sorts by name, by last closed run, or by number of cases. The sort is not saved.
+- Shared steps have folders (one level in the screen), a search by title, and "Duplicate" (`shared_more.go`). A move to a folder is saved at once and is not a version.
+- "Compare" shows an old version of a shared step next to the current one. "Restore" adds a new version with the old content; each case that uses the shared step changes with it.
+- "Convert back to steps" is for a lead or an admin. Each case that uses the shared step (archived cases too) gets the lines written out, as a new version by that member. Then the shared step is archived. All cases change or none. A parameter of the shared step that the case does not have gets its default in the text; a secret default never goes into the text, its `{name}` stays (`writeOut`).
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.
