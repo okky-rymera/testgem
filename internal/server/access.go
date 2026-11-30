@@ -74,7 +74,7 @@ func withProjectRole(r *http.Request, role api.Role) *http.Request {
 }
 
 func (s *Server) getProjectAccess(w http.ResponseWriter, r *http.Request) {
-	out, err := s.readAccess(r.Context(), currentProject(r))
+	out, err := readAccess(r.Context(), s.pool, currentProject(r))
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -82,12 +82,12 @@ func (s *Server) getProjectAccess(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) readAccess(ctx context.Context, p api.Project) (api.ProjectAccess, error) {
+func readAccess(ctx context.Context, q querier, p api.Project) (api.ProjectAccess, error) {
 	out := api.ProjectAccess{Visibility: p.Visibility}
-	if err := s.pool.QueryRow(ctx, `select visibility from projects where id = $1`, p.ID).Scan(&out.Visibility); err != nil {
+	if err := q.QueryRow(ctx, `select visibility from projects where id = $1`, p.ID).Scan(&out.Visibility); err != nil {
 		return out, err
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		select u.id, u.name, u.email, m.role, u.disabled_at is not null
 		from project_members m join users u on u.id = m.user_id where m.project_id = $1 order by lower(u.name)`, p.ID)
 	if err != nil {
@@ -127,7 +127,7 @@ func (s *Server) putProjectAccess(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `select 1 from projects where id = $1 for update`, p.ID); err != nil {
 			return err
 		}
-		old, err := s.readAccess(ctx, p)
+		old, err := readAccess(ctx, tx, p)
 		if err != nil {
 			return err
 		}
@@ -204,7 +204,7 @@ func (s *Server) putProjectAccess(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	out, err := s.readAccess(r.Context(), p)
+	out, err := readAccess(r.Context(), s.pool, p)
 	if err != nil {
 		fail(w, r, err)
 		return
