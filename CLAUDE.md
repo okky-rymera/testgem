@@ -29,7 +29,6 @@ These are in the design, are not in that list, and are not built:
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, the "/" AI command.
-- **Shared steps:** two approvals for a change.
 - **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
 - **Automation:** the CI pipelines list, quarantine of flaky tests (the flaky rule and the "Flaky" view exist; the rule is fixed).
 - **Admin:** General, Security (the design has only the names of these two tabs, no content), members for each project, the guardrail switches (the behavior is fixed: secrets and media never go to the model).
@@ -154,6 +153,10 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 
 - The owner asked for all items of "Not built (compared with the design)" that are not in the agreed "leave out" list. The work is on the branch `feat/design-gaps`, one screen area for each commit. An item leaves the list above when it is built.
 - testgem still sends no email. "Forgot password" stays out. A notification that needs email or chat is not built as a substitute.
+- "Fill with AI" for data rows: build it. The AI gets the rows of that one case, without the secret values. This replaces the older rule "the AI never gets test data rows".
+- "Send screenshots to the model": build the switch, off by default, screenshots only (no videos). When it is on, the AI gets the screenshots of a failed result for failure triage.
+- "Two approvals for shared steps": leave it out. A change to a shared step goes live at once.
+- Members for each project: build it. A project can be for "project members only", with a role for each member in that project. Admins always have access.
 
 ## Decisions made in the build (the owner has not reviewed these)
 
