@@ -1025,6 +1025,8 @@ func TestProjectBackup(t *testing.T) {
 	res := run.Items[0].Results[0].ID
 	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", res), api.ResultUpdate{Status: "failed", Actual: "The page stayed empty."}, nil)
 	a.upload(t, "CHK", 1, res, "shot.png", pngBytes)
+	a.must(200, "POST", "/api/projects/CHK/run-types", api.RunTypeInput{Name: "PR checks", ScopeKind: "tags", ScopeTags: []string{"checkout"},
+		PassRule: "all_pass", StartedBy: "ci_pr", Branch: "main", AlwaysTags: []string{"smoke"}}, nil)
 	// Another project must not be in the file.
 	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Storefront", Key: "STO"}, nil)
 	a.must(201, "POST", "/api/projects/STO/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "A case of another project"}}, nil)
@@ -1105,8 +1107,12 @@ func TestProjectBackup(t *testing.T) {
 	if len(file.Shared) != 1 || file.Shared[0].Versions[0].Content.Title != "Sign in" || file.Shared[0].Versions[0].Content.Params[0].Default == "" {
 		t.Fatalf("shared steps: %+v", file.Shared)
 	}
-	if len(file.DataSets) != 1 || file.DataSets[0].Name != "Cards" || len(file.RunTypes) != 3 {
+	if len(file.DataSets) != 1 || file.DataSets[0].Name != "Cards" || len(file.RunTypes) != 4 {
 		t.Fatalf("data sets and run types: %+v, %d run types", file.DataSets, len(file.RunTypes))
+	}
+	// A run type keeps how it starts, its branch and its "always" tags.
+	if pr := file.RunTypes[3]; pr.Name != "PR checks" || pr.StartedBy != "ci_pr" || pr.Branch != "main" || !slices.Equal(pr.AlwaysTags, []string{"smoke"}) {
+		t.Fatalf("the run type in the backup: %+v", pr)
 	}
 	if len(file.Runs) != 1 || file.Runs[0].Environment != "staging" || len(file.Runs[0].Items) != 1 {
 		t.Fatalf("runs: %+v", file.Runs)

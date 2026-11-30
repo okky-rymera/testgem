@@ -221,7 +221,8 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 		var types json.RawMessage
 		if err := tx.QueryRow(ctx, `
 			select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'scope_kind', scope_kind, 'scope_tags', scope_tags,
-			    'scope_folder_ids', scope_folder_ids, 'pass_rule', pass_rule, 'pass_share', pass_share, 'fail_on_high', fail_on_high) order by position, id), '[]')
+			    'scope_folder_ids', scope_folder_ids, 'pass_rule', pass_rule, 'pass_share', pass_share, 'fail_on_high', fail_on_high,
+			    'started_by', started_by, 'branch', branch, 'always_tags', always_tags) order by position, id), '[]')
 			from run_types where project_id = $1 and deleted_at is null`, p.ID).Scan(&types); err != nil {
 			return err
 		}
