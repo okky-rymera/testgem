@@ -296,6 +296,11 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return errField("assignee_id", "This member does not exist.")
 			}
+			if ok, err := s.canOpenProject(ctx, tx, p.ID, id); err != nil {
+				return err
+			} else if !ok {
+				return errField("assignee_id", "A tester of the list cannot open this project. Add the member to the project first.")
+			}
 		}
 
 		// A data set for this run only.
@@ -567,6 +572,15 @@ func (s *Server) assignItem(w http.ResponseWriter, r *http.Request) {
 	var in api.AssignRequest
 	if !readJSON(w, r, &in) {
 		return
+	}
+	if in.AssigneeID != nil {
+		if ok, err := s.canOpenProject(r.Context(), s.pool, p.ID, *in.AssigneeID); err != nil {
+			fail(w, r, err)
+			return
+		} else if !ok {
+			writeFieldError(w, "assignee_id", "This member cannot open this project. Add the member to the project first.")
+			return
+		}
 	}
 	_, err := s.pool.Exec(r.Context(), `
 		update run_items i set assignee_id = $4 from runs x

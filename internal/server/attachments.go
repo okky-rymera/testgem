@@ -108,7 +108,12 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var name, ctype string
-	err := s.pool.QueryRow(r.Context(), `select name, content_type from run_attachments where id = $1`, id).Scan(&name, &ctype)
+	// A file of a project that the member cannot open gives the same answer as no file.
+	err := s.pool.QueryRow(r.Context(), `
+		select a.name, a.content_type from run_attachments a
+		join run_results rr on rr.id = a.result_id join run_items i on i.id = rr.run_item_id
+		join runs x on x.id = i.run_id join projects p on p.id = x.project_id
+		where a.id = $1 and `+canOpen("$2"), id, currentUser(r).ID).Scan(&name, &ctype)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "No such file.")
 		return
@@ -147,6 +152,36 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if _, err := uuid.Parse(id); err != nil {
 		writeError(w, http.StatusNotFound, "No such file.")
+		return
+	}
+	// This route is not inside a project route, so it checks the project here:
+	// the member must be able to open the project, with a role that can write.
+	me := currentUser(r)
+	var projectID int64
+	var visibility string
+	err := s.pool.QueryRow(r.Context(), `
+		select p.id, p.visibility from run_attachments a
+		join run_results rr on rr.id = a.result_id join run_items i on i.id = rr.run_item_id
+		join runs x on x.id = i.run_id join projects p on p.id = x.project_id where a.id = $1`, id).Scan(&projectID, &visibility)
+	if errors.Is(err, pgx.ErrNoRows) {
+		w.WriteHeader(http.StatusNoContent) // gone already
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	role, ok, err := roleIn(r.Context(), s.pool, me, projectID, visibility)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "No such file.")
+		return
+	}
+	if role == api.RoleViewer {
+		writeError(w, http.StatusForbidden, "Your role does not allow this.")
 		return
 	}
 	tag, err := s.pool.Exec(r.Context(), `delete from run_attachments where id = $1`, id)

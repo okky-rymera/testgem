@@ -92,6 +92,15 @@ export interface Project {
    */
   environments: string[];
   /**
+   * Visibility says who can open the project: "all" (each member of the
+   * install) or "members" (the members of the project, and the admins).
+   */
+  visibility: string;
+  /**
+   * MyRole is the role of the member who asks, in this project.
+   */
+  my_role: Role;
+  /**
    * Card is for the list of projects only. It is null in other answers.
    */
   card: ProjectCard | null;
@@ -132,6 +141,31 @@ export interface ProjectLastRun {
   closed_at: string;
   pass_rate: number /* float64 */; // 0 to 100
   rule_met: boolean;
+}
+/**
+ * ProjectMember is a member with a role in one project.
+ */
+export interface ProjectMember {
+  user_id: number /* int64 */;
+  name: string;
+  email: string;
+  role: Role; // lead | tester | viewer
+  disabled: boolean;
+}
+/**
+ * ProjectAccess says who can open a project, and with which role.
+ */
+export interface ProjectAccess {
+  visibility: string; // all | members
+  members: ProjectMember[];
+}
+export interface ProjectAccessUpdate {
+  visibility: string;
+  members: ProjectMemberSet[];
+}
+export interface ProjectMemberSet {
+  user_id: number /* int64 */;
+  role: Role;
 }
 export interface ProjectCreate {
   name: string;

@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMatch } from 'react-router'
 
 import { api, ApiError } from './client'
 import type {
@@ -42,6 +43,9 @@ import type {
   Project,
   ProjectCreate,
   ProjectUpdate,
+  Role,
+  ProjectAccessUpdate,
+  ProjectAccess,
   ResultUpdate,
   Run,
   RowHistory,
@@ -70,8 +74,23 @@ export const useSession = () =>
   useQuery({ queryKey: ['session'], queryFn: () => api<Session>('GET', '/session'), staleTime: 60_000 })
 
 /** The signed-in user. Use it only below the sign-in guard. */
+/**
+ * The signed-in member. On a page of a project (/p/KEY/…) the role is the role
+ * of the member in that project: a project can give a member another role than
+ * the install does. While the project loads, the role is "viewer", so that no
+ * control shows that the member cannot use.
+ */
 export function useMe(): User {
-  return useSession().data!.user!
+  const me = useSession().data!.user!
+  const key = useMatch('/p/:key/*')?.params.key
+  const project = useProject(key ?? '', key !== undefined)
+  if (key === undefined) return me
+  return { ...me, role: project.data?.my_role ?? 'viewer' }
+}
+
+/** The role of the signed-in member for the install: for members, groups, new projects and the admin pages. */
+export function useInstallRole(): Role {
+  return useSession().data!.user!.role
 }
 
 export function canWrite(u: User) {
@@ -116,8 +135,21 @@ export function useCreateGroup() {
 export const useProjects = () =>
   useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('GET', '/projects') })
 
-export const useProject = (key: string) =>
-  useQuery({ queryKey: ['project', key], queryFn: () => api<Project>('GET', `/projects/${key}`) })
+export const useProject = (key: string, enabled = true) =>
+  useQuery({ queryKey: ['project', key], queryFn: () => api<Project>('GET', `/projects/${key}`), enabled })
+
+/** Who can open the project, and the role of each member in it. */
+export const useProjectAccess = (key: string) =>
+  useQuery({ queryKey: ['project', key, 'access'], queryFn: () => api<ProjectAccess>('GET', `/projects/${key}/access`) })
+
+export function useSaveProjectAccess(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: ProjectAccessUpdate) => api<ProjectAccess>('PUT', `/projects/${key}/access`, in_),
+    // A change of the access can change what each page shows.
+    onSuccess: () => qc.invalidateQueries(),
+  })
+}
 
 export const useKeyCheck = (key: string, name: string, project?: string) =>
   useQuery({

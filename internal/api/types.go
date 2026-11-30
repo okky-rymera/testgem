@@ -96,6 +96,11 @@ type Project struct {
 	OldKeys    []string   `json:"old_keys"`
 	// Environments are the names that the "New run" dialog offers.
 	Environments []string `json:"environments"`
+	// Visibility says who can open the project: "all" (each member of the
+	// install) or "members" (the members of the project, and the admins).
+	Visibility string `json:"visibility"`
+	// MyRole is the role of the member who asks, in this project.
+	MyRole Role `json:"my_role"`
 	// Card is for the list of projects only. It is null in other answers.
 	Card      *ProjectCard `json:"card"`
 	CaseCount int          `json:"case_count"`
@@ -125,6 +130,31 @@ type ProjectLastRun struct {
 	ClosedAt time.Time `json:"closed_at"`
 	PassRate float64   `json:"pass_rate"` // 0 to 100
 	RuleMet  bool      `json:"rule_met"`
+}
+
+// ProjectMember is a member with a role in one project.
+type ProjectMember struct {
+	UserID   int64  `json:"user_id"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Role     Role   `json:"role"` // lead | tester | viewer
+	Disabled bool   `json:"disabled"`
+}
+
+// ProjectAccess says who can open a project, and with which role.
+type ProjectAccess struct {
+	Visibility string          `json:"visibility"` // all | members
+	Members    []ProjectMember `json:"members"`
+}
+
+type ProjectAccessUpdate struct {
+	Visibility string             `json:"visibility"`
+	Members    []ProjectMemberSet `json:"members"`
+}
+
+type ProjectMemberSet struct {
+	UserID int64 `json:"user_id"`
+	Role   Role  `json:"role"`
 }
 
 type ProjectCreate struct {

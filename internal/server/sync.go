@@ -728,7 +728,7 @@ func (s *Server) postDraft(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	st, err := s.aiStatus(ctx)
+	st, err := s.aiStatus(ctx, 0)
 	if err != nil {
 		fail(w, r, err)
 		return

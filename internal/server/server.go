@@ -79,7 +79,7 @@ func (s *Server) Handler() http.Handler {
 			r.With(requireRole(api.RoleAdmin)).Patch("/users/{id}", s.updateUser)
 
 			r.Get("/attachments/{id}", s.getAttachment)
-			r.With(requireRole(api.RoleAdmin, api.RoleLead, api.RoleTester)).Delete("/attachments/{id}", s.deleteAttachment)
+			r.Delete("/attachments/{id}", s.deleteAttachment) // the handler checks the role in the project of the file
 			r.Get("/tokens", s.listTokens)
 			r.Post("/tokens", s.createToken)
 			r.Delete("/tokens/{id}", s.deleteToken)
@@ -116,6 +116,8 @@ func (s *Server) Handler() http.Handler {
 				r.With(manage).Patch("/", s.updateProject)
 				r.With(requireRole(api.RoleAdmin)).Delete("/", s.deleteProject)
 
+				r.Get("/access", s.getProjectAccess)
+				r.With(manage).Put("/access", s.putProjectAccess)
 				r.Put("/star", s.starProject)
 				r.Delete("/star", s.starProject)
 

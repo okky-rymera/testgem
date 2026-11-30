@@ -222,8 +222,9 @@ var jobNames = map[string]string{
 	"stale_case":  "story change check",
 }
 
-// aiStatus is the state that every member can see.
-func (s *Server) aiStatus(ctx context.Context) (api.AIStatus, error) {
+// aiStatus is the state that every member can see. The waiting tasks are the
+// ones of the projects that the member can open. viewer 0: all projects.
+func (s *Server) aiStatus(ctx context.Context, viewer int64) (api.AIStatus, error) {
 	c, err := s.aiConfig(ctx)
 	if err != nil {
 		return api.AIStatus{}, err
@@ -234,7 +235,7 @@ func (s *Server) aiStatus(ctx context.Context) (api.AIStatus, error) {
 	}
 	rows, err := s.pool.Query(ctx, `
 		select j.kind, coalesce(p.key, '') from ai_jobs j left join projects p on p.id = j.project_id
-		where j.status = 'queued' order by j.id limit 20`)
+		where j.status = 'queued' and ($1 = 0 or p.id is null or `+canOpen("$1")+`) order by j.id limit 20`, viewer)
 	if err != nil {
 		return out, err
 	}
@@ -293,7 +294,7 @@ func (s *Server) retryJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getAIStatus(w http.ResponseWriter, r *http.Request) {
-	st, err := s.aiStatus(r.Context())
+	st, err := s.aiStatus(r.Context(), currentUser(r).ID)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -346,7 +347,7 @@ func (s *Server) readAISettings(ctx context.Context) (api.AISettings, error) {
 		return out, err
 	}
 	out.SpentUSD = math.Round(total*100) / 100
-	if out.Status, err = s.aiStatus(ctx); err != nil {
+	if out.Status, err = s.aiStatus(ctx, 0); err != nil {
 		return out, err
 	}
 	out.Failed, err = s.failedJobs(ctx, 0, 7)

@@ -186,6 +186,14 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return false, "", err
 			}
+			if used {
+				// The name of a project that the member cannot open stays hidden.
+				if ok, err := s.canOpenProject(r.Context(), tx, id, currentUser(r).ID); err != nil {
+					return false, "", err
+				} else if !ok {
+					name = "another project"
+				}
+			}
 			return !used || id == exceptID, name, nil
 		}
 		out.Valid = keyRe.MatchString(out.Key)
@@ -225,12 +233,12 @@ const projectSelect = `
 	       (select count(*) from ai_suggestions g where g.project_id = p.id and (g.status = 'pending' or (g.notice and g.seen_at is null and g.status = 'auto_accepted'))),
 	       coalesce((select array_agg(a.key order by a.created_at) from project_key_aliases a where a.project_id = p.id), '{}'),
 	       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null),
-	       p.created_at, p.environments
+	       p.created_at, p.environments, p.visibility
 	from projects p`
 
 func scanProject(row pgx.Row) (api.Project, error) {
 	var p api.Project
-	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt, &p.Environments)
+	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt, &p.Environments, &p.Visibility)
 	return p, err
 }
 
@@ -252,12 +260,26 @@ func (s *Server) loadProject(next http.Handler) http.Handler {
 			fail(w, r, err)
 			return
 		}
+		// A project that the member cannot open gives the same answer as a key
+		// that no project has.
+		role, ok, err := roleIn(r.Context(), s.pool, currentUser(r), p.ID, p.Visibility)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusNotFound, "No such project.")
+			return
+		}
+		p.MyRole = role
+		r = withProjectRole(r, role)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), projectKey, p)))
 	})
 }
 
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.pool.Query(r.Context(), projectSelect+` order by p.name`)
+	me := currentUser(r)
+	rows, err := s.pool.Query(r.Context(), projectSelect+` where `+canOpen("$1")+` order by p.name`, me.ID)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -272,12 +294,35 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	roles, err := s.memberRoles(r.Context(), me.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
 	for i := range out {
 		if c, ok := cards[out[i].ID]; ok {
 			out[i].Card = &c
 		}
+		var member *api.Role
+		if role, ok := roles[out[i].ID]; ok {
+			member = &role
+		}
+		out[i].MyRole, _ = projectRole(me.Role, out[i].Visibility, member)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// memberRoles gives the project roles of one member, by project.
+func (s *Server) memberRoles(ctx context.Context, userID int64) (map[int64]api.Role, error) {
+	rows, err := s.pool.Query(ctx, `select project_id, role from project_members where user_id = $1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]api.Role{}
+	var id int64
+	var role api.Role
+	_, err = pgx.ForEachRow(rows, []any{&id, &role}, func() error { out[id] = role; return nil })
+	return out, err
 }
 
 // projectHealth is the one word on the card of a project. It comes from the
@@ -307,7 +352,8 @@ func (s *Server) projectCards(ctx context.Context, userID int64) (map[int64]api.
 		        or exists (select 1 from test_cases c join case_versions v on v.id = c.current_version_id
 		                   where c.project_id = p.id and c.archived_at is null and v.owner_id = $1)
 		        or exists (select 1 from run_items i join runs x on x.id = i.run_id
-		                   where x.project_id = p.id and x.status = 'open' and i.assignee_id = $1))
+		                   where x.project_id = p.id and x.status = 'open' and i.assignee_id = $1)
+		        or exists (select 1 from project_members m where m.project_id = p.id and m.user_id = $1))
 		from projects p
 		left join lateral (
 			select x.number, x.name, x.closed_at, x.rule_met,
@@ -416,6 +462,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	p.MyRole = currentUser(r).Role
 	writeJSON(w, http.StatusCreated, p)
 }
 
@@ -423,6 +470,15 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	var in api.ProjectUpdate
 	if !readJSON(w, r, &in) {
+		return
+	}
+	// The key, the repository, the group and the archive are for a lead or an
+	// admin of the install. A member who is a lead in this project only can
+	// change its name, story label, environments and members. The repository
+	// decides what testgem reads with the GitHub token of the install.
+	if own := installRole(r); own != api.RoleAdmin && own != api.RoleLead &&
+		(in.Key != nil || in.RepoURL != nil || in.NoGroup || in.GroupID != nil || in.Archived != nil) {
+		writeError(w, http.StatusForbidden, "Only a lead or an admin of the install can change the key, the repository, the group or the archive state of a project.")
 		return
 	}
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
@@ -514,6 +570,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	out.MyRole = p.MyRole
 	writeJSON(w, http.StatusOK, out)
 }
 

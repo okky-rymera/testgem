@@ -295,3 +295,74 @@ test('a lead drags a project onto a group, and a tester cannot', async ({ page, 
   await api.call('DELETE', `/groups/${group.id}`)
   await api.dispose()
 })
+
+test('a project is for its members only, and a member has another role in the project', async ({ page, browser }) => {
+  const api = await Api.admin()
+  await api.project('Members Only', 'MEMB')
+  await api.newCase('MEMB', 'A private case')
+  await api.member('Vera Inside', 'vera.inside@example.test', 'viewer', 'viewer pass 123')
+  await api.member('Otto Outside', 'otto.outside@example.test', 'lead', 'lead pass 12345')
+
+  // The admin closes the project and gives Vera (a viewer of the install) the tester role in it.
+  await page.goto('/p/MEMB/settings')
+  const members = page.getByRole('region', { name: 'Members' })
+  await members.getByRole('radio', { name: /Project members only/ }).check()
+  await members.getByRole('combobox', { name: 'Add a member to the project' }).click()
+  // An admin always has access, so the list of people to add has no admin.
+  await expect(page.getByRole('option', { name: 'Maya Admin' })).toBeHidden()
+  await page.getByRole('option', { name: 'Vera Inside' }).click()
+  const row = members.getByRole('listitem').filter({ hasText: 'Vera Inside' })
+  await expect(row).toContainText('Viewer of the install')
+  await expect(row.getByRole('combobox', { name: 'Role of Vera Inside in this project' })).toHaveText('Tester')
+  await members.getByRole('button', { name: 'Save members' }).click()
+  await expect(page.getByText('Saved the members')).toBeVisible()
+  await page.reload()
+  await expect(members.getByRole('radio', { name: /Project members only/ })).toBeChecked()
+  await expect(members.getByRole('listitem').filter({ hasText: 'Vera Inside' })).toBeVisible()
+
+  // Vera sees the project and can write in it, with the viewer role of the install.
+  const vera = await pageAs(browser, 'vera.inside@example.test', 'viewer pass 123')
+  await vera.goto('/')
+  await vera.getByRole('article', { name: 'Members Only' }).click()
+  await vera.goto('/p/MEMB/cases')
+  await vera.getByRole('link', { name: 'New case' }).click()
+  await vera.getByLabel('Title').fill('A case by Vera')
+  await vera.getByRole('button', { name: 'Create case' }).click()
+  await expect(vera.getByText('Created MEMB-2')).toBeVisible()
+  // She is a tester of the project, not a lead: the settings are read only for her.
+  await vera.goto('/p/MEMB/settings')
+  await expect(vera.getByLabel('Project name')).toBeDisabled()
+  await expect(vera.getByRole('button', { name: 'Save members' })).toBeHidden()
+
+  // Otto is a lead of the install, and not a member: the project is not there for him.
+  const otto = await pageAs(browser, 'otto.outside@example.test', 'lead pass 12345')
+  await otto.goto('/')
+  await otto.getByLabel('Filter projects').fill('Members Only')
+  await expect(otto.getByRole('heading', { name: 'No projects match' })).toBeVisible()
+  await otto.goto('/p/MEMB/cases')
+  await expect(otto.getByText('No such project.')).toBeVisible()
+  await expect(otto.getByText('A private case')).toBeHidden()
+  await otto.goto('/p/MEMB/cases/1')
+  await expect(otto.getByText('No such project.')).toBeVisible()
+
+  // The admin opens the project to all, with Otto as a viewer of it: a lead of the install who can only read here.
+  await members.getByRole('radio', { name: /All members of the install/ }).check()
+  await members.getByRole('combobox', { name: 'Add a member to the project' }).click()
+  await page.getByRole('option', { name: 'Otto Outside' }).click()
+  await members.getByRole('combobox', { name: 'Role of Otto Outside in this project' }).click()
+  await page.getByRole('option', { name: 'Viewer' }).click()
+  await members.getByRole('button', { name: 'Save members' }).click()
+  await expect(page.getByText('Saved the members')).toBeVisible()
+  await otto.goto('/p/MEMB/cases')
+  await expect(otto.getByRole('link', { name: /MEMB-1/ })).toBeVisible()
+  await expect(otto.getByRole('link', { name: 'New case' })).toBeHidden()
+  await expect(otto.getByRole('checkbox')).toHaveCount(0)
+  // In a project where he has no project role, he is a lead as before.
+  await api.project('Members Open', 'MEMO')
+  await otto.goto('/p/MEMO/cases')
+  await expect(otto.getByRole('link', { name: 'New case' })).toBeVisible()
+
+  await vera.context().close()
+  await otto.context().close()
+  await api.dispose()
+})

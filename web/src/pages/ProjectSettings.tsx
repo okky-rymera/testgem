@@ -3,15 +3,15 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { canManage, useDeleteProject, useGroups, useKeyCheck, useMe, useProject, useUpdateProject } from '@/api/hooks'
-import type { Project } from '@/api/types'
+import { canManage, useDeleteProject, useGroups, useInstallRole, useKeyCheck, useMe, useProject, useProjectAccess, useSaveProjectAccess, useUpdateProject, useUsers } from '@/api/hooks'
+import type { Project, ProjectMemberSet, Role } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { keyStatus, useDebounced } from '@/lib/helpers'
+import { keyStatus, roleName, useDebounced } from '@/lib/helpers'
 
 import { RunTypes } from './RunTypes'
 
@@ -29,6 +29,9 @@ function Settings({ project }: { project: Project }) {
   const groups = useGroups()
   const update = useUpdateProject(project.key)
   const readOnly = !canManage(me)
+  // The key, the repository, the group and the archive are for a lead or an admin of the install.
+  const own = useInstallRole()
+  const installOnly = readOnly || (own !== 'admin' && own !== 'lead')
 
   const [name, setName] = useState(project.name)
   const [groupId, setGroupId] = useState(project.group_id === null ? 'none' : String(project.group_id))
@@ -43,7 +46,12 @@ function Settings({ project }: { project: Project }) {
     // The promise is used, not the callbacks of mutate: a new name or key shows
     // this form again from the start, and the callbacks of a form that is gone do not run.
     update
-      .mutateAsync({ name, repo_url: repo, story_label: storyLabel, environments: envs.split(','), ...(groupId === 'none' ? { no_group: true } : { group_id: Number(groupId) }) })
+      .mutateAsync({
+        name,
+        story_label: storyLabel,
+        environments: envs.split(','),
+        ...(installOnly ? {} : { repo_url: repo, ...(groupId === 'none' ? { no_group: true } : { group_id: Number(groupId) }) }),
+      })
       .then(() => toast.success('Saved'))
       .catch((err) => toast.error(errorText(err)))
   }
@@ -58,7 +66,7 @@ function Settings({ project }: { project: Project }) {
             <Input id="sname" value={name} disabled={readOnly} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field id="sgroup" label="Project group">
-            <Select value={groupId} disabled={readOnly} onValueChange={setGroupId}>
+            <Select value={groupId} disabled={installOnly} onValueChange={setGroupId}>
               <SelectTrigger id="sgroup" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -85,7 +93,7 @@ function Settings({ project }: { project: Project }) {
           >
             <div className="flex gap-2">
               <Input id="skey" className="w-32 font-mono" value={project.key} readOnly />
-              {!readOnly && (
+              {!installOnly && (
                 <Button type="button" variant="outline" onClick={() => setChangeKey(true)}>
                   Change key
                 </Button>
@@ -93,7 +101,7 @@ function Settings({ project }: { project: Project }) {
             </div>
           </Field>
           <Field id="srepo" label="Repository" hint="The GitHub repository with the Playwright tests and the issues of this project.">
-            <Input id="srepo" value={repo} disabled={readOnly} onChange={(e) => setRepo(e.target.value)} placeholder="github.com/acme/checkout-web" />
+            <Input id="srepo" value={repo} disabled={installOnly} onChange={(e) => setRepo(e.target.value)} placeholder="github.com/acme/checkout-web" />
           </Field>
           <Field id="penvs" label="Environments (optional)" hint="The names that the “New run” dialog offers, with a comma between them. For example: staging, production.">
             <Input id="penvs" value={envs} disabled={readOnly} onChange={(e) => setEnvs(e.target.value)} placeholder="staging, production" className="max-w-md" />
@@ -101,6 +109,9 @@ function Settings({ project }: { project: Project }) {
           <Field id="slabel" label="Story label (optional)" hint="A GitHub label, for example: story. The AI drafts cases for each open issue with this label that has no case.">
             <Input id="slabel" value={storyLabel} disabled={readOnly} onChange={(e) => setStoryLabel(e.target.value)} placeholder="story" className="max-w-xs" />
           </Field>
+          {!readOnly && installOnly && (
+            <p className="text-[13px] text-muted-foreground">Only a lead or an admin of the install can change the group, the key and the repository.</p>
+          )}
           {!readOnly && (
             <div>
               <Button type="submit" disabled={update.isPending || name.trim() === ''}>
@@ -110,9 +121,11 @@ function Settings({ project }: { project: Project }) {
           )}
         </form>
 
+        <Members projectKey={project.key} readOnly={readOnly} />
+
         <RunTypes projectKey={project.key} readOnly={readOnly} />
 
-        {!readOnly && (
+        {!installOnly && (
           <section className="flex flex-col gap-4">
             <h2 className="font-display text-xl font-semibold">Danger zone</h2>
             <div className="flex flex-col divide-y rounded-xl border border-red/30">
@@ -148,6 +161,136 @@ function Settings({ project }: { project: Project }) {
       )}
       {deleting && <DeleteDialog project={project} onClose={() => setDeleting(false)} onDeleted={() => navigate('/')} />}
     </>
+  )
+}
+
+const projectRoles: Role[] = ['lead', 'tester', 'viewer']
+
+/** Who can open the project, and the role of each member in it. */
+function Members({ projectKey, readOnly }: { projectKey: string; readOnly: boolean }) {
+  const access = useProjectAccess(projectKey)
+  if (access.isError) return <p className="text-sm text-red">{errorText(access.error)}</p>
+  if (!access.data) return null
+  // A new form after each save, with the saved state.
+  return <MembersForm key={JSON.stringify(access.data)} projectKey={projectKey} readOnly={readOnly} saved={access.data} />
+}
+
+function MembersForm(props: { projectKey: string; readOnly: boolean; saved: { visibility: string; members: { user_id: number; name: string; email: string; role: Role; disabled: boolean }[] } }) {
+  const { saved, readOnly } = props
+  const users = useUsers()
+  const save = useSaveProjectAccess(props.projectKey)
+  const [visibility, setVisibility] = useState(saved.visibility)
+  const [members, setMembers] = useState<ProjectMemberSet[]>(saved.members.map((m) => ({ user_id: m.user_id, role: m.role })))
+  const [adding, setAdding] = useState('')
+  const dirty = visibility !== saved.visibility || JSON.stringify(members) !== JSON.stringify(saved.members.map((m) => ({ user_id: m.user_id, role: m.role })))
+  const person = (id: number) => users.data?.find((u) => u.id === id)
+  const canAdd = (users.data ?? []).filter((u) => !u.disabled && u.role !== 'admin' && !members.some((m) => m.user_id === u.id))
+
+  return (
+    <section aria-labelledby="pmembers" className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 id="pmembers" className="font-display text-xl font-semibold">
+          Members
+        </h2>
+        <p className="text-[13px] text-muted-foreground">
+          A member of this list has the role of the list in this project, in place of the role of the install. An admin always has access, as an admin.
+        </p>
+      </div>
+      <div role="radiogroup" aria-label="Who can open this project" className="flex flex-col gap-2">
+        {(
+          [
+            ['all', 'All members of the install', 'A member who is not in the list below has the role of the install.'],
+            ['members', 'Project members only', 'Only the members of the list below, and the admins. Other members do not see the project.'],
+          ] as const
+        ).map(([value, title, text]) => (
+          <label key={value} className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-foreground">
+            <input type="radio" name="visibility" className="mt-1" value={value} checked={visibility === value} disabled={readOnly} onChange={() => setVisibility(value)} />
+            <span className="flex flex-col">
+              <span className="font-medium">{title}</span>
+              <span className="text-[13px] text-muted-foreground">{text}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+
+      {members.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">No member has a role of this project.</p>
+      ) : (
+        <ul aria-label="Members of the project" className="flex flex-col divide-y rounded-xl border">
+          {members.map((m) => {
+            const u = person(m.user_id)
+            const name = u?.name ?? saved.members.find((x) => x.user_id === m.user_id)?.name ?? 'A member'
+            return (
+              <li key={m.user_id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">{name}</span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {u?.email}
+                    {u && ` · ${roleName(u.role)} of the install`}
+                    {u?.disabled && ' · account is off'}
+                  </span>
+                </span>
+                <Select value={m.role} disabled={readOnly} onValueChange={(role) => setMembers(members.map((x) => (x.user_id === m.user_id ? { ...x, role: role as Role } : x)))}>
+                  <SelectTrigger size="sm" aria-label={`Role of ${name} in this project`} className="w-28">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {projectRoles.map((r) => (
+                      <SelectItem key={r} value={r}>
+                        {roleName(r)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {!readOnly && (
+                  <Button type="button" variant="ghost" size="sm" aria-label={`Remove ${name} from the project`} onClick={() => setMembers(members.filter((x) => x.user_id !== m.user_id))}>
+                    Remove
+                  </Button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      {!readOnly && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            value={adding}
+            onValueChange={(v) => {
+              setMembers([...members, { user_id: Number(v), role: 'tester' }])
+              setAdding('')
+            }}
+          >
+            <SelectTrigger size="sm" aria-label="Add a member to the project" className="w-64">
+              <SelectValue placeholder={canAdd.length === 0 ? 'No more members to add' : 'Add a member…'} />
+            </SelectTrigger>
+            <SelectContent>
+              {canAdd.map((u) => (
+                <SelectItem key={u.id} value={String(u.id)}>
+                  {u.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <span className="flex-1" />
+          <Button
+            type="button"
+            disabled={!dirty || save.isPending}
+            onClick={() =>
+              // The promise is used, not the callbacks of mutate: the saved state shows
+              // this form again from the start, and the callbacks of a form that is gone do not run.
+              save
+                .mutateAsync({ visibility, members })
+                .then(() => toast.success('Saved the members'))
+                .catch((err) => toast.error(errorText(err)))
+            }
+          >
+            Save members
+          </Button>
+        </div>
+      )}
+    </section>
   )
 }
 

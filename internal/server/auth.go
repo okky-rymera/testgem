@@ -33,6 +33,7 @@ type ctxKey int
 const (
 	userKey ctxKey = iota
 	projectKey
+	installRoleKey
 )
 
 func currentUser(r *http.Request) *api.User {
