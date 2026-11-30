@@ -23,9 +23,23 @@ import (
 // summaryWaiting says if a summary of the project is in the queue.
 const summaryWaiting = `exists (select 1 from ai_jobs j where j.kind = 'week_summary' and j.status in ('queued', 'running') and j.project_id = p.id)`
 
+// summaryFailed says if a summary of the project failed in the last 24 hours.
+// The worker does not ask again in that time: each try is a paid model call,
+// and the same facts often give the same bad answer. A person can still ask
+// ("Write again"), and an admin can use "Try again".
+const summaryFailed = `exists (select 1 from ai_jobs j where j.kind = 'week_summary' and j.status = 'failed' and j.project_id = p.id
+	and j.finished_at > now() - interval '24 hours')`
+
+// runOfWeek says if the run x started or closed in the last 7 days. A run
+// that started earlier and closed this week is part of this week: the worker
+// asks for a summary because of its close.
+func runOfWeek(x string) string {
+	return "(" + x + ".created_at > now() - interval '7 days' or " + x + ".closed_at > now() - interval '7 days')"
+}
+
 // QueueWeekSummaries adds a summary task for each project that needs one: it
 // had a closed run in the last 7 days, its summary is older than 7 days (or
-// it has none), and no task waits. RunWorker calls it with the sync, every 15
+// it has none), no task waits, and no task failed in the last 24 hours. RunWorker calls it with the sync, every 15
 // minutes. Tests call WorkAll, which does not: so a test has no model calls
 // that it did not ask for.
 func (s *Server) QueueWeekSummaries(ctx context.Context) {
@@ -37,7 +51,8 @@ func (s *Server) QueueWeekSummaries(ctx context.Context) {
 		where p.archived_at is null
 		  and (p.week_summary_at is null or p.week_summary_at < now() - interval '7 days')
 		  and exists (select 1 from runs x where x.project_id = p.id and x.status = 'closed' and x.closed_at > now() - interval '7 days')
-		  and not `+summaryWaiting)
+		  and not `+summaryWaiting+`
+		  and not `+summaryFailed)
 	if err != nil {
 		slog.Warn("weekly summary: find projects", "err", err)
 		return
@@ -68,7 +83,7 @@ func (s *Server) postWeekSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	var recent, waiting bool
 	if err := s.pool.QueryRow(ctx, `
-		select exists (select 1 from runs x where x.project_id = p.id and x.created_at > now() - interval '7 days'), `+summaryWaiting+`
+		select exists (select 1 from runs x where x.project_id = p.id and `+runOfWeek("x")+`), `+summaryWaiting+`
 		from projects p where p.id = $1`, p.ID).Scan(&recent, &waiting); err != nil {
 		fail(w, r, err)
 		return
@@ -96,7 +111,7 @@ func (s *Server) postWeekSummary(w http.ResponseWriter, r *http.Request) {
 func (s *Server) weekFacts(ctx context.Context, projectID int64) (string, error) {
 	var b strings.Builder
 	rows, err := s.pool.Query(ctx, runSelect+`
-		where r.project_id = $1 and r.created_at > now() - interval '7 days'`+runGroup+` order by r.number desc limit 30`, projectID)
+		where r.project_id = $1 and `+runOfWeek("r")+runGroup+` order by r.number desc limit 30`, projectID)
 	if err != nil {
 		return "", err
 	}
@@ -130,7 +145,7 @@ func (s *Server) weekFacts(ctx context.Context, projectID int64) (string, error)
 	rows, err = s.pool.Query(ctx, `
 		select coalesce(rr.failure_label, 'no cause yet'), count(*), string_agg(distinct i.title, '; ')
 		from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
-		where x.project_id = $1 and x.created_at > now() - interval '7 days' and rr.status = 'failed'
+		where x.project_id = $1 and `+runOfWeek("x")+` and rr.status = 'failed'
 		group by 1 order by 2 desc`, projectID)
 	if err != nil {
 		return "", err

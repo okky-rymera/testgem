@@ -1943,6 +1943,57 @@ func TestWeekSummary(t *testing.T) {
 	if n := a.count(t, `select count(*) from ai_jobs j join projects p on p.id = j.project_id where j.kind = 'week_summary' and p.key = 'NOR'`); n != 0 {
 		t.Fatal("a project with no run got a summary task")
 	}
+
+	// A failed summary is not asked for again by the worker for 24 hours. Each
+	// try is a paid model call, and the worker looks every 15 minutes.
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := a.pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`update ai_jobs set status = 'failed', error = 'The AI wrote an empty summary.', finished_at = now() where kind = 'week_summary' and status = 'queued'`)
+	a.srv.QueueWeekSummaries(t.Context())
+	if jobs() != before+1 {
+		t.Fatal("the worker asked again right after a failed summary")
+	}
+	exec(`update ai_jobs set finished_at = now() - interval '25 hours' where kind = 'week_summary' and status = 'failed'`)
+	a.srv.QueueWeekSummaries(t.Context())
+	if jobs() != before+2 {
+		t.Fatalf("after 24 hours the worker must ask again: %d new", jobs()-before)
+	}
+	// A person can ask at once after a failure.
+	exec(`update ai_jobs set status = 'failed', finished_at = now() where kind = 'week_summary' and status = 'queued'`)
+	a.must(202, "POST", "/api/projects/CHK/summary", nil, nil)
+	if jobs() != before+3 {
+		t.Fatal("'Write again' after a failed summary must add a task")
+	}
+	a.srv.WorkAll(t.Context())
+
+	// A run that started more than 7 days ago and closed this week is in the
+	// summary. Without it the worker found a project to sum up, the task found
+	// no run, and the worker asked again every 15 minutes.
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Long Run", Key: "LNG"}, nil)
+	a.must(201, "POST", "/api/projects/LNG/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Sign in"}}, nil)
+	var long api.Run
+	a.must(201, "POST", "/api/projects/LNG/runs", api.RunCreate{Name: "Slow regression"}, &long)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/LNG/runs/1/results/%d", long.Items[0].Results[0].ID), api.ResultUpdate{Status: "passed"}, nil)
+	a.must(200, "POST", "/api/projects/LNG/runs/1/close", nil, nil)
+	exec(`update runs set created_at = now() - interval '9 days', closed_at = now() - interval '1 day' where project_id = (select id from projects where key = 'LNG')`)
+	lngJobs := func() int {
+		return a.count(t, `select count(*) from ai_jobs j join projects p on p.id = j.project_id where j.kind = 'week_summary' and p.key = 'LNG'`)
+	}
+	a.srv.QueueWeekSummaries(t.Context())
+	a.srv.WorkAll(t.Context())
+	var lo api.Overview
+	a.must(200, "GET", "/api/projects/LNG/overview", nil, &lo)
+	if lo.WeekSummary == "" || !strings.Contains(a.ai.sent[len(a.ai.sent)-1], `RUN-1 "Slow regression"`) {
+		t.Fatalf("a run that closed this week must be in the summary: %q", lo.WeekSummary)
+	}
+	a.srv.QueueWeekSummaries(t.Context())
+	if n := lngJobs(); n != 1 {
+		t.Fatalf("the worker must ask one time: %d tasks", n)
+	}
 }
 
 // "Ready to automate": the AI rates the manual cases, when a lead asks.
