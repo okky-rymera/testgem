@@ -20,6 +20,7 @@ import (
 
 	"github.com/testgem/testgem/internal/ai"
 	"github.com/testgem/testgem/internal/api"
+	"github.com/testgem/testgem/internal/server"
 )
 
 // found gives the numbers of the cases that a search finds.
@@ -2289,6 +2290,61 @@ func TestAIPicksCases(t *testing.T) {
 	// No GitHub token: testgem says so at once.
 	a.must(200, "PATCH", "/api/admin/github", api.GitHubSettingsUpdate{Token: ptr("")}, nil)
 	a.must(409, "POST", path, nil, nil)
+}
+
+// A project with more cases than the model gets: the "always" cases and the
+// list of a first run come from all cases, not from the cases of the model.
+func TestAIPicksPastTheLimit(t *testing.T) {
+	t.Cleanup(server.SetMaxPickCases(2)) // the model gets CHK-1 and CHK-2
+	a, gh := driftApp(t)                 // CHK-1
+	for _, c := range []api.CaseContent{{Title: "Add a product to the cart"}, {Title: "Search for a product"}, {Title: "Sign in", Tags: []string{"smoke"}}} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: c}, nil) // CHK-2, CHK-3, CHK-4
+	}
+	var typ api.RunType
+	a.must(200, "POST", "/api/projects/CHK/run-types", api.RunTypeInput{Name: "Changed", ScopeKind: "ai", PassRule: "all_pass", AlwaysTags: []string{"smoke"}}, &typ)
+	path := fmt.Sprintf("/api/projects/CHK/run-types/%d/pick", typ.ID)
+	pick := func() *api.CasePick {
+		t.Helper()
+		a.must(202, "POST", path, nil, nil)
+		a.srv.WorkAll(t.Context())
+		var out api.PickState
+		a.must(200, "GET", path, nil, &out)
+		if out.Pick == nil {
+			t.Fatalf("no pick: %+v", out)
+		}
+		return out.Pick
+	}
+	numbers := func(p *api.CasePick) []int {
+		out := []int{}
+		for _, c := range p.Cases {
+			out = append(out, c.Number)
+		}
+		return out
+	}
+
+	// The first run of the type takes all cases, also past the limit of the model.
+	gh.mu.Lock()
+	gh.head = "aaa111"
+	gh.mu.Unlock()
+	first := pick()
+	if got := numbers(first); !slices.Equal(got, []int{1, 2, 3, 4}) {
+		t.Fatalf("the first pick must have all cases: %v", got)
+	}
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "First", RunTypeID: &typ.ID, CaseNumbers: numbers(first), PickID: &first.ID}, nil)
+
+	// A change of the cart: the model gets CHK-1 and CHK-2 and picks CHK-2.
+	// CHK-4 has the tag "smoke": it comes with the pick, also past the limit.
+	gh.mu.Lock()
+	gh.head, gh.changed = "bbb222", []string{"src/pages/cart.tsx"}
+	gh.mu.Unlock()
+	next := pick()
+	sent := a.ai.sent[len(a.ai.sent)-1]
+	if got := numbers(next); !slices.Equal(got, []int{2, 4}) || !strings.Contains(next.Cases[1].Why, `"smoke"`) {
+		t.Fatalf("the pick past the limit: %+v", next.Cases)
+	}
+	if strings.Contains(sent, "3 | Search") || !strings.Contains(next.Note, "the AI read the first 2") {
+		t.Fatalf("the model must get 2 cases, and the note must say so: %q\n%s", next.Note, sent)
+	}
 }
 
 // sendPhoto sends a file as the photo of the member. It gives the status and the member.

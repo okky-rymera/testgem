@@ -561,4 +561,8 @@ func TestMergePicks(t *testing.T) {
 	if got := mergePicks(cases, nil, nil); len(got) != 0 {
 		t.Fatalf("no picks and no tags: %+v", got)
 	}
+	// The model can only choose a case that it got: CHK-3 is past the limit.
+	if got := onlyShown([]casePick{{Number: 3, Why: "a guess"}, {Number: 2, Why: "x"}}, cases[:2]); len(got) != 1 || got[0].Number != 2 {
+		t.Fatalf("only the shown cases: %+v", got)
+	}
 }
