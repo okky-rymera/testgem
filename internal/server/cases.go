@@ -49,6 +49,25 @@ func userEdit(userID int64, summary string) versionMeta {
 
 // cleanContent puts the content in its stored form and checks it. It returns
 // the database IDs of the shared steps, in step order (0 for an inline step).
+// checkNewOwner refuses a new owner of a case who cannot open the project. An
+// owner that the case has already stays, also after the member lost the
+// access: so a save, a restore or an AI change of such a case still works.
+// A person changes the owner in three places: a new case, a save, and a bulk
+// change. The other paths keep the owner of the case.
+func (s *Server) checkNewOwner(ctx context.Context, q querier, projectID int64, owner, old *int64) error {
+	if owner == nil || (old != nil && *old == *owner) {
+		return nil
+	}
+	ok, err := s.canOpenProject(ctx, q, projectID, *owner)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errField("owner_id", "This member cannot open this project. Add the member to the project first.")
+	}
+	return nil
+}
+
 func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseContent) ([]int64, error) {
 	c.Title = strings.TrimSpace(c.Title)
 	if c.Title == "" {
@@ -831,6 +850,9 @@ func (s *Server) createCase(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if err := s.checkNewOwner(ctx, tx, p.ID, in.OwnerID, nil); err != nil {
+			return err
+		}
 		// The update locks the project row, so two cases never get one number.
 		if err := tx.QueryRow(ctx, `
 			update projects set next_case_number = next_case_number + 1 where id = $1
@@ -944,6 +966,9 @@ func (s *Server) saveCase(w http.ResponseWriter, r *http.Request) {
 		dropRetypedSecrets(&in.CaseContent, old)
 		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent)
 		if err != nil {
+			return err
+		}
+		if err := s.checkNewOwner(ctx, tx, p.ID, in.OwnerID, old.OwnerID); err != nil {
 			return err
 		}
 		changes := diffContent(p.Key, old, in.CaseContent, nameOf)
@@ -1091,6 +1116,9 @@ func (s *Server) bulkCases(w http.ResponseWriter, r *http.Request) {
 			cur.Tags = append(cur.Tags, in.AddTags...)
 			sharedIDs, err := cleanContent(ctx, tx, p.ID, &cur)
 			if err != nil {
+				return err
+			}
+			if err := s.checkNewOwner(ctx, tx, p.ID, cur.OwnerID, old.OwnerID); err != nil {
 				return err
 			}
 			changes := diffContent(p.Key, old, cur, nameOf)

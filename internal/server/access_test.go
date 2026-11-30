@@ -152,6 +152,19 @@ func TestClosedProjectOutsideItsRoutes(t *testing.T) {
 	a.must(422, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/items/%d/assignee", run.Items[0].ID), api.AssignRequest{AssigneeID: &outsiderID}, nil)
 	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/items/%d/assignee", run.Items[0].ID), api.AssignRequest{AssigneeID: &insiderID}, nil)
 
+	// A member who cannot open the project cannot own its cases: not in a new
+	// case, not in a save, not in a bulk change.
+	a.must(422, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "For Olga", OwnerID: &outsiderID}}, nil)
+	var owned api.Case
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "For Ines", OwnerID: &insiderID}}, &owned)
+	toOlga := owned.CaseContent
+	toOlga.OwnerID = &outsiderID
+	a.must(422, "PUT", fmt.Sprintf("/api/projects/CHK/cases/%d", owned.Number), api.CaseSave{BaseVersion: owned.Version, CaseContent: toOlga}, nil)
+	a.must(422, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{1, owned.Number}, OwnerID: &outsiderID}, nil)
+	if n := a.count(t, `select count(*) from case_versions where owner_id = $1`, outsiderID); n != 0 {
+		t.Fatalf("a member who cannot open the project owns %d case versions", n)
+	}
+
 	// A member who is taken out of the project loses the access on the next request, and the cases of the open run.
 	a.must(200, "PUT", "/api/projects/CHK/access", api.ProjectAccessUpdate{Visibility: "members"}, nil)
 	insider.must(404, "GET", "/api/projects/CHK/cases", nil, nil)
@@ -159,6 +172,12 @@ func TestClosedProjectOutsideItsRoutes(t *testing.T) {
 	if run.Items[0].Assignee != nil {
 		t.Errorf("a member who left the project still has a case of its open run: %+v", run.Items[0].Assignee)
 	}
+	// A case that such a member owns can still be saved and changed, as long as the owner stays the same.
+	renamed := owned.CaseContent
+	renamed.Title = "For Ines, renamed"
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/cases/%d", owned.Number), api.CaseSave{BaseVersion: owned.Version, CaseContent: renamed}, nil)
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{owned.Number}, AddTags: []string{"checkout"}}, nil)
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{owned.Number}, OwnerID: &insiderID}, nil)
 
 	// An API token acts as its member: the reporter of a member who cannot open the project gets 404.
 	var tok api.Token

@@ -114,6 +114,10 @@ const sections: { title: string; topics: Topic[] }[] = [
               project. A project can also be for "project members only": then other members do not see it. An admin always has access.
             </p>
             <p>
+              Only a member who can open the project can own its cases or get its cases in a run. When a member loses the access, the cases that the member owns keep that
+              owner until a person changes it.
+            </p>
+            <p>
               A member who is a lead in one project only can change its name, its run types and its members. The key, the repository, the group and the archive are for a lead or an
               admin of the install.
             </p>
