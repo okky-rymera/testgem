@@ -26,6 +26,8 @@ import type {
   CaseCode,
   CaseNeighbors,
   CaseRunResult,
+  DataSet,
+  DataSetInput,
   CaseMove,
   CaseSave,
   Folder,
@@ -208,6 +210,25 @@ export const useCaseVersions = (key: string, number: number, enabled: boolean) =
     enabled,
   })
 
+export const useDataSets = (key: string, enabled = true) =>
+  useQuery({ queryKey: ['data-sets', key], queryFn: () => api<DataSet[]>('GET', `/projects/${key}/data-sets`), enabled })
+
+/** Create, change and delete a data set. A change shows in each case that uses the set. */
+export function useDataSetActions(key: string) {
+  const qc = useQueryClient()
+  const done = () => {
+    for (const k of ['data-sets', 'cases', 'case']) qc.invalidateQueries({ queryKey: [k, key] })
+  }
+  return {
+    create: useMutation({ mutationFn: (in_: DataSetInput) => api<DataSet>('POST', `/projects/${key}/data-sets`, in_), onSuccess: done }),
+    save: useMutation({
+      mutationFn: ({ id, ...in_ }: DataSetInput & { id: number }) => api<DataSet>('PUT', `/projects/${key}/data-sets/${id}`, in_),
+      onSuccess: done,
+    }),
+    remove: useMutation({ mutationFn: (id: number) => api<void>('DELETE', `/projects/${key}/data-sets/${id}`), onSuccess: done }),
+  }
+}
+
 /** Where the case is in its folder, with the previous and the next case. */
 export const useCaseNeighbors = (key: string, number: number | null) =>
   useQuery({
@@ -231,7 +252,7 @@ function useCaseChanged(key: string) {
   const qc = useQueryClient()
   return (c: Case) => {
     qc.setQueryData(['case', key, c.number], c)
-    for (const k of ['cases', 'case-versions', 'case-neighbors', 'folders', 'tags', 'shared', 'shared-usage', 'project'])
+    for (const k of ['cases', 'case-versions', 'case-neighbors', 'data-sets', 'folders', 'tags', 'shared', 'shared-usage', 'project'])
       qc.invalidateQueries({ queryKey: [k, key] })
     qc.invalidateQueries({ queryKey: ['projects'] })
   }

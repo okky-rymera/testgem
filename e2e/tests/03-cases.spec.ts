@@ -621,6 +621,81 @@ test('a parameter can get another name, place and type, and a CSV file adds rows
   await expect(page.getByText('The file needs one line with the parameter names')).toBeVisible()
 })
 
+test('test data becomes a data set that a second case uses, and a change shows in the two cases', async ({ page }) => {
+  await api.project('Data Sets', 'DSET')
+  await api.newCase('DSET', 'Pay with a card', [['Pay with {card}.', 'The order is confirmed.']], {
+    params: [{ key: 'card', type: 'text', options: [] }],
+    rows: [{ row_key: '', values: { card: 'Visa' } }, { row_key: '', values: { card: 'Amex' } }],
+  })
+  await api.newCase('DSET', 'Refund to a card', [['Refund to {card}.', 'The money is back.']])
+
+  // Case 1 makes its rows reusable.
+  await page.goto('/p/DSET/cases/1')
+  await page.getByRole('button', { name: 'Make reusable' }).click()
+  await page.getByRole('dialog').getByLabel('Name of the data set').fill('Saved cards')
+  await page.getByRole('dialog').getByRole('button', { name: 'Make data set' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'This case uses the data set Saved cards' })).toBeVisible()
+  // The rows belong to the data set now: the case cannot change them.
+  await expect(page.getByLabel('Row 1 card')).toBeDisabled()
+  await expect(page.getByRole('button', { name: '+ Add row' })).toBeHidden()
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+
+  // Case 2 uses the same data set.
+  await page.goto('/p/DSET/cases/2')
+  await page.getByRole('button', { name: 'Use a data set' }).click()
+  const sets = page.getByRole('list', { name: 'Data sets' })
+  await expect(sets).toContainText('card · 2 rows · used in 1 case')
+  await page.getByRole('button', { name: 'Use the data set Saved cards' }).click()
+  await expect(page.getByLabel('Row 2 card')).toHaveValue('Amex')
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await expect(page.getByText('Data-driven · 2 rows')).toBeVisible()
+
+  // A change to the data set, from case 2. It is saved at once, and the case has no changes to save.
+  await page.getByRole('button', { name: 'Edit data set' }).click()
+  const edit = page.getByRole('dialog', { name: 'Edit data set' })
+  await expect(edit).toContainText('1 other case uses this data set.')
+  await edit.getByRole('button', { name: '+ Add row' }).click()
+  await edit.getByLabel('Row 3 card').fill('JCB')
+  await edit.getByRole('button', { name: 'Save data set' }).click()
+  await expect(page.getByText('Saved the data set Saved cards')).toBeVisible()
+  await expect(page.getByLabel('Row 3 card')).toHaveValue('JCB')
+  await expect(page.getByRole('button', { name: 'Save as version 3' })).toBeDisabled()
+
+  // Case 1 has the new row too, and no new version.
+  await page.goto('/p/DSET/cases/1')
+  await expect(page.getByLabel('Row 3 card')).toHaveValue('JCB')
+  await expect(page.getByText(/Version 2 · saved/)).toBeVisible()
+  await page.getByRole('tab', { name: 'History · 2' }).click()
+  await page.getByRole('button', { name: /^v2/ }).click()
+  await expect(page.getByRole('tabpanel')).toContainText('Data set Saved cards')
+
+  // Case 1 goes back to its own rows. The data set and case 2 stay as they are.
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  await page.getByRole('button', { name: 'Use own rows' }).click()
+  await expect(page.getByLabel('Row 1 card')).toBeEnabled()
+  await page.getByLabel('Row 1 card').fill('Visa Debit')
+  await page.getByRole('button', { name: 'Save as version 3' }).click()
+  await expect(page.getByText('Saved as version 3')).toBeVisible()
+  const two = await api.call<T.Case>('GET', '/projects/DSET/cases/2')
+  expect(two.rows.map((r) => r.values.card)).toEqual(['Visa', 'Amex', 'JCB'])
+  expect(two.data_set_name).toBe('Saved cards')
+
+  // A data set that a case uses has no delete. When no case uses it, a lead or an admin can delete it.
+  await page.getByRole('button', { name: 'Use a data set' }).click()
+  await expect(page.getByRole('button', { name: 'Delete the data set Saved cards' })).toBeHidden()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await page.goto('/p/DSET/cases/2')
+  await page.getByRole('button', { name: 'Use own rows' }).click()
+  await page.getByRole('button', { name: 'Save as version 3' }).click()
+  await expect(page.getByText('Saved as version 3')).toBeVisible()
+  await page.getByRole('button', { name: 'Use a data set' }).click()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Delete the data set Saved cards' }).click()
+  await expect(page.getByText('This project has no data sets yet.')).toBeVisible()
+})
+
 test('a long case list shows 50 cases for each page', async ({ page }) => {
   await api.project('Many Cases', 'MANY')
   for (let i = 1; i <= 53; i++) await api.newCase('MANY', `Case number ${i}`)

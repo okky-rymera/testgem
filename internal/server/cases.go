@@ -82,6 +82,16 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 	}
 	c.Tags = tags
 
+	// A case that uses a data set takes its parameters and rows from it.
+	c.DataSetName = ""
+	if c.DataSetID != nil {
+		set, err := loadDataSet(ctx, q, projectID, *c.DataSetID)
+		if err != nil {
+			return nil, err
+		}
+		c.Params, c.Rows = set.Params, set.Rows
+	}
+
 	// Parameters.
 	keys := map[string]api.Param{}
 	for i := range c.Params {
@@ -187,14 +197,17 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 	var vid int64
 	err := tx.QueryRow(ctx, `
 		insert into case_versions (case_id, version, title, preconditions, priority, owner_id, tags,
-			author_kind, author_id, source, acceptance, accepted_by, summary, why, restored_from, undo_until)
+			author_kind, author_id, source, acceptance, accepted_by, summary, why, restored_from, undo_until, data_set_id)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-			case when $11 = 'auto_accepted' then now() + interval '7 days' end)
+			case when $11 = 'auto_accepted' then now() + interval '7 days' end, $16)
 		returning id`,
 		caseID, version, c.Title, c.Preconditions, c.Priority, c.OwnerID, c.Tags,
-		m.AuthorKind, m.AuthorID, m.Source, m.Acceptance, m.AcceptedBy, m.Summary, m.Why, m.RestoredFrom).Scan(&vid)
+		m.AuthorKind, m.AuthorID, m.Source, m.Acceptance, m.AcceptedBy, m.Summary, m.Why, m.RestoredFrom, c.DataSetID).Scan(&vid)
 	if err != nil {
 		return err
+	}
+	if c.DataSetID != nil {
+		c.Params, c.Rows = nil, nil // the data set holds them
 	}
 	b := &pgx.Batch{}
 	for i, st := range c.Steps {
@@ -220,8 +233,8 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 // loadContent reads the content of one version.
 func loadContent(ctx context.Context, q querier, versionID int64) (api.CaseContent, error) {
 	c := api.CaseContent{Steps: []api.Step{}, Params: []api.Param{}, Rows: []api.DataRow{}}
-	err := q.QueryRow(ctx, `select title, preconditions, priority, owner_id, tags from case_versions where id = $1`,
-		versionID).Scan(&c.Title, &c.Preconditions, &c.Priority, &c.OwnerID, &c.Tags)
+	err := q.QueryRow(ctx, `select title, preconditions, priority, owner_id, tags, data_set_id from case_versions where id = $1`,
+		versionID).Scan(&c.Title, &c.Preconditions, &c.Priority, &c.OwnerID, &c.Tags, &c.DataSetID)
 	if err != nil {
 		return c, err
 	}
@@ -236,6 +249,11 @@ func loadContent(ctx context.Context, q querier, versionID int64) (api.CaseConte
 		var st api.Step
 		return st, row.Scan(&st.Kind, &st.Action, &st.Expected, &st.SharedNumber)
 	}); err != nil {
+		return c, err
+	}
+	if c.DataSetID != nil {
+		// The test data is the data set as it is now.
+		err := q.QueryRow(ctx, `select name, params, rows from data_sets where id = $1`, *c.DataSetID).Scan(&c.DataSetName, &c.Params, &c.Rows)
 		return c, err
 	}
 	rows, err = q.Query(ctx, `select key, type, options from case_version_params where version_id = $1 order by position`, versionID)
@@ -357,6 +375,24 @@ func diffContent(key string, old, cur api.CaseContent, userName func(*int64) str
 		add(fmt.Sprintf("Step %d", i+1), o, n)
 	}
 
+	// With a data set, the change is the link. The rows of the data set are
+	// not a part of the version.
+	if old.DataSetID != nil || cur.DataSetID != nil {
+		source := func(c api.CaseContent) string {
+			if c.DataSetID != nil {
+				return "Data set " + c.DataSetName
+			}
+			if len(c.Params) == 0 {
+				return ""
+			}
+			return fmt.Sprintf("Own test data (%d %s)", len(c.Rows), plural(len(c.Rows), "row", "rows"))
+		}
+		if !sameID(old.DataSetID, cur.DataSetID) {
+			add("Test data", source(old), source(cur))
+		}
+		return out
+	}
+
 	oldP, curP := map[string]api.Param{}, map[string]api.Param{}
 	for _, p := range old.Params {
 		oldP[p.Key] = p
@@ -402,6 +438,10 @@ func diffContent(key string, old, cur api.CaseContent, userName func(*int64) str
 		}
 	}
 	return out
+}
+
+func sameID(a, b *int64) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
 
 func sameValues(a, b map[string]string) bool {
@@ -601,7 +641,8 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		select c.number, v.title, c.folder_id, v.priority, v.tags, c.automation, c.review_state, c.sync_state,
 		       u.id, u.name,
 		       (select count(*) from case_version_steps s where s.version_id = v.id),
-		       (select count(*) from case_version_rows  x where x.version_id = v.id),
+		       case when v.data_set_id is null then (select count(*) from case_version_rows x where x.version_id = v.id)
+		            else (select jsonb_array_length(d.rows) from data_sets d where d.id = v.data_set_id) end,
 		       v.created_at,
 		       coalesce((select array_agg(st order by num) from (
 		           select x.number as num, `+itemStatus+` as st from run_items i join runs x on x.id = i.run_id

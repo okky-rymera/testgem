@@ -3,8 +3,11 @@ import { type FormEvent, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
-import type { DataRow, Param, ParamType } from '@/api/types'
+import { errorText } from '@/api/client'
+import { canManage, useDataSetActions, useDataSets, useMe } from '@/api/hooks'
+import type { DataRow, DataSet, Param, ParamType } from '@/api/types'
 import { Field } from '@/components/Field'
+import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -35,8 +38,18 @@ export function DataEditor(props: {
   /** The last result of each data row, by the key of the row. */
   lastRun?: Record<string, { status: string; run: number }>
   projectKey?: string
+  /** The data set that the case uses, or null. Without onDataSet the table has no data set actions. */
+  dataSet?: { id: number; name: string } | null
+  /** The case starts to use a data set, or (null) goes back to its own rows. */
+  onDataSet?: (set: DataSet | null) => void
 }) {
-  const { params, rows, readOnly, onChange } = props
+  const { params, rows, onChange } = props
+  const linked = props.dataSet != null
+  // The rows of a data set change in the data set, not in the case.
+  const readOnly = props.readOnly || linked
+  const canLink = !props.readOnly && props.onDataSet !== undefined && props.projectKey !== undefined
+  const [setDialog, setSetDialog] = useState<'pick' | 'make' | 'edit' | null>(null)
+  const sets = useDataSetActions(props.projectKey ?? '')
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<Param | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -108,6 +121,23 @@ export function DataEditor(props: {
 
   return (
     <div className="flex flex-col gap-3">
+      {linked && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-[#C7D3FB] bg-[#F7F9FF] px-3 py-2 text-[13px] text-blue-dark">
+          <span className="flex-1">
+            This case uses the data set <b className="font-semibold">{props.dataSet?.name}</b>. A change to the data set changes each case that uses it.
+          </span>
+          {canLink && (
+            <>
+              <Button type="button" variant="outline" size="sm" onClick={() => setSetDialog('edit')}>
+                Edit data set
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => props.onDataSet?.(null)}>
+                Use own rows
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[13px] text-muted-foreground">
           {params.length === 0
@@ -122,6 +152,16 @@ export function DataEditor(props: {
             <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
               Import CSV
             </Button>
+            {canLink && params.length > 0 && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setSetDialog('make')}>
+                Make reusable
+              </Button>
+            )}
+            {canLink && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setSetDialog('pick')}>
+                Use a data set
+              </Button>
+            )}
             <input
               ref={fileInput}
               type="file"
@@ -279,6 +319,26 @@ export function DataEditor(props: {
           onAdd={(p) => onChange([...params, p], rows)}
         />
       )}
+      {setDialog === 'make' && (
+        <NameDialog
+          title="Make this test data reusable"
+          label="Name of the data set"
+          action="Make data set"
+          onClose={() => setSetDialog(null)}
+          onSubmit={async (name) => props.onDataSet?.(await sets.create.mutateAsync({ name, params, rows }))}
+        />
+      )}
+      {setDialog === 'pick' && (
+        <PickDataSet
+          projectKey={props.projectKey ?? ''}
+          replaces={params.length > 0}
+          onPick={(d) => props.onDataSet?.(d)}
+          onClose={() => setSetDialog(null)}
+        />
+      )}
+      {setDialog === 'edit' && props.dataSet && (
+        <EditDataSet projectKey={props.projectKey ?? ''} id={props.dataSet.id} onSaved={(d) => props.onDataSet?.(d)} onClose={() => setSetDialog(null)} />
+      )}
       {editing && (
         <AddParam
           taken={params.filter((p) => p.key !== editing.key).map((p) => p.key)}
@@ -289,6 +349,156 @@ export function DataEditor(props: {
         />
       )}
     </div>
+  )
+}
+
+/** The list of the data sets of the project, to choose one for the case. */
+function PickDataSet(props: { projectKey: string; replaces: boolean; onPick: (d: DataSet) => void; onClose: () => void }) {
+  const me = useMe()
+  const list = useDataSets(props.projectKey)
+  const { remove } = useDataSetActions(props.projectKey)
+  return (
+    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Use a data set</DialogTitle>
+          <DialogDescription>
+            A data set is test data that more than one case uses.{props.replaces && ' The data set replaces the test data that this case has now.'}
+          </DialogDescription>
+        </DialogHeader>
+        {list.data?.length === 0 && (
+          <p className="text-sm text-muted-foreground">This project has no data sets yet. Add parameters and rows to a case, then select "Make reusable".</p>
+        )}
+        <ul aria-label="Data sets" className="flex max-h-80 flex-col gap-2 overflow-y-auto">
+          {list.data?.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-medium">{d.name}</span>
+                <span className="text-xs text-muted-foreground">
+                  {d.params.map((p) => p.key).join(', ')} · {d.rows.length} {d.rows.length === 1 ? 'row' : 'rows'} · used in {d.used_in}{' '}
+                  {d.used_in === 1 ? 'case' : 'cases'}
+                </span>
+              </span>
+              {canManage(me) && d.used_in === 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Delete the data set ${d.name}`}
+                  onClick={() => {
+                    if (confirm(`Delete the data set "${d.name}"? No case uses it.`)) remove.mutate(d.id, { onError: (err) => toast.error(errorText(err)) })
+                  }}
+                >
+                  Delete
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-label={`Use the data set ${d.name}`}
+                onClick={() => {
+                  props.onPick(d)
+                  props.onClose()
+                }}
+              >
+                Use
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {list.isError && <p className="text-[13px] text-red">{errorText(list.error)}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={props.onClose}>
+            Cancel
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Changes the name, the parameters and the rows of a data set. The save is at once, for all cases that use it. */
+function EditDataSet(props: { projectKey: string; id: number; onSaved: (d: DataSet) => void; onClose: () => void }) {
+  const list = useDataSets(props.projectKey)
+  // The form starts from the newest state of the data set, not from a list that the browser kept.
+  const found = list.isFetching ? undefined : list.data?.find((d) => d.id === props.id)
+  if (!found)
+    return (
+      <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit data set</DialogTitle>
+            <DialogDescription>{list.isError ? errorText(list.error) : 'Loading…'}</DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    )
+  return <EditDataSetForm {...props} start={found} />
+}
+
+function EditDataSetForm(props: { projectKey: string; start: DataSet; onSaved: (d: DataSet) => void; onClose: () => void }) {
+  const { save } = useDataSetActions(props.projectKey)
+  const [name, setName] = useState(props.start.name)
+  const [params, setParams] = useState(props.start.params)
+  const [rows, setRows] = useState(props.start.rows)
+  const others = props.start.used_in - 1
+  return (
+    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+      <DialogContent className="sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Edit data set</DialogTitle>
+          <DialogDescription>
+            {others > 0
+              ? `${others} other ${others === 1 ? 'case uses' : 'cases use'} this data set. They change too. An open run keeps the rows that it started with.`
+              : 'Only this case uses the data set now.'}
+          </DialogDescription>
+        </DialogHeader>
+        <Field id="data-set-name" label="Name of the data set">
+          <Input id="data-set-name" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <DataEditor
+          params={params}
+          rows={rows}
+          usedInSteps={params.map((p) => p.key)}
+          readOnly={false}
+          onChange={(p, r) => {
+            setParams(p)
+            setRows(r)
+          }}
+          addRequest={null}
+          onAddRequestDone={() => {}}
+        />
+        {save.isError && (
+          <p role="alert" className="text-[13px] text-red">
+            {errorText(save.error)}
+          </p>
+        )}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={name.trim() === '' || params.length === 0 || save.isPending}
+            onClick={() =>
+              save.mutate(
+                { id: props.start.id, name, params, rows },
+                {
+                  onSuccess: (d) => {
+                    toast.success(`Saved the data set ${d.name}`)
+                    props.onSaved(d)
+                    props.onClose()
+                  },
+                },
+              )
+            }
+          >
+            Save data set
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

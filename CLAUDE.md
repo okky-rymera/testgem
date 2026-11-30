@@ -29,7 +29,7 @@ These are in the design, are not in that list, and are not built:
 - **Projects:** starred and "my projects" tabs, drag to a group, health and pass rate on the cards, sort.
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
-- **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, reusable data sets, the "/" AI command.
+- **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, the "/" AI command.
 - **Shared steps:** folders in the screens, convert back to steps, duplicate, compare or restore a version, two approvals.
 - **Runs list:** a filter for the environment.
 - **New run:** environment presets.
@@ -84,7 +84,7 @@ Never run `sudo` here. PostgreSQL runs in Docker for this reason; do not start t
 ## Architecture
 
 - `cmd/testgem` starts the server. `internal/db` opens the pool and applies the SQL files in `internal/db/migrations` (goose, embedded) at each start.
-- `internal/server` is the HTTP API (chi + pgx, hand-written SQL, no ORM). One file for each area: `auth.go`, `tokens.go`, `projects.go`, `cases.go`, `shared.go`, `runs.go`, `playwright.go`, `settings.go`, `jobs.go`, `inbox.go`, `sync.go`, `overview.go`. Routes and role guards are in `server.go`.
+- `internal/server` is the HTTP API (chi + pgx, hand-written SQL, no ORM). One file for each area: `auth.go`, `tokens.go`, `projects.go`, `cases.go`, `case_views.go`, `search.go`, `datasets.go`, `shared.go`, `runs.go`, `playwright.go`, `settings.go`, `jobs.go`, `inbox.go`, `sync.go`, `overview.go`. Routes and role guards are in `server.go`.
 - A request signs in with the session cookie (browser) or with `Authorization: Bearer tgm_…` (API token, acts as its member).
 - `internal/ai` is the only code that calls the model. It has the `Provider` interface and the Anthropic one (official Go SDK, structured JSON output). Tests use a fake provider. `internal/github` is a small GitHub client (issues, file contents). `internal/secret` encrypts stored secrets.
 - AI work is a queue in the table `ai_jobs`. One worker (`Server.RunWorker` in `jobs.go`) takes jobs in order. A key error pauses all AI work and the jobs wait; an overload makes the job try again later. Tests call `Server.WorkAll` in place of the worker.
@@ -168,6 +168,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - The Results tab shows the case in its last 50 runs. The test data table shows the last result of each data row (the newest result that is not "to do").
 - A parameter can get another name, another place and another type. A new name also changes `{name}` in the steps of the case, not in shared steps. A secret parameter that becomes a text or a list loses its values, on the screen and on the server (`dropRetypedSecrets` in `cases.go`). A value that is not an option of a new list type is removed.
 - "Import CSV" adds the lines of a file as data rows, in the browser (`parseCSV` in `helpers.ts`). The first line holds the parameter names. A name that is new becomes a text parameter. Nothing is saved until the person saves the case.
+- A data set is test data (parameters and rows) with a name, for one project (`datasets.go`, table `data_sets`). "Make reusable" makes a data set from the test data of a case. A case version that uses a data set stores only the link (`case_versions.data_set_id`); `loadContent` reads the parameters and rows from the data set as it is now. A change to a data set changes each case that uses it and makes no version of a case, as a shared step does. A data set has no versions. A run copies the rows when it starts. "Use own rows" gives the case a copy. A data set that a case uses cannot be deleted; a lead or an admin deletes one that no case uses. The secret rules of a case apply (mask for a viewer, `secretValues` for the texts for the model). The data sets have no page of their own: a person manages them from the test data of a case.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

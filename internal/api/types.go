@@ -201,6 +201,28 @@ type CaseContent struct {
 	Steps         []Step    `json:"steps"`
 	Params        []Param   `json:"params"`
 	Rows          []DataRow `json:"rows"`
+	// DataSetID is the data set that the case uses for its test data. Then
+	// Params and Rows are the ones of the data set, and a save ignores them.
+	DataSetID *int64 `json:"data_set_id"`
+	// DataSetName is for the screen. A save ignores it.
+	DataSetName string `json:"data_set_name"`
+}
+
+// DataSet is test data with a name, that more than one case can use.
+type DataSet struct {
+	ID     int64     `json:"id"`
+	Name   string    `json:"name"`
+	Params []Param   `json:"params"`
+	Rows   []DataRow `json:"rows"`
+	// UsedIn is how many cases use the data set now. Archived cases count.
+	UsedIn    int       `json:"used_in"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type DataSetInput struct {
+	Name   string    `json:"name"`
+	Params []Param   `json:"params"`
+	Rows   []DataRow `json:"rows"`
 }
 
 type Case struct {

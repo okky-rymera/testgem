@@ -293,3 +293,124 @@ func TestSecretParameterToText(t *testing.T) {
 		t.Fatalf("the history shows the old secret value: %s", text)
 	}
 }
+
+// A data set is test data that more than one case uses.
+func TestDataSets(t *testing.T) {
+	a, gh := driftApp(t) // project CHK with case 1, its test code holds "Pay now"
+	_ = gh
+	lena := a.tester(t)
+	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Vic", Email: "vic@example.test", Role: api.RoleViewer, Password: "viewer pass 1"}, nil)
+	vic := newClient(t, a.base)
+	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
+
+	in := api.DataSetInput{Name: " Saved cards ",
+		Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "word", Type: api.ParamSecret}},
+		Rows: []api.DataRow{
+			{Values: map[string]string{"card": "Visa", "word": "Pay now"}},
+			{Values: map[string]string{"card": "Amex", "word": "9999"}},
+		}}
+	var set api.DataSet
+	lena.must(201, "POST", "/api/projects/CHK/data-sets", in, &set)
+	if set.Name != "Saved cards" || len(set.Rows) != 2 || set.Rows[0].RowKey == "" || set.UsedIn != 0 {
+		t.Fatalf("new data set: %+v", set)
+	}
+	lena.must(422, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "saved CARDS", Params: in.Params}, nil)
+	lena.must(422, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Empty"}, nil)
+	lena.must(422, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "", Params: in.Params}, nil)
+	vic.must(403, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Mine", Params: in.Params}, nil)
+
+	// Two cases use the set. What they send as their own rows is ignored.
+	mk := func(title string) api.Case {
+		t.Helper()
+		var c api.Case
+		lena.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, DataSetID: &set.ID,
+			Steps:  []api.Step{{Kind: api.StepInline, Action: "Pay with {card}."}},
+			Params: []api.Param{{Key: "ignored", Type: api.ParamText}}}}, &c)
+		return c
+	}
+	two, three := mk("Pay"), mk("Refund")
+	if two.DataSetName != "Saved cards" || len(two.Params) != 2 || two.Params[0].Key != "card" || len(two.Rows) != 2 || two.Rows[1].Values["word"] != "9999" {
+		t.Fatalf("a case with a data set: %+v", two.CaseContent)
+	}
+	var list api.CaseList
+	a.must(200, "GET", "/api/projects/CHK/cases?q=refund", nil, &list)
+	if list.Cases[0].RowCount != 2 {
+		t.Fatalf("the case list must count the rows of the data set: %d", list.Cases[0].RowCount)
+	}
+	var sets []api.DataSet
+	a.must(200, "GET", "/api/projects/CHK/data-sets", nil, &sets)
+	if len(sets) != 1 || sets[0].UsedIn != 2 {
+		t.Fatalf("data sets: %+v", sets)
+	}
+
+	// A viewer gets a mask: in the list of data sets, in the case, and in test code.
+	vic.must(200, "GET", "/api/projects/CHK/data-sets", nil, &sets)
+	if sets[0].Rows[0].Values["word"] == "Pay now" || sets[0].Rows[0].Values["card"] != "Visa" {
+		t.Fatalf("a viewer must get a mask for the secret value: %+v", sets[0].Rows[0])
+	}
+	var seen api.Case
+	vic.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases/%d", two.Number), nil, &seen)
+	if seen.Rows[0].Values["word"] == "Pay now" {
+		t.Fatalf("a viewer got the secret value of a data set in the case")
+	}
+	var code api.CaseCode
+	vic.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
+	if strings.Contains(code.Code, "Pay now") {
+		t.Fatalf("a secret value of a data set is not removed from texts: %s", code.Code)
+	}
+
+	// A change to the set changes each case, and makes no version. A row keeps its key.
+	// A mask for the secret value keeps the stored value.
+	in.Name = "Saved cards"
+	in.Rows = []api.DataRow{
+		{RowKey: set.Rows[0].RowKey, Values: map[string]string{"card": "Visa Gold", "word": "•••"}},
+		{Values: map[string]string{"card": "JCB"}},
+	}
+	var changed api.DataSet
+	lena.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/data-sets/%d", set.ID), in, &changed)
+	if changed.Rows[0].RowKey != set.Rows[0].RowKey || changed.Rows[0].Values["word"] != "Pay now" || changed.UsedIn != 2 {
+		t.Fatalf("data set after the change: %+v", changed)
+	}
+	var c api.Case
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases/%d", three.Number), nil, &c)
+	if c.Version != 1 || c.Rows[0].Values["card"] != "Visa Gold" || c.Rows[1].Values["card"] != "JCB" {
+		t.Fatalf("the case must show the changed data set, with no new version: v%d %+v", c.Version, c.Rows)
+	}
+
+	// A run copies the rows when it starts.
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round", CaseNumbers: []int{three.Number}}, &run)
+	if len(run.Items[0].Results) != 2 || run.Items[0].Results[1].Values["card"] != "JCB" {
+		t.Fatalf("the run must have one result for each row of the data set: %+v", run.Items[0].Results)
+	}
+
+	// The case stops to use the set and keeps its own copy. The history says so.
+	own := api.CaseContent{Title: "Refund", Steps: c.Steps, Params: c.Params, Rows: []api.DataRow{{Values: map[string]string{"card": "Visa Gold"}}}}
+	var saved api.Case
+	lena.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/cases/%d", three.Number), api.CaseSave{BaseVersion: 1, CaseContent: own}, &saved)
+	if saved.Version != 2 || saved.DataSetID != nil || len(saved.Rows) != 1 {
+		t.Fatalf("the case with its own rows: %+v", saved.CaseContent)
+	}
+	var versions []api.Version
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases/%d/versions", three.Number), nil, &versions)
+	ch := versions[0].Changes
+	if len(ch) != 1 || ch[0].Field != "Test data" || ch[0].Old != "Data set Saved cards" || ch[0].New != "Own test data (1 row)" {
+		t.Fatalf("history of the unlink: %+v", ch)
+	}
+
+	// A data set that a case uses cannot be deleted. Only a lead or an admin deletes.
+	a.must(409, "DELETE", fmt.Sprintf("/api/projects/CHK/data-sets/%d", set.ID), nil, nil)
+	own.Title, own.Rows = "Pay", nil
+	lena.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/cases/%d", two.Number), api.CaseSave{BaseVersion: 1, CaseContent: own}, nil)
+	lena.must(403, "DELETE", fmt.Sprintf("/api/projects/CHK/data-sets/%d", set.ID), nil, nil)
+	a.must(204, "DELETE", fmt.Sprintf("/api/projects/CHK/data-sets/%d", set.ID), nil, nil)
+	a.must(404, "DELETE", fmt.Sprintf("/api/projects/CHK/data-sets/%d", set.ID), nil, nil)
+	// The old version that used the set still loads.
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases/%d/versions", two.Number), nil, &versions)
+
+	// A data set of another project is refused.
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Other", Key: "OTH"}, nil)
+	var other api.DataSet
+	a.must(201, "POST", "/api/projects/OTH/data-sets", api.DataSetInput{Name: "Theirs", Params: []api.Param{{Key: "x", Type: api.ParamText}}}, &other)
+	a.must(422, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Wrong set", DataSetID: &other.ID}}, nil)
+}

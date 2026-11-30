@@ -120,6 +120,10 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Delete("/folders/{id}", s.deleteFolder)
 
 				r.Get("/tags", s.listTags)
+				r.Get("/data-sets", s.listDataSets)
+				r.With(write).Post("/data-sets", s.createDataSet)
+				r.With(write).Put("/data-sets/{id}", s.saveDataSet)
+				r.With(manage).Delete("/data-sets/{id}", s.deleteDataSet)
 				r.Get("/case-counts", s.caseCounts)
 				r.With(write).Post("/cases/{number}/duplicate", s.duplicateCase)
 				r.With(manage).Delete("/shared-steps/{number}", s.deleteShared)

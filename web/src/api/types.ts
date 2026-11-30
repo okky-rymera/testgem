@@ -180,6 +180,34 @@ export interface CaseContent {
   steps: Step[];
   params: Param[];
   rows: DataRow[];
+  /**
+   * DataSetID is the data set that the case uses for its test data. Then
+   * Params and Rows are the ones of the data set, and a save ignores them.
+   */
+  data_set_id: number /* int64 */ | null;
+  /**
+   * DataSetName is for the screen. A save ignores it.
+   */
+  data_set_name: string;
+}
+/**
+ * DataSet is test data with a name, that more than one case can use.
+ */
+export interface DataSet {
+  id: number /* int64 */;
+  name: string;
+  params: Param[];
+  rows: DataRow[];
+  /**
+   * UsedIn is how many cases use the data set now. Archived cases count.
+   */
+  used_in: number /* int */;
+  updated_at: string;
+}
+export interface DataSetInput {
+  name: string;
+  params: Param[];
+  rows: DataRow[];
 }
 export interface Case extends CaseContent {
   number: number /* int */;

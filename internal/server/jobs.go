@@ -213,6 +213,10 @@ func (s *Server) secretValues(ctx context.Context, projectID int64) ([]string, e
 			join case_version_rows r on r.version_id = cv.id
 			where c.project_id = $1
 			union all
+			select r->'values'->>(p->>'key')
+			from data_sets ds, jsonb_array_elements(ds.params) p, jsonb_array_elements(ds.rows) r
+			where ds.project_id = $1 and p->>'type' = 'secret'
+			union all
 			select d->>'default'
 			from shared_steps x join shared_step_versions sv on sv.shared_step_id = x.id, jsonb_array_elements(sv.params) d
 			where x.project_id = $1 and d->>'type' = 'secret'

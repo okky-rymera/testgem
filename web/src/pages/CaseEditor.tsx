@@ -44,12 +44,17 @@ const blank: CaseContent = {
   steps: [emptyStep()],
   params: [],
   rows: [],
+  data_set_id: null,
+  data_set_name: '',
 }
 
 /** The content with no server-only parts, to see if the person changed something. */
 function fingerprint(c: CaseContent) {
   return JSON.stringify({
     ...c,
+    // With a data set, the rows are not a part of the case. A change to the set is not a change to the case.
+    ...(c.data_set_id !== null ? { params: [], rows: [] } : {}),
+    data_set_name: '',
     steps: c.steps
       .filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
       .map((s) => (s.kind === 'shared' ? { n: s.shared_number } : { a: s.action.trim(), e: s.expected.trim() })),
@@ -62,8 +67,8 @@ function sharedVersions(c: Case | null) {
 }
 
 function content(c: Case): CaseContent {
-  const { title, preconditions, priority, owner_id, tags, steps, params, rows } = c
-  return { title, preconditions, priority, owner_id, tags, steps, params, rows }
+  const { title, preconditions, priority, owner_id, tags, steps, params, rows, data_set_id, data_set_name } = c
+  return { title, preconditions, priority, owner_id, tags, steps, params, rows, data_set_id, data_set_name }
 }
 
 export function CaseEditor() {
@@ -543,6 +548,13 @@ function Editor(props: {
                 }
                 lastRun={saved ? lastRun : undefined}
                 projectKey={key}
+                dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
+                onDataSet={(d) =>
+                  d
+                    ? set({ data_set_id: d.id, data_set_name: d.name, params: d.params, rows: d.rows })
+                    : // The case gets its own copy of the rows. They are new rows, with new keys.
+                      set({ data_set_id: null, data_set_name: '', rows: draft.rows.map((row) => ({ ...row, row_key: '' })) })
+                }
               />
             </Block>
           </TabsContent>
