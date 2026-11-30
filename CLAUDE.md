@@ -154,6 +154,8 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - Members for each project: build it. A project can be for "project members only", with a role for each member in that project. Admins always have access.
 - Admin › General and Admin › Security have no content in the design. Build this: General has the name of the install (in the menu and the browser tab). Security has the shortest password that is allowed, how many days a sign-in lasts, "sign a member out on all devices", and a list of all API tokens with a delete.
 - Language: English only. "Your settings" gets no language field, because a field with one choice does nothing.
+- "Manual cases ready to automate": build the rating alone. The AI says which manual cases are easy to automate, with a reason. testgem writes no test code and opens no pull request.
+- "AI picks cases for what changed": build it for runs that a person starts. The AI reads which files changed in the GitHub repository since the last run of that type, and proposes the cases with a reason for each. The person can change the list before the run starts. CI decides what CI runs, so this is not for CI runs.
 
 ## Decisions made in the build (the owner has not reviewed these)
 
