@@ -107,9 +107,14 @@ func (s *Server) listShared(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) readShared(ctx context.Context, p api.Project, number int) (api.SharedStep, error) {
+	return readSharedIn(ctx, s.pool, p, number)
+}
+
+// readSharedIn is readShared inside a transaction (or with another querier).
+func readSharedIn(ctx context.Context, q querier, p api.Project, number int) (api.SharedStep, error) {
 	x := api.SharedStep{Number: number, ProjectKey: p.Key}
 	var ownerName *string
-	err := s.pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		select x.folder_id, x.review_state, v.version, v.created_at, v.title, v.owner_id, v.steps, v.params, u.name, `+usedIn+`
 		from shared_steps x join shared_step_versions v on v.id = x.current_version_id
 		left join users u on u.id = v.owner_id

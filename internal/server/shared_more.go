@@ -189,14 +189,20 @@ func writeOut(x api.SharedStep, caseParams []api.Param) []api.Step {
 // step goes out of the lists. All cases change, or none.
 func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
-	x, err := s.readShared(r.Context(), p, caseNumber(r))
-	if err != nil {
-		respondErr(w, r, err)
-		return
-	}
 	out := api.CaseBulkResult{}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
+		// Lock the shared step first, as a save of the shared step does, and read
+		// it after the lock: a save that works now ends first, and its lines are
+		// the lines that go into the cases.
+		if _, err := tx.Exec(ctx, `select 1 from shared_steps where project_id = $1 and number = $2 and archived_at is null for update`,
+			p.ID, caseNumber(r)); err != nil {
+			return err
+		}
+		x, err := readSharedIn(ctx, tx, p, caseNumber(r))
+		if err != nil {
+			return err
+		}
 		// Archived cases too: a case that comes out of the archive must not
 		// point to a shared step that is gone.
 		rows, err := tx.Query(ctx, `

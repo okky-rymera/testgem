@@ -2447,3 +2447,42 @@ func TestSaveAfterDataSetDelete(t *testing.T) {
 		t.Fatalf("a save with a data set that was just deleted: status %d, %+v", st, out)
 	}
 }
+
+// "Convert back to steps" while a save of the shared step works: the convert
+// waits for the save, and the cases get the lines of the save.
+func TestConvertWaitsForASharedSave(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	var x api.SharedStep
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Sign in",
+		Steps: []api.SharedLine{{Action: "Old line.", Expected: "Old result."}}}}, &x)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &x.Number}}}}, nil)
+
+	// A save of the shared step works now, as the save does: it locks the shared step, then changes it.
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `
+		with x as (select id, current_version_id from shared_steps where number = $1 for update)
+		update shared_step_versions v set steps = '[{"action": "New line.", "expected": "New result."}]' from x where v.id = x.current_version_id`, x.Number); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() { done <- a.do("POST", fmt.Sprintf("/api/projects/CHK/shared-steps/%d/inline", x.Number), nil, nil) }()
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-done; st != 200 {
+		t.Fatalf("the convert: status %d", st)
+	}
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if len(c.Steps) != 1 || c.Steps[0].Action != "New line." {
+		t.Fatalf("the case must get the lines of the save: %+v", c.Steps)
+	}
+}
