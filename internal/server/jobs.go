@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -500,7 +502,48 @@ CODE>>>`, p.TestTitle, p.File, code)
 const (
 	maxShotsPerFailure = 2
 	maxShotsPerRun     = 8
+	// maxShotBytesPerRun is the most picture data of one triage. The provider
+	// takes 32 MB in one request, and base64 makes the data a third larger:
+	// 18 MB of pictures are 24 MB in the request, with room for the text.
+	maxShotBytesPerRun = 18_000_000
 )
+
+// shot is a file of a failed result that says it is a picture.
+type shot struct {
+	ID, Name, Type string
+	Result         int64
+}
+
+// shotLimits are the limits of pickShots. The server uses the constants above.
+type shotLimits struct {
+	perFailure, perRun int
+	bytes              int
+}
+
+// pickShots chooses the pictures that go to the model, in the order of the
+// list, inside the limits. read gives the bytes of a file, or nil when the
+// file is gone. A file is a picture when its bytes say so: the type that the
+// browser gave at the upload can be wrong, and the provider refuses a request
+// with a file that is not the picture type it names.
+func pickShots(shots []shot, read func(id string) []byte, lim shotLimits) []ai.Image {
+	out := []ai.Image{}
+	perFailure := map[int64]int{}
+	total := 0
+	for _, sh := range shots {
+		if len(out) >= lim.perRun || perFailure[sh.Result] >= lim.perFailure {
+			continue
+		}
+		data := read(sh.ID)
+		kind := http.DetectContentType(data)
+		if len(data) == 0 || len(data) > ai.MaxImageBytes || total+len(data) > lim.bytes || !slices.Contains(ai.ImageTypes, kind) {
+			continue // the triage works without this file
+		}
+		perFailure[sh.Result]++
+		total += len(data)
+		out = append(out, ai.Image{Caption: fmt.Sprintf("Screenshot of failure %d (%s):", sh.Result, sh.Name), MediaType: kind, Data: data})
+	}
+	return out
+}
 
 // failureScreenshots gives the screenshots of the failed results of a run
 // that have no cause yet, when an admin turned on "Send screenshots to the
@@ -520,28 +563,18 @@ func (s *Server) failureScreenshots(ctx context.Context, runID int64) ([]ai.Imag
 	if err != nil {
 		return nil, err
 	}
-	type shot struct {
-		ID, Name, Type string
-		Result         int64
-	}
 	shots, err := pgx.CollectRows(rows, pgx.RowToStructByPos[shot])
 	if err != nil {
 		return nil, err
 	}
-	out := []ai.Image{}
-	perFailure := map[int64]int{}
-	for _, sh := range shots {
-		if len(out) >= maxShotsPerRun || perFailure[sh.Result] >= maxShotsPerFailure {
-			continue
+	read := func(id string) []byte {
+		data, err := os.ReadFile(s.attachmentPath(id))
+		if err != nil {
+			return nil // the file is gone
 		}
-		data, err := os.ReadFile(s.attachmentPath(sh.ID))
-		if err != nil || len(data) == 0 || len(data) > ai.MaxImageBytes {
-			continue // the file is gone: the triage works without it
-		}
-		perFailure[sh.Result]++
-		out = append(out, ai.Image{Caption: fmt.Sprintf("Screenshot of failure %d (%s):", sh.Result, sh.Name), MediaType: sh.Type, Data: data})
+		return data
 	}
-	return out, nil
+	return pickShots(shots, read, shotLimits{perFailure: maxShotsPerFailure, perRun: maxShotsPerRun, bytes: maxShotBytesPerRun}), nil
 }
 
 func (s *Server) jobTriage(ctx context.Context, j job, call *aiCall) error {

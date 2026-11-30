@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/testgem/testgem/internal/ai"
 	"github.com/testgem/testgem/internal/api"
 )
 
@@ -497,5 +498,54 @@ func TestCSVSafe(t *testing.T) {
 		if got := csvSafe(text); got != want {
 			t.Errorf("csvSafe(%q) = %q, want %q", text, got, want)
 		}
+	}
+}
+
+func TestPickShots(t *testing.T) {
+	png := func(size int) []byte {
+		data := make([]byte, size)
+		copy(data, "\x89PNG\r\n\x1a\n")
+		return data
+	}
+	files := map[string][]byte{
+		"a1": png(100), "a2": png(100), "a3": png(100),
+		"html": []byte("<html><script>alert(1)</script></html>"), // the upload said "image/png"
+		"gone": nil,
+		"b1":   png(300), "b2": png(300),
+		"c1": []byte("\xff\xd8\xff\xe0 a JPEG that the upload called a PNG"),
+	}
+	read := func(id string) []byte { return files[id] }
+	shots := []shot{
+		{ID: "a1", Name: "a1.png", Type: "image/png", Result: 1}, {ID: "a2", Name: "a2.png", Type: "image/png", Result: 1},
+		{ID: "a3", Name: "a3.png", Type: "image/png", Result: 1}, // the third of one failure
+		{ID: "html", Name: "page.png", Type: "image/png", Result: 2}, {ID: "gone", Name: "gone.png", Type: "image/png", Result: 2},
+		{ID: "b1", Name: "b1.png", Type: "image/png", Result: 3}, {ID: "b2", Name: "b2.png", Type: "image/png", Result: 3},
+		{ID: "c1", Name: "c1.png", Type: "image/png", Result: 4},
+	}
+	names := func(images []ai.Image) string {
+		out := []string{}
+		for _, img := range images {
+			out = append(out, strings.TrimSuffix(strings.SplitN(img.Caption, "(", 2)[1], "):")+" "+img.MediaType)
+		}
+		return strings.Join(out, ", ")
+	}
+	// Two for each failure. A file that is not a picture and a file that is gone do not go.
+	// A picture goes with the type that its bytes have.
+	got := pickShots(shots, read, shotLimits{perFailure: 2, perRun: 8, bytes: 10_000})
+	if want := "a1.png image/png, a2.png image/png, b1.png image/png, b2.png image/png, c1.png image/jpeg"; names(got) != want {
+		t.Errorf("pictures: %s, want %s", names(got), want)
+	}
+	// The limit for one run.
+	if got := pickShots(shots, read, shotLimits{perFailure: 2, perRun: 3, bytes: 10_000}); len(got) != 3 {
+		t.Errorf("3 pictures for one run at most: %s", names(got))
+	}
+	// The limit for the data of one request: 100 + 100 + 300 fit in 600, the second 300 does not. A small file after it still fits.
+	got = pickShots(shots, read, shotLimits{perFailure: 2, perRun: 8, bytes: 600})
+	if want := "a1.png image/png, a2.png image/png, b1.png image/png, c1.png image/jpeg"; names(got) != want {
+		t.Errorf("with a limit of 600 bytes: %s, want %s", names(got), want)
+	}
+	// The real limits keep one request below the 32 MB of the provider, also after base64.
+	if most := maxShotBytesPerRun * 4 / 3; most > 28_000_000 || maxShotsPerRun*ai.MaxImageBytes <= maxShotBytesPerRun {
+		t.Errorf("the limits do not protect the request: %d bytes after base64", most)
 	}
 }
