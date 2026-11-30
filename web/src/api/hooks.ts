@@ -678,6 +678,14 @@ export const useAudit = (filter: string) =>
     getNextPageParam: (last) => (last.more ? last.entries[last.entries.length - 1].id : undefined),
   })
 
+/** The waiting AI proposals for one case, for the AI panel of the case editor. */
+export const useCaseProposals = (key: string, number: number) =>
+  useQuery({
+    queryKey: ['inbox', key, 'case', number],
+    queryFn: () => api<Inbox>('GET', `/projects/${key}/inbox?case=${number}`),
+    refetchInterval: 20_000,
+  })
+
 export const useInbox = (key: string, show: '' | 'done') =>
   useQuery({
     queryKey: ['inbox', key, show],

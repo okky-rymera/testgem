@@ -1657,3 +1657,39 @@ func TestEditFirst(t *testing.T) {
 		}
 	}
 }
+
+// The AI panel of a case gets the waiting proposals of that case only.
+func TestProposalsOfOneCase(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.setKey(t)
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "A case with no proposal"}}, nil)
+	a.must(202, "POST", "/api/projects/CHK/ai/draft", api.DraftRequest{Text: "Klarna must show for orders of $35 or more, and stay hidden below $35."}, nil)
+	a.srv.WorkAll(t.Context())
+	all := a.inbox(t, "CHK", "")
+	if len(all.Items) != 2 {
+		t.Fatalf("the AI must draft 2 cases: %+v", all.Items)
+	}
+	forCase := func(n int) []api.Suggestion {
+		t.Helper()
+		var in api.Inbox
+		a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/inbox?case=%d", n), nil, &in)
+		return in.Items
+	}
+	if got := forCase(1); len(got) != 0 {
+		t.Fatalf("case 1 has no proposal: %+v", got)
+	}
+	got := forCase(2)
+	if len(got) != 1 || got[0].CaseNumber == nil || *got[0].CaseNumber != 2 || got[0].Type != "case" {
+		t.Fatalf("proposals of case 2: %+v", got)
+	}
+	// A proposal that is decided is not in the panel any more.
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", got[0].ID), nil, nil)
+	if got := forCase(2); len(got) != 0 {
+		t.Fatalf("an accepted proposal still shows for the case: %+v", got)
+	}
+	if got := forCase(3); len(got) != 1 {
+		t.Fatalf("the proposal of case 3 must still wait: %+v", got)
+	}
+}

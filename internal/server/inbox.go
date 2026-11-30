@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -657,10 +658,20 @@ func (s *Server) getInbox(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("show") == "done" {
 		where = fmt.Sprintf("g.status <> 'pending' and g.decided_at > now() - interval '%d days'", undoDays)
 	}
+	// "case=12" gives the waiting proposals for one case: the ones that change
+	// it, and the "shared step" proposals that use its steps. The case editor
+	// shows them.
+	args := []any{p.ID}
+	if n, err := strconv.Atoi(r.URL.Query().Get("case")); err == nil {
+		args = append(args, n)
+		where = `g.status = 'pending' and ((g.payload->>'case_number')::int = $2
+			or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(g.payload->'uses') = 'array' then g.payload->'uses' else '[]' end) u
+			           where (u->>'case_number')::int = $2))`
+	}
 	rows, err := s.pool.Query(ctx, `
 		select g.id, g.kind, g.title, g.why, g.source, g.source_url, g.model, g.confidence, g.status, g.payload,
 		       g.decided_by, g.decided_at, g.undo_until, g.created_at, g.notice and g.seen_at is null
-		from ai_suggestions g where g.project_id = $1 and `+where+` order by g.id desc limit 200`, p.ID)
+		from ai_suggestions g where g.project_id = $1 and `+where+` order by g.id desc limit 200`, args...)
 	if err != nil {
 		fail(w, r, err)
 		return

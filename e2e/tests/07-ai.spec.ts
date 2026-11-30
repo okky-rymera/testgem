@@ -173,6 +173,39 @@ test('the AI drafts cases from a text, and a member accepts one and rejects one'
   await expect(page.getByRole('link', { name: /^AID-1\b/ })).toBeHidden()
 })
 
+test('the AI panel of a case shows its waiting proposal, and a member accepts it there', async ({ page }) => {
+  await api.project('AI Panel', 'AIPAN')
+  await api.newCase('AIPAN', 'A case with no proposal', [['Do it.', 'It works.']])
+  await api.draft('AIPAN')
+  await waiting('AIPAN', 2)
+
+  // A case with no proposal has no panel.
+  await page.goto('/p/AIPAN/cases/1')
+  await expect(page.getByLabel('Title')).toHaveValue('A case with no proposal')
+  await expect(page.getByRole('region', { name: 'AI suggestions for this case' })).toBeHidden()
+
+  // The draft case shows its own proposal, not the proposal of the other draft.
+  await page.goto('/p/AIPAN/cases/2')
+  const panel = page.getByRole('region', { name: 'AI suggestions for this case' })
+  await expect(panel.getByRole('listitem')).toHaveCount(1)
+  await expect(panel).toContainText('Klarna shows for orders of $35 or more')
+  await expect(panel).toContainText('Nothing changes until you accept.')
+  await expect(panel).toContainText('Adds the case as Manual.')
+  await panel.getByRole('button', { name: 'Accept case' }).click()
+  await expect(page.getByText('Accepted: Klarna shows for orders of $35 or more')).toBeVisible()
+  await expect(panel).toBeHidden()
+  // The case is a normal case now.
+  await expect(page.getByText('The AI wrote this case.')).toBeHidden()
+  await waiting('AIPAN', 1)
+
+  // A reject in the panel of the other draft archives it, as in the inbox.
+  await page.goto('/p/AIPAN/cases/3')
+  await panel.getByRole('button', { name: 'Reject' }).click()
+  await expect(page.getByText('Rejected: Klarna is hidden below $35')).toBeVisible()
+  await waiting('AIPAN', 0)
+  await expect(page.getByText('Archived', { exact: true })).toBeVisible()
+})
+
 test('a tester decides case drafts, and sees no link to the rules', async ({ browser }) => {
   await api.project('AI Tester', 'AIE')
   await api.member('Tess Tester', 'tess@example.test', 'tester', 'tester pass 1')

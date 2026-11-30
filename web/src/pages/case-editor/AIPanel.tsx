@@ -1,0 +1,100 @@
+import { Sparkles } from 'lucide-react'
+import { useState } from 'react'
+import { toast } from 'sonner'
+
+import { errorText } from '@/api/client'
+import { canManage, canWrite, useCaseProposals, useDecide, useMe } from '@/api/hooks'
+import type { Suggestion } from '@/api/types'
+import { Pill } from '@/components/case-bits'
+import { EditFirstDialog } from '@/components/EditFirstDialog'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+
+const kindName: Record<string, string> = { draft: 'AI draft', gap: 'Coverage gap', stale: 'Story changed', label: 'Failure label', dup: 'Duplicate steps', drift: 'Code drift' }
+
+/**
+ * The AI panel of a case: the proposals of the AI that wait for this case.
+ * A person decides them here, as in the AI inbox. Nothing changes before that.
+ */
+export function AIPanel(props: { projectKey: string; number: number; dirty: boolean }) {
+  const key = props.projectKey
+  const me = useMe()
+  const list = useCaseProposals(key, props.number)
+  const decide = useDecide(key)
+  const [editing, setEditing] = useState<Suggestion | null>(null)
+  const items = list.data?.items ?? []
+  if (items.length === 0) return null
+
+  // The same rule as in the AI inbox: a tester decides new cases and failure labels.
+  const mayDecide = (s: Suggestion) => canManage(me) || (canWrite(me) && ['case', 'label'].includes(s.type))
+  const act = (s: Suggestion, action: 'accept' | 'reject') =>
+    decide.mutate(
+      { id: s.id, action },
+      { onSuccess: () => toast.success(`${action === 'accept' ? 'Accepted' : 'Rejected'}: ${s.title}`), onError: (err) => toast.error(errorText(err)) },
+    )
+
+  return (
+    <section aria-label="AI suggestions for this case" className="flex flex-col gap-3 rounded-xl border border-blue-line bg-blue-faint p-4">
+      <div className="flex flex-wrap items-center gap-2 text-[13px] text-blue-dark">
+        <Sparkles className="size-4" aria-hidden />
+        <b className="text-sm font-semibold">The AI suggests</b>
+        <span>Nothing changes until you accept.</span>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {items.map((s) => (
+          <li key={s.id} className="flex flex-col gap-2 rounded-lg border bg-card p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill className="bg-blue-soft text-blue-dark">{kindName[s.kind] ?? s.kind}</Pill>
+              {s.confidence !== null && <Pill className="bg-accent text-ink-soft">{s.confidence}% sure</Pill>}
+              <span className="text-sm font-semibold">{s.title}</span>
+            </div>
+            {s.why && <p className="text-[13px] text-ink-soft">{s.why}</p>}
+            {s.change.length > 0 && (
+              <div className="max-h-56 overflow-auto rounded-lg border bg-surface-soft py-2 text-[13px]">
+                {s.change.map((line, i) => (
+                  <div
+                    key={i}
+                    className={cn('flex gap-2 px-3 py-0.5', line.op === 'add' && 'bg-green-soft text-green', line.op === 'del' && 'bg-red-soft text-red', line.op === 'ctx' && 'font-medium text-muted-foreground')}
+                  >
+                    <span aria-hidden className="w-3 shrink-0 font-mono">
+                      {line.op === 'add' ? '+' : line.op === 'del' ? '−' : ''}
+                    </span>
+                    <span className="sr-only">{line.op === 'add' ? 'Added: ' : line.op === 'del' ? 'Removed: ' : ''}</span>
+                    <span className="break-words">{line.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex-[1_1_220px] text-[13px] text-muted-foreground">{s.after}</span>
+              {mayDecide(s) ? (
+                <>
+                  <Button type="button" variant="outline" size="sm" disabled={decide.isPending} onClick={() => act(s, 'reject')}>
+                    Reject
+                  </Button>
+                  {s.editable && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => setEditing(s)}>
+                      Edit first
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={decide.isPending || (props.dirty && s.type !== 'label')}
+                    title={props.dirty && s.type !== 'label' ? 'Save or discard your changes to the case first.' : undefined}
+                    onClick={() => act(s, 'accept')}
+                  >
+                    {s.accept_label}
+                  </Button>
+                </>
+              ) : (
+                <span className="text-[13px] text-muted-foreground">A lead or an admin decides this kind.</span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {editing?.editable && <EditFirstDialog projectKey={key} suggestion={editing} start={editing.editable} onClose={() => setEditing(null)} />}
+    </section>
+  )
+}
