@@ -787,14 +787,52 @@ func (s *Server) fetchIssue(ctx context.Context, p api.Project, ref string) (git
 	if !ok {
 		return github.Issue{}, "", errField("issue", "This project has no repository. Add it in the project settings.")
 	}
+	is, err := s.issueFrom(ctx, repo, n)
+	return is, repo, err
+}
+
+// issueFrom reads issue n of the repository repo (owner/name) from GitHub.
+func (s *Server) issueFrom(ctx context.Context, repo string, n int) (github.Issue, error) {
+	gh, err := s.githubClient(ctx)
+	if err != nil {
+		return github.Issue{}, err
+	}
+	if gh == nil {
+		return github.Issue{}, errField("issue", "GitHub is not connected. An admin can connect it in Admin › Integrations.")
+	}
 	is, err := gh.Issue(ctx, repo, n)
 	if errors.Is(err, github.ErrNotFound) {
-		return is, repo, errField("issue", fmt.Sprintf("GitHub has no issue #%d in %s that the token can see.", n, repo))
+		return is, errField("issue", fmt.Sprintf("GitHub has no issue #%d in %s that the token can see.", n, repo))
 	}
 	if err != nil {
-		return is, repo, errField("issue", err.Error())
+		return is, errField("issue", err.Error())
 	}
-	return is, repo, nil
+	return is, nil
+}
+
+// linkRepo gives the repository of the link from a case to issue n. A case
+// can have issue n of two repositories (the project had another repository
+// before): then want (owner/name, from the address) says which one. The value
+// of want only chooses a link that exists; testgem never reads a repository
+// that a request names.
+func linkRepo(ctx context.Context, q querier, caseID int64, n int, want string) (string, error) {
+	rows, err := q.Query(ctx, `select repo from case_issues where case_id = $1 and number = $2 and ($3 = '' or repo = $3) order by repo`,
+		caseID, n, strings.TrimSpace(want))
+	if err != nil {
+		return "", err
+	}
+	repos, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	switch len(repos) {
+	case 0:
+		return "", errStatus(http.StatusNotFound, "This issue is not linked to the case.")
+	case 1:
+		return repos[0], nil
+	}
+	return "", errStatus(http.StatusConflict, fmt.Sprintf(
+		"The case has issue #%d of %s. Add ?repo=owner/name to say which one.", n, strings.Join(repos, " and ")))
 }
 
 func (s *Server) caseID(ctx context.Context, projectID int64, number int) (int64, error) {
@@ -867,7 +905,12 @@ func (s *Server) unlinkCaseIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, _ := pathInt(r, "issue")
-	if _, err := s.pool.Exec(r.Context(), `delete from case_issues where case_id = $1 and number = $2`, id, n); err != nil {
+	repo, err := linkRepo(r.Context(), s.pool, id, int(n), r.URL.Query().Get("repo"))
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	if _, err := s.pool.Exec(r.Context(), `delete from case_issues where case_id = $1 and repo = $2 and number = $3`, id, repo, n); err != nil {
 		fail(w, r, err)
 		return
 	}

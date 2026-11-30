@@ -810,13 +810,16 @@ export function useCaseIssueActions(key: string, number: number) {
       mutationFn: (issue: string) => api<CaseIssue[]>('POST', `/projects/${key}/cases/${number}/issues`, { issue }),
       onSuccess: done,
     }),
+    /** A case can have the same issue number in two repositories, so the repository goes with it. */
     unlink: useMutation({
-      mutationFn: (issue: number) => api<CaseIssue[]>('DELETE', `/projects/${key}/cases/${number}/issues/${issue}`),
+      mutationFn: (i: Pick<CaseIssue, 'repo' | 'number'>) =>
+        api<CaseIssue[]>('DELETE', `/projects/${key}/cases/${number}/issues/${i.number}?repo=${encodeURIComponent(i.repo)}`),
       onSuccess: done,
     }),
     /** Asks the AI which step of the case covers each acceptance criterion of the issue. */
     check: useMutation({
-      mutationFn: (issue: number) => api<Queued>('POST', `/projects/${key}/cases/${number}/issues/${issue}/check`),
+      mutationFn: (i: Pick<CaseIssue, 'repo' | 'number'>) =>
+        api<Queued>('POST', `/projects/${key}/cases/${number}/issues/${i.number}/check?repo=${encodeURIComponent(i.repo)}`),
       onSuccess: () => qc.invalidateQueries({ queryKey: ['case-issues', key, number] }),
     }),
   }

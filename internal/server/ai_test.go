@@ -300,6 +300,8 @@ type fakeGitHub struct {
 	changed  []string
 	compared []string // each "base...head" that testgem asked for
 	lostBase bool     // a compare answers "not found"
+	// webIssues are the issues of a second repository, acme/web.
+	webIssues map[int]map[string]any
 }
 
 func (g *fakeGitHub) handler() http.Handler {
@@ -354,6 +356,17 @@ func (g *fakeGitHub) handler() http.Handler {
 		var n int
 		fmt.Sscan(r.PathValue("n"), &n)
 		if is, ok := g.issues[n]; ok && auth(w, r) {
+			write(w, is)
+		} else if !ok {
+			w.WriteHeader(404)
+		}
+	})
+	mux.HandleFunc("GET /repos/acme/web/issues/{n}", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		var n int
+		fmt.Sscan(r.PathValue("n"), &n)
+		if is, ok := g.webIssues[n]; ok && auth(w, r) {
 			write(w, is)
 		} else if !ok {
 			w.WriteHeader(404)

@@ -30,7 +30,7 @@ export function Issues(props: { projectKey: string; number: number; readOnly: bo
     <div className="flex flex-col gap-2">
       {issues.data?.length === 0 && props.readOnly && <p className="text-[13px] text-muted-foreground">No linked issues.</p>}
       {issues.data?.map((i) => (
-        <div key={i.number} role="group" aria-label={`Issue ${i.number}`} className="flex flex-col rounded-lg border text-sm">
+        <div key={`${i.repo}#${i.number}`} role="group" aria-label={`Issue ${i.number}`} className="flex flex-col rounded-lg border text-sm">
           <div className="flex flex-wrap items-center gap-2 px-3 py-2">
             <span className="text-[11px] font-semibold tracking-wider text-muted-foreground">GITHUB</span>
             <a href={i.url} target="_blank" rel="noreferrer" className="font-mono text-[13px] text-blue hover:underline">
@@ -45,13 +45,13 @@ export function Issues(props: { projectKey: string; number: number; readOnly: bo
                 size="sm"
                 disabled={i.checking || check.isPending}
                 title="The AI reads the acceptance criteria of the issue, and says which step of this case covers each one."
-                onClick={() => check.mutate(i.number, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
+                onClick={() => check.mutate(i, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
               >
                 <Sparkles aria-hidden /> {i.checking ? 'The AI reads the issue…' : i.criteria ? 'Check again' : 'Check acceptance criteria'}
               </Button>
             )}
             {!props.readOnly && (
-              <button type="button" aria-label={`Remove the link to issue ${i.number}`} className="text-muted-foreground hover:text-foreground" onClick={() => unlink.mutate(i.number)}>
+              <button type="button" aria-label={`Remove the link to issue ${i.number}`} className="text-muted-foreground hover:text-foreground" onClick={() => unlink.mutate(i)}>
                 <X className="size-4" aria-hidden />
               </button>
             )}

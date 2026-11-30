@@ -1791,6 +1791,53 @@ func TestAcceptanceCheck(t *testing.T) {
 	if got := issues()[0]; !got.Stale {
 		t.Fatalf("after a change of the issue the check must be old: %+v", got)
 	}
+
+	// The case also has #12 of another repository: the project had that
+	// repository before. The check reads the issue of the link that the
+	// person chose, from the repository of that link.
+	gh.mu.Lock()
+	gh.webIssues = map[int]map[string]any{12: issue(12, "Dark mode", "The page has a dark mode switch.", "")}
+	gh.mu.Unlock()
+	if _, err := a.pool.Exec(t.Context(), `
+		insert into case_issues (case_id, repo, number, title, state, url)
+		select id, 'acme/web', 12, 'Dark mode', 'open', 'https://github.test/acme/web/issues/12' from test_cases where number = 1`); err != nil {
+		t.Fatal(err)
+	}
+	link := func(repo string) api.CaseIssue {
+		t.Helper()
+		for _, i := range issues() {
+			if i.Repo == repo {
+				return i
+			}
+		}
+		t.Fatalf("no link to %s", repo)
+		return api.CaseIssue{}
+	}
+	a.must(409, "POST", "/api/projects/CHK/cases/1/issues/12/check", nil, nil) // which #12?
+	a.must(404, "POST", "/api/projects/CHK/cases/1/issues/12/check?repo=acme/other", nil, nil)
+	shopAt := link("acme/shop").CheckedAt
+	a.must(202, "POST", "/api/projects/CHK/cases/1/issues/12/check?repo=acme/web", nil, nil)
+	if !link("acme/web").Checking || link("acme/shop").Checking {
+		t.Fatal("only the check of the chosen link runs")
+	}
+	a.srv.WorkAll(t.Context())
+	sent = a.ai.sent[len(a.ai.sent)-1]
+	if !strings.Contains(sent, "The page has a dark mode switch.") || strings.Contains(sent, "saved card is selected") {
+		t.Fatalf("the model must get the issue of acme/web: %s", sent)
+	}
+	if link("acme/web").CheckedAt == nil || !link("acme/shop").CheckedAt.Equal(*shopAt) {
+		t.Fatal("the result must be on the link of acme/web only")
+	}
+	// The remove takes away the chosen link only.
+	a.must(409, "DELETE", "/api/projects/CHK/cases/1/issues/12", nil, nil)
+	a.must(200, "DELETE", "/api/projects/CHK/cases/1/issues/12?repo=acme/web", nil, nil)
+	if got := issues(); len(got) != 1 || got[0].Repo != "acme/shop" {
+		t.Fatalf("after the remove of the acme/web link: %+v", got)
+	}
+	a.must(200, "DELETE", "/api/projects/CHK/cases/1/issues/12", nil, nil) // one link: no repository needed
+	if got := issues(); len(got) != 0 {
+		t.Fatalf("after the remove of the last link: %+v", got)
+	}
 }
 
 // The "/" command: a member asks the AI to write steps for a case.

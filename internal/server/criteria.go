@@ -22,7 +22,7 @@ const maxCriteria = 20
 
 // criteriaWaiting says if a check of this issue for this case is in the queue.
 const criteriaWaiting = `exists (select 1 from ai_jobs j where j.kind = 'check_criteria' and j.status in ('queued', 'running')
-	and (j.payload->>'case_id')::bigint = ci.case_id and (j.payload->'issue'->>'number')::int = ci.number)`
+	and (j.payload->>'case_id')::bigint = ci.case_id and j.payload->'issue'->>'repo' = ci.repo and (j.payload->'issue'->>'number')::int = ci.number)`
 
 // postCriteriaCheck asks the AI to check one linked issue against the case.
 func (s *Server) postCriteriaCheck(w http.ResponseWriter, r *http.Request) {
@@ -43,20 +43,21 @@ func (s *Server) postCriteriaCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	number, _ := pathInt(r, "issue")
-	var repo string
-	var waiting bool
-	err = s.pool.QueryRow(ctx, `select ci.repo, `+criteriaWaiting+` from case_issues ci where ci.case_id = $1 and ci.number = $2`, caseID, number).Scan(&repo, &waiting)
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "This issue is not linked to the case.")
+	repo, err := linkRepo(ctx, s.pool, caseID, int(number), r.URL.Query().Get("repo"))
+	if err != nil {
+		respondErr(w, r, err)
 		return
 	}
+	var waiting bool
+	err = s.pool.QueryRow(ctx, `select `+criteriaWaiting+` from case_issues ci where ci.case_id = $1 and ci.repo = $2 and ci.number = $3`, caseID, repo, number).Scan(&waiting)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	if !waiting {
-		// The text of the issue as it is now. The check is for this text.
-		is, _, err := s.fetchIssue(ctx, p, fmt.Sprintf("#%d", number))
+		// The text of the issue as it is now, from the repository of the link
+		// (the project can have another repository now). The check is for this text.
+		is, err := s.issueFrom(ctx, repo, int(number))
 		if err != nil {
 			respondErr(w, r, err)
 			return
