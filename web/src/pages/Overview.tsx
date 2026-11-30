@@ -1,10 +1,10 @@
-import { Check } from 'lucide-react'
+import { Check, Sparkles } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
 import { toast } from 'sonner'
 
-import { canManage, canWrite, useAIStatus, useInstallRole, useMe, useOverview, useProject, useSampleProject, useUpdateProject } from '@/api/hooks'
+import { canManage, canWrite, useAIStatus, useInstallRole, useMe, useOverview, useProject, useSampleProject, useUpdateProject, useWriteSummary } from '@/api/hooks'
 import type { SetupStep } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { ResultBar, RunStatus } from '@/components/run-bits'
@@ -55,6 +55,7 @@ export function OverviewPage() {
         o && (
           <div className="flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
             <div className="flex min-w-0 flex-[2_1_520px] flex-col gap-7">
+              <WeekSummary projectKey={key} text={o.week_summary} at={o.week_summary_at} waiting={o.week_summary_waiting} aiOff={ai.data?.state === 'off'} inbox={p?.inbox_count ?? 0} />
               <section className="flex flex-col gap-3">
                 <h2 className="font-display text-xl font-semibold">Latest run of each type</h2>
                 {o.latest_by_type.length === 0 && <p className="text-[13px] text-muted-foreground">No runs yet.</p>}
@@ -136,6 +137,52 @@ export function OverviewPage() {
         )
       )}
     </>
+  )
+}
+
+/** The summary of the last 7 days that the AI wrote, with a button to write a new one. */
+function WeekSummary(props: { projectKey: string; text: string; at: string | null; waiting: boolean; aiOff: boolean; inbox: number }) {
+  const me = useMe()
+  const write = useWriteSummary(props.projectKey)
+  const mayWrite = canManage(me) && !props.aiOff
+  // With no summary, the section shows only to a member who can ask for one.
+  if (props.text === '' && !props.waiting && !mayWrite) return null
+  return (
+    <section aria-label="AI summary" className="flex flex-wrap items-start gap-3 rounded-xl border border-blue-line bg-blue-faint px-4 py-3">
+      <Sparkles className="mt-0.5 size-4 shrink-0 text-blue-dark" aria-hidden />
+      <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1">
+        <span className="text-xs font-semibold text-blue-dark">
+          {props.text === '' ? 'The last 7 days' : `The last 7 days · written ${props.at ? ago(props.at) : ''}`}
+          {props.waiting && ' · the AI writes a new summary…'}
+        </span>
+        {props.text !== '' ? (
+          <p className="text-sm leading-relaxed">{props.text}</p>
+        ) : (
+          <p className="text-[13px] text-ink-soft">
+            {props.waiting ? 'The summary shows here in about a minute.' : 'The AI can sum up the runs of the last 7 days in 2 or 3 sentences. It gets counts and the names of runs and cases only.'}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {props.inbox > 0 && (
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/p/${props.projectKey}/inbox`}>
+              Review {props.inbox} AI {props.inbox === 1 ? 'proposal' : 'proposals'}
+            </Link>
+          </Button>
+        )}
+        {mayWrite && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={props.waiting || write.isPending}
+            onClick={() => write.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
+          >
+            {props.text === '' ? 'Write the summary' : 'Write again'}
+          </Button>
+        )}
+      </div>
+    </section>
   )
 }
 

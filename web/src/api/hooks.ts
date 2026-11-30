@@ -809,8 +809,18 @@ export const useOverview = (key: string) =>
   useQuery({
     queryKey: ['overview', key],
     queryFn: () => api<Overview>('GET', `/projects/${key}/overview`),
-    refetchInterval: 30_000,
+    // While the AI writes the weekly summary, ask again every few seconds.
+    refetchInterval: (q) => (q.state.data?.week_summary_waiting ? 3000 : 30_000),
   })
+
+/** Asks the AI for a new weekly summary of the project. For a lead or an admin. */
+export function useWriteSummary(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<Queued>('POST', `/projects/${key}/summary`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['overview', key] }),
+  })
+}
 
 export function useUndoVersion(key: string, number: number) {
   const qc = useQueryClient()

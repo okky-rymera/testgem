@@ -1176,6 +1176,15 @@ export interface Overview {
   attention: Attention[];
   trend: TrendPoint[]; // the last 14 closed runs, oldest first
   /**
+   * WeekSummary is the summary of the last 7 days that the AI wrote, or empty.
+   */
+  week_summary: string;
+  week_summary_at: string | null;
+  /**
+   * WeekSummaryWaiting: the AI writes a summary now.
+   */
+  week_summary_waiting: boolean;
+  /**
    * Setup is the setup checklist of the project.
    */
   setup: SetupStep[];

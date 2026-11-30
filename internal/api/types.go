@@ -1102,6 +1102,11 @@ type Overview struct {
 	LatestByType []RunSummary `json:"latest_by_type"` // the newest run of each run type
 	Attention    []Attention  `json:"attention"`
 	Trend        []TrendPoint `json:"trend"` // the last 14 closed runs, oldest first
+	// WeekSummary is the summary of the last 7 days that the AI wrote, or empty.
+	WeekSummary   string     `json:"week_summary"`
+	WeekSummaryAt *time.Time `json:"week_summary_at"`
+	// WeekSummaryWaiting: the AI writes a summary now.
+	WeekSummaryWaiting bool `json:"week_summary_waiting"`
 	// Setup is the setup checklist of the project.
 	Setup []SetupStep `json:"setup"`
 	// SetupHidden: a lead or an admin hid the checklist.

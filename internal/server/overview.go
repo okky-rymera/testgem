@@ -23,7 +23,8 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	if err := s.pool.QueryRow(ctx, `select setup_hidden from projects where id = $1`, p.ID).Scan(&out.SetupHidden); err != nil {
+	if err := s.pool.QueryRow(ctx, `select p.setup_hidden, p.week_summary, p.week_summary_at, `+summaryWaiting+` from projects p where p.id = $1`,
+		p.ID).Scan(&out.SetupHidden, &out.WeekSummary, &out.WeekSummaryAt, &out.WeekSummaryWaiting); err != nil {
 		fail(w, r, err)
 		return
 	}

@@ -69,6 +69,7 @@ func (s *Server) RunWorker(ctx context.Context) {
 		if time.Since(lastSync) > 15*time.Minute {
 			lastSync = time.Now()
 			s.syncAll(ctx)
+			s.QueueWeekSummaries(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -323,6 +324,8 @@ func (s *Server) runJob(ctx context.Context, j job, call *aiCall) error {
 		return s.jobCheckCriteria(ctx, j, call)
 	case "write_steps":
 		return s.jobWriteSteps(ctx, j, call)
+	case "week_summary":
+		return s.jobWeekSummary(ctx, j, call)
 	}
 	return fmt.Errorf("unknown job kind %q", j.Kind)
 }

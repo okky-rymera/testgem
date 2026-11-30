@@ -568,6 +568,38 @@ test('an admin lets the AI see the screenshots of failures, and the switch is of
   await expect(shots).toHaveAttribute('aria-checked', 'false')
 })
 
+test('a lead asks for the weekly summary of a project, and the overview shows it', async ({ page, browser }) => {
+  await api.project('AI Summary', 'AISUM')
+  await api.newCase('AISUM', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  await api.member('Tina Summary', 'tina.sum@example.test', 'tester', 'tester pass 123')
+  const run = await api.call<{ items: { results: { id: number }[] }[] }>('POST', '/projects/AISUM/runs', { name: 'Weekly regression' })
+  await api.call('PUT', `/projects/AISUM/runs/1/results/${run.items[0].results[0].id}`, { status: 'failed', actual: 'A note that the summary must not get.', step_marks: {} })
+  await api.call('PUT', `/projects/AISUM/runs/1/results/${run.items[0].results[0].id}/label`, { label: 'product_bug' })
+  await api.call('POST', '/projects/AISUM/runs/1/close')
+  await fakeAI.clear()
+
+  await page.goto('/p/AISUM')
+  const summary = page.getByRole('region', { name: 'AI summary', exact: true })
+  await expect(summary).toContainText('The AI can sum up the runs of the last 7 days')
+  await summary.getByRole('button', { name: 'Write the summary' }).click()
+  await expect(page.getByText('The AI writes the summary now.')).toBeVisible()
+  await expect(summary).toContainText('One run of this week did not meet its pass rule.', { timeout: 20_000 })
+  await expect(summary).toContainText('The last 7 days · written just now')
+  await expect(summary.getByRole('button', { name: 'Write again' })).toBeEnabled()
+  // The model got the name of the run and the counts, and no note of a tester.
+  const [request] = await modelRequests('week_summary')
+  expect(request.user).toContain('RUN-1 "Weekly regression"')
+  expect(request.user).toContain('product bug: 1 (cases: Pay with a saved card)')
+  expect(request.user).not.toContain('A note that the summary must not get.')
+
+  // A tester reads the summary, and has no button to write one.
+  const tina = await pageAs(browser, 'tina.sum@example.test', 'tester pass 123')
+  await tina.goto('/p/AISUM')
+  await expect(tina.getByRole('region', { name: 'AI summary', exact: true })).toContainText('One run of this week did not meet its pass rule.')
+  await expect(tina.getByRole('button', { name: 'Write again' })).toBeHidden()
+  await tina.context().close()
+})
+
 test('a key that stops to work pauses the AI, and the waiting work runs after the fix', async ({ page, browser }) => {
   await api.project('AI Paused', 'AIK')
   await api.member('Pat Tester', 'pat@example.test', 'tester', 'tester pass 1')

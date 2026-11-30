@@ -125,6 +125,7 @@ func (s *Server) Handler() http.Handler {
 
 				r.Get("/access", s.getProjectAccess)
 				r.With(manage).Put("/access", s.putProjectAccess)
+				r.With(manage).Post("/summary", s.postWeekSummary)
 				r.Put("/star", s.starProject)
 				r.Delete("/star", s.starProject)
 

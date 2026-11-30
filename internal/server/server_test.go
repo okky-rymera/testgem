@@ -104,6 +104,8 @@ func (f *fakeAI) Complete(_ context.Context, key string, req ai.Request) (ai.Res
 			"steps": []map[string]any{{"action": "Select Pay now and wait for the payment frame.", "expected": "The order is confirmed.", "shared_number": nil}}}
 	case has("body"):
 		out = map[string]any{"title": "Order page shows the wrong currency", "body": "## What happens\nWrong currency."}
+	case has("week_summary"):
+		out = map[string]any{"week_summary": " One of two runs met its pass rule. One product bug in Pay is open. "}
 	case has("new_steps"):
 		steps := []map[string]any{}
 		if !strings.Contains(req.User, "write nothing") {

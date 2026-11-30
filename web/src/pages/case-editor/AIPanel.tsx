@@ -27,11 +27,13 @@ export function AIPanel(props: { projectKey: string; number: number; dirty: bool
 
   // The same rule as in the AI inbox: a tester decides new cases and failure labels.
   const mayDecide = (s: Suggestion) => canManage(me) || (canWrite(me) && ['case', 'label'].includes(s.type))
+  // The promise is used, not the callbacks of mutate: a reject of a draft archives the
+  // case, the panel leaves the page, and the callbacks of a part that is gone do not run.
   const act = (s: Suggestion, action: 'accept' | 'reject') =>
-    decide.mutate(
-      { id: s.id, action },
-      { onSuccess: () => toast.success(`${action === 'accept' ? 'Accepted' : 'Rejected'}: ${s.title}`), onError: (err) => toast.error(errorText(err)) },
-    )
+    decide
+      .mutateAsync({ id: s.id, action })
+      .then(() => toast.success(`${action === 'accept' ? 'Accepted' : 'Rejected'}: ${s.title}`))
+      .catch((err) => toast.error(errorText(err)))
 
   return (
     <section aria-label="AI suggestions for this case" className="flex flex-col gap-3 rounded-xl border border-blue-line bg-blue-faint p-4">

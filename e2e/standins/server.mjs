@@ -81,6 +81,7 @@ function aiAnswer(required, user) {
       steps: [{ action: 'Select Pay now and wait for the payment frame.', expected: 'The order is confirmed.', shared_number: null }],
     }
   if (has('body')) return { title: 'Order page shows the wrong currency', body: '## What happens\nWrong currency.' }
+  if (has('week_summary')) return { week_summary: 'One run of this week did not meet its pass rule. One failure has no cause yet.' }
   if (has('new_steps'))
     return {
       new_steps: [

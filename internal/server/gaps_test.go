@@ -1845,3 +1845,82 @@ func TestAskAIForSteps(t *testing.T) {
 		t.Fatalf("the failed task: %+v", in.Failed)
 	}
 }
+
+// The weekly summary of a project: the AI gets counts and names only.
+func TestWeekSummary(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "No Runs", Key: "NOR"}, nil)
+	for _, title := range []string{"Pay with a saved card", "Refund an order"} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title,
+			Steps: []api.Step{{Kind: api.StepInline, Action: "A secret step text that the summary must not get.", Expected: "It works."}}}}, nil)
+	}
+	overview := func() api.Overview {
+		t.Helper()
+		var o api.Overview
+		a.must(200, "GET", "/api/projects/CHK/overview", nil, &o)
+		return o
+	}
+
+	a.must(409, "POST", "/api/projects/CHK/summary", nil, nil) // the AI is off
+	a.setKey(t)
+	a.must(409, "POST", "/api/projects/CHK/summary", nil, nil) // no run in the last 7 days
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Weekly regression"}, &run)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", run.Items[0].Results[0].ID), api.ResultUpdate{Status: "passed"}, nil)
+	failed := run.Items[1].Results[0].ID
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", failed), api.ResultUpdate{Status: "failed", Actual: "A note of the tester that the summary must not get."}, nil)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d/label", failed), api.LabelRequest{Label: "product_bug"}, nil)
+	a.must(200, "POST", "/api/projects/CHK/runs/1/close", nil, nil)
+	a.srv.WorkAll(t.Context())
+
+	// A tester cannot ask. A lead or an admin can. Two requests make one task.
+	lena := a.tester(t)
+	lena.must(403, "POST", "/api/projects/CHK/summary", nil, nil)
+	calls := a.ai.calls
+	a.must(202, "POST", "/api/projects/CHK/summary", nil, nil)
+	a.must(202, "POST", "/api/projects/CHK/summary", nil, nil)
+	if o := overview(); !o.WeekSummaryWaiting || o.WeekSummary != "" {
+		t.Fatalf("before the AI answers: %+v", o)
+	}
+	a.srv.WorkAll(t.Context())
+	if a.ai.calls != calls+1 {
+		t.Fatalf("the summary must be one model call: %d", a.ai.calls-calls)
+	}
+	o := overview()
+	if o.WeekSummary != "One of two runs met its pass rule. One product bug in Pay is open." || o.WeekSummaryAt == nil || o.WeekSummaryWaiting {
+		t.Fatalf("summary on the overview: %q", o.WeekSummary)
+	}
+	// The model got the run, the counts and the names of the failed cases. It got no step text and no note.
+	sent := a.ai.sent[len(a.ai.sent)-1]
+	for _, want := range []string{`RUN-1 "Weekly regression"`, "50% passed", "the pass rule was not met", "product bug: 1 (cases: Refund an order)", "Test cases: 2 (2 new in the last 7 days)"} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("the facts for the model have no %q: %s", want, sent)
+		}
+	}
+	for _, never := range []string{"A secret step text", "A note of the tester"} {
+		if strings.Contains(sent, never) {
+			t.Errorf("the model got %q", never)
+		}
+	}
+
+	// The worker asks one time each week, only for a project with a closed run of that week.
+	jobs := func() int { return a.count(t, `select count(*) from ai_jobs where kind = 'week_summary'`) }
+	before := jobs()
+	a.srv.QueueWeekSummaries(t.Context())
+	if jobs() != before {
+		t.Fatal("a summary of today must not be written again by the worker, and a project with no run gets none")
+	}
+	if _, err := a.pool.Exec(t.Context(), `update projects set week_summary_at = now() - interval '8 days' where key = 'CHK'`); err != nil {
+		t.Fatal(err)
+	}
+	a.srv.QueueWeekSummaries(t.Context())
+	a.srv.QueueWeekSummaries(t.Context()) // a task that waits is not added a second time
+	if jobs() != before+1 {
+		t.Fatalf("an old summary must get one new task: %d new", jobs()-before)
+	}
+	if n := a.count(t, `select count(*) from ai_jobs j join projects p on p.id = j.project_id where j.kind = 'week_summary' and p.key = 'NOR'`); n != 0 {
+		t.Fatal("a project with no run got a summary task")
+	}
+}
