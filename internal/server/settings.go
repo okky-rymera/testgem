@@ -659,7 +659,7 @@ func (s *Server) exportAudit(w http.ResponseWriter, r *http.Request) {
 	out := csv.NewWriter(w)
 	_ = out.Write([]string{"time", "who", "project", "what"})
 	for _, a := range rows {
-		_ = out.Write([]string{a.CreatedAt.UTC().Format(time.RFC3339), actorName(a), a.Project, csvSafe(a.Text)})
+		_ = out.Write([]string{a.CreatedAt.UTC().Format(time.RFC3339), csvSafe(actorName(a)), csvSafe(a.Project), csvSafe(a.Text)})
 	}
 	out.Flush()
 }

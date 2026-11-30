@@ -807,6 +807,19 @@ func TestAuditLog(t *testing.T) {
 		lines[0] != "time,who,project,what" || !strings.HasSuffix(lines[1], ",Lena,CHK,Closed RUN-1") {
 		t.Fatalf("CSV file: status %d, %q", res.StatusCode, body)
 	}
+
+	// Each member can change the own name. A name that a spreadsheet program
+	// reads as a formula gets a "'" in front, as the text of an entry does.
+	lena.must(200, "PATCH", "/api/me", api.ProfileUpdate{Name: ptr("=1+1")}, nil)
+	res, err = a.http.Get(a.base + fmt.Sprintf("/api/admin/audit.csv?actor=%d", lenaID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ = io.ReadAll(res.Body)
+	if !strings.Contains(string(body), ",'=1+1,") || strings.Contains(string(body), ",=1+1,") {
+		t.Fatalf("a name that is a formula: %q", body)
+	}
 }
 
 const auditPageSize = 50
