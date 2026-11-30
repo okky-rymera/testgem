@@ -2338,3 +2338,26 @@ func TestSampleProjectEdges(t *testing.T) {
 		t.Fatalf("the sample after two requests has %d cases", n)
 	}
 }
+
+// An API client that accepts a proposal with an empty body ({} or null) makes
+// a plain accept, as before "Edit first" was there.
+func TestAcceptWithEmptyBody(t *testing.T) {
+	a, gh := driftApp(t)
+	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{Rules: map[string]api.AIRule{"drift": {Mode: "ask"}}}, nil)
+	gh.set("tests/checkout.spec.ts", strings.Replace(specV1, ".click()", ".click()\n  await page.getByText('Ready').waitFor()", 1))
+	a.sync(t)
+	in := a.inbox(t, "CHK", "")
+	if len(in.Items) != 1 || in.Items[0].Type != "update" {
+		t.Fatalf("one update must wait: %+v", in.Items)
+	}
+	path := fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", in.Items[0].ID)
+	a.must(400, "POST", path, map[string]any{"nope": 1}, nil) // unknown fields are still refused
+	a.must(204, "POST", path, map[string]any{}, nil)
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Steps[0].Action != "Select Pay now and wait for the payment frame." {
+		t.Fatalf("the accept must take the steps of the AI: %+v", c.Steps)
+	}
+	// "null" is a plain accept too: the proposal is decided, so the answer is 409, not 400 or 422.
+	a.must(409, "POST", path, json.RawMessage("null"), nil)
+}

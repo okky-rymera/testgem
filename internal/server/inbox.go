@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -743,11 +745,26 @@ func (s *Server) decideSuggestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// "Edit first": an accept can come with the text that the person changed.
+	// A body with no text in it ({} or null) is a plain accept, as before
+	// "Edit first" was there: API clients send such a body.
 	var edit *api.SuggestionEdit
-	if action == "accept" && r.ContentLength != 0 {
-		edit = &api.SuggestionEdit{}
-		if !readJSON(w, r, edit) {
+	if action == "accept" {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
+		if err != nil {
+			writeError(w, http.StatusRequestEntityTooLarge, "The request is too large. The limit is 4 MB.")
 			return
+		}
+		if text := bytes.TrimSpace(raw); len(text) > 0 && !bytes.Equal(text, []byte("null")) {
+			e := &api.SuggestionEdit{}
+			dec := json.NewDecoder(bytes.NewReader(text))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(e); err != nil {
+				writeError(w, http.StatusBadRequest, "The request data is not valid: "+err.Error())
+				return
+			}
+			if e.Title != "" || e.Preconditions != "" || len(e.Steps) > 0 {
+				edit = e
+			}
 		}
 	}
 	if err := s.decide(r.Context(), p.ID, id, &me.ID, action, edit); err != nil {
