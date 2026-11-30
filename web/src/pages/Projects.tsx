@@ -1,12 +1,13 @@
-import { FolderKanban } from 'lucide-react'
+import { FolderKanban, Star } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { canManage, useCreateGroup, useCreateProject, useGroupActions, useGroups, useKeyCheck, useMe, useProjects } from '@/api/hooks'
+import { canManage, useCreateGroup, useCreateProject, useGroupActions, useGroups, useKeyCheck, useMe, useMoveProject, useProjects, useStarProject } from '@/api/hooks'
 import type { Group, Project } from '@/api/types'
 import { Empty } from '@/components/AppShell'
+import { Pill } from '@/components/case-bits'
 import { Field } from '@/components/Field'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
@@ -14,7 +15,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { keyStatus, useDebounced } from '@/lib/helpers'
+import { cn } from '@/lib/utils'
+import { ago, keyStatus, useDebounced } from '@/lib/helpers'
+
+const healthPill: Record<string, [string, string]> = {
+  healthy: ['Healthy', 'bg-green-soft text-green'],
+  needs_triage: ['Needs triage', 'bg-amber-soft text-amber'],
+  failing: ['Failing', 'bg-red-soft text-red'],
+}
+
+const sorts: Record<string, string> = { name: 'Name', run: 'Last run', cases: 'Most cases' }
 
 export function Projects() {
   const me = useMe()
@@ -26,17 +36,49 @@ export function Projects() {
   const [newGroup, setNewGroup] = useState(false)
   const [renaming, setRenaming] = useState<Group | null>(null)
   const groupActions = useGroupActions()
+  const star = useStarProject()
+  const move = useMoveProject()
+  const [sort, setSort] = useState('name')
+  // The key of the project that the person drags, and the group that it is over ("none": no group).
+  const [dragged, setDragged] = useState<string | null>(null)
+  const [over, setOver] = useState<number | 'none' | null>(null)
+  const manage = canManage(me)
 
   const all = projects.data ?? []
-  const shown = all.filter(
-    (p) =>
-      p.archived === (tab === 'archived') &&
-      (p.name.toLowerCase().includes(filter.toLowerCase()) || p.key.includes(filter.toUpperCase())),
-  )
+  const shown = all
+    .filter(
+      (p) =>
+        p.archived === (tab === 'archived') &&
+        (tab !== 'starred' || p.card?.starred) &&
+        (tab !== 'mine' || p.card?.mine) &&
+        (p.name.toLowerCase().includes(filter.toLowerCase()) || p.key.includes(filter.toUpperCase())),
+    )
+    .sort((a, b) => {
+      // The server gives the projects in the order of their names.
+      if (sort === 'cases') return b.case_count - a.case_count
+      if (sort === 'run') return (b.card?.last_run?.closed_at ?? '').localeCompare(a.card?.last_run?.closed_at ?? '')
+      return 0
+    })
+  // A group with no projects shows only as a place to drop a project.
+  const dropTargets = manage && tab === 'active' && filter === ''
   const sections: { group: Group | null; projects: Project[] }[] = [
     ...(groups.data ?? []).map((g) => ({ group: g, projects: shown.filter((p) => p.group_id === g.id) })),
     { group: null, projects: shown.filter((p) => p.group_id === null) },
-  ].filter((s) => s.projects.length > 0)
+  ].filter((s) => s.projects.length > 0 || (dropTargets && (s.group !== null || dragged !== null) && all.length > 0))
+
+  function drop(group: number | null) {
+    const p = all.find((x) => x.key === dragged)
+    setDragged(null)
+    setOver(null)
+    if (!p || p.group_id === group) return
+    move.mutate(
+      { key: p.key, group },
+      {
+        onSuccess: () => toast.success(`Moved ${p.name} to ${group === null ? 'no group' : (groups.data?.find((g) => g.id === group)?.name ?? 'the group')}`),
+        onError: (err) => toast.error(errorText(err)),
+      },
+    )
+  }
 
   const activeCount = all.filter((p) => !p.archived).length
 
@@ -47,7 +89,7 @@ export function Projects() {
           <h1 className="font-display text-[28px] font-semibold tracking-tight">Projects</h1>
           <p className="text-sm text-muted-foreground">
             {activeCount} {activeCount === 1 ? 'project' : 'projects'} in {groups.data?.length ?? 0}{' '}
-            {groups.data?.length === 1 ? 'group' : 'groups'}.
+            {groups.data?.length === 1 ? 'group' : 'groups'}.{manage && activeCount > 0 && (groups.data?.length ?? 0) > 0 && ' Drag a project onto a group to move it.'}
           </p>
         </div>
         {canManage(me) && (
@@ -64,17 +106,33 @@ export function Projects() {
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList>
             <TabsTrigger value="active">All</TabsTrigger>
+            <TabsTrigger value="starred">Starred</TabsTrigger>
+            <TabsTrigger value="mine">My projects</TabsTrigger>
             <TabsTrigger value="archived">Archived</TabsTrigger>
           </TabsList>
         </Tabs>
-        <Input
-          type="search"
-          aria-label="Filter projects"
-          placeholder="Filter projects"
-          className="h-[34px] w-56"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="search"
+            aria-label="Filter projects"
+            placeholder="Filter projects"
+            className="h-[34px] w-56"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <Select value={sort} onValueChange={setSort}>
+            <SelectTrigger size="sm" aria-label="Sort" className="h-[34px] text-[13px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(sorts).map(([value, name]) => (
+                <SelectItem key={value} value={value}>
+                  Sort: {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
       {projects.isError && <p className="text-sm text-red">{errorText(projects.error)}</p>}
@@ -90,6 +148,10 @@ export function Projects() {
                 <p>Ask an admin or a lead to create one.</p>
               )}
             </>
+          ) : tab === 'starred' && filter === '' ? (
+            <p>You have no projects with a star. Select the star on the card of a project to keep it here.</p>
+          ) : tab === 'mine' && filter === '' ? (
+            <p>A project is yours when you made it, own one of its cases, or have a case in one of its open runs.</p>
           ) : (
             <p>Change the filter, or look in the other tab.</p>
           )}
@@ -97,7 +159,21 @@ export function Projects() {
       )}
 
       {sections.map(({ group, projects }) => (
-        <section key={group?.id ?? 'none'} className="flex flex-col gap-3">
+        <section
+          key={group?.id ?? 'none'}
+          aria-label={group?.name ?? 'No group'}
+          className={cn('flex flex-col gap-3 rounded-xl', dragged !== null && over === (group?.id ?? 'none') && 'outline-2 outline-offset-4 outline-blue')}
+          onDragOver={(e) => {
+            if (dragged === null) return
+            e.preventDefault() // this lets the project drop here
+            setOver(group?.id ?? 'none')
+          }}
+          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null)}
+          onDrop={(e) => {
+            e.preventDefault()
+            drop(group?.id ?? null)
+          }}
+        >
           <div className="flex items-center gap-2.5">
             <span className="size-2.5 rounded-[3px]" style={{ background: group?.color ?? '#9A9BA1' }} />
             <h2 className="text-[15px] font-semibold">{group?.name ?? 'No group'}</h2>
@@ -121,23 +197,75 @@ export function Projects() {
             )}
           </div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3.5">
+            {projects.length === 0 && (
+              <p className="rounded-xl border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
+                {dragged !== null ? 'Drop the project here.' : 'No projects in this group. Drag a project here.'}
+              </p>
+            )}
             {projects.map((p) => (
-              <Link
+              <article
                 key={p.id}
-                to={`/p/${p.key}`}
-                className="flex flex-col gap-3.5 rounded-xl border bg-card p-[18px] hover:border-[#C9C8C1]"
+                aria-label={p.name}
+                draggable={manage && !p.archived}
+                onDragStart={(e) => {
+                  e.dataTransfer.effectAllowed = 'move'
+                  e.dataTransfer.setData('text/plain', p.key)
+                  setDragged(p.key)
+                }}
+                onDragEnd={() => {
+                  setDragged(null)
+                  setOver(null)
+                }}
+                className={cn('relative flex flex-col gap-3.5 rounded-xl border bg-card p-[18px] hover:border-[#C9C8C1]', dragged === p.key && 'opacity-50')}
               >
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[15px] font-semibold">{p.name}</span>
-                  <span className="truncate font-mono text-xs text-muted-foreground">
-                    {p.key}
-                    {p.repo_url && ` · ${p.repo_url.replace(/^https?:\/\/(www\.)?github\.com\//, '')}`}
+                <div className="flex items-start gap-2">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    {/* The link covers the card, so a click on the card opens the project. */}
+                    <Link to={`/p/${p.key}`} className="text-[15px] font-semibold after:absolute after:inset-0 after:rounded-xl">
+                      {p.name}
+                    </Link>
+                    <span className="truncate font-mono text-xs text-muted-foreground">
+                      {p.key}
+                      {p.repo_url && ` · ${p.repo_url.replace(/^https?:\/\/(www\.)?github\.com\//, '')}`}
+                    </span>
+                  </div>
+                  {p.card?.health && <Pill className={healthPill[p.card.health][1]}>{healthPill[p.card.health][0]}</Pill>}
+                  <button
+                    type="button"
+                    aria-pressed={p.card?.starred ?? false}
+                    aria-label={p.card?.starred ? `Remove the star from ${p.name}` : `Give ${p.name} a star`}
+                    title={p.card?.starred ? 'Remove the star' : 'Give a star'}
+                    onClick={() => star.mutate({ key: p.key, on: !p.card?.starred }, { onError: (err) => toast.error(errorText(err)) })}
+                    className="relative z-10 -m-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <Star className={cn('size-4', p.card?.starred && 'fill-[#C99A2E] text-[#C99A2E]')} aria-hidden />
+                  </button>
+                </div>
+                {p.card?.last_run ? (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="truncate">Last run · {ago(p.card.last_run.closed_at)}</span>
+                      <span className="shrink-0 font-medium text-foreground">{p.card.last_run.pass_rate}% passed</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[#E2E1DA]" aria-hidden>
+                      <div className={cn('h-full rounded-full', p.card.last_run.rule_met ? 'bg-green' : 'bg-red')} style={{ width: `${p.card.last_run.pass_rate}%` }} />
+                    </div>
+                  </div>
+                ) : (
+                  <span className="text-xs text-muted-foreground">No closed run yet</span>
+                )}
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-soft">
+                  <span>
+                    <strong className="font-semibold">{p.case_count}</strong> {p.case_count === 1 ? 'case' : 'cases'}
+                  </span>
+                  <span>
+                    <strong className="font-semibold">{p.card?.automated ?? 0}%</strong> automated
+                  </span>
+                  <span>
+                    <strong className="font-semibold">{p.card?.flaky ?? 0}</strong> flaky
                   </span>
                 </div>
-                <span className="text-xs text-ink-soft">
-                  <strong className="font-semibold">{p.case_count}</strong> {p.case_count === 1 ? 'case' : 'cases'}
-                </span>
-              </Link>
+              </article>
             ))}
           </div>
         </section>

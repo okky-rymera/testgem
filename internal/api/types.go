@@ -95,9 +95,36 @@ type Project struct {
 	InboxCount int        `json:"inbox_count"`
 	OldKeys    []string   `json:"old_keys"`
 	// Environments are the names that the "New run" dialog offers.
-	Environments []string  `json:"environments"`
-	CaseCount    int       `json:"case_count"`
-	CreatedAt    time.Time `json:"created_at"`
+	Environments []string `json:"environments"`
+	// Card is for the list of projects only. It is null in other answers.
+	Card      *ProjectCard `json:"card"`
+	CaseCount int          `json:"case_count"`
+	CreatedAt time.Time    `json:"created_at"`
+}
+
+// ProjectCard holds what the card of a project shows in the list of
+// projects, for the member who asks.
+type ProjectCard struct {
+	// Starred: this member gave the project a star.
+	Starred bool `json:"starred"`
+	// Mine: this member made the project, owns a case of it, or has a case in
+	// one of its open runs.
+	Mine bool `json:"mine"`
+	// Health is "healthy", "needs_triage", "failing", or "" with no closed run.
+	Health string `json:"health"`
+	// LastRun is the last closed run, or null.
+	LastRun *ProjectLastRun `json:"last_run"`
+	// Automated is the share of the cases that are automated, 0 to 100.
+	Automated int `json:"automated"`
+	Flaky     int `json:"flaky"`
+}
+
+type ProjectLastRun struct {
+	Number   int       `json:"number"`
+	Name     string    `json:"name"`
+	ClosedAt time.Time `json:"closed_at"`
+	PassRate float64   `json:"pass_rate"` // 0 to 100
+	RuleMet  bool      `json:"rule_met"`
 }
 
 type ProjectCreate struct {

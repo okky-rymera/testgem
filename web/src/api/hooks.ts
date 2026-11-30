@@ -137,6 +137,25 @@ export function useCreateProject() {
   })
 }
 
+/** Gives a project a star for the signed-in member, or takes it away. */
+export function useStarProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ key, on }: { key: string; on: boolean }) => api<void>(on ? 'PUT' : 'DELETE', `/projects/${key}/star`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+/** Moves a project to a group, or to no group, from the list of projects. */
+export function useMoveProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ key, group }: { key: string; group: number | null }) =>
+      api<Project>('PATCH', `/projects/${key}`, group === null ? { no_group: true } : { group_id: group }),
+    onSuccess: () => qc.invalidateQueries(),
+  })
+}
+
 export function useUpdateProject(key: string) {
   const qc = useQueryClient()
   return useMutation({

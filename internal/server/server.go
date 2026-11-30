@@ -114,6 +114,9 @@ func (s *Server) Handler() http.Handler {
 				r.With(manage).Patch("/", s.updateProject)
 				r.With(requireRole(api.RoleAdmin)).Delete("/", s.deleteProject)
 
+				r.Put("/star", s.starProject)
+				r.Delete("/star", s.starProject)
+
 				r.Get("/folders", s.listFolders)
 				r.With(write).Post("/folders", s.createFolder)
 				r.With(write).Patch("/folders/{id}", s.updateFolder)

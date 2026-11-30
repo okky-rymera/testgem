@@ -91,8 +91,47 @@ export interface Project {
    * Environments are the names that the "New run" dialog offers.
    */
   environments: string[];
+  /**
+   * Card is for the list of projects only. It is null in other answers.
+   */
+  card: ProjectCard | null;
   case_count: number /* int */;
   created_at: string;
+}
+/**
+ * ProjectCard holds what the card of a project shows in the list of
+ * projects, for the member who asks.
+ */
+export interface ProjectCard {
+  /**
+   * Starred: this member gave the project a star.
+   */
+  starred: boolean;
+  /**
+   * Mine: this member made the project, owns a case of it, or has a case in
+   * one of its open runs.
+   */
+  mine: boolean;
+  /**
+   * Health is "healthy", "needs_triage", "failing", or "" with no closed run.
+   */
+  health: string;
+  /**
+   * LastRun is the last closed run, or null.
+   */
+  last_run: ProjectLastRun | null;
+  /**
+   * Automated is the share of the cases that are automated, 0 to 100.
+   */
+  automated: number /* int */;
+  flaky: number /* int */;
+}
+export interface ProjectLastRun {
+  number: number /* int */;
+  name: string;
+  closed_at: string;
+  pass_rate: number /* float64 */; // 0 to 100
+  rule_met: boolean;
 }
 export interface ProjectCreate {
   name: string;

@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -264,7 +266,100 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	cards, err := s.projectCards(r.Context(), currentUser(r).ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	for i := range out {
+		if c, ok := cards[out[i].ID]; ok {
+			out[i].Card = &c
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// projectHealth is the one word on the card of a project. It comes from the
+// last closed run: a failure with no cause needs a person first ("needs
+// triage"); then the pass rule decides.
+func projectHealth(last *api.ProjectLastRun, noCause int) string {
+	switch {
+	case last == nil:
+		return ""
+	case noCause > 0:
+		return "needs_triage"
+	case !last.RuleMet:
+		return "failing"
+	}
+	return "healthy"
+}
+
+// projectCards reads what the cards of the list of projects show, for one member.
+func (s *Server) projectCards(ctx context.Context, userID int64) (map[int64]api.ProjectCard, error) {
+	rows, err := s.pool.Query(ctx, `
+		select p.id, lr.number, lr.name, lr.closed_at, lr.rule_met, lr.passed, lr.counted, lr.no_cause,
+		       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null),
+		       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null and c.automation = 'automated'),
+		       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null and `+flakyCase+`),
+		       exists (select 1 from project_stars st where st.project_id = p.id and st.user_id = $1),
+		       (p.created_by is not distinct from $1
+		        or exists (select 1 from test_cases c join case_versions v on v.id = c.current_version_id
+		                   where c.project_id = p.id and c.archived_at is null and v.owner_id = $1)
+		        or exists (select 1 from run_items i join runs x on x.id = i.run_id
+		                   where x.project_id = p.id and x.status = 'open' and i.assignee_id = $1))
+		from projects p
+		left join lateral (
+			select x.number, x.name, x.closed_at, x.rule_met,
+			       (select count(*) from run_items i where i.run_id = x.id and `+itemStatus+` = 'passed') as passed,
+			       (select count(*) from run_items i where i.run_id = x.id and `+itemStatus+` <> 'skipped') as counted,
+			       (select count(*) from run_results rr join run_items i on i.id = rr.run_item_id
+			        where i.run_id = x.id and rr.status = 'failed' and rr.failure_label is null) as no_cause
+			from runs x where x.project_id = p.id and x.status = 'closed' order by x.number desc limit 1) lr on true`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]api.ProjectCard{}
+	for rows.Next() {
+		var id int64
+		var c api.ProjectCard
+		var number, passed, counted, noCause *int
+		var name *string
+		var closedAt *time.Time
+		var ruleMet *bool
+		var cases, automated int
+		if err := rows.Scan(&id, &number, &name, &closedAt, &ruleMet, &passed, &counted, &noCause, &cases, &automated, &c.Flaky, &c.Starred, &c.Mine); err != nil {
+			return nil, err
+		}
+		if cases > 0 {
+			c.Automated = int(math.Round(float64(automated) * 100 / float64(cases)))
+		}
+		if number != nil && closedAt != nil {
+			c.LastRun = &api.ProjectLastRun{Number: *number, Name: *name, ClosedAt: *closedAt, RuleMet: ruleMet != nil && *ruleMet}
+			if *counted > 0 {
+				c.LastRun.PassRate = math.Round(float64(*passed)*1000/float64(*counted)) / 10
+			}
+			c.Health = projectHealth(c.LastRun, *noCause)
+		}
+		out[id] = c
+	}
+	return out, rows.Err()
+}
+
+// starProject gives the project a star for the member who asks, or takes it away.
+func (s *Server) starProject(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	var err error
+	if r.Method == http.MethodDelete {
+		_, err = s.pool.Exec(r.Context(), `delete from project_stars where user_id = $1 and project_id = $2`, currentUser(r).ID, p.ID)
+	} else {
+		_, err = s.pool.Exec(r.Context(), `insert into project_stars (user_id, project_id) values ($1, $2) on conflict do nothing`, currentUser(r).ID, p.ID)
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {

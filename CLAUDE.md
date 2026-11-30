@@ -26,7 +26,6 @@ These are in the design, are not in that list, and are not built:
 
 - **Sign-in:** "forgot password" (testgem sends no email; an admin sets a password). The owner said on 2026-11-30: leave it out for now, maybe a Supabase account later.
 - **Welcome and getting started:** the setup checklist, the sample project. The empty overview page shows three ways to start in their place.
-- **Projects:** starred and "my projects" tabs, drag to a group, health and pass rate on the cards, sort.
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, the "/" AI command.
@@ -171,6 +170,10 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - "Export PDF" of a closed run opens the print window of the browser (the person chooses "Save as PDF"). testgem does not make the PDF file on the server. On paper the menu and the buttons are hidden, and a table shows each case with its result.
 - The trend next to the report of a closed run is the pass rate of the last 14 closed runs with the same run type name, up to that run (`runTrend`). A run with no type is compared with the other runs with no type. One run is not a trend, so the chart needs two.
 - Two saves of results in one run go one after the other (`scope` of the mutation in `hooks.ts`). Each answer holds the full run, so the answer of an older save must not come last.
+- A star on a project is for one member (`project_stars`). "My projects" are the projects that the member made, where the member owns a case, or where the member has a case in an open run. testgem has no members for each project, so this is not a permission.
+- The health word on a project card comes from the last closed run (`projectHealth` in `projects.go`): "Needs triage" when a failure has no cause label, then "Failing" when the pass rule is not met, else "Healthy". A project with no closed run has no health word. The card data (`ProjectCard`) is in the list of projects only.
+- A lead or an admin drags a project card onto a group, or onto "No group". A group with no projects shows for them as a place to drop. The group field in the project settings does the same without a mouse.
+- The list of projects sorts by name, by last closed run, or by number of cases. The sort is not saved.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

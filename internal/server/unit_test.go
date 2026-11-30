@@ -444,3 +444,22 @@ func TestUseDataSet(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectHealth(t *testing.T) {
+	met, notMet := &api.ProjectLastRun{RuleMet: true}, &api.ProjectLastRun{RuleMet: false}
+	for _, tc := range []struct {
+		last    *api.ProjectLastRun
+		noCause int
+		want    string
+	}{
+		{nil, 0, ""},
+		{met, 0, "healthy"},
+		{notMet, 0, "failing"},
+		{notMet, 2, "needs_triage"},
+		{met, 1, "needs_triage"}, // the rule is met with a failure that nobody looked at
+	} {
+		if got := projectHealth(tc.last, tc.noCause); got != tc.want {
+			t.Errorf("projectHealth(%+v, %d) = %q, want %q", tc.last, tc.noCause, got, tc.want)
+		}
+	}
+}

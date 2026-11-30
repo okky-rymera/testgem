@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { Api, mainMenu } from './lib'
+import { Api, mainMenu, pageAs, type T } from './lib'
 
 // Projects and project groups. Project keys of this file: SHOP, PAY, ARC, OLDK, NEWK, DEL.
 
@@ -42,7 +42,7 @@ test('a new project gets a suggested key, a group, and opens on its case list', 
 
   // The projects page shows it in its group.
   await mainMenu(page).getByRole('link', { name: 'All projects' }).click()
-  const card = page.getByRole('link', { name: /Shop Frontend/ })
+  const card = page.getByRole('article', { name: 'Shop Frontend' })
   await expect(card).toContainText('acme/shop')
   await expect(card).toContainText('0 cases')
   await expect(page.getByRole('heading', { name: 'Web', exact: true })).toBeVisible()
@@ -203,4 +203,95 @@ test('an empty project shows three ways to start', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Draft cases with AI' })).toBeVisible()
   await page.getByRole('link', { name: 'Write a case' }).click()
   await expect(page).toHaveURL(/\/p\/EMPT\/cases\/new$/)
+})
+
+test('the cards show the last run and the health, and a member finds a project by star, by "my projects" and by sort', async ({ page }) => {
+  const api = await Api.admin()
+  await api.project('Card Alpha', 'CRDA')
+  await api.project('Card Beta', 'CRDB')
+  await api.newCase('CRDB', 'First case')
+  await api.newCase('CRDB', 'Second case')
+  const run = await api.call<T.Run>('POST', '/projects/CRDB/runs', { name: 'Round one' })
+  const ids = run.items.map((i) => i.results[0].id)
+  await api.call('PUT', `/projects/CRDB/runs/1/results/${ids[0]}`, { status: 'passed', actual: '', step_marks: {} })
+  await api.call('PUT', `/projects/CRDB/runs/1/results/${ids[1]}`, { status: 'failed', actual: '', step_marks: {} })
+  await api.call('POST', '/projects/CRDB/runs/1/close')
+
+  await page.goto('/')
+  await page.getByLabel('Filter projects').fill('Card ')
+  const alpha = page.getByRole('article', { name: 'Card Alpha' })
+  const beta = page.getByRole('article', { name: 'Card Beta' })
+  await expect(alpha).toContainText('No closed run yet')
+  await expect(beta).toContainText('Last run · just now')
+  await expect(beta).toContainText('50% passed')
+  await expect(beta).toContainText('2 cases')
+  await expect(beta).toContainText('0% automated')
+  // A failure with no cause: a person must look at it first.
+  await expect(beta).toContainText('Needs triage')
+  await api.call('PUT', `/projects/CRDB/runs/1/results/${ids[1]}/label`, { label: 'product_bug' })
+  await page.reload()
+  await page.getByLabel('Filter projects').fill('Card ')
+  await expect(beta).toContainText('Failing')
+
+  // Sort: the names first, then the project with the most cases, then the project with the last run.
+  const names = page.getByRole('article')
+  await expect(names).toHaveText([/Card Alpha/, /Card Beta/])
+  await page.getByRole('combobox', { name: 'Sort' }).click()
+  await page.getByRole('option', { name: 'Sort: Most cases' }).click()
+  await expect(names).toHaveText([/Card Beta/, /Card Alpha/])
+  await page.getByRole('combobox', { name: 'Sort' }).click()
+  await page.getByRole('option', { name: 'Sort: Last run' }).click()
+  await expect(names).toHaveText([/Card Beta/, /Card Alpha/])
+
+  // A star keeps a project in the "Starred" tab. A click on the star does not open the project.
+  await alpha.getByRole('button', { name: 'Give Card Alpha a star' }).click()
+  await expect(alpha.getByRole('button', { name: 'Remove the star from Card Alpha' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).toHaveURL(/\/$/)
+  await page.getByRole('tab', { name: 'Starred' }).click()
+  await expect(alpha).toBeVisible()
+  await expect(beta).toBeHidden()
+  await alpha.getByRole('button', { name: 'Remove the star from Card Alpha' }).click()
+  await expect(page.getByText('You have no projects with a star.')).toBeHidden() // the filter text is still there
+  await expect(page.getByRole('heading', { name: 'No projects match' })).toBeVisible()
+
+  // The admin made the two projects, so they are "my projects".
+  await page.getByRole('tab', { name: 'My projects' }).click()
+  await expect(alpha).toBeVisible()
+  await expect(beta).toBeVisible()
+  // A click on the card opens the project.
+  await beta.click()
+  await expect(page).toHaveURL(/\/p\/CRDB$/)
+  await api.dispose()
+})
+
+test('a lead drags a project onto a group, and a tester cannot', async ({ page, browser }) => {
+  const api = await Api.admin()
+  const group = await api.call<T.Group>('POST', '/groups', { name: 'Drag Target', color: '#2D55E0' })
+  await api.project('Drag Me', 'DRAG')
+  await api.member('Tess Drag', 'tess.drag@example.test', 'tester', 'tester pass 123')
+
+  await page.goto('/')
+  const target = page.getByRole('region', { name: 'Drag Target' })
+  // A group with no projects shows, as a place to drop one.
+  await expect(target).toContainText('No projects in this group. Drag a project here.')
+  await page.getByRole('article', { name: 'Drag Me' }).dragTo(target)
+  await expect(page.getByText('Moved Drag Me to Drag Target')).toBeVisible()
+  await expect(target.getByRole('article', { name: 'Drag Me' })).toBeVisible()
+  const moved = await api.call<T.Project>('GET', '/projects/DRAG')
+  expect(moved.group_id).toBe(group.id)
+
+  // Back to no group.
+  // The drop point is the heading line of the section. The section can be long, with its middle far down the page.
+  await page.getByRole('article', { name: 'Drag Me' }).dragTo(page.getByRole('region', { name: 'No group' }), { targetPosition: { x: 60, y: 10 } })
+  await expect(page.getByText('Moved Drag Me to no group')).toBeVisible()
+  expect((await api.call<T.Project>('GET', '/projects/DRAG')).group_id).toBeNull()
+
+  // A tester cannot move a project, and sees no empty groups.
+  const tess = await pageAs(browser, 'tess.drag@example.test', 'tester pass 123')
+  await tess.goto('/')
+  await expect(tess.getByRole('article', { name: 'Drag Me' })).toHaveAttribute('draggable', 'false')
+  await expect(tess.getByRole('region', { name: 'Drag Target' })).toBeHidden()
+  await tess.context().close()
+  await api.call('DELETE', `/groups/${group.id}`)
+  await api.dispose()
 })

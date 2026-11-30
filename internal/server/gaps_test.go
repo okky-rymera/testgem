@@ -494,3 +494,94 @@ func TestRunExtras(t *testing.T) {
 		t.Fatalf("an open run is not a point of the trend: %+v", trend)
 	}
 }
+
+// The cards of the list of projects: star, "my projects", the last closed run and the health.
+func TestProjectCards(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Storefront", Key: "STO"}, nil)
+	lena := a.tester(t)
+
+	card := func(c *client, key string) api.ProjectCard {
+		t.Helper()
+		var list []api.Project
+		c.must(200, "GET", "/api/projects", nil, &list)
+		for _, p := range list {
+			if p.Key == key {
+				if p.Card == nil {
+					t.Fatalf("project %s has no card", key)
+				}
+				return *p.Card
+			}
+		}
+		t.Fatalf("no project %s", key)
+		return api.ProjectCard{}
+	}
+	// A new project: no run, no health. It is "mine" for the member who made it only.
+	if c := card(a.client, "CHK"); c.Health != "" || c.LastRun != nil || !c.Mine || c.Starred || c.Automated != 0 {
+		t.Fatalf("card of a new project for its maker: %+v", c)
+	}
+	if c := card(lena, "CHK"); c.Mine {
+		t.Fatalf("Lena did nothing in CHK, and it is hers: %+v", c)
+	}
+
+	// A star is for one member.
+	lena.must(204, "PUT", "/api/projects/CHK/star", nil, nil)
+	lena.must(204, "PUT", "/api/projects/CHK/star", nil, nil) // two times is not an error
+	if !card(lena, "CHK").Starred || card(a.client, "CHK").Starred || card(lena, "STO").Starred {
+		t.Fatal("the star must be for Lena and for CHK only")
+	}
+	lena.must(204, "DELETE", "/api/projects/CHK/star", nil, nil)
+	if card(lena, "CHK").Starred {
+		t.Fatal("the star is still there after its delete")
+	}
+
+	// Lena owns a case of STO: it is one of her projects.
+	var users []api.User
+	a.must(200, "GET", "/api/users", nil, &users)
+	var lenaID int64
+	for _, u := range users {
+		if u.Name == "Lena" {
+			lenaID = u.ID
+		}
+	}
+	a.must(201, "POST", "/api/projects/STO/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Search", OwnerID: &lenaID}}, nil)
+	if !card(lena, "STO").Mine {
+		t.Fatal("STO must be one of Lena's projects: she owns a case")
+	}
+
+	// The last closed run gives the pass rate and the health.
+	for _, title := range []string{"Pay", "Refund"} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title}}, nil)
+	}
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "First", AssigneeID: &lenaID}, &run)
+	if !card(lena, "CHK").Mine {
+		t.Fatal("CHK must be one of Lena's projects: she has cases in an open run")
+	}
+	if c := card(a.client, "CHK"); c.LastRun != nil || c.Health != "" {
+		t.Fatalf("an open run is not the last closed run: %+v", c)
+	}
+	failed := run.Items[1].Results[0].ID
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", run.Items[0].Results[0].ID), api.ResultUpdate{Status: "passed"}, nil)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", failed), api.ResultUpdate{Status: "failed"}, nil)
+	a.must(200, "POST", "/api/projects/CHK/runs/1/close", nil, nil)
+	c := card(a.client, "CHK")
+	if c.Health != "needs_triage" || c.LastRun == nil || c.LastRun.Number != 1 || c.LastRun.PassRate != 50 || c.LastRun.RuleMet {
+		t.Fatalf("a failure with no cause needs triage: %+v %+v", c, c.LastRun)
+	}
+	// With a cause for each failure, the pass rule decides.
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d/label", failed), api.LabelRequest{Label: "product_bug"}, nil)
+	if c := card(a.client, "CHK"); c.Health != "failing" {
+		t.Fatalf("a run that did not meet its rule: %+v", c)
+	}
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d/label", failed), api.LabelRequest{Label: "environment"}, nil)
+	if c := card(a.client, "CHK"); c.Health != "healthy" || !c.LastRun.RuleMet {
+		t.Fatalf("an environment failure does not count against the rule: %+v %+v", c, c.LastRun)
+	}
+	// One project of the list does not get the numbers of another.
+	if c := card(a.client, "STO"); c.LastRun != nil || c.Health != "" {
+		t.Fatalf("STO has no run: %+v", c)
+	}
+}
