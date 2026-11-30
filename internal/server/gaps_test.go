@@ -822,6 +822,15 @@ func TestAuditLog(t *testing.T) {
 	if !strings.Contains(string(body), ",'=1+1,") || strings.Contains(string(body), ",=1+1,") {
 		t.Fatalf("a name that is a formula: %q", body)
 	}
+
+	// After a change of the key, the old key still filters: a saved link or
+	// a bookmark keeps working, as the other routes of a project do.
+	shop := "SHOP"
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{Key: &shop}, nil)
+	byNew, byOld := texts(a.client, "?project=SHOP"), texts(a.client, "?project=chk")
+	if !slices.Contains(byNew, "Closed RUN-1") || !reflect.DeepEqual(byOld, byNew) {
+		t.Errorf("entries by the old key %v, by the new key %v", byOld, byNew)
+	}
 }
 
 const auditPageSize = 50

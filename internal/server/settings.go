@@ -579,7 +579,9 @@ func (s *Server) activityRows(r *http.Request, limit int) ([]api.Activity, error
 	if v := strings.ToUpper(strings.TrimSpace(q.Get("project"))); v == "NONE" {
 		where = append(where, "a.project_id is null")
 	} else if v != "" {
-		where = append(where, "p.key = "+arg(v))
+		// An old key of the project works too, as in the other routes.
+		k := arg(v)
+		where = append(where, "(p.key = "+k+" or a.project_id = (select x.project_id from project_key_aliases x where x.key = "+k+"))")
 	}
 	if v := q.Get("actor"); v == "ai" {
 		where = append(where, "a.actor_kind = 'ai'")
