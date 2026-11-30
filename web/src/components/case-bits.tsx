@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { useUsers } from '@/api/hooks'
 import { caseStatus, initials } from '@/lib/helpers'
 import type { CaseState } from '@/lib/helpers'
 
@@ -24,7 +25,11 @@ export function Tag({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function Avatar({ name }: { name: string }) {
+/** The photo of a member, or the initials. With an ID, the photo comes from the list of members. */
+export function Avatar({ name, id }: { name: string; id?: number }) {
+  const users = useUsers()
+  const photo = id === undefined ? '' : (users.data?.find((u) => u.id === id)?.photo ?? '')
+  if (photo) return <img src={photo} alt="" className="size-6 shrink-0 rounded-full object-cover" />
   return (
     <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-[10px] font-bold">
       {initials(name)}

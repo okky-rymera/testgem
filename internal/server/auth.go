@@ -66,10 +66,10 @@ func (s *Server) loadUser(next http.Handler) http.Handler {
 		hash := sha256.Sum256([]byte(c.Value))
 		var u api.User
 		err = s.pool.QueryRow(r.Context(), `
-			select u.id, u.email, u.name, u.role
+			select u.id, u.email, u.name, u.role, `+photoSQL+`
 			from sessions s join users u on u.id = s.user_id
 			where s.token_hash = $1 and s.expires_at > now() and u.disabled_at is null`,
-			hash[:]).Scan(&u.ID, &u.Email, &u.Name, &u.Role)
+			hash[:]).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Photo)
 		if errors.Is(err, pgx.ErrNoRows) {
 			next.ServeHTTP(w, r)
 			return
@@ -232,8 +232,8 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 	var u api.User
 	var hash *string
 	err := s.pool.QueryRow(r.Context(),
-		`select id, email, name, role, password_hash from users where email = $1 and disabled_at is null`,
-		strings.TrimSpace(in.Email)).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &hash)
+		`select u.id, u.email, u.name, u.role, u.password_hash, `+photoSQL+` from users u where u.email = $1 and u.disabled_at is null`,
+		strings.TrimSpace(in.Email)).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &hash, &u.Photo)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		fail(w, r, err)
 		return
@@ -401,14 +401,14 @@ func validRole(r api.Role) bool {
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(),
-		`select id, email, name, role, disabled_at is not null from users order by name, id`)
+		`select u.id, u.email, u.name, u.role, u.disabled_at is not null, `+photoSQL+` from users u order by u.name, u.id`)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.User, error) {
 		var u api.User
-		return u, row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled)
+		return u, row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.Photo)
 	})
 	if err != nil {
 		fail(w, r, err)
@@ -580,15 +580,15 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		err := tx.QueryRow(ctx, `
-			update users set
+			update users u set
 				name          = coalesce($2, name),
 				role          = coalesce($3, role),
 				password_hash = coalesce($4, password_hash),
 				disabled_at   = case when $5::bool is null then disabled_at
 				                     when $5 then coalesce(disabled_at, now()) else null end
-			where id = $1
-			returning id, email, name, role, disabled_at is not null`,
-			id, in.Name, in.Role, hash, in.Disabled).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled)
+			where u.id = $1
+			returning u.id, u.email, u.name, u.role, u.disabled_at is not null, `+photoSQL,
+			id, in.Name, in.Role, hash, in.Disabled).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Disabled, &u.Photo)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errStatus(http.StatusNotFound, "No such member.")
 		}

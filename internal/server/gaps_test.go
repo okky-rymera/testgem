@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -2076,7 +2077,7 @@ func TestAIPicksCases(t *testing.T) {
 	var run api.Run
 	a.must(422, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Wrong type", RunTypeID: &other.ID, CaseNumbers: []int{1}, PickID: &first.Pick.ID}, nil)
 	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "First", RunTypeID: &typ.ID, CaseNumbers: []int{1, 2}, PickID: &first.Pick.ID}, &run)
-	if len(run.Items) != 2 || !strings.Contains(run.Items[0].PickReason, "first run") {
+	if len(run.Items) != 2 || !strings.Contains(run.Items[0].PickReason, "No earlier commit") {
 		t.Fatalf("the items of the first run: %+v", run.Items)
 	}
 	if a.count(t, `select count(*) from runs where number = $1 and commit_sha = 'aaa111'`, run.Number) != 1 {
@@ -2135,6 +2136,34 @@ func TestAIPicksCases(t *testing.T) {
 		t.Fatalf("a run with no pick: %q", run.Items[0].PickReason)
 	}
 
+	// A run that CI reported with the name of the type is not the base of the next pick.
+	if _, err := a.pool.Exec(ctx, `
+		insert into runs (project_id, number, name, run_type_id, type_name, pass_rule, source, commit_sha)
+		select project_id, 900, 'CI', run_type_id, type_name, pass_rule, 'ci', 'ccc333' from runs where commit_sha = 'bbb222'`); err != nil {
+		t.Fatal(err)
+	}
+	gh.mu.Lock()
+	gh.head, gh.compared = "ddd444", nil
+	gh.mu.Unlock()
+	a.must(202, "POST", path, nil, nil)
+	a.srv.WorkAll(t.Context())
+	if !slices.Equal(gh.compared, []string{"bbb222...ddd444"}) {
+		t.Fatalf("the base after a CI run: %v", gh.compared)
+	}
+
+	// GitHub does not have the commit of the last run any more (another
+	// repository, or a changed history): the list has all cases, as for a first run.
+	gh.mu.Lock()
+	gh.lostBase = true
+	gh.mu.Unlock()
+	calls = a.ai.calls
+	a.must(202, "POST", path, nil, nil)
+	a.srv.WorkAll(t.Context())
+	if lost := state(); lost.Error != "" || !slices.Equal(numbers(lost.Pick), []int{1, 2, 3, 4}) || lost.Pick.BaseSHA != "" ||
+		!strings.Contains(lost.Pick.Note, "does not have the commit of RUN-") || a.ai.calls != calls {
+		t.Fatalf("a pick when the old commit is gone: %+v", lost)
+	}
+
 	// A viewer reads the pick and cannot ask for one.
 	vera, _ := a.member(t, "Vera", api.RoleViewer)
 	vera.must(200, "GET", path, nil, nil)
@@ -2143,4 +2172,99 @@ func TestAIPicksCases(t *testing.T) {
 	// No GitHub token: testgem says so at once.
 	a.must(200, "PATCH", "/api/admin/github", api.GitHubSettingsUpdate{Token: ptr("")}, nil)
 	a.must(409, "POST", path, nil, nil)
+}
+
+// sendPhoto sends a file as the photo of the member. It gives the status and the member.
+func (c *client) sendPhoto(data []byte) (int, api.User) {
+	c.t.Helper()
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	part, err := form.CreateFormFile("file", "me.png")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	part.Write(data)
+	form.Close()
+	req, _ := http.NewRequest("PUT", c.base+"/api/me/photo", &buf)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	res, err := c.http.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var u api.User
+	json.NewDecoder(res.Body).Decode(&u)
+	return res.StatusCode, u
+}
+
+// "Change photo": a member sets the own photo, and each member sees it.
+func TestMemberPhoto(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	lena := a.tester(t)
+	me := func(c *client) api.User {
+		t.Helper()
+		var s api.Session
+		c.must(200, "GET", "/api/session", nil, &s)
+		return *s.User
+	}
+	if me(lena).Photo != "" {
+		t.Fatal("a new member has no photo")
+	}
+
+	// Only a picture is a photo. The name and the type that the browser sends do not count.
+	if st, _ := lena.sendPhoto([]byte("<html><script>alert(1)</script></html>")); st != 415 {
+		t.Fatalf("a file that is no picture: status %d", st)
+	}
+	if st, _ := lena.sendPhoto(append(slices.Clone(pngBytes), make([]byte, 1<<20)...)); st != 413 {
+		t.Fatalf("a picture of more than 1 MB: status %d", st)
+	}
+	if me(lena).Photo != "" {
+		t.Fatal("a refused file must not be the photo")
+	}
+
+	st, u := lena.sendPhoto(pngBytes)
+	if st != 200 || !strings.HasPrefix(u.Photo, fmt.Sprintf("/api/users/%d/photo?v=", u.ID)) || me(lena).Photo != u.Photo {
+		t.Fatalf("the photo after the upload: status %d, %+v", st, u)
+	}
+	// The other members get the address in the list of members, and the bytes.
+	var users []api.User
+	a.must(200, "GET", "/api/users", nil, &users)
+	for _, x := range users {
+		if (x.ID == u.ID) != (x.Photo != "") {
+			t.Fatalf("the photos in the list of members: %+v", users)
+		}
+	}
+	res, err := a.http.Get(a.base + u.Photo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !bytes.Equal(got, pngBytes) || res.Header.Get("Content-Type") != "image/png" ||
+		res.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("the photo: status %d, type %q, %d bytes", res.StatusCode, res.Header.Get("Content-Type"), len(got))
+	}
+	// A visitor who is not signed in gets no photo.
+	out, err := http.Get(a.base + u.Photo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Body.Close()
+	if out.StatusCode != 401 {
+		t.Fatalf("a photo with no sign-in: status %d", out.StatusCode)
+	}
+
+	// A new photo has a new address, so that a browser does not show the old one.
+	_, u2 := lena.sendPhoto(pngBytes)
+	if u2.Photo == u.Photo || u2.Photo == "" {
+		t.Fatalf("the address of the second photo: %q, the first: %q", u2.Photo, u.Photo)
+	}
+	// The member removes the photo.
+	var gone api.User
+	lena.must(200, "DELETE", "/api/me/photo", nil, &gone)
+	if gone.Photo != "" || me(lena).Photo != "" {
+		t.Fatal("the photo must be gone")
+	}
+	a.must(404, "GET", u2.Photo, nil, nil)
 }

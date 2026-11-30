@@ -74,6 +74,9 @@ func (s *Server) Handler() http.Handler {
 			r.Use(requireUser)
 
 			r.Patch("/me", s.updateProfile)
+			r.Put("/me/photo", s.putPhoto)
+			r.Delete("/me/photo", s.deletePhoto)
+			r.Get("/users/{id}/photo", s.getPhoto)
 			r.Get("/users", s.listUsers)
 			r.With(requireRole(api.RoleAdmin)).Post("/users", s.createUser)
 			r.With(requireRole(api.RoleAdmin)).Patch("/users/{id}", s.updateUser)

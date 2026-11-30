@@ -117,6 +117,10 @@ const sections: { title: string; topics: Topic[] }[] = [
               A member who is a lead in one project only can change its name, its run types and its members. The key, the repository, the group and the archive are for a lead or an
               admin of the install.
             </p>
+            <p>
+              Each member can set a photo in <Link to="/settings">Your settings</Link> ("Change photo"): a PNG, JPEG, GIF or WebP picture of 1 MB or less. The other members
+              see it next to the name, in place of the initials. "Remove photo" brings the initials back.
+            </p>
           </>
         ),
       },
@@ -216,7 +220,7 @@ CHK-128               (a case by its ID)`}</Block>
               <li>
                 Or "The AI picks the cases for what changed", for a run that a person starts. In "New run" you ask the AI. It reads which files changed in the GitHub repository
                 since the last run of this type, and it proposes the cases for these changes, with a reason for each. You can take a case out or add one before the run starts.
-                The run page shows the reason of each case. The first run of such a type takes all cases, because there is no earlier commit to compare with. This needs an AI
+                The run page shows the reason of each case. The first run of such a type takes all cases, because there is no earlier commit to compare with. A run that CI reported is not a run to compare with. This needs an AI
                 key, the GitHub token and the repository of the project. The AI gets the names of the changed files and the titles, tags, folders and test files of the cases. It
                 gets no steps and no test data.
               </li>

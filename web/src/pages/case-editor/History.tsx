@@ -92,7 +92,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
                     <Sparkles className="size-3.5" aria-hidden />
                   </span>
                 ) : (
-                  <Avatar name={v.author?.name ?? '?'} />
+                  <Avatar name={v.author?.name ?? '?'} id={v.author?.id} />
                 )}
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex flex-wrap items-center gap-2 text-sm font-medium">

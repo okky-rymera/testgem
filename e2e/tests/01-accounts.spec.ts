@@ -309,6 +309,42 @@ test('an admin names the install and sets the sign-in rules, signs a member out,
   await api.dispose()
 })
 
+test('a member sets a photo in "Your settings", the others see it, and the member removes it', async ({ page, browser }) => {
+  const api = await Api.admin()
+  await api.member('Fay Photo', 'fay.photo@example.test', 'tester', 'tester pass 12345')
+  const fay = await pageAs(browser, 'fay.photo@example.test', 'tester pass 12345')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+
+  await fay.goto('/settings')
+  await expect(fay.getByRole('img', { name: 'Your initials' })).toHaveText('FP')
+  // A file that is not a picture is refused, also with the name of a picture.
+  await fay.getByLabel('Photo file').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: Buffer.from('<html>not a picture</html>') })
+  await expect(fay.getByRole('alert')).toHaveText('Use a PNG, JPEG, GIF or WebP picture.')
+  await expect(fay.getByRole('img', { name: 'Your initials' })).toBeVisible()
+
+  await fay.getByLabel('Photo file').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: png })
+  await expect(fay.getByText('Photo saved')).toBeVisible()
+  const photo = fay.getByRole('img', { name: 'Your photo' })
+  await expect(photo).toHaveAttribute('src', /^\/api\/users\/\d+\/photo\?v=\d+$/)
+  // The browser can load the picture.
+  await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1)
+
+  // The admin sees the photo in the list of members.
+  await page.goto('/admin/members')
+  const row = page.getByRole('row', { name: /Fay Photo/ })
+  await expect(row.locator('img')).toHaveAttribute('src', /\/photo\?v=/)
+
+  await fay.getByRole('button', { name: 'Remove photo' }).click()
+  await expect(fay.getByText('Photo removed')).toBeVisible()
+  await expect(fay.getByRole('img', { name: 'Your initials' })).toBeVisible()
+  await expect(fay.getByRole('button', { name: 'Remove photo' })).toBeHidden()
+  await page.reload()
+  await expect(row).toBeVisible()
+  await expect(row.locator('img')).toHaveCount(0)
+  await fay.context().close()
+  await api.dispose()
+})
+
 test('a member chooses the dark appearance and a time zone in "Your settings"', async ({ page, browser }) => {
   const api = await Api.admin()
   await api.member('Dara Dark', 'dara.dark@example.test', 'lead', 'lead pass 12345')

@@ -896,6 +896,29 @@ export function useAttachmentActions(key: string, run: number) {
 
 // ---- Profile, smart views, issue of a failure ------------------------------
 
+/** Sets or removes the photo of the member who is signed in. */
+export function usePhotoActions() {
+  const qc = useQueryClient()
+  const done = () => {
+    qc.invalidateQueries({ queryKey: ['session'] })
+    qc.invalidateQueries({ queryKey: ['users'] })
+  }
+  return {
+    upload: useMutation({
+      mutationFn: async (file: File) => {
+        const form = new FormData()
+        form.append('file', file)
+        const res = await fetch('/api/me/photo', { method: 'PUT', body: form })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new ApiError(res.status, data.error ?? (res.status === 413 ? 'This picture is too large. The limit is 1 MB.' : 'The photo was not saved.'))
+        return data as User
+      },
+      onSuccess: done,
+    }),
+    remove: useMutation({ mutationFn: () => api<User>('DELETE', '/me/photo'), onSuccess: done }),
+  }
+}
+
 export function useUpdateProfile() {
   const qc = useQueryClient()
   return useMutation({

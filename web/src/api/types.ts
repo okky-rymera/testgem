@@ -26,6 +26,10 @@ export interface User {
   name: string;
   role: Role;
   disabled: boolean;
+  /**
+   * Photo is the address of the photo of the member. Empty: no photo, the screens show the initials.
+   */
+  photo: string;
 }
 /**
  * UserRef is the short form of a user, for owner and author fields.

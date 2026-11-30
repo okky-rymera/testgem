@@ -1,16 +1,63 @@
 import { Check, Copy } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { useAIStatus, useMe, usePasswordMin, useSession, useTokenActions, useTokens, useUpdateProfile } from '@/api/hooks'
+import { useAIStatus, useMe, usePasswordMin, useSession, useTokenActions, useTokens, usePhotoActions, useUpdateProfile } from '@/api/hooks'
 import type { Token } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ago, roleName } from '@/lib/helpers'
+import { ago, initials, roleName } from '@/lib/helpers'
+
+/** The photo of the member, with "Change photo" and "Remove photo". */
+function Photo() {
+  const me = useMe()
+  const { upload, remove } = usePhotoActions()
+  const input = useRef<HTMLInputElement>(null)
+  const error = upload.error ?? remove.error
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-4">
+        {me.photo ? (
+          <img src={me.photo} alt="Your photo" className="size-16 shrink-0 rounded-full object-cover" />
+        ) : (
+          <span role="img" aria-label="Your initials" className="flex size-16 shrink-0 items-center justify-center rounded-full bg-blue-soft-hover text-xl font-bold text-blue-dark">
+            {initials(me.name)}
+          </span>
+        )}
+        <input
+          ref={input}
+          type="file"
+          aria-label="Photo file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = '' // the same file can be chosen again
+            if (file) upload.mutateAsync(file).then(() => toast.success('Photo saved'), () => {})
+          }}
+        />
+        <Button type="button" variant="outline" disabled={upload.isPending} onClick={() => input.current?.click()}>
+          Change photo
+        </Button>
+        {me.photo && (
+          <Button type="button" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutateAsync().then(() => toast.success('Photo removed'), () => {})}>
+            Remove photo
+          </Button>
+        )}
+      </div>
+      <p className="text-[13px] text-muted-foreground">A PNG, JPEG, GIF or WebP picture of 1 MB or less. The other members see it next to your name.</p>
+      {error && (
+        <p role="alert" className="text-[13px] text-red">
+          {errorText(error)}
+        </p>
+      )}
+    </div>
+  )
+}
 
 function Profile() {
   const me = useMe()
@@ -44,6 +91,7 @@ function Profile() {
           {me.email} · {roleName(me.role)}. An admin changes your email and your role.
         </p>
       </div>
+      <Photo />
       <Field id="myname" label="Full name" error={fieldError('name')}>
         <Input id="myname" className="max-w-sm" value={name} onChange={(e) => setName(e.target.value)} />
       </Field>

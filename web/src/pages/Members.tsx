@@ -57,7 +57,7 @@ export function MembersPanel() {
                 <tr key={u.id} className="border-b border-line-soft last:border-b-0 [&>td]:px-4 [&>td]:py-2.5">
                   <td>
                     <span className="flex items-center gap-3">
-                      <Avatar name={u.name} />
+                      <Avatar name={u.name} id={u.id} />
                       <span className="flex flex-col">
                         <span className="flex items-center gap-2 font-medium">
                           {u.name}

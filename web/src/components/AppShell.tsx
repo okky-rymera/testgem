@@ -86,9 +86,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           Help
         </Item>
         <div className="flex items-center gap-2.5 rounded-lg px-2.5 py-2">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-blue-soft-hover text-xs font-bold text-blue-dark">
-            {initials(me.name)}
-          </span>
+          {me.photo ? (
+            <img src={me.photo} alt="" className="size-7 shrink-0 rounded-full object-cover" />
+          ) : (
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-blue-soft-hover text-xs font-bold text-blue-dark">
+              {initials(me.name)}
+            </span>
+          )}
           <NavLink to="/settings" title="Your settings" className="flex min-w-0 flex-1 flex-col hover:underline">
             <span className="truncate text-[13px] font-semibold">{me.name}</span>
             <span className="text-xs text-muted-foreground">{roleName(me.role)}</span>

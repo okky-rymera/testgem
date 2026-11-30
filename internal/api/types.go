@@ -28,6 +28,8 @@ type User struct {
 	Name     string `json:"name"`
 	Role     Role   `json:"role"`
 	Disabled bool   `json:"disabled"`
+	// Photo is the address of the photo of the member. Empty: no photo, the screens show the initials.
+	Photo string `json:"photo"`
 }
 
 // UserRef is the short form of a user, for owner and author fields.

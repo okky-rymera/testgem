@@ -362,7 +362,7 @@ export function Cases() {
                     <span className="flex items-center gap-2 truncate text-ink-soft">
                       {c.owner && (
                         <>
-                          <Avatar name={c.owner.name} />
+                          <Avatar name={c.owner.name} id={c.owner.id} />
                           <span className="truncate">{c.owner.name}</span>
                         </>
                       )}
