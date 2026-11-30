@@ -1,0 +1,12 @@
+{
+  "name": "@testgem/playwright",
+  "version": "0.2.0",
+  "description": "Playwright reporter that sends test results to testgem",
+  "main": "index.js",
+  "scripts": { "test": "node --test" },
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "license": "UNLICENSED",
+  "engines": { "node": ">=18" },
+  "peerDependencies": { "@playwright/test": ">=1.42" }
+}

@@ -1,0 +1,382 @@
+import { ChevronRight, Folder as FolderIcon, ListChecks, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router'
+
+import { errorText } from '@/api/client'
+import { canWrite, useCaseCounts, useCases, useFolderActions, useFolders, useMe, useProject, useTags } from '@/api/hooks'
+import type { Folder } from '@/api/types'
+import { Empty, PageBar } from '@/components/AppShell'
+import { Avatar, StatusPill, Tag } from '@/components/case-bits'
+import { DraftDialog } from '@/components/DraftDialog'
+import { NameDialog } from '@/components/NameDialog'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
+import { priorityName, resultColor, resultName, useDebounced } from '@/lib/helpers'
+
+
+const PAGE = 50
+const cols = 'grid grid-cols-[88px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
+
+type FolderDialog = { mode: 'new'; parent: number | null } | { mode: 'rename'; folder: Folder } | null
+
+export function Cases() {
+  const key = useParams().key!
+  const me = useMe()
+  const project = useProject(key)
+  const folders = useFolders(key, 'case')
+  const tags = useTags(key)
+  const counts = useCaseCounts(key)
+  const actions = useFolderActions(key)
+  const [search, setSearch] = useSearchParams()
+  const [dialog, setDialog] = useState<FolderDialog>(null)
+  const [drafting, setDrafting] = useState(false)
+
+  const folder = search.get('folder') ?? ''
+  const text = search.get('q') ?? ''
+  const page = Number(search.get('page') ?? '1')
+  const set = (name: string, value: string) =>
+    setSearch(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (value) next.set(name, value)
+        else next.delete(name)
+        if (name !== 'page') next.delete('page')
+        return next
+      },
+      { replace: true },
+    )
+
+  const params: Record<string, string> = { limit: String(PAGE), offset: String((page - 1) * PAGE) }
+  const q = useDebounced(text)
+  if (q) params.q = q
+  for (const name of ['folder', 'priority', 'tag', 'status'])
+    if (search.get(name)) params[name] = search.get(name)!
+  // "status" is one filter on the screen, and three separate fields on the server.
+  if (params.status) {
+    const s = params.status
+    delete params.status
+    if (s === 'flaky') params.flaky = '1'
+    else if (s === 'draft') params.review_state = 'draft'
+    else if (s === 'drifted') params.sync_state = 'drifted'
+    else params.automation = s
+  }
+  const cases = useCases(key, params)
+
+  const list = folders.data ?? []
+  const current = list.find((f) => String(f.id) === folder)
+  const heading = folder === 'none' ? 'No folder' : (current?.name ?? 'All test cases')
+  const total = cases.data?.total ?? 0
+  const filtered = Boolean(text || search.get('priority') || search.get('tag') || search.get('status'))
+
+  return (
+    <>
+      <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Test cases']}>
+        {canWrite(me) && (
+          <>
+            <Button variant="outline" className="border-[#C7D3FB] bg-blue-soft text-blue-dark hover:bg-[#DDE6FF] hover:text-blue-dark" onClick={() => setDrafting(true)}>
+              <Sparkles aria-hidden /> Draft cases with AI
+            </Button>
+            <Button asChild>
+              <Link to={`/p/${key}/cases/new${current ? `?folder=${current.id}` : ''}`}>New case</Link>
+            </Button>
+          </>
+        )}
+      </PageBar>
+
+      <div className="flex min-h-0 flex-1 flex-wrap">
+        <aside aria-label="Folders" className="flex flex-[0_1_220px] flex-col gap-0.5 border-r px-3 py-4 text-[13px]">
+          <FolderRow active={folder === ''} onClick={() => set('folder', '')} icon={<ListChecks />} name="All test cases" count={project.data?.case_count} />
+
+          <div className="mt-4 flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">
+            FOLDERS
+            {canWrite(me) && (
+              <button
+                type="button"
+                aria-label="New folder"
+                className="flex size-6 items-center justify-center rounded hover:bg-accent"
+                onClick={() => setDialog({ mode: 'new', parent: null })}
+              >
+                <Plus className="size-4" aria-hidden />
+              </button>
+            )}
+          </div>
+          {list.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>}
+          <FolderTree
+            folders={list}
+            parent={null}
+            depth={0}
+            active={folder}
+            onPick={(id) => set('folder', String(id))}
+            menu={
+              canWrite(me)
+                ? (f) => (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={`Actions for folder ${f.name}`}
+                          className="flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100"
+                        >
+                          <MoreHorizontal className="size-4" aria-hidden />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start">
+                        <DropdownMenuItem onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setDialog({ mode: 'rename', folder: f })}>Rename</DropdownMenuItem>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={() => {
+                            if (confirm(`Delete the folder "${f.name}" and the folders in it? The test cases stay in the project, with no folder.`)) {
+                              actions.remove.mutate(f.id)
+                              if (String(f.id) === folder) set('folder', '')
+                            }
+                          }}
+                        >
+                          Delete folder
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )
+                : undefined
+            }
+          />
+          <FolderRow active={folder === 'none'} onClick={() => set('folder', 'none')} icon={<FolderIcon />} name="No folder" muted />
+
+          <div className="mt-4 px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">SMART VIEWS</div>
+          {(
+            [
+              ['draft', 'AI drafts to review', counts.data?.drafts, 'bg-blue'],
+              ['drifted', 'Drifted from code', counts.data?.drifted, 'bg-amber'],
+              ['flaky', 'Flaky', counts.data?.flaky, 'bg-[#6941C6]'],
+              ['manual', 'Manual only', counts.data?.manual, 'bg-[#5E6068]'],
+            ] as const
+          ).map(([value, name, n, dot]) => (
+            <FolderRow
+              key={value}
+              active={search.get('status') === value && folder === ''}
+              onClick={() =>
+                setSearch(search.get('status') === value && folder === '' ? {} : { status: value }, { replace: true })
+              }
+              icon={<span className={cn('size-2 rounded-full', dot)} />}
+              name={name}
+              count={n}
+            />
+          ))}
+        </aside>
+
+        <section aria-label={heading} className="flex min-w-0 flex-[1_1_560px] flex-col">
+          <div className="flex flex-wrap items-center gap-2 border-b px-5 py-4">
+            <div className="flex flex-[1_1_200px] items-baseline gap-2">
+              <h1 className="text-xl font-semibold">{heading}</h1>
+              <span className="text-[13px] text-muted-foreground">
+                {total} {total === 1 ? 'case' : 'cases'}
+              </span>
+            </div>
+            <Input
+              type="search"
+              aria-label="Search cases"
+              placeholder="Search by title or ID"
+              className="h-[34px] w-full sm:w-64"
+              value={text}
+              onChange={(e) => set('q', e.target.value)}
+            />
+            <Filter label="Status" value={search.get('status')} onChange={(v) => set('status', v)}
+              options={[['manual', 'Manual'], ['automated', 'Automated'], ['draft', 'AI draft'], ['drifted', 'Drifted'], ['flaky', 'Flaky']]} />
+            <Filter label="Priority" value={search.get('priority')} onChange={(v) => set('priority', v)}
+              options={[['high', 'High'], ['medium', 'Medium'], ['low', 'Low']]} />
+            <Filter label="Tag" value={search.get('tag')} onChange={(v) => set('tag', v)} options={(tags.data ?? []).map((t) => [t, t])} />
+          </div>
+
+          {cases.isError && <p className="p-5 text-sm text-red">{errorText(cases.error)}</p>}
+
+          {cases.isSuccess && total === 0 ? (
+            <Empty icon={<ListChecks aria-hidden />} title={filtered ? 'No cases match' : 'No test cases here yet'}>
+              {filtered ? (
+                <p>Change the search or the filters.</p>
+              ) : (
+                <>
+                  <p>A test case says what to do, step by step, and what must happen.</p>
+                  {canWrite(me) && (
+                    <Button asChild>
+                      <Link to={`/p/${key}/cases/new${current ? `?folder=${current.id}` : ''}`}>Write the first case</Link>
+                    </Button>
+                  )}
+                </>
+              )}
+            </Empty>
+          ) : (
+            <div className="overflow-x-auto">
+              <div className="min-w-[920px]">
+                <div className={cn(cols, 'items-center border-b bg-[#FAFAF8] text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
+                  <span>ID</span>
+                  <span>Title</span>
+                  <span>Status</span>
+                  <span>Priority</span>
+                  <span>Tags</span>
+                  <span>Last 5 runs</span>
+                  <span>Owner</span>
+                </div>
+                {cases.data?.cases.map((c) => (
+                  <Link
+                    key={c.number}
+                    to={`/p/${key}/cases/${c.number}`}
+                    className={cn(cols, 'min-h-[52px] items-center border-b border-[#F0EFEA] text-[13px] hover:bg-[#FAFAF8] [&>span]:px-3 [&>span:first-child]:pl-5')}
+                  >
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {key}-{c.number}
+                    </span>
+                    <span className="truncate text-sm font-medium">{c.title}</span>
+                    <span>
+                      <StatusPill c={c} />
+                    </span>
+                    <span className="text-ink-soft">{priorityName[c.priority]}</span>
+                    <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+                      {c.tags.slice(0, 2).map((t) => (
+                        <Tag key={t}>{t}</Tag>
+                      ))}
+                      {c.tags.length > 2 && (
+                        <span title={c.tags.slice(2).join(', ')} className="rounded border border-[#C9C8C1] px-1.5 text-xs font-medium text-ink-soft">
+                          +{c.tags.length - 2}
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex items-center gap-[3px]">
+                      {c.last_runs.length === 0 ? (
+                        <span className="text-xs text-muted-foreground">Not run yet</span>
+                      ) : (
+                        <span role="img" aria-label={`Last ${c.last_runs.length} runs, oldest first: ${c.last_runs.map((s) => resultName[s]).join(', ')}`} className="flex gap-[3px]">
+                          {c.last_runs.map((s, i) => (
+                            <span key={i} title={resultName[s]} className={cn('h-3.5 w-2 rounded-sm', resultColor[s])} />
+                          ))}
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex items-center gap-2 truncate text-ink-soft">
+                      {c.owner && (
+                        <>
+                          <Avatar name={c.owner.name} />
+                          <span className="truncate">{c.owner.name}</span>
+                        </>
+                      )}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {total > PAGE && (
+            <nav aria-label="Pagination" className="flex items-center gap-1.5 px-5 py-3.5 text-[13px] text-muted-foreground">
+              <span className="flex-1">
+                {(page - 1) * PAGE + 1}–{Math.min(page * PAGE, total)} of {total}
+              </span>
+              <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => set('page', String(page - 1))}>
+                Previous
+              </Button>
+              <Button variant="outline" size="sm" disabled={page * PAGE >= total} onClick={() => set('page', String(page + 1))}>
+                Next
+              </Button>
+            </nav>
+          )}
+        </section>
+      </div>
+
+      {drafting && <DraftDialog projectKey={key} folderId={current?.id ?? null} onClose={() => setDrafting(false)} />}
+      {dialog?.mode === 'new' && (
+        <NameDialog
+          title="New folder"
+          label="Folder name"
+          action="Create folder"
+          onClose={() => setDialog(null)}
+          onSubmit={(name) => actions.create.mutateAsync({ name, parent_id: dialog.parent, kind: 'case' })}
+        />
+      )}
+      {dialog?.mode === 'rename' && (
+        <NameDialog
+          title="Rename folder"
+          label="Folder name"
+          initial={dialog.folder.name}
+          action="Rename"
+          onClose={() => setDialog(null)}
+          onSubmit={(name) => actions.rename.mutateAsync({ id: dialog.folder.id, name })}
+        />
+      )}
+    </>
+  )
+}
+
+function FolderRow(props: {
+  active: boolean
+  onClick: () => void
+  icon: React.ReactNode
+  name: string
+  count?: number
+  depth?: number
+  muted?: boolean
+  menu?: React.ReactNode
+}) {
+  return (
+    <div
+      className={cn(
+        'group flex h-[30px] items-center rounded-[7px] pr-1',
+        props.active ? 'bg-sidebar-accent font-semibold text-foreground' : 'text-ink-soft hover:bg-accent/60',
+        props.muted && !props.active && 'text-muted-foreground',
+      )}
+      style={{ paddingLeft: 8 + (props.depth ?? 0) * 14 }}
+    >
+      <button type="button" onClick={props.onClick} aria-current={props.active} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left [&_svg]:size-3.5 [&_svg]:shrink-0">
+        {props.icon}
+        <span className="flex-1 truncate">{props.name}</span>
+      </button>
+      {props.menu}
+      {props.count !== undefined && <span className="px-1 text-xs font-normal text-muted-foreground">{props.count}</span>}
+    </div>
+  )
+}
+
+function FolderTree(props: {
+  folders: Folder[]
+  parent: number | null
+  depth: number
+  active: string
+  onPick: (id: number) => void
+  menu?: (f: Folder) => React.ReactNode
+}) {
+  return props.folders
+    .filter((f) => f.parent_id === props.parent)
+    .map((f) => (
+      <div key={f.id}>
+        <FolderRow
+          active={String(f.id) === props.active}
+          onClick={() => props.onPick(f.id)}
+          icon={props.folders.some((x) => x.parent_id === f.id) ? <ChevronRight className="rotate-90" /> : <FolderIcon />}
+          name={f.name}
+          count={f.count}
+          depth={props.depth}
+          menu={props.menu?.(f)}
+        />
+        <FolderTree {...props} parent={f.id} depth={props.depth + 1} />
+      </div>
+    ))
+}
+
+function Filter(props: { label: string; value: string | null; options: string[][]; onChange: (v: string) => void }) {
+  return (
+    <Select value={props.value ?? 'all'} onValueChange={(v) => props.onChange(v === 'all' ? '' : v)}>
+      <SelectTrigger size="sm" aria-label={props.label} className="h-[34px] text-[13px]">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">{props.label}: all</SelectItem>
+        {props.options.map(([value, label]) => (
+          <SelectItem key={value} value={value}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}

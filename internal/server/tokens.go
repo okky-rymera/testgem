@@ -1,0 +1,82 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+const tokenPrefix = "tgm_"
+
+// tokenUser finds the member of an API token.
+func (s *Server) tokenUser(ctx context.Context, token string) (*api.User, error) {
+	hash := sha256.Sum256([]byte(token))
+	var u api.User
+	err := s.pool.QueryRow(ctx, `
+		update api_tokens t set last_used_at = now()
+		from users u where t.token_hash = $1 and u.id = t.user_id and u.disabled_at is null
+		returning u.id, u.email, u.name, u.role`, hash[:]).Scan(&u.ID, &u.Email, &u.Name, &u.Role)
+	return &u, err
+}
+
+func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.pool.Query(r.Context(), `
+		select id, name, hint, last_used_at, created_at from api_tokens where user_id = $1 order by created_at desc`,
+		currentUser(r).ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Token, error) {
+		var t api.Token
+		return t, row.Scan(&t.ID, &t.Name, &t.Hint, &t.LastUsedAt, &t.CreatedAt)
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
+	var in api.TokenCreate
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		writeFieldError(w, "name", "Enter a name, for example \"GitHub Actions\".")
+		return
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		fail(w, r, err)
+		return
+	}
+	secret := tokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
+	hash := sha256.Sum256([]byte(secret))
+	t := api.Token{Name: in.Name, Hint: secret[len(secret)-4:], Secret: secret}
+	if err := s.pool.QueryRow(r.Context(), `
+		insert into api_tokens (user_id, name, token_hash, hint) values ($1, $2, $3, $4) returning id, created_at`,
+		currentUser(r).ID, t.Name, hash[:], t.Hint).Scan(&t.ID, &t.CreatedAt); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, t)
+}
+
+func (s *Server) deleteToken(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	if _, err := s.pool.Exec(r.Context(), `delete from api_tokens where id = $1 and user_id = $2`, id, currentUser(r).ID); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

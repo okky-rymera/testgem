@@ -1,0 +1,228 @@
+import { type FormEvent, useState } from 'react'
+import { toast } from 'sonner'
+
+import { ApiError, errorText } from '@/api/client'
+import { useFolders, useRunTypeActions, useRunTypes } from '@/api/hooks'
+import type { RunType } from '@/api/types'
+import { Field } from '@/components/Field'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { folderPath, ruleText } from '@/lib/helpers'
+
+
+function scopeText(t: RunType) {
+  if (t.scope_kind === 'tags') return `Tagged ${t.scope_tags.join(' or ')}`
+  if (t.scope_kind === 'folders') return `In ${t.scope_folder_ids.length} ${t.scope_folder_ids.length === 1 ? 'folder' : 'folders'}`
+  return 'All test cases'
+}
+
+/** The "Run types" part of the project settings. */
+export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnly: boolean }) {
+  const types = useRunTypes(projectKey)
+  const [editing, setEditing] = useState<RunType | 'new' | null>(null)
+
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 className="font-display text-xl font-semibold">Run types</h2>
+          <p className="text-[13px] text-muted-foreground">Each type decides which cases run, and when the run counts as passed.</p>
+        </div>
+        {!readOnly && (
+          <Button variant="outline" onClick={() => setEditing('new')}>
+            Add run type
+          </Button>
+        )}
+      </div>
+      <div className="overflow-x-auto rounded-xl border">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead>
+            <tr className="border-b bg-[#FAFAF8] text-left text-xs text-muted-foreground [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
+              <th>Type</th>
+              <th>Cases</th>
+              <th>Passes when</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {types.data?.length === 0 && (
+              <tr>
+                <td colSpan={4} className="px-4 py-5 text-center text-muted-foreground">
+                  No run types. A run can still repeat an earlier run.
+                </td>
+              </tr>
+            )}
+            {types.data?.map((t) => (
+              <tr key={t.id} className="border-b border-[#F0EFEA] align-top last:border-b-0 [&>td]:px-4 [&>td]:py-3">
+                <td className="font-medium">{t.name}</td>
+                <td className="text-ink-soft">
+                  {scopeText(t)}
+                  <span className="block text-xs text-muted-foreground">
+                    {t.case_count} {t.case_count === 1 ? 'case' : 'cases'} today
+                  </span>
+                </td>
+                <td className="text-ink-soft first-letter:uppercase">{ruleText(t)}</td>
+                <td className="text-right">
+                  {!readOnly && (
+                    <Button variant="outline" size="sm" onClick={() => setEditing(t)}>
+                      Edit
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {editing && <RunTypeDialog projectKey={projectKey} type={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+    </section>
+  )
+}
+
+function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type: RunType | null; onClose: () => void }) {
+  const folders = useFolders(projectKey, 'case')
+  const { save, remove } = useRunTypeActions(projectKey)
+  const [name, setName] = useState(type?.name ?? '')
+  const [scope, setScope] = useState(type?.scope_kind ?? 'tags')
+  const [tags, setTags] = useState(type?.scope_tags.join(', ') ?? '')
+  const [folderIds, setFolderIds] = useState<number[]>(type?.scope_folder_ids ?? [])
+  const [rule, setRule] = useState(type?.pass_rule ?? 'all_pass')
+  const [share, setShare] = useState(String(type?.pass_share ?? 98))
+  const [high, setHigh] = useState(type?.fail_on_high ?? false)
+
+  const error = save.error instanceof ApiError ? save.error : null
+  const fieldError = (f: string) => (error?.field === f ? error.message : undefined)
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    save.mutate(
+      {
+        id: type?.id ?? null,
+        name,
+        scope_kind: scope,
+        scope_tags: scope === 'tags' ? tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
+        scope_folder_ids: scope === 'folders' ? folderIds : [],
+        pass_rule: rule,
+        pass_share: Number(share) || 0,
+        fail_on_high: high,
+      },
+      {
+        onSuccess: () => {
+          toast.success('Saved')
+          onClose()
+        },
+      },
+    )
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <DialogHeader>
+            <DialogTitle>{type ? `Edit ${type.name}` : 'Add run type'}</DialogTitle>
+            <DialogDescription>
+              {type
+                ? `Used by ${type.run_count} ${type.run_count === 1 ? 'run' : 'runs'}. Changes apply to new runs only. Past runs keep the rule they were judged by.`
+                : 'For example: Smoke, Regression, Release check.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          <Field id="tname" label="Name" error={fieldError('name')}>
+            <Input id="tname" value={name} onChange={(e) => setName(e.target.value)} autoFocus={!type} />
+          </Field>
+
+          <Field id="tscope" label="Which cases">
+            <Select value={scope} onValueChange={setScope}>
+              <SelectTrigger id="tscope" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All test cases</SelectItem>
+                <SelectItem value="tags">Cases with these tags…</SelectItem>
+                <SelectItem value="folders">Cases in these folders…</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          {scope === 'tags' && (
+            <Field id="ttags" label="Tags" error={fieldError('scope_tags')} hint="Put a comma between the tags. A case with one of them is in the run.">
+              <Input id="ttags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="smoke, regression" />
+            </Field>
+          )}
+          {scope === 'folders' && (
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1.5 text-[13px] font-medium">Folders</legend>
+              {folders.data?.length === 0 && <p className="text-[13px] text-muted-foreground">This project has no folders yet.</p>}
+              {folders.data?.map((f) => (
+                <label key={f.id} className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={folderIds.includes(f.id)}
+                    onCheckedChange={(on) => setFolderIds(on ? [...folderIds, f.id] : folderIds.filter((x) => x !== f.id))}
+                  />
+                  {folderPath(folders.data, f.id)}
+                </label>
+              ))}
+              {fieldError('scope_folder_ids') && <p className="text-[13px] text-red">{fieldError('scope_folder_ids')}</p>}
+            </fieldset>
+          )}
+
+          <Field id="trule" label="Pass rule">
+            <Select value={rule} onValueChange={setRule}>
+              <SelectTrigger id="trule" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all_pass">Every case passes</SelectItem>
+                <SelectItem value="min_share">At least a share of the cases pass</SelectItem>
+                <SelectItem value="no_new_failures">No new failures compared with the last run of this type</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          {rule === 'min_share' && (
+            <Field id="tshare" label="Share that must pass (%)" error={fieldError('pass_share')}>
+              <Input id="tshare" type="number" min={1} max={100} className="w-24" value={share} onChange={(e) => setShare(e.target.value)} />
+            </Field>
+          )}
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={high} onCheckedChange={(on) => setHigh(on === true)} />
+            Also fails if any High-priority case fails
+          </label>
+
+          <p className="rounded-lg bg-muted px-3 py-2 text-[13px] text-ink-soft">
+            A {name.trim() || 'new'} run passes when {ruleText({ pass_rule: rule, pass_share: Number(share) || 0, fail_on_high: high })}.
+          </p>
+          {error && !error.field && <p className="text-[13px] text-red">{error.message}</p>}
+
+          <DialogFooter className="sm:justify-between">
+            {type ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-red hover:text-red"
+                onClick={() => {
+                  if (!confirm(`Delete ${type.name}? The ${type.run_count} past runs keep their results.`)) return
+                  remove.mutate(type.id, { onSuccess: onClose, onError: (err) => toast.error(errorText(err)) })
+                }}
+              >
+                Delete
+              </Button>
+            ) : (
+              <span />
+            )}
+            <span className="flex gap-2">
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={save.isPending || name.trim() === ''}>
+                Save
+              </Button>
+            </span>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}

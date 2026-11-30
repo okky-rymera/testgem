@@ -1,0 +1,598 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+
+import { api, ApiError } from './client'
+import type {
+  Activity,
+  Attachment,
+  AISettings,
+  AISettingsUpdate,
+  AIStatus,
+  Automation,
+  BugDraft,
+  CaseIssue,
+  DraftRequest,
+  GitHubSettings,
+  GitHubSettingsUpdate,
+  Inbox,
+  Queued,
+  SyncReport,
+  TestResult,
+  Case,
+  CaseCounts,
+  CaseCreate,
+  CaseList,
+  CaseMove,
+  CaseSave,
+  Folder,
+  FolderInput,
+  Group,
+  GroupInput,
+  KeyCheck,
+  Overview,
+  ProfileUpdate,
+  Project,
+  ProjectCreate,
+  ProjectUpdate,
+  ResultUpdate,
+  Run,
+  RowHistory,
+  RunCreate,
+  RunSummary,
+  RunType,
+  RunTypeInput,
+  Session,
+  SharedCreate,
+  SharedSave,
+  SharedStep,
+  SharedSummary,
+  SharedUsage,
+  SharedVersion,
+  Token,
+  User,
+  UserCreate,
+  UserUpdate,
+  Version,
+} from './types'
+
+// ---- Session ---------------------------------------------------------------
+
+export const useSession = () =>
+  useQuery({ queryKey: ['session'], queryFn: () => api<Session>('GET', '/session'), staleTime: 60_000 })
+
+/** The signed-in user. Use it only below the sign-in guard. */
+export function useMe(): User {
+  return useSession().data!.user!
+}
+
+export function canWrite(u: User) {
+  return u.role !== 'viewer'
+}
+export function canManage(u: User) {
+  return u.role === 'admin' || u.role === 'lead'
+}
+
+// ---- Members ---------------------------------------------------------------
+
+export const useUsers = () => useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('GET', '/users') })
+
+export function useCreateUser() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: UserCreate) => api<User>('POST', '/users', in_),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+  })
+}
+
+export function useUpdateUser() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...in_ }: Partial<UserUpdate> & { id: number }) => api<User>('PATCH', `/users/${id}`, in_),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+  })
+}
+
+// ---- Groups and projects ---------------------------------------------------
+
+export const useGroups = () => useQuery({ queryKey: ['groups'], queryFn: () => api<Group[]>('GET', '/groups') })
+
+export function useCreateGroup() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: GroupInput) => api<Group>('POST', '/groups', in_),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['groups'] }),
+  })
+}
+
+export const useProjects = () =>
+  useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('GET', '/projects') })
+
+export const useProject = (key: string) =>
+  useQuery({ queryKey: ['project', key], queryFn: () => api<Project>('GET', `/projects/${key}`) })
+
+export const useKeyCheck = (key: string, name: string, project?: string) =>
+  useQuery({
+    queryKey: ['key-check', key, name, project],
+    queryFn: () =>
+      api<KeyCheck>(
+        'GET',
+        `/key-check?${new URLSearchParams({ key, name, ...(project ? { project } : {}) })}`,
+      ),
+    enabled: key !== '' || name !== '',
+    placeholderData: (prev) => prev,
+  })
+
+export function useCreateProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: ProjectCreate) => api<Project>('POST', '/projects', in_),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+export function useUpdateProject(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: Partial<ProjectUpdate>) => api<Project>('PATCH', `/projects/${key}`, in_),
+    onSuccess: () => qc.invalidateQueries(),
+  })
+}
+
+export function useDeleteProject(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (confirm: string) =>
+      api<void>('DELETE', `/projects/${key}?${new URLSearchParams({ confirm })}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+// ---- Folders ---------------------------------------------------------------
+
+export const useFolders = (key: string, kind: 'case' | 'shared') =>
+  useQuery({
+    queryKey: ['folders', key, kind],
+    queryFn: () => api<Folder[]>('GET', `/projects/${key}/folders?kind=${kind}`),
+  })
+
+export function useFolderActions(key: string) {
+  const qc = useQueryClient()
+  const done = () => {
+    qc.invalidateQueries({ queryKey: ['folders', key] })
+    qc.invalidateQueries({ queryKey: ['cases', key] })
+  }
+  return {
+    create: useMutation({
+      mutationFn: (in_: FolderInput) => api<Folder>('POST', `/projects/${key}/folders`, in_),
+      onSuccess: done,
+    }),
+    rename: useMutation({
+      mutationFn: ({ id, name }: { id: number; name: string }) =>
+        api<void>('PATCH', `/projects/${key}/folders/${id}`, { name, kind: 'case', parent_id: null }),
+      onSuccess: done,
+    }),
+    remove: useMutation({
+      mutationFn: (id: number) => api<void>('DELETE', `/projects/${key}/folders/${id}`),
+      onSuccess: done,
+    }),
+  }
+}
+
+// ---- Test cases ------------------------------------------------------------
+
+export const useCases = (key: string, params: Record<string, string>) =>
+  useQuery({
+    queryKey: ['cases', key, params],
+    queryFn: () => api<CaseList>('GET', `/projects/${key}/cases?${new URLSearchParams(params)}`),
+    placeholderData: (prev) => prev,
+  })
+
+export const useTags = (key: string) =>
+  useQuery({ queryKey: ['tags', key], queryFn: () => api<string[]>('GET', `/projects/${key}/tags`) })
+
+export const useCase = (key: string, number: number | null) =>
+  useQuery({
+    queryKey: ['case', key, number],
+    queryFn: () => api<Case>('GET', `/projects/${key}/cases/${number}`),
+    enabled: number !== null,
+  })
+
+export const useCaseVersions = (key: string, number: number, enabled: boolean) =>
+  useQuery({
+    queryKey: ['case-versions', key, number],
+    queryFn: () => api<Version[]>('GET', `/projects/${key}/cases/${number}/versions`),
+    enabled,
+  })
+
+/** Refreshes all that can show a case of the project. */
+function useCaseChanged(key: string) {
+  const qc = useQueryClient()
+  return (c: Case) => {
+    qc.setQueryData(['case', key, c.number], c)
+    for (const k of ['cases', 'case-versions', 'folders', 'tags', 'shared', 'shared-usage', 'project'])
+      qc.invalidateQueries({ queryKey: [k, key] })
+    qc.invalidateQueries({ queryKey: ['projects'] })
+  }
+}
+
+export function useCreateCase(key: string) {
+  const changed = useCaseChanged(key)
+  return useMutation({
+    mutationFn: (in_: CaseCreate) => api<Case>('POST', `/projects/${key}/cases`, in_),
+    onSuccess: changed,
+  })
+}
+
+export function useSaveCase(key: string, number: number) {
+  const changed = useCaseChanged(key)
+  return useMutation({
+    mutationFn: (in_: CaseSave) => api<Case>('PUT', `/projects/${key}/cases/${number}`, in_),
+    onSuccess: changed,
+  })
+}
+
+export function useMoveCase(key: string, number: number) {
+  const changed = useCaseChanged(key)
+  return useMutation({
+    mutationFn: (in_: Partial<CaseMove>) => api<Case>('PATCH', `/projects/${key}/cases/${number}`, in_),
+    onSuccess: changed,
+  })
+}
+
+export function useRestoreCase(key: string, number: number) {
+  const changed = useCaseChanged(key)
+  return useMutation({
+    mutationFn: (version: number) =>
+      api<Case>('POST', `/projects/${key}/cases/${number}/restore`, { version }),
+    onSuccess: changed,
+  })
+}
+
+// ---- Shared steps ----------------------------------------------------------
+
+export const useSharedList = (key: string) =>
+  useQuery({
+    queryKey: ['shared', key],
+    queryFn: () => api<SharedSummary[]>('GET', `/projects/${key}/shared-steps`),
+  })
+
+export const useShared = (key: string, number: number | null) =>
+  useQuery({
+    queryKey: ['shared', key, number],
+    queryFn: () => api<SharedStep>('GET', `/projects/${key}/shared-steps/${number}`),
+    enabled: number !== null,
+  })
+
+export const useSharedUsage = (key: string, number: number | null) =>
+  useQuery({
+    queryKey: ['shared-usage', key, number],
+    queryFn: () => api<SharedUsage[]>('GET', `/projects/${key}/shared-steps/${number}/usage`),
+    enabled: number !== null,
+  })
+
+export function useSaveShared(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ number, ...in_ }: (SharedCreate | SharedSave) & { number: number | null }) =>
+      number === null
+        ? api<SharedStep>('POST', `/projects/${key}/shared-steps`, in_)
+        : api<SharedStep>('PUT', `/projects/${key}/shared-steps/${number}`, in_),
+    onSuccess: () => {
+      // A shared step shows inside cases, so the open cases must reload too.
+      for (const k of ['shared', 'case', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
+    },
+  })
+}
+
+// ---- Runs ------------------------------------------------------------------
+
+export const useRunTypes = (key: string) =>
+  useQuery({ queryKey: ['run-types', key], queryFn: () => api<RunType[]>('GET', `/projects/${key}/run-types`) })
+
+export function useRunTypeActions(key: string) {
+  const qc = useQueryClient()
+  const done = () => qc.invalidateQueries({ queryKey: ['run-types', key] })
+  return {
+    save: useMutation({
+      mutationFn: ({ id, ...in_ }: RunTypeInput & { id: number | null }) =>
+        id === null
+          ? api<RunType>('POST', `/projects/${key}/run-types`, in_)
+          : api<RunType>('PUT', `/projects/${key}/run-types/${id}`, in_),
+      onSuccess: done,
+    }),
+    remove: useMutation({
+      mutationFn: (id: number) => api<void>('DELETE', `/projects/${key}/run-types/${id}`),
+      onSuccess: done,
+    }),
+  }
+}
+
+export const useRuns = (key: string, status: string) =>
+  useQuery({
+    queryKey: ['runs', key, status],
+    queryFn: () => api<RunSummary[]>('GET', `/projects/${key}/runs?status=${status}`),
+    // Other testers work in the same runs. Keep the list fresh.
+    refetchInterval: 15_000,
+  })
+
+export const useRun = (key: string, number: number) =>
+  useQuery({
+    queryKey: ['run', key, number],
+    queryFn: () => api<Run>('GET', `/projects/${key}/runs/${number}`),
+    refetchInterval: (q) => (q.state.data?.status === 'open' ? 10_000 : false),
+  })
+
+export function useCreateRun(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: RunCreate) => api<Run>('POST', `/projects/${key}/runs`, in_),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['runs', key] }),
+  })
+}
+
+/** The actions on one run. Each gives the whole run back, and the screen shows it at once. */
+export function useRunActions(key: string, number: number) {
+  const qc = useQueryClient()
+  const done = (run: Run) => {
+    qc.setQueryData(['run', key, number], run)
+    qc.invalidateQueries({ queryKey: ['runs', key] })
+  }
+  const base = `/projects/${key}/runs/${number}`
+  return {
+    setResult: useMutation({
+      mutationFn: ({ id, ...in_ }: ResultUpdate & { id: number }) => api<Run>('PUT', `${base}/results/${id}`, in_),
+      onSuccess: done,
+    }),
+    assign: useMutation({
+      mutationFn: ({ item, assignee_id }: { item: number; assignee_id: number | null }) =>
+        api<Run>('PUT', `${base}/items/${item}/assignee`, { assignee_id }),
+      onSuccess: done,
+    }),
+    close: useMutation({ mutationFn: () => api<Run>('POST', `${base}/close`), onSuccess: done }),
+    reopen: useMutation({ mutationFn: () => api<Run>('POST', `${base}/reopen`), onSuccess: done }),
+  }
+}
+
+// ---- API tokens and Playwright ---------------------------------------------
+
+export const useTokens = () => useQuery({ queryKey: ['tokens'], queryFn: () => api<Token[]>('GET', '/tokens') })
+
+export function useTokenActions() {
+  const qc = useQueryClient()
+  const done = () => qc.invalidateQueries({ queryKey: ['tokens'] })
+  return {
+    create: useMutation({ mutationFn: (name: string) => api<Token>('POST', '/tokens', { name }), onSuccess: done }),
+    remove: useMutation({ mutationFn: (id: number) => api<void>('DELETE', `/tokens/${id}`), onSuccess: done }),
+  }
+}
+
+export const useAutomation = (key: string) =>
+  useQuery({
+    queryKey: ['automation', key],
+    queryFn: () => api<Automation>('GET', `/projects/${key}/automation`),
+    refetchInterval: 15_000,
+  })
+
+// ---- AI and GitHub ---------------------------------------------------------
+
+export const useAIStatus = () =>
+  useQuery({ queryKey: ['ai-status'], queryFn: () => api<AIStatus>('GET', '/ai/status'), refetchInterval: 20_000 })
+
+export const useAISettings = () =>
+  useQuery({ queryKey: ['ai-settings'], queryFn: () => api<AISettings>('GET', '/admin/ai'), refetchInterval: 20_000 })
+
+export function useAIActions() {
+  const qc = useQueryClient()
+  const done = (s?: AISettings) => {
+    if (s) qc.setQueryData(['ai-settings'], s)
+    else qc.invalidateQueries({ queryKey: ['ai-settings'] })
+    qc.invalidateQueries({ queryKey: ['ai-status'] })
+    qc.invalidateQueries({ queryKey: ['activity'] })
+  }
+  return {
+    update: useMutation({ mutationFn: (in_: Partial<AISettingsUpdate>) => api<AISettings>('PATCH', '/admin/ai', in_), onSuccess: done }),
+    test: useMutation({ mutationFn: () => api<TestResult>('POST', '/admin/ai/test'), onSuccess: () => done() }),
+    retry: useMutation({ mutationFn: (id: number) => api<AISettings>('POST', `/admin/ai/jobs/${id}/retry`), onSuccess: done }),
+  }
+}
+
+export const useGitHubSettings = () =>
+  useQuery({ queryKey: ['github-settings'], queryFn: () => api<GitHubSettings>('GET', '/admin/github') })
+
+export function useUpdateGitHub() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: Partial<GitHubSettingsUpdate>) => api<GitHubSettings>('PATCH', '/admin/github', in_),
+    onSuccess: (s) => {
+      qc.setQueryData(['github-settings'], s)
+      qc.invalidateQueries({ queryKey: ['activity'] })
+    },
+  })
+}
+
+export const useActivity = () =>
+  useQuery({ queryKey: ['activity'], queryFn: () => api<Activity[]>('GET', '/admin/activity') })
+
+export const useInbox = (key: string, show: '' | 'done') =>
+  useQuery({
+    queryKey: ['inbox', key, show],
+    queryFn: () => api<Inbox>('GET', `/projects/${key}/inbox?show=${show}`),
+    refetchInterval: 15_000,
+  })
+
+/** Accept, reject or undo a proposal. The change can show on any page, so all data loads again. */
+export function useDecide(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, action }: { id: number; action: 'accept' | 'reject' | 'undo' }) =>
+      api<void>('POST', `/projects/${key}/inbox/${id}/${action}`),
+    onSettled: () => qc.invalidateQueries(),
+  })
+}
+
+/** Removes the notice of a change that a rule accepted with "Accept and notify". */
+export function useMarkSeen(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api<void>('POST', `/projects/${key}/inbox-seen/${id}`),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['inbox', key] })
+      qc.invalidateQueries({ queryKey: ['project', key] })
+    },
+  })
+}
+
+export function useDraftWithAI(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: DraftRequest) => api<Queued>('POST', `/projects/${key}/ai/draft`, in_),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['ai-status'] }),
+  })
+}
+
+export function useSync(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<SyncReport>('POST', `/projects/${key}/sync`),
+    onSuccess: () => qc.invalidateQueries(),
+  })
+}
+
+export const useCaseIssues = (key: string, number: number) =>
+  useQuery({
+    queryKey: ['case-issues', key, number],
+    queryFn: () => api<CaseIssue[]>('GET', `/projects/${key}/cases/${number}/issues`),
+  })
+
+export function useCaseIssueActions(key: string, number: number) {
+  const qc = useQueryClient()
+  const done = (list: CaseIssue[]) => qc.setQueryData(['case-issues', key, number], list)
+  return {
+    link: useMutation({
+      mutationFn: (issue: string) => api<CaseIssue[]>('POST', `/projects/${key}/cases/${number}/issues`, { issue }),
+      onSuccess: done,
+    }),
+    unlink: useMutation({
+      mutationFn: (issue: number) => api<CaseIssue[]>('DELETE', `/projects/${key}/cases/${number}/issues/${issue}`),
+      onSuccess: done,
+    }),
+  }
+}
+
+/** The label and the bug of one failed result of a run. */
+export function useFailureActions(key: string, run: number) {
+  const qc = useQueryClient()
+  const done = (r: Run) => qc.setQueryData(['run', key, run], r)
+  const base = `/projects/${key}/runs/${run}/results`
+  return {
+    label: useMutation({
+      mutationFn: ({ id, label }: { id: number; label: string }) => api<Run>('PUT', `${base}/${id}/label`, { label }),
+      onSuccess: done,
+    }),
+    draftBug: useMutation({ mutationFn: (id: number) => api<BugDraft>('POST', `${base}/${id}/bug-draft`) }),
+    fileBug: useMutation({
+      mutationFn: ({ id, ...in_ }: BugDraft & { id: number }) => api<Run>('POST', `${base}/${id}/bug`, in_),
+      onSuccess: done,
+    }),
+  }
+}
+
+// ---- Overview, history undo, shared step history ---------------------------
+
+export const useOverview = (key: string) =>
+  useQuery({
+    queryKey: ['overview', key],
+    queryFn: () => api<Overview>('GET', `/projects/${key}/overview`),
+    refetchInterval: 30_000,
+  })
+
+export function useUndoVersion(key: string, number: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (version: number) => api<Case>('POST', `/projects/${key}/cases/${number}/versions/${version}/undo`),
+    onSuccess: () => qc.invalidateQueries(),
+  })
+}
+
+export const useSharedVersions = (key: string, number: number) =>
+  useQuery({
+    queryKey: ['shared', key, number, 'versions'],
+    queryFn: () => api<SharedVersion[]>('GET', `/projects/${key}/shared-steps/${number}/versions`),
+  })
+
+// ---- Attachments -----------------------------------------------------------
+
+export function useAttachmentActions(key: string, run: number) {
+  const qc = useQueryClient()
+  const done = () => qc.invalidateQueries({ queryKey: ['run', key, run] })
+  return {
+    upload: useMutation({
+      mutationFn: async ({ result, file }: { result: number; file: File }) => {
+        const form = new FormData()
+        form.append('file', file)
+        const res = await fetch(`/api/projects/${key}/runs/${run}/results/${result}/attachments`, { method: 'POST', body: form })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new ApiError(res.status, data.error ?? 'The file was not saved.')
+        return data as Attachment
+      },
+      onSuccess: done,
+    }),
+    remove: useMutation({ mutationFn: (id: string) => api<void>('DELETE', `/attachments/${id}`), onSuccess: done }),
+  }
+}
+
+// ---- Profile, smart views, issue of a failure ------------------------------
+
+export function useUpdateProfile() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: Partial<ProfileUpdate>) => api<User>('PATCH', '/me', in_),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['session'] })
+      qc.invalidateQueries({ queryKey: ['users'] })
+    },
+  })
+}
+
+export const useCaseCounts = (key: string) =>
+  useQuery({ queryKey: ['cases', key, 'counts'], queryFn: () => api<CaseCounts>('GET', `/projects/${key}/case-counts`) })
+
+export function useResultIssue(key: string, run: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, issue }: { id: number; issue: string }) => api<Run>('PUT', `/projects/${key}/runs/${run}/results/${id}/issue`, { issue }),
+    onSuccess: (r) => qc.setQueryData(['run', key, run], r),
+  })
+}
+
+// ---- Row history, case copy, shared step delete, groups ---------------------
+
+export const useRowHistory = (key: string, run: number, result: number) =>
+  useQuery({
+    queryKey: ['run', key, run, 'history', result],
+    queryFn: () => api<RowHistory[]>('GET', `/projects/${key}/runs/${run}/results/${result}/history`),
+  })
+
+export function useDuplicateCase(key: string, number: number) {
+  const changed = useCaseChanged(key)
+  return useMutation({ mutationFn: () => api<Case>('POST', `/projects/${key}/cases/${number}/duplicate`), onSuccess: changed })
+}
+
+export function useDeleteShared(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (number: number) => api<void>('DELETE', `/projects/${key}/shared-steps/${number}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['shared', key] }),
+  })
+}
+
+export function useGroupActions() {
+  const qc = useQueryClient()
+  const done = () => {
+    qc.invalidateQueries({ queryKey: ['groups'] })
+    qc.invalidateQueries({ queryKey: ['projects'] })
+  }
+  return {
+    rename: useMutation({ mutationFn: ({ id, ...in_ }: GroupInput & { id: number }) => api<Group>('PATCH', `/groups/${id}`, in_), onSuccess: done }),
+    remove: useMutation({ mutationFn: (id: number) => api<void>('DELETE', `/groups/${id}`), onSuccess: done }),
+  }
+}

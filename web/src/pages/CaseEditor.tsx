@@ -1,0 +1,542 @@
+import { MoreHorizontal, X } from 'lucide-react'
+import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useState } from 'react'
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
+import { toast } from 'sonner'
+
+import { ApiError, errorText } from '@/api/client'
+import {
+  canWrite,
+  useCase,
+  useCreateCase,
+  useDuplicateCase,
+  useFolders,
+  useMe,
+  useMoveCase,
+  useProject,
+  useSaveCase,
+  useUsers,
+} from '@/api/hooks'
+import type { Case, CaseContent } from '@/api/types'
+import { PageBar } from '@/components/AppShell'
+import { Pill, StatusPill, Tag } from '@/components/case-bits'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ago, emptyStep, folderPath, placeholders, priorityName } from '@/lib/helpers'
+
+import { DataEditor } from './case-editor/Data'
+import { History } from './case-editor/History'
+import { Issues } from './case-editor/Issues'
+import { GrowText, StepsEditor } from './case-editor/Steps'
+
+const blank: CaseContent = {
+  title: '',
+  preconditions: '',
+  priority: 'medium',
+  owner_id: null,
+  tags: [],
+  steps: [emptyStep()],
+  params: [],
+  rows: [],
+}
+
+/** The content with no server-only parts, to see if the person changed something. */
+function fingerprint(c: CaseContent) {
+  return JSON.stringify({
+    ...c,
+    steps: c.steps
+      .filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
+      .map((s) => (s.kind === 'shared' ? { n: s.shared_number } : { a: s.action.trim(), e: s.expected.trim() })),
+  })
+}
+
+/** The versions of the shared steps that the case shows, as one text. */
+function sharedVersions(c: Case | null) {
+  return (c?.steps ?? []).map((s) => (s.shared ? `${s.shared.number}.${s.shared.version}` : '')).join(',')
+}
+
+function content(c: Case): CaseContent {
+  const { title, preconditions, priority, owner_id, tags, steps, params, rows } = c
+  return { title, preconditions, priority, owner_id, tags, steps, params, rows }
+}
+
+export function CaseEditor() {
+  const { key = '', number: numberParam } = useParams()
+  const number = numberParam ? Number(numberParam) : null
+  const me = useMe()
+  const project = useProject(key)
+  const existing = useCase(key, number)
+
+  // An old project key in the address still works. Show the current key.
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (project.data && project.data.key !== key.toUpperCase())
+      navigate(`/p/${project.data.key}/cases${number ? `/${number}` : '/new'}`, { replace: true })
+  }, [project.data, key, number, navigate])
+
+  if (number !== null && existing.isPending) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>
+  if (number !== null && existing.isError)
+    return (
+      <div className="flex flex-col items-start gap-3 p-6 text-sm">
+        <p className="text-red">{errorText(existing.error)}</p>
+        <Button asChild variant="outline">
+          <Link to={`/p/${key}/cases`}>Back to the test cases</Link>
+        </Button>
+      </div>
+    )
+
+  return <Loaded projectKey={key} projectName={project.data?.name ?? key} incoming={existing.data ?? null} readOnly={!canWrite(me)} />
+}
+
+/**
+ * Holds the version that the editor works from. A newer version from the
+ * server (another member saved) must not wipe what the person typed. So the
+ * editor moves to the newer version only when it has no changes.
+ */
+function Loaded(props: { projectKey: string; projectName: string; incoming: Case | null; readOnly: boolean }) {
+  const { incoming } = props
+  const [base, setBase] = useState(incoming)
+  const [dirty, setDirty] = useState(false)
+  // Goes up when a shared step of the case got a new version, to show the editor again.
+  const [sharedRev, setSharedRev] = useState(0)
+
+  const newer = incoming !== null && base !== null && incoming.number === base.number && incoming.version !== base.version
+  if (incoming !== base && (!newer || !dirty)) {
+    // Same version (a move to a folder, the archive), another case, or no changes to lose.
+    // A change to a shared step makes no version of the case, but the steps on
+    // the screen are old then. With no changes to lose, show the editor again.
+    const sharedChanged = !dirty && sharedVersions(incoming) !== sharedVersions(base)
+    // The same editor stays on the screen, with the text that the person typed.
+    const sameEditor = incoming !== null && base !== null && incoming.number === base.number && incoming.version === base.version && !sharedChanged
+    if (sharedChanged) setSharedRev((n) => n + 1)
+    setBase(incoming)
+    // An editor that stays keeps its "has changes" state. A new editor starts with no changes.
+    if (!sameEditor) setDirty(false)
+  }
+
+  return (
+    <>
+      {newer && dirty && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 border-b bg-amber-soft px-6 py-2.5 text-[13px] text-amber">
+          Another member saved version {incoming.version} of this case. You cannot save your changes on top of it.
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (confirm(`Load version ${incoming.version}? Your changes that are not saved are lost.`)) {
+                setBase(incoming)
+                setDirty(false)
+              }
+            }}
+          >
+            Load version {incoming.version}
+          </Button>
+        </div>
+      )}
+      <Editor
+        // A new editor for each case and each version that it works from.
+        key={base === null ? 'new' : `${base.number}-${base.version}-${sharedRev}`}
+        projectKey={props.projectKey}
+        projectName={props.projectName}
+        saved={base}
+        readOnly={props.readOnly || Boolean(base?.archived)}
+        onDirty={setDirty}
+        onSaved={(c) => {
+          setBase(c)
+          setDirty(false)
+        }}
+      />
+    </>
+  )
+}
+
+function Editor(props: {
+  projectKey: string
+  projectName: string
+  saved: Case | null
+  readOnly: boolean
+  onDirty: (dirty: boolean) => void
+  onSaved: (c: Case) => void
+}) {
+  const { projectKey: key, saved, readOnly } = props
+  const me = useMe()
+  const navigate = useNavigate()
+  const [search] = useSearchParams()
+  const users = useUsers()
+  const folders = useFolders(key, 'case')
+  const create = useCreateCase(key)
+  const save = useSaveCase(key, saved?.number ?? 0)
+  const move = useMoveCase(key, saved?.number ?? 0)
+  const duplicate = useDuplicateCase(key, saved?.number ?? 0)
+
+  const start = useMemo(() => (saved ? content(saved) : blank), [saved])
+  const [draft, setDraft] = useState<CaseContent>(start)
+  const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : Number(search.get('folder')) || null)
+  const [tagText, setTagText] = useState('')
+  const [addParam, setAddParam] = useState<string | null>(null)
+  const set = (patch: Partial<CaseContent>) => setDraft((d) => ({ ...d, ...patch }))
+
+  const dirty = fingerprint(draft) !== fingerprint(start)
+  const busy = create.isPending || save.isPending
+  const { onDirty } = props
+  useEffect(() => onDirty(dirty), [dirty, onDirty])
+  const error = (create.error ?? save.error) as ApiError | Error | null
+
+  // Ask before the person leaves with changes that are not saved.
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !busy && currentLocation.pathname !== nextLocation.pathname)
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return
+    if (confirm('You have changes that are not saved. Leave this page and lose them?')) blocker.proceed()
+    else blocker.reset()
+    // Only the state matters. The blocker object is new on each render, and
+    // that must not ask the question a second time.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocker.state])
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+
+  const used = useMemo(() => {
+    const own = placeholders(draft.steps)
+    const shared = draft.steps.flatMap((s) =>
+      placeholders((s.shared?.steps ?? []).map((l) => ({ ...emptyStep(), ...l }))),
+    )
+    return [...new Set([...own, ...shared])]
+  }, [draft.steps])
+  const unknown = placeholders(draft.steps).filter((p) => !draft.params.some((x) => x.key === p))
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (saved) {
+      save.mutate(
+        { base_version: saved.version, ...draft },
+        {
+          onSuccess: (c) => {
+            toast.success(c.version === saved.version ? 'Nothing changed' : `Saved as version ${c.version}`)
+            props.onSaved(c)
+          },
+        },
+      )
+    } else {
+      create.mutate(
+        { folder_id: folderId, ...draft },
+        {
+          onSuccess: (c) => {
+            toast.success(`Created ${key}-${c.number}`)
+            navigate(`/p/${key}/cases/${c.number}`, { replace: true })
+          },
+        },
+      )
+    }
+  }
+
+  function addTag() {
+    const t = tagText.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
+    if (t && !draft.tags.includes(t)) set({ tags: [...draft.tags, t] })
+    setTagText('')
+  }
+  function tagKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault()
+      addTag()
+    } else if (e.key === 'Backspace' && tagText === '' && draft.tags.length > 0) {
+      set({ tags: draft.tags.slice(0, -1) })
+    }
+  }
+
+  const id = saved ? `${key}-${saved.number}` : 'New case'
+
+  return (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <PageBar
+        crumbs={[
+          <Link key="c1" to="/">Projects</Link>,
+          <Link key="c2" to={`/p/${key}/cases`}>{props.projectName}</Link>,
+          <Link key="c3" to={`/p/${key}/cases`}>Test cases</Link>,
+          <b key="c4" className="font-semibold">{id}</b>,
+        ]}
+      >
+        {!readOnly && (
+          <>
+            {dirty && saved && (
+              <Button type="button" variant="outline" onClick={() => setDraft(start)}>
+                Discard changes
+              </Button>
+            )}
+            <Button type="submit" disabled={busy || (saved !== null && !dirty) || draft.title.trim() === ''}>
+              {saved ? `Save as version ${saved.version + 1}` : 'Create case'}
+            </Button>
+          </>
+        )}
+        {saved && canWrite(me) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline" size="icon" aria-label="More actions">
+                <MoreHorizontal aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onSelect={() =>
+                  duplicate.mutate(undefined, {
+                    onSuccess: (c) => {
+                      toast.success(`Made the copy ${key}-${c.number}`)
+                      navigate(`/p/${key}/cases/${c.number}`)
+                    },
+                    onError: (err) => toast.error(errorText(err)),
+                  })
+                }
+              >
+                Duplicate
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() =>
+                  move.mutate(
+                    { archived: !saved.archived },
+                    { onSuccess: () => toast.success(saved.archived ? 'Taken out of the archive' : 'Archived') },
+                  )
+                }
+              >
+                {saved.archived ? 'Take out of the archive' : 'Archive'}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </PageBar>
+
+      <div className="flex flex-col gap-6 px-6 py-6 sm:px-8">
+        {error && (
+          <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
+            {error.message}
+          </p>
+        )}
+
+        {saved?.review_state === 'draft' && !saved.archived && (
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-[#C7D3FB] bg-[#F7F9FF] px-4 py-3 text-[13px] text-blue-dark">
+            <span className="flex-1">
+              <b className="font-semibold">The AI wrote this case.</b> It is a draft: it is not in runs until someone accepts it. You can change it here first.
+            </span>
+            <Button asChild size="sm" variant="outline">
+              <Link to={`/p/${key}/inbox`}>Review in the AI inbox</Link>
+            </Button>
+          </div>
+        )}
+        {saved?.sync_state === 'drifted' && (
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-[13px] text-amber">
+            <span className="flex-1">
+              <b className="font-semibold">The Playwright test of this case changed, and the case did not.</b> The AI checks if the steps must change. Its proposal comes to the AI inbox.
+            </span>
+            <Button asChild size="sm" variant="outline">
+              <Link to={`/p/${key}/inbox`}>Open the AI inbox</Link>
+            </Button>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded bg-[#F1F0EC] px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>
+            {saved && <StatusPill c={saved} />}
+            {saved?.archived && <Pill className="bg-[#EEEDE8] text-ink-soft">Archived</Pill>}
+            {draft.rows.length > 0 && (
+              <Pill className="bg-blue-soft text-blue-dark">
+                Data-driven · {draft.rows.length} {draft.rows.length === 1 ? 'row' : 'rows'}
+              </Pill>
+            )}
+            {saved && (
+              <span className="text-xs text-muted-foreground">
+                Version {saved.version} · saved {ago(saved.updated_at)}
+              </span>
+            )}
+            {saved?.code_file && (
+              <span className="font-mono text-xs text-muted-foreground" title="The Playwright test that reports for this case">
+                {saved.code_file}
+                {saved.code_line !== null && `:${saved.code_line}`}
+              </span>
+            )}
+          </div>
+          <input
+            aria-label="Title"
+            placeholder="Title of the test case"
+            value={draft.title}
+            disabled={readOnly}
+            autoFocus={!saved}
+            onChange={(e) => set({ title: e.target.value })}
+            className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-display text-[26px] font-semibold tracking-tight placeholder:text-muted-foreground/60 hover:border-border focus:border-input focus:outline-2 focus:outline-ring/40 disabled:hover:border-transparent"
+          />
+
+          <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+            <Meta label="Priority" id="priority">
+              <Select value={draft.priority} disabled={readOnly} onValueChange={(v) => set({ priority: v })}>
+                <SelectTrigger id="priority" size="sm" className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(priorityName).map(([v, n]) => (
+                    <SelectItem key={v} value={v}>
+                      {n}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Meta>
+            <Meta label="Owner" id="owner">
+              <Select
+                value={draft.owner_id === null ? 'none' : String(draft.owner_id)}
+                disabled={readOnly}
+                onValueChange={(v) => set({ owner_id: v === 'none' ? null : Number(v) })}
+              >
+                <SelectTrigger id="owner" size="sm" className="w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No owner</SelectItem>
+                  {users.data
+                    ?.filter((u) => !u.disabled || u.id === draft.owner_id)
+                    .map((u) => (
+                      <SelectItem key={u.id} value={String(u.id)}>
+                        {u.name}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </Meta>
+            <Meta label="Folder" id="folder">
+              <Select
+                value={folderId === null ? 'none' : String(folderId)}
+                disabled={readOnly}
+                onValueChange={(v) => {
+                  const next = v === 'none' ? null : Number(v)
+                  setFolderId(next)
+                  // A move is not a version of the case. It is saved at once.
+                  if (saved) move.mutate(next === null ? { no_folder: true } : { folder_id: next }, { onSuccess: () => toast.success('Moved') })
+                }}
+              >
+                <SelectTrigger id="folder" size="sm" className="w-52">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No folder</SelectItem>
+                  {folders.data?.map((f) => (
+                    <SelectItem key={f.id} value={String(f.id)}>
+                      {folderPath(folders.data, f.id)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Meta>
+            <Meta label="Tags" id="tags">
+              <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-md border border-input px-1.5 py-1 focus-within:outline-2 focus-within:outline-ring/40">
+                {draft.tags.map((t) => (
+                  <Tag key={t}>
+                    {t}
+                    {!readOnly && (
+                      <button type="button" aria-label={`Remove tag ${t}`} className="ml-1 align-middle" onClick={() => set({ tags: draft.tags.filter((x) => x !== t) })}>
+                        <X className="size-3" aria-hidden />
+                      </button>
+                    )}
+                  </Tag>
+                ))}
+                {!readOnly && (
+                  <input
+                    id="tags"
+                    value={tagText}
+                    onChange={(e) => setTagText(e.target.value)}
+                    onKeyDown={tagKey}
+                    onBlur={addTag}
+                    placeholder={draft.tags.length ? '' : 'Add a tag, then Enter'}
+                    className="h-6 w-36 bg-transparent px-1 text-[13px] outline-none placeholder:text-muted-foreground/70"
+                  />
+                )}
+              </div>
+            </Meta>
+          </div>
+        </div>
+
+        <Tabs defaultValue="steps">
+          <TabsList>
+            <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
+            {saved && <TabsTrigger value="history">History · {saved.versions}</TabsTrigger>}
+          </TabsList>
+
+          <TabsContent value="steps" className="flex flex-col gap-7 pt-4">
+            <Block title="Preconditions">
+              <GrowText
+                aria-label="Preconditions"
+                placeholder="What must be true before the first step. For example: a signed-in customer with one saved card."
+                value={draft.preconditions}
+                disabled={readOnly}
+                onChange={(e) => set({ preconditions: e.target.value })}
+                className="border-border"
+              />
+            </Block>
+
+            {saved && (
+              <Block title="Linked issues">
+                <Issues projectKey={key} number={saved.number} readOnly={readOnly} />
+              </Block>
+            )}
+
+            <Block title="Steps">
+              <StepsEditor projectKey={key} steps={draft.steps} readOnly={readOnly} onChange={(steps) => set({ steps })} />
+              {unknown.length > 0 && !readOnly && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
+                  The steps use {unknown.length === 1 ? 'a name' : 'names'} with no test data column:
+                  {unknown.map((p) => (
+                    <button key={p} type="button" onClick={() => setAddParam(p)} className="rounded border border-amber/40 bg-card px-2 py-0.5 font-mono text-xs hover:bg-amber-soft">
+                      {`{${p}}`} · Create parameter
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Block>
+
+            <Block title="Test data">
+              <DataEditor
+                params={draft.params}
+                rows={draft.rows}
+                usedInSteps={used}
+                readOnly={readOnly}
+                onChange={(params, rows) => set({ params, rows })}
+                addRequest={addParam}
+                onAddRequestDone={() => setAddParam(null)}
+              />
+            </Block>
+          </TabsContent>
+
+          {saved && (
+            <TabsContent value="history" className="pt-4">
+              <History projectKey={key} number={saved.number} canRestore={canWrite(me) && !saved.archived} />
+            </TabsContent>
+          )}
+        </Tabs>
+      </div>
+    </form>
+  )
+}
+
+function Meta({ label, id, children }: { label: string; id: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </Label>
+      {children}
+    </div>
+  )
+}
+
+function Block({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2.5">
+      <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</h2>
+      {children}
+    </section>
+  )
+}
+

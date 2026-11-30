@@ -1,0 +1,8 @@
+# Makes web/src/api/types.ts from the Go types. Run `make types`.
+packages:
+  - path: "github.com/testgem/testgem/internal/api"
+    output_path: "web/src/api/types.ts"
+    type_mappings:
+      time.Time: "string"
+    optional_type: "null"
+    enum_style: "union"

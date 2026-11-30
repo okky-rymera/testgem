@@ -1,0 +1,735 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+// ---- Run types -------------------------------------------------------------
+
+// scopeWhere gives the SQL condition for the cases of a run type. The case
+// table is c and its current version is v. Drafts and archived cases never
+// go in a run.
+func scopeWhere(kind string, tags []string, folders []int64, args *[]any) string {
+	base := "c.archived_at is null and c.review_state = 'accepted'"
+	add := func(v any) string {
+		*args = append(*args, v)
+		return fmt.Sprintf("$%d", len(*args))
+	}
+	switch kind {
+	case "tags":
+		return base + " and v.tags && " + add(tags) + "::text[]"
+	case "folders":
+		return base + ` and c.folder_id in (
+			with recursive tree as (
+				select id from folders where id = any(` + add(folders) + `::bigint[])
+				union all select f.id from folders f join tree on f.parent_id = tree.id)
+			select id from tree)`
+	}
+	return base
+}
+
+func (s *Server) listRunTypes(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	rows, err := s.pool.Query(r.Context(), `
+		select t.id, t.name, t.scope_kind, t.scope_tags, t.scope_folder_ids, t.pass_rule, t.pass_share, t.fail_on_high,
+		       (select count(*) from runs x where x.run_type_id = t.id)
+		from run_types t where t.project_id = $1 and t.deleted_at is null order by t.position, t.id`, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.RunType, error) {
+		var t api.RunType
+		return t, row.Scan(&t.ID, &t.Name, &t.ScopeKind, &t.ScopeTags, &t.ScopeFolderIDs, &t.PassRule, &t.PassShare, &t.FailOnHigh, &t.RunCount)
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	for i := range out {
+		args := []any{p.ID}
+		where := scopeWhere(out[i].ScopeKind, out[i].ScopeTags, out[i].ScopeFolderIDs, &args)
+		if err := s.pool.QueryRow(r.Context(), `
+			select count(*) from test_cases c join case_versions v on v.id = c.current_version_id
+			where c.project_id = $1 and `+where, args...).Scan(&out[i].CaseCount); err != nil {
+			fail(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func cleanRunType(in *api.RunTypeInput) error {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return errField("name", "Enter a name.")
+	}
+	if !slices.Contains([]string{"all", "tags", "folders"}, in.ScopeKind) {
+		return errField("scope_kind", "Choose which cases the run gets.")
+	}
+	tags := []string{}
+	for _, t := range in.ScopeTags {
+		if t = strings.ToLower(strings.TrimSpace(t)); t != "" && !slices.Contains(tags, t) {
+			tags = append(tags, t)
+		}
+	}
+	in.ScopeTags = tags
+	if in.ScopeFolderIDs == nil {
+		in.ScopeFolderIDs = []int64{}
+	}
+	if in.ScopeKind == "tags" && len(tags) == 0 {
+		return errField("scope_tags", "Add one tag or more.")
+	}
+	if in.ScopeKind == "folders" && len(in.ScopeFolderIDs) == 0 {
+		return errField("scope_folder_ids", "Choose one folder or more.")
+	}
+	if !slices.Contains([]string{"all_pass", "min_share", "no_new_failures"}, in.PassRule) {
+		return errField("pass_rule", "Choose a pass rule.")
+	}
+	if in.PassRule != "min_share" {
+		in.PassShare = 98
+	} else if in.PassShare < 1 || in.PassShare > 100 {
+		return errField("pass_share", "Use a number from 1 to 100.")
+	}
+	return nil
+}
+
+func (s *Server) createRunType(w http.ResponseWriter, r *http.Request) {
+	s.writeRunType(w, r, 0)
+}
+
+func (s *Server) updateRunType(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	s.writeRunType(w, r, id)
+}
+
+func (s *Server) writeRunType(w http.ResponseWriter, r *http.Request, id int64) {
+	p := currentProject(r)
+	var in api.RunTypeInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := cleanRunType(&in); err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	var err error
+	if id == 0 {
+		err = s.pool.QueryRow(r.Context(), `
+			insert into run_types (project_id, name, scope_kind, scope_tags, scope_folder_ids, pass_rule, pass_share, fail_on_high, position)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, (select coalesce(max(position), 0) + 1 from run_types where project_id = $1))
+			returning id`, p.ID, in.Name, in.ScopeKind, in.ScopeTags, in.ScopeFolderIDs, in.PassRule, in.PassShare, in.FailOnHigh).Scan(&id)
+	} else {
+		// A change applies to new runs only. A run keeps its own copy of the rule.
+		err = s.pool.QueryRow(r.Context(), `
+			update run_types set name = $3, scope_kind = $4, scope_tags = $5, scope_folder_ids = $6,
+				pass_rule = $7, pass_share = $8, fail_on_high = $9
+			where id = $1 and project_id = $2 and deleted_at is null returning id`,
+			id, p.ID, in.Name, in.ScopeKind, in.ScopeTags, in.ScopeFolderIDs, in.PassRule, in.PassShare, in.FailOnHigh).Scan(&id)
+	}
+	switch {
+	case isUniqueViolation(err):
+		writeFieldError(w, "name", "A run type with this name exists already.")
+	case errors.Is(err, pgx.ErrNoRows):
+		writeError(w, http.StatusNotFound, "No such run type.")
+	case err != nil:
+		fail(w, r, err)
+	default:
+		writeJSON(w, http.StatusOK, api.RunType{ID: id, Name: in.Name, ScopeKind: in.ScopeKind, ScopeTags: in.ScopeTags,
+			ScopeFolderIDs: in.ScopeFolderIDs, PassRule: in.PassRule, PassShare: in.PassShare, FailOnHigh: in.FailOnHigh})
+	}
+}
+
+// deleteRunType hides the run type. Past runs keep their results and the name.
+func (s *Server) deleteRunType(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	if _, err := s.pool.Exec(r.Context(), `update run_types set deleted_at = now() where id = $1 and project_id = $2 and deleted_at is null`,
+		id, currentProject(r).ID); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// seedRunTypes gives a new project three run types to start with.
+func seedRunTypes(ctx context.Context, tx pgx.Tx, projectID int64) error {
+	_, err := tx.Exec(ctx, `
+		insert into run_types (project_id, name, scope_kind, scope_tags, pass_rule, pass_share, fail_on_high, position) values
+			($1, 'Smoke',      'tags', '{smoke}',      'all_pass',  98, false, 1),
+			($1, 'Regression', 'tags', '{regression}', 'min_share', 98, true,  2),
+			($1, 'Full',       'all',  '{}',           'all_pass',  98, false, 3)`, projectID)
+	return err
+}
+
+// ---- Counts ----------------------------------------------------------------
+
+// itemStatus is the SQL for the one result of a run item: its worst row.
+// A failed row wins, then blocked, then a row that is not tested yet.
+const itemStatus = `(select case
+		when bool_or(rr.status = 'failed')   then 'failed'
+		when bool_or(rr.status = 'blocked')  then 'blocked'
+		when bool_or(rr.status = 'untested') then 'untested'
+		when bool_or(rr.status = 'passed')   then 'passed'
+		else 'skipped' end
+	from run_results rr where rr.run_item_id = i.id)`
+
+// itemStatusRule is itemStatus for the pass rule. A failure that has the label
+// "environment" is not a fault of the product or the test, so it does not
+// count against the run. It counts like a skipped row.
+const itemStatusRule = `(select case
+		when bool_or(rr.status = 'failed' and rr.failure_label is distinct from 'environment') then 'failed'
+		when bool_or(rr.status = 'blocked')  then 'blocked'
+		when bool_or(rr.status = 'untested') then 'untested'
+		when bool_or(rr.status = 'passed')   then 'passed'
+		else 'skipped' end
+	from run_results rr where rr.run_item_id = i.id)`
+
+const runSelect = `
+	select r.id, r.number, r.name, r.type_name, r.status, r.rule_met, r.pass_rule, r.pass_share, r.fail_on_high,
+	       r.environment, r.build, r.source, r.branch, r.commit_sha, u.id, u.name, r.created_at, r.closed_at,
+	       count(s.st), count(*) filter (where s.st = 'passed'), count(*) filter (where s.st = 'failed'),
+	       count(*) filter (where s.st = 'blocked'), count(*) filter (where s.st = 'skipped'),
+	       count(*) filter (where s.st = 'untested')
+	from runs r
+	left join users u on u.id = r.started_by
+	left join lateral (select ` + itemStatus + ` as st from run_items i where i.run_id = r.id) s on true`
+
+const runGroup = ` group by r.id, u.id`
+
+func scanRun(row pgx.Row) (int64, api.RunSummary, error) {
+	var id int64
+	var x api.RunSummary
+	var uid *int64
+	var uname *string
+	err := row.Scan(&id, &x.Number, &x.Name, &x.TypeName, &x.Status, &x.RuleMet, &x.PassRule, &x.PassShare, &x.FailOnHigh,
+		&x.Environment, &x.Build, &x.Source, &x.Branch, &x.Commit, &uid, &uname, &x.CreatedAt, &x.ClosedAt,
+		&x.Counts.Total, &x.Counts.Passed, &x.Counts.Failed, &x.Counts.Blocked, &x.Counts.Skipped, &x.Counts.Untested)
+	if uid != nil {
+		x.StartedBy = &api.UserRef{ID: *uid, Name: *uname}
+	}
+	return id, x, err
+}
+
+// ---- Runs ------------------------------------------------------------------
+
+func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
+	where := "r.project_id = $1"
+	switch r.URL.Query().Get("status") {
+	case "open":
+		where += " and r.status = 'open'"
+	case "closed":
+		where += " and r.status = 'closed'"
+	}
+	rows, err := s.pool.Query(r.Context(), runSelect+` where `+where+runGroup+` order by r.number desc limit 200`, currentProject(r).ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.RunSummary, error) {
+		_, x, err := scanRun(row)
+		return x, err
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type runContent struct {
+	Preconditions string        `json:"preconditions"`
+	Steps         []api.RunStep `json:"steps"`
+	Params        []api.Param   `json:"params"`
+	// Defaults of the shared step parameters, and which of them are secret.
+	Defaults       map[string]string `json:"defaults,omitempty"`
+	SecretDefaults []string          `json:"secret_defaults,omitempty"`
+}
+
+func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	var in api.RunCreate
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		writeFieldError(w, "name", "Enter a run name.")
+		return
+	}
+	var number int
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		typeName, rule, share, failHigh := "", "all_pass", 98, false
+		scopeKind, scopeTags, scopeFolders := "all", []string{}, []int64{}
+		if in.RunTypeID != nil {
+			err := tx.QueryRow(ctx, `
+				select name, pass_rule, pass_share, fail_on_high, scope_kind, scope_tags, scope_folder_ids
+				from run_types where id = $1 and project_id = $2 and deleted_at is null`, *in.RunTypeID, p.ID).
+				Scan(&typeName, &rule, &share, &failHigh, &scopeKind, &scopeTags, &scopeFolders)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errField("run_type_id", "This run type does not exist.")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		testers := in.SplitBetween
+		if len(testers) == 0 && in.AssigneeID != nil {
+			testers = []int64{*in.AssigneeID}
+		}
+		for _, id := range testers {
+			var ok bool
+			if err := tx.QueryRow(ctx, `select exists(select 1 from users where id = $1 and disabled_at is null)`, id).Scan(&ok); err != nil {
+				return err
+			}
+			if !ok {
+				return errField("assignee_id", "This member does not exist.")
+			}
+		}
+
+		// Which cases.
+		args := []any{p.ID}
+		var where string
+		switch {
+		case in.RepeatRun != nil:
+			args = append(args, *in.RepeatRun, in.RepeatOnlyFailed)
+			where = `c.archived_at is null and c.id in (
+				select i.case_id from run_items i join runs x on x.id = i.run_id
+				where x.project_id = $1 and x.number = $2 and (not $3 or ` + itemStatus + ` in ('failed', 'blocked')))`
+			// A repeat keeps the type of the earlier run.
+			err := tx.QueryRow(ctx, `select run_type_id, type_name, pass_rule, pass_share, fail_on_high from runs where project_id = $1 and number = $2`,
+				p.ID, *in.RepeatRun).Scan(&in.RunTypeID, &typeName, &rule, &share, &failHigh)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errField("repeat_run", "This run does not exist.")
+			}
+			if err != nil {
+				return err
+			}
+		case len(in.CaseNumbers) > 0:
+			args = append(args, in.CaseNumbers)
+			where = `c.archived_at is null and c.review_state = 'accepted' and c.number = any($2::int[])`
+		default:
+			where = scopeWhere(scopeKind, scopeTags, scopeFolders, &args)
+		}
+		rows, err := tx.Query(ctx, `
+			select c.id, v.id, c.automation from test_cases c join case_versions v on v.id = c.current_version_id
+			where c.project_id = $1 and `+where+` order by c.number`, args...)
+		if err != nil {
+			return err
+		}
+		type picked struct {
+			CaseID, VersionID int64
+			Automation        string
+		}
+		cases, err := pgx.CollectRows(rows, pgx.RowToStructByPos[picked])
+		if err != nil {
+			return err
+		}
+		if len(cases) == 0 {
+			return errStatus(http.StatusUnprocessableEntity, "No test cases match. A run needs one case or more.")
+		}
+
+		if err := tx.QueryRow(ctx, `
+			update projects set next_run_number = next_run_number + 1 where id = $1 returning next_run_number - 1`,
+			p.ID).Scan(&number); err != nil {
+			return err
+		}
+		var runID int64
+		if err := tx.QueryRow(ctx, `
+			insert into runs (project_id, number, name, run_type_id, type_name, pass_rule, pass_share, fail_on_high, environment, build, started_by)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+			p.ID, number, in.Name, in.RunTypeID, typeName, rule, share, failHigh,
+			strings.TrimSpace(in.Environment), strings.TrimSpace(in.Build), currentUser(r).ID).Scan(&runID); err != nil {
+			return err
+		}
+
+		// Copy each case into the run, with the shared steps written out.
+		batch := &pgx.Batch{}
+		for pos, c := range cases {
+			// With more than one tester, the cases go to them in turn.
+			var tester *int64
+			if len(testers) > 0 {
+				tester = &testers[pos%len(testers)]
+			}
+			itemID, rows, err := addRunItem(ctx, tx, p.ID, runID, c.CaseID, c.VersionID, c.Automation, pos, tester)
+			if err != nil {
+				return err
+			}
+			if len(rows) == 0 {
+				batch.Queue(`insert into run_results (run_item_id) values ($1)`, itemID)
+			}
+			for i, row := range rows {
+				batch.Queue(`insert into run_results (run_item_id, row_position, row_key, row_values) values ($1, $2, $3, $4)`,
+					itemID, i, row.RowKey, row.Values)
+			}
+		}
+		return tx.SendBatch(ctx, batch).Close()
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	s.writeRun(w, r, http.StatusCreated, p, number)
+}
+
+func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
+	n, _ := pathInt(r, "number")
+	s.writeRun(w, r, http.StatusOK, currentProject(r), int(n))
+}
+
+func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p api.Project, number int) {
+	ctx := r.Context()
+	id, sum, err := scanRun(s.pool.QueryRow(ctx, runSelect+` where r.project_id = $1 and r.number = $2`+runGroup, p.ID, number))
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "No such run.")
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out := api.Run{RunSummary: sum, ProjectKey: p.Key, Items: []api.RunItem{}}
+	if err := s.pool.QueryRow(ctx, `select ai_summary from runs where id = $1`, id).Scan(&out.AISummary); err != nil {
+		fail(w, r, err)
+		return
+	}
+	_, names, err := s.userNames(ctx)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		select i.id, c.number, v.version, i.title, i.priority, i.automation, i.assignee_id, i.content, `+itemStatus+`
+		from run_items i join test_cases c on c.id = i.case_id join case_versions v on v.id = i.case_version_id
+		where i.run_id = $1 order by i.position`, id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	index := map[int64]int{}
+	out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.RunItem, error) {
+		var it api.RunItem
+		var assignee *int64
+		var content runContent
+		err := row.Scan(&it.ID, &it.CaseNumber, &it.CaseVersion, &it.Title, &it.Priority, &it.Automation, &assignee, &content, &it.Status)
+		it.Assignee = userRef(names, assignee)
+		it.Preconditions, it.Steps, it.Params = content.Preconditions, content.Steps, content.Params
+		it.Defaults = content.Defaults
+		if it.Defaults == nil {
+			it.Defaults = map[string]string{}
+		}
+		if currentUser(r).Role == api.RoleViewer {
+			for _, k := range content.SecretDefaults {
+				it.Defaults[k] = secretMask
+			}
+		}
+		it.Results = []api.RunResult{}
+		return it, err
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	for i, it := range out.Items {
+		index[it.ID] = i
+	}
+
+	rows, err = s.pool.Query(ctx, `
+		select rr.run_item_id, rr.id, rr.row_position, rr.row_key::text, rr.row_values, rr.status, rr.actual, rr.step_marks,
+		       rr.source, rr.failure_label, rr.flaky, rr.tests, rr.issue_url, rr.executed_by, rr.executed_at
+		from run_results rr join run_items i on i.id = rr.run_item_id
+		where i.run_id = $1 order by rr.run_item_id, rr.row_position`, id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	files := map[int64][]api.Attachment{}
+	arows, err := s.pool.Query(ctx, `
+		select a.result_id, a.id::text, a.name, a.content_type, a.size
+		from run_attachments a join run_results rr on rr.id = a.result_id join run_items i on i.id = rr.run_item_id
+		where i.run_id = $1 order by a.created_at`, id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var fileOf int64
+	var att api.Attachment
+	if _, err := pgx.ForEachRow(arows, []any{&fileOf, &att.ID, &att.Name, &att.ContentType, &att.Size}, func() error {
+		files[fileOf] = append(files[fileOf], att)
+		return nil
+	}); err != nil {
+		fail(w, r, err)
+		return
+	}
+	viewer := currentUser(r).Role == api.RoleViewer
+	var itemID int64
+	var res api.RunResult
+	var by *int64
+	_, err = pgx.ForEachRow(rows, []any{&itemID, &res.ID, &res.RowPosition, &res.RowKey, &res.Values, &res.Status, &res.Actual,
+		&res.StepMarks, &res.Source, &res.FailureLabel, &res.Flaky, &res.Tests, &res.IssueURL, &by, &res.ExecutedAt}, func() error {
+		it := &out.Items[index[itemID]]
+		x := res
+		x.ExecutedBy = userRef(names, by)
+		if x.Attachments = files[x.ID]; x.Attachments == nil {
+			x.Attachments = []api.Attachment{}
+		}
+		if viewer {
+			for _, prm := range it.Params {
+				if prm.Type == api.ParamSecret && x.Values[prm.Key] != "" {
+					x.Values[prm.Key] = secretMask
+				}
+			}
+		}
+		it.Results = append(it.Results, x)
+		// The scan targets are used again for the next row.
+		res.Values, res.StepMarks, res.Tests = nil, nil, nil
+		return nil
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, status, out)
+}
+
+var resultStatuses = []string{"untested", "passed", "failed", "blocked", "skipped"}
+
+// putResult stores the result of one data row of one case in an open run.
+func (s *Server) putResult(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number, _ := pathInt(r, "number")
+	resultID, _ := pathInt(r, "result")
+	var in api.ResultUpdate
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !slices.Contains(resultStatuses, in.Status) {
+		writeFieldError(w, "status", "Choose a result.")
+		return
+	}
+	marks := map[string]string{}
+	for k, v := range in.StepMarks {
+		if v == "passed" || v == "failed" {
+			marks[k] = v
+		}
+	}
+	var by *int64
+	var at *time.Time
+	if in.Status != "untested" {
+		now := time.Now()
+		by, at = &currentUser(r).ID, &now
+	}
+	tag, err := s.pool.Exec(r.Context(), `
+		update run_results rr set status = $4, actual = $5, step_marks = $6, executed_by = $7, executed_at = $8, source = 'manual',
+			-- A failure label and a linked issue belong to one failure.
+			failure_label = case when $4 = 'failed' then rr.failure_label end,
+			issue_url = case when $4 = 'failed' then rr.issue_url else '' end
+		from run_items i join runs x on x.id = i.run_id
+		where rr.id = $3 and rr.run_item_id = i.id and x.project_id = $1 and x.number = $2 and x.status = 'open'`,
+		p.ID, number, resultID, in.Status, strings.TrimSpace(in.Actual), marks, by, at)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeError(w, http.StatusConflict, "This run is closed, or the result does not exist. Reload the page.")
+		return
+	}
+	s.writeRun(w, r, http.StatusOK, p, int(number))
+}
+
+func (s *Server) assignItem(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number, _ := pathInt(r, "number")
+	itemID, _ := pathInt(r, "item")
+	var in api.AssignRequest
+	if !readJSON(w, r, &in) {
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		update run_items i set assignee_id = $4 from runs x
+		where i.id = $3 and i.run_id = x.id and x.project_id = $1 and x.number = $2`, p.ID, number, itemID, in.AssigneeID)
+	if isForeignKeyViolation(err) {
+		writeFieldError(w, "assignee_id", "This member does not exist.")
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.writeRun(w, r, http.StatusOK, p, int(number))
+}
+
+// ruleMet judges a run by its own copy of the pass rule.
+func ruleMet(ctx context.Context, tx pgx.Tx, runID int64) (bool, error) {
+	var rule string
+	var share int
+	var failHigh bool
+	var typeID *int64
+	var projectID int64
+	var number int
+	if err := tx.QueryRow(ctx, `select pass_rule, pass_share, fail_on_high, run_type_id, project_id, number from runs where id = $1`,
+		runID).Scan(&rule, &share, &failHigh, &typeID, &projectID, &number); err != nil {
+		return false, err
+	}
+	var total, passed, skipped, highFailed, open int
+	if err := tx.QueryRow(ctx, `
+		select count(*), count(*) filter (where st = 'passed'), count(*) filter (where st = 'skipped'),
+		       count(*) filter (where st = 'failed' and priority = 'high'),
+		       count(*) filter (where st in ('untested', 'blocked'))
+		from (select i.priority, `+itemStatusRule+` as st from run_items i where i.run_id = $1) x`,
+		runID).Scan(&total, &passed, &skipped, &highFailed, &open); err != nil {
+		return false, err
+	}
+	if failHigh && highFailed > 0 {
+		return false, nil
+	}
+	counted := total - skipped // a skipped case does not count for or against the run
+	switch rule {
+	case "min_share":
+		return counted > 0 && passed*100 >= share*counted, nil
+	case "no_new_failures":
+		// A case with no result and a blocked case are not passed, as for
+		// the other rules. A run with no case that counts does not pass.
+		if counted == 0 || open > 0 {
+			return false, nil
+		}
+		// Compare with the last closed run of the same type before this one.
+		var newFailures int
+		err := tx.QueryRow(ctx, `
+			with prev as (
+				select id from runs where project_id = $2 and run_type_id is not distinct from $3
+					and status = 'closed' and number < $4 order by number desc limit 1)
+			select count(*) from run_items i
+			where i.run_id = $1 and `+itemStatusRule+` = 'failed'
+			  and not exists (select 1 from run_items i2 join prev on prev.id = i2.run_id
+			                  where i2.case_id = i.case_id and (select bool_or(rr.status = 'failed')
+			                        from run_results rr where rr.run_item_id = i2.id))`,
+			runID, projectID, typeID, number).Scan(&newFailures)
+		return newFailures == 0, err
+	}
+	return counted > 0 && passed == counted, nil
+}
+
+func (s *Server) closeRun(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number, _ := pathInt(r, "number")
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		var id int64
+		var status string
+		err := tx.QueryRow(ctx, `select id, status from runs where project_id = $1 and number = $2 for update`, p.ID, number).Scan(&id, &status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errStatus(http.StatusNotFound, "No such run.")
+		}
+		if err != nil {
+			return err
+		}
+		if status == "closed" {
+			return nil
+		}
+		met, err := ruleMet(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `update runs set status = 'closed', rule_met = $2, closed_at = now(), closed_by = $3 where id = $1`,
+			id, met, currentUser(r).ID)
+		return err
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	s.afterRunClosed(r.Context(), p.ID, int(number))
+	s.writeRun(w, r, http.StatusOK, p, int(number))
+}
+
+func (s *Server) reopenRun(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number, _ := pathInt(r, "number")
+	if _, err := s.pool.Exec(r.Context(), `
+		update runs set status = 'open', rule_met = null, closed_at = null, closed_by = null
+		where project_id = $1 and number = $2`, p.ID, number); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.writeRun(w, r, http.StatusOK, p, int(number))
+}
+
+// addRunItem copies one case into a run: the content of the version, with the
+// shared steps written out. It gives the data rows of the case back.
+func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versionID int64, automation string, pos int, assignee *int64) (int64, []api.DataRow, error) {
+	content, err := loadContent(ctx, tx, versionID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := attachShared(ctx, tx, projectID, content.Steps); err != nil {
+		return 0, nil, err
+	}
+	snap := runContent{Preconditions: content.Preconditions, Params: content.Params, Steps: []api.RunStep{}}
+	for _, st := range content.Steps {
+		if st.Shared == nil {
+			snap.Steps = append(snap.Steps, api.RunStep{Action: st.Action, Expected: st.Expected})
+			continue
+		}
+		for _, line := range st.Shared.Steps {
+			snap.Steps = append(snap.Steps, api.RunStep{Action: line.Action, Expected: line.Expected, SharedTitle: st.Shared.Title})
+		}
+		for _, prm := range st.Shared.Params {
+			if prm.Default == "" {
+				continue
+			}
+			if snap.Defaults == nil {
+				snap.Defaults = map[string]string{}
+			}
+			snap.Defaults[prm.Key] = prm.Default
+			if prm.Type == api.ParamSecret {
+				snap.SecretDefaults = append(snap.SecretDefaults, prm.Key)
+			}
+		}
+	}
+	var itemID int64
+	err = tx.QueryRow(ctx, `
+		insert into run_items (run_id, case_id, case_version_id, position, title, priority, automation, content, assignee_id)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+		runID, caseID, versionID, pos, content.Title, content.Priority, automation, snap, assignee).Scan(&itemID)
+	return itemID, content.Rows, err
+}
+
+// resultHistory gives the results of the same case in the runs before this
+// one, newest first. For a case with data rows it follows the same row.
+func (s *Server) resultHistory(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number, _ := pathInt(r, "number")
+	resultID, _ := pathInt(r, "result")
+	rows, err := s.pool.Query(r.Context(), `
+		select x2.number, x2.name, rr2.status, x2.created_at
+		from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
+		join run_items i2 on i2.case_id = i.case_id
+		join runs x2 on x2.id = i2.run_id and x2.number < x.number
+		join run_results rr2 on rr2.run_item_id = i2.id
+		     and ((rr.row_key is not null and rr2.row_key = rr.row_key) or (rr.row_key is null and rr2.row_position = rr.row_position))
+		where rr.id = $3 and x.project_id = $1 and x.number = $2 and rr2.status <> 'untested'
+		order by x2.number desc limit 5`, p.ID, number, resultID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[api.RowHistory])
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}

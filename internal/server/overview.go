@@ -1,0 +1,197 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+// getOverview gives the home page of a project: the newest run of each type,
+// what needs attention, and the pass rate of the last runs.
+func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	ctx := r.Context()
+	out := api.Overview{LatestByType: []api.RunSummary{}, Attention: []api.Attention{}, Trend: []api.TrendPoint{}}
+
+	var automated int
+	if err := s.pool.QueryRow(ctx, `
+		select count(*), count(*) filter (where automation = 'automated'), count(*) filter (where created_at > now() - interval '7 days')
+		from test_cases where project_id = $1 and archived_at is null and review_state = 'accepted'`,
+		p.ID).Scan(&out.Cases, &automated, &out.NewThisWeek); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if out.Cases > 0 {
+		out.AutomatedPct = int(math.Round(float64(automated) * 100 / float64(out.Cases)))
+	}
+
+	rows, err := s.pool.Query(ctx, runSelect+`
+		where r.id in (select distinct on (coalesce(type_name, '')) id from runs where project_id = $1
+		               order by coalesce(type_name, ''), number desc)`+runGroup+` order by r.number desc`, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if out.LatestByType, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.RunSummary, error) {
+		_, x, err := scanRun(row)
+		return x, err
+	}); err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	add := func(n int, title, text, link string) {
+		if n > 0 {
+			out.Attention = append(out.Attention, api.Attention{Count: n, Title: title, Text: text, Link: link})
+		}
+	}
+
+	// Failures of the newest closed runs that are product bugs or have no label yet.
+	var bugs, unlabelled int
+	if err := s.pool.QueryRow(ctx, `
+		select count(*) filter (where rr.failure_label = 'product_bug'), count(*) filter (where rr.failure_label is null)
+		from run_results rr join run_items i on i.id = rr.run_item_id
+		where rr.status = 'failed' and i.run_id in (
+			select distinct on (coalesce(type_name, '')) id from runs where project_id = $1 and status = 'closed'
+			order by coalesce(type_name, ''), number desc)`, p.ID).Scan(&bugs, &unlabelled); err != nil {
+		fail(w, r, err)
+		return
+	}
+	add(bugs, plural(bugs, "Product bug fails", "Product bugs fail")+" in the latest runs", "A person or the AI gave these failures the label \"Product bug\".", "/runs")
+	add(unlabelled, plural(unlabelled, "Failure", "Failures")+" with no cause yet", "Open the run and choose a cause, or wait for the AI labels.", "/runs")
+
+	var waiting int
+	kinds := []string{}
+	rows, err = s.pool.Query(ctx, `select kind, count(*) from ai_suggestions where project_id = $1 and status = 'pending' group by kind order by 2 desc`, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var kind string
+	var n int
+	names := map[string]string{"draft": "case drafts", "gap": "coverage gaps", "stale": "story changes", "label": "failure labels", "dup": "duplicates", "drift": "code drift"}
+	if _, err := pgx.ForEachRow(rows, []any{&kind, &n}, func() error {
+		waiting += n
+		kinds = append(kinds, fmt.Sprintf("%d %s", n, names[kind]))
+		return nil
+	}); err != nil {
+		fail(w, r, err)
+		return
+	}
+	add(waiting, plural(waiting, "AI suggestion waits", "AI suggestions wait")+" for review", strings.Join(kinds, " · "), "/inbox")
+
+	var drifted int
+	if err := s.pool.QueryRow(ctx, `select count(*) from test_cases where project_id = $1 and sync_state = 'drifted' and archived_at is null`, p.ID).Scan(&drifted); err != nil {
+		fail(w, r, err)
+		return
+	}
+	add(drifted, plural(drifted, "Case drifted", "Cases drifted")+" from code", "The test code changed, the case did not.", "/cases?status=drifted")
+
+	// Manual cases with no result in the open runs, by tester.
+	rows, err = s.pool.Query(ctx, `
+		select coalesce(u.name, 'Unassigned'), count(*) from run_items i join runs x on x.id = i.run_id
+		left join users u on u.id = i.assignee_id
+		where x.project_id = $1 and x.status = 'open' and `+itemStatus+` = 'untested'
+		group by 1 order by 2 desc`, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var left int
+	who := []string{}
+	var name string
+	if _, err := pgx.ForEachRow(rows, []any{&name, &n}, func() error {
+		left += n
+		who = append(who, fmt.Sprintf("%s %d", name, n))
+		return nil
+	}); err != nil {
+		fail(w, r, err)
+		return
+	}
+	add(left, plural(left, "Case", "Cases")+" left in the open runs", strings.Join(who, ", "), "/runs")
+
+	rows, err = s.pool.Query(ctx, runSelect+`
+		where r.id in (select id from runs where project_id = $1 and status = 'closed' order by number desc limit 14)`+runGroup+` order by r.number`, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if out.Trend, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.TrendPoint, error) {
+		_, x, err := scanRun(row)
+		t := api.TrendPoint{Run: x.Number, Name: x.Name, RuleMet: x.RuleMet != nil && *x.RuleMet}
+		if counted := x.Counts.Total - x.Counts.Skipped; counted > 0 {
+			t.PassRate = math.Round(float64(x.Counts.Passed)*1000/float64(counted)) / 10
+		}
+		return t, err
+	}); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// undoVersion undoes the AI change that made this version of the case. It is
+// the "Undo this change" of the case history.
+func (s *Server) undoVersion(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number := caseNumber(r)
+	version, _ := pathInt(r, "version")
+	var id int64
+	err := s.pool.QueryRow(r.Context(), `
+		select id from ai_suggestions where project_id = $1 and status in ('accepted', 'auto_accepted')
+		  and payload->>'type' = 'update' and (payload->>'case_number')::int = $2 and (result->>'to_version')::int = $3`,
+		p.ID, number, version).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "This version has no AI change to undo. Use \"Restore this version\" on an older version.")
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if s.refuseTester(w, r, id) {
+		return
+	}
+	if err := s.decide(r.Context(), p.ID, id, &currentUser(r).ID, "undo"); err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	c, err := s.readCase(r.Context(), p, number, currentUser(r))
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) listSharedVersions(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.pool.Query(r.Context(), `
+		select v.version, v.id = x.current_version_id, u.id, u.name, v.author_kind = 'ai', v.summary, jsonb_array_length(v.steps), v.created_at
+		from shared_steps x join shared_step_versions v on v.shared_step_id = x.id left join users u on u.id = v.author_id
+		where x.project_id = $1 and x.number = $2 order by v.version desc`, currentProject(r).ID, caseNumber(r))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.SharedVersion, error) {
+		var v api.SharedVersion
+		var uid *int64
+		var uname *string
+		err := row.Scan(&v.Version, &v.Current, &uid, &uname, &v.ByAI, &v.Summary, &v.StepCount, &v.CreatedAt)
+		if uid != nil {
+			v.Author = &api.UserRef{ID: *uid, Name: *uname}
+		}
+		return v, err
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}

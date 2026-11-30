@@ -1,0 +1,6 @@
+/node_modules/
+/.data/
+/.auth/
+/test-results/
+/playwright-report/
+/fixtures/**/test-results/

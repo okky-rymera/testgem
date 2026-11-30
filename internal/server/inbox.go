@@ -1,0 +1,743 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+const undoDays = 7
+
+type issueRef struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+}
+
+type sharedUse struct {
+	CaseNumber int `json:"case_number"`
+	From       int `json:"from"`  // index of the first step
+	Count      int `json:"count"` // how many steps
+}
+
+// sugPayload is the proposed change of a suggestion. Type says which fields
+// are in use.
+type sugPayload struct {
+	// Type: case (a draft case waits), label (failure labels), update (new
+	// content for a case), deleted (the test of a case is gone), shared
+	// (steps that repeat become a shared step).
+	Type string `json:"type"`
+
+	CaseNumber int       `json:"case_number,omitempty"`
+	Issue      *issueRef `json:"issue,omitempty"`
+
+	RunNumber int      `json:"run_number,omitempty"`
+	Label     string   `json:"label,omitempty"`
+	ResultIDs []int64  `json:"result_ids,omitempty"`
+	Cases     []string `json:"cases,omitempty"` // "CHK-12 Title", for the screen
+
+	BaseVersion int              `json:"base_version,omitempty"`
+	Content     *api.CaseContent `json:"content,omitempty"`
+	CodeHash    string           `json:"code_hash,omitempty"`
+	VerSource   string           `json:"ver_source,omitempty"` // code_drift | story_change
+
+	File string `json:"file,omitempty"`
+
+	// Redo is the job that made this proposal. When the case changes before a
+	// person decides, the proposal is out of date. testgem then drops it and
+	// runs the job again on the new version of the case.
+	RedoKind string      `json:"redo_kind,omitempty"`
+	Redo     *jobPayload `json:"redo,omitempty"`
+
+	SharedTitle string           `json:"shared_title,omitempty"`
+	Steps       []api.SharedLine `json:"steps,omitempty"`
+	Uses        []sharedUse      `json:"uses,omitempty"`
+}
+
+// sugResult is what an accept changed. The undo needs it.
+type sugResult struct {
+	FromVersion  int    `json:"from_version,omitempty"`
+	ToVersion    int    `json:"to_version,omitempty"`
+	SharedNumber int    `json:"shared_number,omitempty"`
+	OldFile      string `json:"old_file,omitempty"`
+	OldLine      *int   `json:"old_line,omitempty"`
+}
+
+type suggestion struct {
+	ID         int64
+	ProjectID  int64
+	Kind       string
+	Title      string
+	Confidence *int
+	Status     string
+	Payload    sugPayload
+	Result     sugResult
+	UndoUntil  *time.Time
+}
+
+var labelNames = map[string]string{"product_bug": "Product bug", "test_issue": "Test issue", "environment": "Environment"}
+
+// ruleKind gives the name of the auto-accept rule for a proposal. The rule
+// follows what the accept does, not where the proposal came from. An empty
+// name means that a person always decides.
+func ruleKind(p sugPayload) string {
+	switch p.Type {
+	case "case":
+		return "draft" // a new case, also when it comes from an issue or from a test with no case
+	case "label":
+		return "label"
+	case "shared":
+		return "dup"
+	case "update":
+		if p.VerSource == "code_drift" {
+			return "drift"
+		}
+		return "stale"
+	}
+	return "" // "deleted": the test can have moved to another file, so a person looks
+}
+
+// addSuggestion stores a proposal. Then it applies the auto-accept rule of
+// its kind.
+func (s *Server) addSuggestion(ctx context.Context, projectID int64, kind, title, why, source, sourceURL, model string, confidence *int, payload sugPayload) error {
+	var id int64
+	if err := s.pool.QueryRow(ctx, `
+		insert into ai_suggestions (project_id, kind, title, why, source, source_url, model, confidence, payload)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+		projectID, kind, title, why, source, sourceURL, model, confidence, payload).Scan(&id); err != nil {
+		return err
+	}
+	cfg, err := s.aiConfig(ctx)
+	if err != nil {
+		return err
+	}
+	rule, ok := cfg.Rules[ruleKind(payload)]
+	if !ok || rule.Locked || rule.Mode == "ask" {
+		return nil
+	}
+	if rule.MinConfidence > 0 && (confidence == nil || *confidence < rule.MinConfidence) {
+		return nil
+	}
+	// An auto-accept that fails is not an error of the job. The proposal
+	// stays in the inbox for a person.
+	if err := s.decide(ctx, projectID, id, nil, "accept"); err != nil {
+		var he *httpError
+		if !errors.As(err, &he) {
+			return err
+		}
+		return nil
+	}
+	// "Accept and notify": the change is done, and a notice waits in the
+	// inbox until a person marks it as seen.
+	if rule.Mode == "notify" {
+		_, err = s.pool.Exec(ctx, `update ai_suggestions set notice = true where id = $1 and status = 'auto_accepted'`, id)
+	}
+	return err
+}
+
+func loadSuggestion(ctx context.Context, tx pgx.Tx, projectID, id int64) (suggestion, error) {
+	g := suggestion{ID: id, ProjectID: projectID}
+	err := tx.QueryRow(ctx, `
+		select kind, title, confidence, status, payload, result, undo_until from ai_suggestions
+		where id = $1 and project_id = $2 for update`, id, projectID).
+		Scan(&g.Kind, &g.Title, &g.Confidence, &g.Status, &g.Payload, &g.Result, &g.UndoUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errStatus(http.StatusNotFound, "No such proposal.")
+	}
+	return g, err
+}
+
+// decide accepts, rejects or undoes a proposal. user is nil when an
+// auto-accept rule decides.
+func (s *Server) decide(ctx context.Context, projectID, id int64, user *int64, action string) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		g, err := loadSuggestion(ctx, tx, projectID, id)
+		if err != nil {
+			return err
+		}
+		var key string
+		if err := tx.QueryRow(ctx, `select key from projects where id = $1`, projectID).Scan(&key); err != nil {
+			return err
+		}
+		status := ""
+		switch action {
+		case "accept":
+			if g.Status != "pending" {
+				return errStatus(http.StatusConflict, "This proposal is not waiting any more. Reload the inbox.")
+			}
+			if g.Result, err = applySuggestion(ctx, tx, key, g, user); err != nil {
+				return err
+			}
+			status = "accepted"
+			if user == nil {
+				status = "auto_accepted"
+			}
+		case "reject":
+			if g.Status != "pending" {
+				return errStatus(http.StatusConflict, "This proposal is not waiting any more. Reload the inbox.")
+			}
+			if g.Payload.Type == "case" {
+				// The draft case leaves the lists. Its number is not used again.
+				if _, err := tx.Exec(ctx, `update test_cases set archived_at = now() where project_id = $1 and number = $2`,
+					projectID, g.Payload.CaseNumber); err != nil {
+					return err
+				}
+			}
+			status = "rejected"
+		case "undo":
+			if g.Status != "accepted" && g.Status != "auto_accepted" {
+				return errStatus(http.StatusConflict, "Only an accepted proposal can be undone.")
+			}
+			if g.UndoUntil == nil || g.UndoUntil.Before(time.Now()) {
+				return errStatus(http.StatusConflict, fmt.Sprintf("The %d days for an undo are over. Change it by hand.", undoDays))
+			}
+			if err := undoSuggestion(ctx, tx, key, g, user); err != nil {
+				return err
+			}
+			status = "undone"
+		default:
+			return errStatus(http.StatusBadRequest, "No such action.")
+		}
+		if _, err := tx.Exec(ctx, `
+			update ai_suggestions set status = $2, result = $3, decided_by = $4, decided_at = now(),
+				undo_until = case when $2 in ('accepted', 'auto_accepted') then now() + make_interval(days => $5) else undo_until end
+			where id = $1`, id, status, g.Result, user, undoDays); err != nil {
+			return err
+		}
+		verb := map[string]string{"accepted": "accepted", "auto_accepted": "accepted automatically", "rejected": "rejected", "undone": "undid"}[status]
+		text := fmt.Sprintf("%s the AI proposal: %s", strings.ToUpper(verb[:1])+verb[1:], g.Title)
+		if user == nil {
+			text = "An auto-accept rule accepted the AI proposal: " + g.Title
+		}
+		logActivity(ctx, tx, &projectID, user, text)
+		return nil
+	})
+}
+
+// aiMeta makes the version data for a change that the AI wrote and a person
+// or a rule accepted.
+func aiMeta(source, summary, why string, user *int64) versionMeta {
+	m := versionMeta{AuthorKind: "ai", Source: source, Acceptance: "accepted", AcceptedBy: user, Summary: summary, Why: why}
+	if user == nil {
+		m.Acceptance = "auto_accepted"
+	}
+	return m
+}
+
+func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, user *int64) (sugResult, error) {
+	p := g.Payload
+	res := sugResult{}
+	acceptance := "accepted"
+	if user == nil {
+		acceptance = "auto_accepted"
+	}
+	switch p.Type {
+	case "case":
+		var caseID int64
+		err := tx.QueryRow(ctx, `
+			update test_cases set review_state = 'accepted' where project_id = $1 and number = $2 and archived_at is null
+			returning id`, g.ProjectID, p.CaseNumber).Scan(&caseID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return res, errStatus(http.StatusConflict, "The draft case is not there any more. Reject this proposal.")
+		}
+		if err != nil {
+			return res, err
+		}
+		if _, err := tx.Exec(ctx, `
+			update case_versions set acceptance = $2, accepted_by = $3,
+				undo_until = case when $2 = 'auto_accepted' then now() + make_interval(days => $4) end
+			where case_id = $1 and acceptance = 'pending'`, caseID, acceptance, user, undoDays); err != nil {
+			return res, err
+		}
+		if p.Issue != nil {
+			if _, err := tx.Exec(ctx, `
+				insert into case_issues (case_id, repo, number, title, state, url) values ($1, $2, $3, $4, 'open', $5)
+				on conflict do nothing`, caseID, p.Issue.Repo, p.Issue.Number, p.Issue.Title, p.Issue.URL); err != nil {
+				return res, err
+			}
+		}
+
+	case "label":
+		if _, err := tx.Exec(ctx, `
+			update run_results rr set failure_label = $3 from run_items i join runs x on x.id = i.run_id
+			where rr.id = any($2) and rr.run_item_id = i.id and x.project_id = $1 and rr.status = 'failed'`,
+			g.ProjectID, p.ResultIDs, p.Label); err != nil {
+			return res, err
+		}
+		if err := rejudge(ctx, tx, g.ProjectID, p.RunNumber); err != nil {
+			return res, err
+		}
+
+	case "update":
+		id, version, _, err := lockCase(ctx, tx, g.ProjectID, p.CaseNumber)
+		if err != nil {
+			return res, err
+		}
+		if version != p.BaseVersion {
+			return res, errStatus(http.StatusConflict, fmt.Sprintf(
+				"%s-%d changed after the AI wrote this proposal (it is at version %d now). Reject the proposal. The next sync makes a new one.",
+				key, p.CaseNumber, version))
+		}
+		content := *p.Content
+		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &content)
+		if err != nil {
+			return res, err
+		}
+		if err := insertVersion(ctx, tx, id, version+1, content, sharedIDs, aiMeta(p.VerSource, g.Title, "", user)); err != nil {
+			return res, err
+		}
+		if p.VerSource == "code_drift" {
+			code := ""
+			if p.Redo != nil {
+				code = p.Redo.Code
+			}
+			if _, err := tx.Exec(ctx, `update test_cases set sync_state = 'in_sync', code_hash = $2, code_text = $3 where id = $1`, id, p.CodeHash, code); err != nil {
+				return res, err
+			}
+		}
+		if err := supersede(ctx, tx, g.ProjectID, p.CaseNumber, g.ID); err != nil {
+			return res, err
+		}
+		res.FromVersion, res.ToVersion = version, version+1
+
+	case "deleted":
+		err := tx.QueryRow(ctx, `
+			with old as (select id, code_file, code_line from test_cases where project_id = $1 and number = $2 for update)
+			update test_cases c set automation = 'manual', sync_state = 'none', code_file = '', code_line = null, code_hash = ''
+			from old where c.id = old.id returning old.code_file, old.code_line`, g.ProjectID, p.CaseNumber).Scan(&res.OldFile, &res.OldLine)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return res, errStatus(http.StatusConflict, "The case is not there any more. Reject this proposal.")
+		}
+		if err != nil {
+			return res, err
+		}
+
+	case "shared":
+		n, err := applyShared(ctx, tx, key, g, user)
+		if err != nil {
+			return res, err
+		}
+		res.SharedNumber = n
+
+	default:
+		return res, fmt.Errorf("unknown suggestion type %q", p.Type)
+	}
+	return res, nil
+}
+
+// applyShared makes the shared step and puts it in each case, in place of
+// the steps that repeat.
+func applyShared(ctx context.Context, tx pgx.Tx, key string, g suggestion, user *int64) (int, error) {
+	p := g.Payload
+	var number int
+	if err := tx.QueryRow(ctx, `
+		update projects set next_shared_number = next_shared_number + 1 where id = $1 returning next_shared_number - 1`,
+		g.ProjectID).Scan(&number); err != nil {
+		return 0, err
+	}
+	var sharedID int64
+	if err := tx.QueryRow(ctx, `insert into shared_steps (project_id, number) values ($1, $2) returning id`, g.ProjectID, number).Scan(&sharedID); err != nil {
+		return 0, err
+	}
+	content := api.SharedContent{Title: p.SharedTitle, Steps: p.Steps, Params: []api.SharedParam{}}
+	m := aiMeta("duplicate", "Created from steps that repeat", "", user)
+	if err := insertSharedVersion(ctx, tx, sharedID, 1, content, m); err != nil {
+		return 0, err
+	}
+	for _, use := range p.Uses {
+		id, version, vid, err := lockCase(ctx, tx, g.ProjectID, use.CaseNumber)
+		if err != nil {
+			return 0, err
+		}
+		c, err := loadContent(ctx, tx, vid)
+		if err != nil {
+			return 0, err
+		}
+		// The steps must still be the ones that the proposal saw.
+		ok := use.From >= 0 && use.From+use.Count <= len(c.Steps) && use.Count == len(p.Steps)
+		for i := 0; ok && i < use.Count; i++ {
+			st := c.Steps[use.From+i]
+			ok = st.Kind == api.StepInline && normStep(st.Action, st.Expected) == normStep(p.Steps[i].Action, p.Steps[i].Expected)
+		}
+		if !ok {
+			return 0, errStatus(http.StatusConflict, fmt.Sprintf(
+				"%s-%d changed after testgem made this proposal. Reject the proposal. The next sync makes a new one.", key, use.CaseNumber))
+		}
+		steps := append([]api.Step{}, c.Steps[:use.From]...)
+		steps = append(steps, api.Step{Kind: api.StepShared, SharedNumber: &number})
+		c.Steps = append(steps, c.Steps[use.From+use.Count:]...)
+		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &c)
+		if err != nil {
+			return 0, err
+		}
+		summary := fmt.Sprintf("Steps replaced with the shared step %s-S%d", key, number)
+		if err := insertVersion(ctx, tx, id, version+1, c, sharedIDs, aiMeta("shared_step", summary, "", user)); err != nil {
+			return 0, err
+		}
+		if err := supersede(ctx, tx, g.ProjectID, use.CaseNumber, 0); err != nil {
+			return 0, err
+		}
+	}
+	return number, nil
+}
+
+func normStep(action, expected string) string {
+	return strings.ToLower(strings.Join(strings.Fields(action), " ")) + "\x00" + strings.ToLower(strings.Join(strings.Fields(expected), " "))
+}
+
+func undoSuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, user *int64) error {
+	p := g.Payload
+	switch p.Type {
+	case "case":
+		_, err := tx.Exec(ctx, `update test_cases set archived_at = now() where project_id = $1 and number = $2`, g.ProjectID, p.CaseNumber)
+		return err
+	case "label":
+		if _, err := tx.Exec(ctx, `
+			update run_results rr set failure_label = null from run_items i join runs x on x.id = i.run_id
+			where rr.id = any($2) and rr.run_item_id = i.id and x.project_id = $1 and rr.failure_label = $3`,
+			g.ProjectID, p.ResultIDs, p.Label); err != nil {
+			return err
+		}
+		return rejudge(ctx, tx, g.ProjectID, p.RunNumber)
+	case "update":
+		id, version, _, err := lockCase(ctx, tx, g.ProjectID, p.CaseNumber)
+		if err != nil {
+			return err
+		}
+		// The undo puts the content of the old version back. A version that
+		// someone saved after the AI change would lose its changes.
+		if version != g.Result.ToVersion {
+			return errStatus(http.StatusConflict, fmt.Sprintf(
+				"%s-%d has newer changes (it is at version %d now). An undo would remove them. To go back anyway, restore version %d in the case history.",
+				key, p.CaseNumber, version, g.Result.FromVersion))
+		}
+		var vid int64
+		if err := tx.QueryRow(ctx, `select id from case_versions where case_id = $1 and version = $2`, id, g.Result.FromVersion).Scan(&vid); err != nil {
+			return err
+		}
+		content, err := loadContent(ctx, tx, vid)
+		if err != nil {
+			return err
+		}
+		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &content)
+		if err != nil {
+			return err
+		}
+		m := versionMeta{AuthorKind: "user", AuthorID: user, Source: "undo", Acceptance: "direct",
+			Summary: fmt.Sprintf("Undid the AI change of version %d", g.Result.ToVersion), RestoredFrom: &g.Result.FromVersion}
+		if user == nil {
+			m.AuthorKind = "ai"
+		}
+		if err := insertVersion(ctx, tx, id, version+1, content, sharedIDs, m); err != nil {
+			return err
+		}
+		if err := supersede(ctx, tx, g.ProjectID, p.CaseNumber, 0); err != nil {
+			return err
+		}
+		if p.VerSource == "code_drift" {
+			// The case and its test differ again. The old code hash stays, so
+			// the sync does not propose the same change a second time.
+			_, err = tx.Exec(ctx, `update test_cases set sync_state = 'drifted' where id = $1`, id)
+		}
+		return err
+	case "deleted":
+		_, err := tx.Exec(ctx, `
+			update test_cases set automation = 'automated', code_file = $3, code_line = $4
+			where project_id = $1 and number = $2`, g.ProjectID, p.CaseNumber, g.Result.OldFile, g.Result.OldLine)
+		return err
+	}
+	return errStatus(http.StatusConflict, "This kind of proposal has no undo. Change it by hand.")
+}
+
+// supersede drops the proposals that were written for an older version of the
+// case, and asks the AI again. except is the proposal that makes the new
+// version, or 0.
+func supersede(ctx context.Context, tx pgx.Tx, projectID int64, caseNumber int, except int64) error {
+	rows, err := tx.Query(ctx, `
+		update ai_suggestions set status = 'rejected', decided_at = now(),
+			why = why || ' (Dropped: the case changed before someone decided. The AI checks the new version.)'
+		where project_id = $1 and status = 'pending' and id <> $3
+		  and payload->>'type' = 'update' and (payload->>'case_number')::int = $2
+		returning payload`, projectID, caseNumber, except)
+	if err != nil {
+		return err
+	}
+	old, err := pgx.CollectRows(rows, pgx.RowTo[sugPayload])
+	if err != nil {
+		return err
+	}
+	for _, p := range old {
+		if p.Redo == nil || p.RedoKind == "" {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `insert into ai_jobs (kind, project_id, payload) values ($1, $2, $3)`, p.RedoKind, projectID, p.Redo); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rejudge judges a closed run again after its failure labels changed.
+func rejudge(ctx context.Context, tx pgx.Tx, projectID int64, runNumber int) error {
+	var id int64
+	var status string
+	err := tx.QueryRow(ctx, `select id, status from runs where project_id = $1 and number = $2 for update`, projectID, runNumber).Scan(&id, &status)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != "closed") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	met, err := ruleMet(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `update runs set rule_met = $2 where id = $1`, id, met)
+	return err
+}
+
+// ---- What the inbox shows --------------------------------------------------
+
+func caseLines(op string, c api.CaseContent, key string) []api.ChangeLine {
+	out := []api.ChangeLine{}
+	if c.Preconditions != "" {
+		out = append(out, api.ChangeLine{Op: op, Text: "Preconditions: " + c.Preconditions})
+	}
+	for i, st := range c.Steps {
+		out = append(out, api.ChangeLine{Op: op, Text: fmt.Sprintf("%d. %s", i+1, stepText(key, st))})
+	}
+	if len(c.Params) > 0 {
+		keys := []string{}
+		for _, p := range c.Params {
+			keys = append(keys, p.Key)
+		}
+		out = append(out, api.ChangeLine{Op: op, Text: fmt.Sprintf("Test data: %s · %d rows", strings.Join(keys, ", "), len(c.Rows))})
+	}
+	return out
+}
+
+// present fills the parts of a suggestion that the screen shows.
+func (s *Server) present(ctx context.Context, key string, projectID int64, g *api.Suggestion, p sugPayload) error {
+	g.Change = []api.ChangeLine{}
+	g.Type = p.Type
+	switch p.Type {
+	case "case":
+		g.CaseNumber = &p.CaseNumber
+		g.AcceptLabel = "Accept case"
+		var vid int64
+		var automation string
+		err := s.pool.QueryRow(ctx, `select current_version_id, automation from test_cases where project_id = $1 and number = $2`,
+			projectID, p.CaseNumber).Scan(&vid, &automation)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		c, err := loadContent(ctx, s.pool, vid)
+		if err != nil {
+			return err
+		}
+		head := fmt.Sprintf("New case %s-%d · %s priority", key, p.CaseNumber, c.Priority)
+		if len(c.Tags) > 0 {
+			head += " · " + strings.Join(c.Tags, ", ")
+		}
+		g.Change = append([]api.ChangeLine{{Op: "ctx", Text: head}}, caseLines("add", c, key)...)
+		switch {
+		case automation == "automated":
+			g.After = fmt.Sprintf("Adds the case as Automated. Add the tag @%s-%d to the test, so that its results go to this case.", key, p.CaseNumber)
+		case p.Issue != nil:
+			g.After = fmt.Sprintf("Adds the case as Manual and links it to #%d.", p.Issue.Number)
+		default:
+			g.After = "Adds the case as Manual. You can automate it later."
+		}
+	case "label":
+		g.RunNumber = &p.RunNumber
+		g.AcceptLabel = "Apply labels"
+		for _, c := range p.Cases {
+			g.Change = append(g.Change, api.ChangeLine{Op: "add", Text: c + " → " + labelNames[p.Label]})
+		}
+		g.After = "Labels the results. It does not change cases or code."
+		if p.Label == "environment" {
+			g.After = "Labels the results. They do not count against the pass rule of the run."
+		}
+	case "update":
+		g.CaseNumber = &p.CaseNumber
+		g.AcceptLabel = "Update case"
+		var vid int64
+		err := s.pool.QueryRow(ctx, `
+			select v.id from test_cases c join case_versions v on v.case_id = c.id
+			where c.project_id = $1 and c.number = $2 and v.version = $3`, projectID, p.CaseNumber, p.BaseVersion).Scan(&vid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		old, err := loadContent(ctx, s.pool, vid)
+		if err != nil {
+			return err
+		}
+		for _, ch := range diffContent(key, old, *p.Content, func(*int64) string { return "" }) {
+			g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: ch.Field})
+			if ch.Old != "" {
+				g.Change = append(g.Change, api.ChangeLine{Op: "del", Text: ch.Old})
+			}
+			if ch.New != "" {
+				g.Change = append(g.Change, api.ChangeLine{Op: "add", Text: ch.New})
+			}
+		}
+		g.After = fmt.Sprintf("Updates %s-%d. The old version stays in the case history.", key, p.CaseNumber)
+	case "deleted":
+		g.CaseNumber = &p.CaseNumber
+		g.AcceptLabel = "Mark manual"
+		g.Change = append(g.Change, api.ChangeLine{Op: "del", Text: p.File})
+		g.After = "Marks the case as Manual. Reject if the test moved to another file; the next report links it again."
+	case "shared":
+		g.AcceptLabel = "Create shared step"
+		g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: "New shared step: " + p.SharedTitle})
+		for i, st := range p.Steps {
+			text := st.Action
+			if st.Expected != "" {
+				text += " → " + st.Expected
+			}
+			g.Change = append(g.Change, api.ChangeLine{Op: "add", Text: fmt.Sprintf("%d. %s", i+1, text)})
+		}
+		for _, u := range p.Uses {
+			g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: fmt.Sprintf("%s-%d: steps %d to %d use the shared step", key, u.CaseNumber, u.From+1, u.From+u.Count)})
+		}
+		g.After = fmt.Sprintf("%d cases will use the shared step. Each case gets a new version.", len(p.Uses))
+	}
+	return nil
+}
+
+func (s *Server) getInbox(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	ctx := r.Context()
+	out := api.Inbox{Items: []api.Suggestion{}, Counts: map[string]int{}}
+
+	// The waiting list has the proposals that need a decision, and the
+	// notices of "Accept and notify" that no one marked as seen.
+	// "done" shows what was decided in the last 7 days, so that an undo is possible.
+	where := "(g.status = 'pending' or (g.notice and g.seen_at is null and g.status = 'auto_accepted'))"
+	if r.URL.Query().Get("show") == "done" {
+		where = fmt.Sprintf("g.status <> 'pending' and g.decided_at > now() - interval '%d days'", undoDays)
+	}
+	rows, err := s.pool.Query(ctx, `
+		select g.id, g.kind, g.title, g.why, g.source, g.source_url, g.model, g.confidence, g.status, g.payload,
+		       g.decided_by, g.decided_at, g.undo_until, g.created_at, g.notice and g.seen_at is null
+		from ai_suggestions g where g.project_id = $1 and `+where+` order by g.id desc limit 200`, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	_, names, err := s.userNames(ctx)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	type row struct {
+		g api.Suggestion
+		p sugPayload
+	}
+	list, err := pgx.CollectRows(rows, func(rw pgx.CollectableRow) (row, error) {
+		var x row
+		var by *int64
+		err := rw.Scan(&x.g.ID, &x.g.Kind, &x.g.Title, &x.g.Why, &x.g.Source, &x.g.SourceURL, &x.g.Model, &x.g.Confidence,
+			&x.g.Status, &x.p, &by, &x.g.DecidedAt, &x.g.UndoUntil, &x.g.CreatedAt, &x.g.Notice)
+		x.g.DecidedBy = userRef(names, by)
+		return x, err
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	for _, x := range list {
+		if err := s.present(ctx, p.Key, p.ID, &x.g, x.p); err != nil {
+			fail(w, r, err)
+			return
+		}
+		out.Items = append(out.Items, x.g)
+	}
+
+	rows, err = s.pool.Query(ctx, `select kind, count(*) from ai_suggestions where project_id = $1 and status = 'pending' group by kind`, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var kind string
+	var n int
+	if _, err := pgx.ForEachRow(rows, []any{&kind, &n}, func() error { out.Counts[kind] = n; return nil }); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if err := s.pool.QueryRow(ctx, `
+		select count(*) from ai_suggestions where project_id = $1 and status = 'auto_accepted' and decided_at >= current_date`,
+		p.ID).Scan(&out.AutoToday); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if out.Failed, err = s.failedJobs(ctx, p.ID, 2); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) decideSuggestion(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	id, _ := pathInt(r, "id")
+	action := urlParam(r, "action")
+	me := currentUser(r)
+
+	// A tester decides drafts of new cases and failure labels. The other
+	// proposals change existing cases or many cases, so a lead or an admin
+	// decides. What counts is what the accept does, not where the proposal
+	// came from: a draft for a Playwright test with no case is a draft too.
+	if s.refuseTester(w, r, id) {
+		return
+	}
+	if err := s.decide(r.Context(), p.ID, id, &me.ID, action); err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// refuseTester answers 403 and gives true when the member is a tester and the
+// proposal is of a kind that a lead or an admin must decide. Each handler
+// that calls decide for a person calls this first.
+func (s *Server) refuseTester(w http.ResponseWriter, r *http.Request, id int64) bool {
+	if currentUser(r).Role != api.RoleTester {
+		return false
+	}
+	var payload sugPayload
+	err := s.pool.QueryRow(r.Context(), `select payload from ai_suggestions where id = $1 and project_id = $2`, id, currentProject(r).ID).Scan(&payload)
+	if rule := ruleKind(payload); err == nil && rule != "draft" && rule != "label" {
+		writeError(w, http.StatusForbidden, "A lead or an admin must decide this kind of proposal.")
+		return true
+	}
+	return false
+}
+
+// markSeen removes the notice of a change that a rule accepted.
+func (s *Server) markSeen(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	if _, err := s.pool.Exec(r.Context(), `update ai_suggestions set seen_at = now() where id = $1 and project_id = $2 and seen_at is null`,
+		id, currentProject(r).ID); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func jsonInto(raw []byte, out any) bool { return json.Unmarshal(raw, out) == nil }

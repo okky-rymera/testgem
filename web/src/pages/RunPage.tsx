@@ -1,0 +1,800 @@
+import { Sparkles } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { toast } from 'sonner'
+
+import { errorText } from '@/api/client'
+import { canWrite, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers } from '@/api/hooks'
+import type { Run, RunItem, RunResult, RunStep } from '@/api/types'
+import { PageBar } from '@/components/AppShell'
+import { BugDialog } from '@/components/BugDialog'
+import { Pill } from '@/components/case-bits'
+import { ResultBar, RunStatus } from '@/components/run-bits'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
+import { ago, passRate, priorityName, resultColor, resultName, resultPill, ruleText } from '@/lib/helpers'
+
+/** The step text with the values of one data row in place of the {names}. */
+function fill(text: string, values: Record<string, string>): ReactNode[] {
+  return text.split(/(\{[a-z][a-z0-9_]*\})/g).map((part, i) => {
+    const key = /^\{([a-z][a-z0-9_]*)\}$/.exec(part)?.[1]
+    if (!key) return part
+    const v = values[key]
+    return v ? (
+      <b key={i} className="rounded bg-blue-soft px-1 font-semibold text-blue-dark">
+        {v}
+      </b>
+    ) : (
+      <span key={i} className="rounded bg-amber-soft px-1 font-mono text-[13px] text-amber" title="This row has no value for this name.">
+        {part}
+      </span>
+    )
+  })
+}
+
+function rowSummary(item: RunItem, r: RunResult) {
+  return item.params
+    .filter((p) => p.type !== 'secret' && r.values[p.key])
+    .map((p) => r.values[p.key])
+    .join(' · ')
+}
+
+export function RunPage() {
+  const { key = '', number: n } = useParams()
+  const number = Number(n)
+  const project = useProject(key)
+  const run = useRun(key, number)
+
+  if (run.isError) return <p className="p-6 text-sm text-red">{errorText(run.error)}</p>
+  if (!run.data) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>
+  return <RunView projectKey={key} projectName={project.data?.name ?? key} run={run.data} />
+}
+
+function RunView({ projectKey: key, projectName, run }: { projectKey: string; projectName: string; run: Run }) {
+  const me = useMe()
+  const navigate = useNavigate()
+  const actions = useRunActions(key, run.number)
+  const again = useCreateRun(key)
+  const open = run.status === 'open'
+  const mayWrite = canWrite(me)
+
+  const mine = run.items.filter((i) => i.assignee?.id === me.id)
+  const [tab, setTab] = useState<'mine' | 'failed' | 'all'>(mine.length > 0 && open ? 'mine' : open ? 'all' : 'failed')
+  const [itemId, setItemId] = useState<number | null>(null)
+  // null: no row chosen yet. Then the screen opens the row that needs a look.
+  const [rowPos, setRowPos] = useState<number | null>(null)
+  const [confirmClose, setConfirmClose] = useState(false)
+
+  const lists = { mine, failed: run.items.filter((i) => i.status === 'failed' || i.status === 'blocked'), all: run.items }
+  const list = lists[tab]
+  // The open case must be in the list of the open tab.
+  const item = list.find((i) => i.id === itemId) ?? list[0] ?? run.items[0]
+  const result =
+    item?.results.find((r) => r.row_position === rowPos) ??
+    item?.results.find((r) => r.status === (open ? 'untested' : 'failed')) ??
+    item?.results[0]
+  const c = run.counts
+  const failedCount = c.failed + c.blocked
+
+  function pick(next: RunItem | undefined) {
+    if (!next) return
+    setItemId(next.id)
+    // Go to the first row that still needs a result.
+    setRowPos((next.results.find((r) => r.status === 'untested') ?? next.results[0]).row_position)
+  }
+  function step(by: number) {
+    const at = list.findIndex((i) => i.id === item?.id)
+    pick(list[Math.min(list.length - 1, Math.max(0, at + by))])
+  }
+
+  // The text in the "Actual result" box that is not saved yet. A result
+  // button must save it together with the result.
+  const [typed, setTyped] = useState<{ id: number; text: string } | null>(null)
+
+  function record(status: string) {
+    if (!item || !result || !open || !mayWrite) return
+    const actual = typed?.id === result.id ? typed.text : result.actual
+    actions.setResult.mutate(
+      { id: result.id, status, actual, step_marks: result.step_marks },
+      {
+        onError: (err) => toast.error(errorText(err)),
+        onSuccess: () => {
+          // Saves this row and moves to the next row, then to the next case.
+          const nextRow = item.results.find((r) => r.row_position > result.row_position)
+          if (nextRow) setRowPos(nextRow.row_position)
+          else if (status !== 'untested') {
+            const at = list.findIndex((i) => i.id === item.id)
+            if (at >= 0 && at < list.length - 1) pick(list[at + 1])
+          }
+        },
+      },
+    )
+  }
+
+  // Keyboard: P F B S for the result, J K for the case, [ ] for the data row.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement
+      if (e.metaKey || e.ctrlKey || e.altKey || t.closest('input, textarea, select, [role=dialog], [role=listbox], [contenteditable]')) return
+      const k = e.key.toLowerCase()
+      const status = { p: 'passed', f: 'failed', b: 'blocked', s: 'skipped' }[k]
+      if (status) record(status)
+      else if (k === 'j') step(1)
+      else if (k === 'k') step(-1)
+      else if (k === ']' && item) setRowPos(Math.min(item.results.length - 1, (result?.row_position ?? 0) + 1))
+      else if (k === '[') setRowPos(Math.max(0, (result?.row_position ?? 0) - 1))
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  return (
+    <>
+      <PageBar
+        crumbs={[
+          <Link key="c1" to="/">Projects</Link>,
+          <Link key="c2" to={`/p/${key}/runs`}>{projectName}</Link>,
+          <Link key="c3" to={`/p/${key}/runs`}>Runs</Link>,
+          <b key="c4" className="font-semibold">RUN-{run.number}</b>,
+        ]}
+      >
+        {mayWrite && !open && failedCount > 0 && (
+          <Button
+            variant="outline"
+            disabled={again.isPending}
+            onClick={() =>
+              again.mutate(
+                { name: `${run.name} (failed again)`, run_type_id: null, environment: run.environment, build: run.build, case_numbers: [], repeat_run: run.number, repeat_only_failed: true, assignee_id: null, split_between: [] },
+                { onSuccess: (r) => navigate(`/p/${key}/runs/${r.number}`), onError: (err) => toast.error(errorText(err)) },
+              )
+            }
+          >
+            Rerun {failedCount} failed
+          </Button>
+        )}
+        {mayWrite && !open && (
+          <Button variant="outline" onClick={() => actions.reopen.mutate()}>
+            Reopen run
+          </Button>
+        )}
+        {mayWrite && open && <Button onClick={() => setConfirmClose(true)}>Close run &amp; report</Button>}
+      </PageBar>
+
+      <div className="flex flex-col gap-3 border-b px-6 py-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {run.type_name && <Pill className="bg-[#EEEDE8] text-ink-soft">{run.type_name}</Pill>}
+          {run.source === 'ci' && <Pill className="bg-[#EEEDE8] text-ink-soft">Playwright CI</Pill>}
+          <RunStatus run={run} />
+          <h1 className="font-display text-xl font-semibold">{run.name}</h1>
+        </div>
+        <p className="text-[13px] text-muted-foreground">
+          {[run.environment, run.build, `started ${ago(run.created_at)}${run.started_by ? ` by ${run.started_by.name}` : ''}`].filter(Boolean).join(' · ')}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+          {(['passed', 'failed', 'blocked', 'skipped', 'untested'] as const).map((k) => (
+            <span key={k} className="flex items-center gap-1.5">
+              <span className={cn('size-2.5 rounded-sm', resultColor[k])} />
+              <b className="font-semibold">{c[k]}</b> {k === 'untested' ? 'to do' : k}
+            </span>
+          ))}
+        </div>
+        <ResultBar counts={c} className="h-2" />
+
+        {!open && (
+          <div className={cn('flex flex-col gap-1 rounded-xl border px-4 py-3', run.rule_met ? 'border-green/30 bg-green-soft' : 'border-red/30 bg-red-soft')}>
+            <p className={cn('text-sm font-semibold', run.rule_met ? 'text-green' : 'text-red')}>
+              {run.rule_met ? 'The pass rule is met.' : 'The pass rule is not met.'} {passRate(c)}% passed.
+            </p>
+            <p className="text-[13px] text-ink-soft">
+              {run.type_name || 'This'} run passes when {ruleText(run)}. A skipped case does not count, and a failure with the label "Environment" does not count.
+              {run.closed_at && ` Closed ${ago(run.closed_at)}.`}
+            </p>
+          </div>
+        )}
+        {!open && (
+          <Report
+            run={run}
+            projectKey={key}
+            onPick={(id) => {
+              setTab('all')
+              setItemId(id)
+              setRowPos(null)
+            }}
+          />
+        )}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-wrap">
+        <aside aria-label="Cases in this run" className="flex flex-[0_1_340px] flex-col border-r">
+          <div role="tablist" className="flex gap-4 border-b px-4 text-[13px]">
+            {(['mine', 'failed', 'all'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                onClick={() => setTab(t)}
+                className="-mb-px border-b-2 border-transparent py-2.5 text-muted-foreground aria-selected:border-foreground aria-selected:font-semibold aria-selected:text-foreground"
+              >
+                {{ mine: 'Mine', failed: 'Failed', all: 'All' }[t]} · {lists[t].length}
+              </button>
+            ))}
+          </div>
+          {list.length === 0 && (
+            <p className="p-4 text-[13px] text-muted-foreground">
+              {tab === 'mine' ? 'No case in this run is assigned to you.' : tab === 'failed' ? 'No failed or blocked cases.' : 'No cases.'}
+            </p>
+          )}
+          <ul className="flex flex-col">
+            {list.map((i) => (
+              <li key={i.id}>
+                <button
+                  type="button"
+                  aria-current={i.id === item?.id}
+                  onClick={() => pick(i)}
+                  className={cn('flex w-full items-start gap-2.5 border-b border-[#F0EFEA] px-4 py-2.5 text-left hover:bg-[#FAFAF8]', i.id === item?.id && 'bg-sidebar-accent hover:bg-sidebar-accent')}
+                >
+                  <span className={cn('mt-1.5 size-2.5 shrink-0 rounded-sm', resultColor[i.status])} title={resultName[i.status]} />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-sm font-medium">{i.title}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      <span className="font-mono">
+                        {key}-{i.case_number}
+                      </span>
+                      {i.results.length > 1 && ` · ${i.results.length} rows`}
+                      {i.results.some((r) => r.source === 'playwright') && ' · Playwright'}
+                      {i.results.some((r) => r.flaky) && ' · flaky'}
+                      {i.assignee && ` · ${i.assignee.name}`}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+
+        {item && result && (
+          <ItemPane
+            key={`${item.id}-${result.id}`}
+            projectKey={key}
+            runNumber={run.number}
+            mayWrite={mayWrite}
+            item={item}
+            result={result}
+            canEdit={open && mayWrite}
+            position={`${list.findIndex((i) => i.id === item.id) + 1} of ${list.length}`}
+            onRow={setRowPos}
+            onRecord={record}
+            onType={(text) => setTyped({ id: result.id, text })}
+            onPassRest={async () => {
+              // Each row that has no result yet gets "passed".
+              for (const r of item.results.filter((x) => x.status === 'untested')) {
+                await actions.setResult.mutateAsync({ id: r.id, status: 'passed', actual: r.actual, step_marks: r.step_marks }).catch((err) => toast.error(errorText(err)))
+              }
+            }}
+            onSave={(patch) => actions.setResult.mutate({ id: result.id, status: result.status, actual: result.actual, step_marks: result.step_marks, ...patch })}
+            onAssign={(assignee_id) => actions.assign.mutate({ item: item.id, assignee_id })}
+            busy={actions.setResult.isPending}
+          />
+        )}
+      </div>
+
+      <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close RUN-{run.number}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {c.untested > 0 && `${c.untested} ${c.untested === 1 ? 'case has' : 'cases have'} no result yet and will not count as passed. `}
+              testgem judges the run by its pass rule: {ruleText(run)}. You can reopen the run later.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => actions.close.mutate(undefined, { onSuccess: () => setTab('failed') })}>Close run</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+const causeName: Record<string, string> = { product_bug: 'Product bug', test_issue: 'Test issue', environment: 'Environment', none: 'No cause yet' }
+const causePill: Record<string, string> = {
+  product_bug: 'bg-red-soft text-red',
+  test_issue: 'bg-amber-soft text-amber',
+  environment: 'bg-[#EEEDE8] text-ink-soft',
+  none: 'bg-blue-soft text-blue-dark',
+}
+
+/** The report of a closed run: what the AI says, the failures by cause, the pass rate by browser, the slowest tests. */
+function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onPick: (itemId: number) => void }) {
+  // One line for each failed result (a case, or one data row of a case).
+  const failures = run.items.flatMap((item) =>
+    item.results.filter((r) => r.status === 'failed').map((r) => ({ item, r, cause: r.failure_label ?? 'none' })),
+  )
+  const causes = (['product_bug', 'test_issue', 'environment', 'none'] as const).map((c) => ({ c, list: failures.filter((f) => f.cause === c) })).filter((g) => g.list.length > 0)
+
+  const tests = run.items.flatMap((item) => item.results.flatMap((r) => r.tests.map((t) => ({ ...t, item }))))
+  const browsers = [...new Set(tests.map((t) => t.browser).filter(Boolean))].map((b) => {
+    const mine = tests.filter((t) => t.browser === b && t.status !== 'skipped')
+    return { b, total: mine.length, passed: mine.filter((t) => t.status !== 'failed').length }
+  })
+  const slowest = [...tests].sort((a, b) => b.duration_ms - a.duration_ms).slice(0, 5).filter((t) => t.duration_ms > 0)
+  const flaky = tests.filter((t) => t.status === 'flaky').length
+
+  if (!run.ai_summary && failures.length === 0 && tests.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-start gap-4">
+      <div className="flex min-w-0 flex-[2_1_420px] flex-col gap-4">
+        {run.ai_summary && (
+          <div className="flex gap-2.5 rounded-xl border border-[#C7D3FB] bg-[#F7F9FF] px-4 py-3 text-sm text-blue-dark">
+            <Sparkles className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <p>
+              <b className="font-semibold">AI summary.</b> {run.ai_summary}
+            </p>
+          </div>
+        )}
+        {causes.length > 0 && (
+          <section className="flex flex-col gap-2">
+            <h2 className="text-sm font-semibold">Failures, grouped by cause</h2>
+            <p className="text-[13px] text-muted-foreground">You can change the cause of each failure in the panel on the right of its case.</p>
+            <ul className="flex flex-col gap-2">
+              {causes.map(({ c, list }) => (
+                <li key={c} className="flex flex-col gap-1.5 rounded-xl border p-3">
+                  <span className="flex items-center gap-2 text-[13px]">
+                    <Pill className={causePill[c]}>{causeName[c]}</Pill>
+                    {list.length} {list.length === 1 ? 'failure' : 'failures'}
+                    {c === 'environment' && <span className="text-muted-foreground">· does not count against the pass rule</span>}
+                  </span>
+                  <ul className="flex flex-col">
+                    {list.map(({ item, r }) => (
+                      <li key={r.id} className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+                        <button type="button" className="text-left font-medium hover:underline" onClick={() => onPick(item.id)}>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {projectKey}-{item.case_number}
+                          </span>{' '}
+                          {item.title}
+                          {item.results.length > 1 && ` · row ${r.row_position + 1}`}
+                        </button>
+                        {r.issue_url && (
+                          <a href={r.issue_url} target="_blank" rel="noreferrer" className="text-blue hover:underline">
+                            #{r.issue_url.split('/').pop()}
+                          </a>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+      {tests.length > 0 && (
+        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-4">
+          {browsers.length > 0 && (
+            <section className="flex flex-col gap-2 rounded-xl border p-3">
+              <h2 className="text-sm font-semibold">By browser</h2>
+              <dl className="flex flex-col gap-1 text-[13px]">
+                {browsers.map((x) => (
+                  <div key={x.b} className="flex justify-between">
+                    <dt>{x.b}</dt>
+                    <dd className={x.passed < x.total ? 'text-red' : 'text-green'}>
+                      {x.total === 0 ? 'no tests' : `${Math.round((x.passed / x.total) * 100)}% · ${x.passed} of ${x.total} passed`}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {flaky > 0 && <p className="text-xs text-muted-foreground">{flaky} {flaky === 1 ? 'test' : 'tests'} passed only after a retry (flaky).</p>}
+            </section>
+          )}
+          {slowest.length > 0 && (
+            <section className="flex flex-col gap-2 rounded-xl border p-3">
+              <h2 className="text-sm font-semibold">Slowest tests</h2>
+              <ol className="flex flex-col gap-1 text-[13px]">
+                {slowest.map((t, i) => (
+                  <li key={i} className="flex justify-between gap-3">
+                    <span className="min-w-0 truncate" title={t.title}>
+                      {t.title.split(' › ').pop()}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground">
+                      {(t.duration_ms / 1000).toFixed(1)}s{t.browser && ` · ${t.browser}`}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+        </aside>
+      )}
+    </div>
+  )
+}
+
+function ItemPane(props: {
+  projectKey: string
+  runNumber: number
+  /** True for a member who can write, also when the run is closed. */
+  mayWrite: boolean
+  item: RunItem
+  result: RunResult
+  canEdit: boolean
+  position: string
+  busy: boolean
+  onRow: (pos: number) => void
+  onRecord: (status: string) => void
+  onType: (text: string) => void
+  onPassRest: () => void
+  onSave: (patch: { actual?: string; step_marks?: Record<string, string> }) => void
+  onAssign: (id: number | null) => void
+}) {
+  const { item, result, canEdit } = props
+  const users = useUsers()
+  const [actual, setActual] = useState(result.actual)
+  const [filing, setFiling] = useState(false)
+  const failure = useFailureActions(props.projectKey, props.runNumber)
+  const files = useAttachmentActions(props.projectKey, props.runNumber)
+  const linkIssue = useResultIssue(props.projectKey, props.runNumber)
+  const history = useRowHistory(props.projectKey, props.runNumber, result.id)
+  const [issueText, setIssueText] = useState('')
+  // A value of the data row wins over the default of a shared step parameter.
+  const values = { ...item.defaults, ...result.values }
+  const many = item.results.length > 1
+
+  function mark(i: number, value: string) {
+    const marks = { ...result.step_marks }
+    if (marks[i] === value) delete marks[i]
+    else marks[i] = value
+    props.onSave({ step_marks: marks, actual })
+  }
+
+  return (
+    <section aria-label={item.title} className="flex min-w-0 flex-[1_1_520px] flex-wrap content-start">
+      <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-5 px-6 py-5">
+        <div className="flex flex-col gap-1.5">
+          <p className="text-xs text-muted-foreground">
+            <Link to={`/p/${props.projectKey}/cases/${item.case_number}`} className="font-mono hover:underline">
+              {props.projectKey}-{item.case_number}
+            </Link>{' '}
+            · version {item.case_version} · {priorityName[item.priority]} priority · {props.position}
+          </p>
+          <h2 className="font-display text-xl font-semibold">{item.title}</h2>
+        </div>
+
+        {item.preconditions && (
+          <p className="rounded-lg bg-muted px-3 py-2 text-[13px] text-ink-soft">
+            <b className="font-semibold">Precondition:</b> {item.preconditions}
+          </p>
+        )}
+
+        {many && (
+          <div role="tablist" aria-label="Data rows" className="flex flex-wrap gap-2">
+            {item.results.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                role="tab"
+                aria-selected={r.id === result.id}
+                onClick={() => props.onRow(r.row_position)}
+                className="flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left aria-selected:border-foreground aria-selected:ring-1 aria-selected:ring-foreground"
+              >
+                <span className="flex items-center gap-2 text-[13px] font-semibold">
+                  Row {r.row_position + 1}
+                  <Pill className={resultPill[r.status]}>{resultName[r.status]}</Pill>
+                </span>
+                <span className="text-xs text-muted-foreground">{rowSummary(item, r) || 'No values'}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <ol className="flex flex-col overflow-hidden rounded-xl border">
+          {item.steps.length === 0 && <li className="px-4 py-5 text-sm text-muted-foreground">This case has no steps.</li>}
+          {item.steps.map((st: RunStep, i) => (
+            <li key={i} className="grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-[#F0EFEA] px-3 py-3 last:border-b-0">
+              <span className="pt-0.5 text-[13px] text-muted-foreground">{i + 1}</span>
+              <div className="flex min-w-0 flex-col gap-1 text-sm">
+                {st.shared_title && (i === 0 || item.steps[i - 1].shared_title !== st.shared_title) && (
+                  <span className="text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
+                )}
+                <span>{fill(st.action, values)}</span>
+                {st.expected && <span className="text-[13px] text-muted-foreground">Expected: {fill(st.expected, values)}</span>}
+              </div>
+              {(canEdit || result.step_marks[i]) && (
+                <span className="flex gap-1">
+                  {(['passed', 'failed'] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      disabled={!canEdit}
+                      aria-pressed={result.step_marks[i] === v}
+                      aria-label={`Mark step ${i + 1} ${v}`}
+                      onClick={() => mark(i, v)}
+                      className={cn(
+                        'h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
+                        result.step_marks[i] === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
+                      )}
+                    >
+                      {v === 'passed' ? 'Pass' : 'Fail'}
+                    </button>
+                  ))}
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+
+        <div className="flex flex-col gap-2">
+          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Screenshots and files{result.attachments.length > 0 && ` · ${result.attachments.length}`}</h3>
+          {result.attachments.length > 0 && (
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
+              {result.attachments.map((f) => (
+                <li key={f.id} className="flex flex-col overflow-hidden rounded-lg border">
+                  <a href={`/api/attachments/${f.id}`} target="_blank" rel="noreferrer" className="flex h-28 items-center justify-center bg-[#FAFAF8] text-xs text-muted-foreground">
+                    {f.content_type.startsWith('image/') ? (
+                      <img src={`/api/attachments/${f.id}`} alt={f.name} loading="lazy" className="size-full object-cover" />
+                    ) : f.content_type.startsWith('video/') ? (
+                      'Video · open'
+                    ) : (
+                      'File · download'
+                    )}
+                  </a>
+                  <span className="flex items-center gap-2 px-2 py-1.5 text-xs">
+                    <span className="min-w-0 flex-1 truncate" title={f.name}>
+                      {f.name}
+                    </span>
+                    <span className="text-muted-foreground">{f.size > 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}</span>
+                    {props.mayWrite && (
+                      <button type="button" aria-label={`Delete the file ${f.name}`} className="text-muted-foreground hover:text-red" onClick={() => window.confirm(`Delete ${f.name}?`) && files.remove.mutate(f.id)}>
+                        ×
+                      </button>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {props.mayWrite && (
+            <label className="flex w-fit cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] font-medium hover:bg-accent/60">
+              {files.upload.isPending ? 'Saving the file…' : 'Attach screenshot or video'}
+              <input
+                type="file"
+                className="sr-only"
+                accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,text/plain,application/zip"
+                disabled={files.upload.isPending}
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) files.upload.mutate({ result: result.id, file }, { onError: (err) => toast.error(errorText(err)) })
+                }}
+              />
+            </label>
+          )}
+        </div>
+
+        {result.tests.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Playwright tests</h3>
+            <ul className="flex flex-col overflow-hidden rounded-xl border">
+              {result.tests.map((t, i) => (
+                <li key={i} className="flex flex-col gap-1.5 border-b border-[#F0EFEA] px-3 py-2.5 last:border-b-0">
+                  <span className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <Pill className={t.status === 'flaky' ? 'bg-amber-soft text-amber' : resultPill[t.status]}>
+                      {t.status === 'flaky' ? 'Flaky' : resultName[t.status]}
+                    </Pill>
+                    <span className="font-medium">{t.title}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {[t.browser, `${(t.duration_ms / 1000).toFixed(1)}s`, t.retries > 0 && `${t.retries} ${t.retries === 1 ? 'retry' : 'retries'}`].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {t.file}:{t.line}
+                  </span>
+                  {t.error && <pre className="max-h-48 overflow-auto rounded-md bg-[#FAFAF8] p-2 font-mono text-xs whitespace-pre-wrap text-red">{t.error}</pre>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="actual" className="text-[13px] font-medium">
+            Actual result{many && ` · row ${result.row_position + 1}`}
+          </label>
+          <textarea
+            id="actual"
+            rows={3}
+            disabled={!canEdit}
+            value={actual}
+            onChange={(e) => {
+              setActual(e.target.value)
+              props.onType(e.target.value)
+            }}
+            onBlur={() => actual !== result.actual && props.onSave({ actual })}
+            placeholder="What happened? Leave empty if it matched."
+            className="rounded-lg border border-input px-3 py-2 text-sm placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40 disabled:bg-muted"
+          />
+        </div>
+      </div>
+
+      <aside className="flex flex-[0_1_260px] flex-col gap-5 px-6 py-5 lg:border-l">
+        <div className="flex flex-col gap-2">
+          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+            Result{many && ` · row ${result.row_position + 1} of ${item.results.length}`}
+          </h3>
+          {canEdit ? (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    ['passed', 'Pass', 'P'],
+                    ['failed', 'Fail', 'F'],
+                    ['blocked', 'Blocked', 'B'],
+                    ['skipped', 'Skip', 'S'],
+                  ] as const
+                ).map(([status, label, keyHint]) => (
+                  <button
+                    key={status}
+                    type="button"
+                    disabled={props.busy}
+                    aria-pressed={result.status === status}
+                    onClick={() => props.onRecord(status)}
+                    className={cn(
+                      'flex h-11 items-center justify-between rounded-lg border px-3 text-sm font-semibold hover:bg-accent/60',
+                      result.status === status && cn(resultPill[status], 'border-current'),
+                    )}
+                  >
+                    {label}
+                    <kbd className="rounded border px-1.5 font-mono text-[11px] font-normal text-muted-foreground">{keyHint}</kbd>
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {many ? "Saves this row and moves to the next row. The test's result is its worst row." : 'Saves the result and moves to the next case.'}
+              </p>
+              {many && item.results.some((r) => r.status === 'untested' && r.id !== result.id) && (
+                <Button type="button" variant="outline" size="sm" className="self-start" disabled={props.busy} onClick={props.onPassRest}>
+                  Pass all remaining rows
+                </Button>
+              )}
+              {result.status !== 'untested' && (
+                <button type="button" className="self-start text-xs text-blue hover:underline" onClick={() => props.onRecord('untested')}>
+                  Clear this result
+                </button>
+              )}
+            </>
+          ) : (
+            <Pill className={cn(resultPill[result.status], 'self-start text-xs')}>{resultName[result.status]}</Pill>
+          )}
+          {result.executed_by && result.executed_at && (
+            <p className="text-xs text-muted-foreground">
+              By {result.executed_by.name}, {ago(result.executed_at)}
+            </p>
+          )}
+        </div>
+
+        {result.status === 'failed' && (
+          <div className="flex flex-col gap-2">
+            <label htmlFor="cause" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Cause of the failure
+            </label>
+            <Select
+              value={result.failure_label ?? 'none'}
+              disabled={!props.mayWrite}
+              onValueChange={(v) => failure.label.mutate({ id: result.id, label: v === 'none' ? '' : v }, { onError: (err) => toast.error(errorText(err)) })}
+            >
+              <SelectTrigger id="cause" size="sm" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">No label</SelectItem>
+                <SelectItem value="product_bug">Product bug</SelectItem>
+                <SelectItem value="test_issue">Test issue</SelectItem>
+                <SelectItem value="environment">Environment</SelectItem>
+              </SelectContent>
+            </Select>
+            {result.failure_label === 'environment' && <p className="text-xs text-muted-foreground">This failure does not count against the pass rule.</p>}
+            {result.issue_url ? (
+              <a href={result.issue_url} target="_blank" rel="noreferrer" className="text-[13px] text-blue hover:underline">
+                Bug on GitHub: #{result.issue_url.split('/').pop()}
+              </a>
+            ) : (
+              props.mayWrite && (
+                <>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setFiling(true)}>
+                    File a bug
+                  </Button>
+                  <div className="flex gap-1.5">
+                    <input
+                      aria-label="Existing issue"
+                      placeholder="or link an issue: #12"
+                      value={issueText}
+                      onChange={(e) => setIssueText(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && issueText.trim() !== '' && linkIssue.mutate({ id: result.id, issue: issueText }, { onError: (err) => toast.error(errorText(err)) })}
+                      className="h-8 min-w-0 flex-1 rounded-md border border-input px-2 text-[13px] placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={issueText.trim() === '' || linkIssue.isPending}
+                      onClick={() => linkIssue.mutate({ id: result.id, issue: issueText }, { onError: (err) => toast.error(errorText(err)) })}
+                    >
+                      Link
+                    </Button>
+                  </div>
+                </>
+              )
+            )}
+            {result.issue_url && props.mayWrite && (
+              <button type="button" className="self-start text-xs text-muted-foreground hover:underline" onClick={() => linkIssue.mutate({ id: result.id, issue: '' })}>
+                Remove the link to the bug
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="tester" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+            Tester
+          </label>
+          <Select value={item.assignee ? String(item.assignee.id) : 'none'} disabled={!canEdit} onValueChange={(v) => props.onAssign(v === 'none' ? null : Number(v))}>
+            <SelectTrigger id="tester" size="sm" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Unassigned</SelectItem>
+              {users.data
+                ?.filter((u) => (!u.disabled && u.role !== 'viewer') || u.id === item.assignee?.id)
+                .map((u) => (
+                  <SelectItem key={u.id} value={String(u.id)}>
+                    {u.name}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {history.data && history.data.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{many ? 'This row in previous runs' : 'In previous runs'}</h3>
+            <ul className="flex flex-col gap-1 text-[13px]">
+              {history.data.map((h) => (
+                <li key={h.run} className="flex items-center gap-2">
+                  <Link to={`/p/${props.projectKey}/runs/${h.run}`} className="font-mono text-xs text-blue hover:underline" title={h.run_name}>
+                    RUN-{h.run}
+                  </Link>
+                  <Pill className={resultPill[h.status]}>{resultName[h.status]}</Pill>
+                  <span className="text-xs text-muted-foreground">{ago(h.created_at)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {canEdit && (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <dt className="font-mono">J / K</dt>
+            <dd>next and previous case</dd>
+            <dt className="font-mono">[ / ]</dt>
+            <dd>previous and next data row</dd>
+          </dl>
+        )}
+      </aside>
+      {filing && <BugDialog projectKey={props.projectKey} run={props.runNumber} resultId={result.id} onClose={() => setFiling(false)} />}
+    </section>
+  )
+}

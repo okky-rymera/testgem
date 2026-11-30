@@ -1,0 +1,565 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+// ---- Groups ----------------------------------------------------------------
+
+var colorRe = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+
+func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.pool.Query(r.Context(), `select id, name, color from project_groups order by position, name`)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[api.Group])
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func cleanGroup(in *api.GroupInput) error {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return errField("name", "Enter a group name.")
+	}
+	if in.Color == "" {
+		in.Color = "#2D55E0"
+	}
+	if !colorRe.MatchString(in.Color) {
+		return errField("color", "Use a color like #2D55E0.")
+	}
+	return nil
+}
+
+func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
+	var in api.GroupInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := cleanGroup(&in); err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	g := api.Group{Name: in.Name, Color: in.Color}
+	err := s.pool.QueryRow(r.Context(), `
+		insert into project_groups (name, color, position)
+		values ($1, $2, (select coalesce(max(position), 0) + 1 from project_groups)) returning id`,
+		in.Name, in.Color).Scan(&g.ID)
+	if isUniqueViolation(err) {
+		writeFieldError(w, "name", "A group with this name exists already.")
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, g)
+}
+
+func (s *Server) updateGroup(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	var in api.GroupInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := cleanGroup(&in); err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	tag, err := s.pool.Exec(r.Context(), `update project_groups set name = $2, color = $3 where id = $1`,
+		id, in.Name, in.Color)
+	if isUniqueViolation(err) {
+		writeFieldError(w, "name", "A group with this name exists already.")
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeError(w, http.StatusNotFound, "No such group.")
+		return
+	}
+	writeJSON(w, http.StatusOK, api.Group{ID: id, Name: in.Name, Color: in.Color})
+}
+
+// deleteGroup removes a group. Its projects stay and get no group.
+func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	if _, err := s.pool.Exec(r.Context(), `delete from project_groups where id = $1`, id); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- Project keys ----------------------------------------------------------
+
+var keyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,5}$`)
+
+// keyOwner gives the name of the project that has the key, as its current key
+// or as an old key. ok is false when the key is free.
+func keyOwner(ctx context.Context, q pgx.Tx, key string) (id int64, name string, ok bool, err error) {
+	err = q.QueryRow(ctx, `
+		select p.id, p.name from projects p where p.key = $1
+		union all
+		select p.id, p.name from project_key_aliases a join projects p on p.id = a.project_id where a.key = $1
+		limit 1`, key).Scan(&id, &name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, "", false, nil
+	}
+	return id, name, err == nil, err
+}
+
+// keyCandidates makes key ideas from a project name, best first.
+// "Checkout Web" gives CHK, then CHKW, then CHK2, CHK3 and so on.
+func keyCandidates(name string) []string {
+	words := strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9')
+	})
+	for len(words) > 0 && (words[0][0] < 'A' || words[0][0] > 'Z') {
+		words = words[1:] // a key must start with a letter
+	}
+	if len(words) == 0 {
+		return nil
+	}
+	first := words[0]
+	base := first[:1]
+	for _, c := range first[1:] {
+		if len(base) == 3 {
+			break
+		}
+		// Skip vowels and letters that are there already: CHECKOUT gives CHK.
+		if !strings.ContainsRune("AEIOU", c) && !strings.ContainsRune(base, c) {
+			base += string(c)
+		}
+	}
+	for _, c := range first[1:] { // not enough consonants: take the letters in order
+		if len(base) >= 3 {
+			break
+		}
+		if !strings.ContainsRune(base, c) {
+			base += string(c)
+		}
+	}
+	if len(base) < 2 {
+		base += "X"
+	}
+	out := []string{base}
+	if len(words) > 1 {
+		out = append(out, base+words[1][:1])
+	}
+	for _, n := range "23456789" {
+		out = append(out, base+string(n))
+	}
+	return out
+}
+
+func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
+	out := api.KeyCheck{Key: strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("key")))}
+	except := r.URL.Query().Get("project") // key of the project that is being edited
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		var exceptID int64
+		if except != "" {
+			_ = tx.QueryRow(r.Context(), `select id from projects where key = $1`, strings.ToUpper(except)).Scan(&exceptID)
+		}
+		free := func(key string) (bool, string, error) {
+			id, name, used, err := keyOwner(r.Context(), tx, key)
+			if err != nil {
+				return false, "", err
+			}
+			return !used || id == exceptID, name, nil
+		}
+		out.Valid = keyRe.MatchString(out.Key)
+		if out.Valid {
+			ok, name, err := free(out.Key)
+			if err != nil {
+				return err
+			}
+			out.Available = ok
+			if !ok {
+				out.UsedBy = name
+			}
+		}
+		for _, c := range keyCandidates(r.URL.Query().Get("name")) {
+			ok, _, err := free(c)
+			if err != nil {
+				return err
+			}
+			if ok {
+				out.Suggestion = c
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ---- Projects --------------------------------------------------------------
+
+const projectSelect = `
+	select p.id, p.key, p.name, p.group_id, p.repo_url, p.archived_at is not null, p.story_label, p.synced_at,
+	       (select count(*) from ai_suggestions g where g.project_id = p.id and (g.status = 'pending' or (g.notice and g.seen_at is null and g.status = 'auto_accepted'))),
+	       coalesce((select array_agg(a.key order by a.created_at) from project_key_aliases a where a.project_id = p.id), '{}'),
+	       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null),
+	       p.created_at
+	from projects p`
+
+func scanProject(row pgx.Row) (api.Project, error) {
+	var p api.Project
+	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt)
+	return p, err
+}
+
+func currentProject(r *http.Request) api.Project {
+	return r.Context().Value(projectKey).(api.Project)
+}
+
+// loadProject finds the project of the {key} in the address. An old key works too.
+func (s *Server) loadProject(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.ToUpper(chi.URLParam(r, "key"))
+		p, err := scanProject(s.pool.QueryRow(r.Context(), projectSelect+`
+			where p.key = $1 or p.id = (select project_id from project_key_aliases where key = $1)`, key))
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "No such project.")
+			return
+		}
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), projectKey, p)))
+	})
+}
+
+func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.pool.Query(r.Context(), projectSelect+` order by p.name`)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Project, error) { return scanProject(row) })
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, currentProject(r))
+}
+
+const keyRule = "Use 2 to 6 letters or digits, starting with a letter."
+
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
+	var in api.ProjectCreate
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Name, in.Key, in.RepoURL = strings.TrimSpace(in.Name), strings.ToUpper(strings.TrimSpace(in.Key)), strings.TrimSpace(in.RepoURL)
+	if in.Name == "" {
+		writeFieldError(w, "name", "Enter a project name.")
+		return
+	}
+	if !keyRe.MatchString(in.Key) {
+		writeFieldError(w, "key", keyRule)
+		return
+	}
+	var id int64
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		// One key change at a time, so two projects cannot take the same key.
+		if _, err := tx.Exec(ctx, `lock table projects in share row exclusive mode`); err != nil {
+			return err
+		}
+		if _, name, used, err := keyOwner(ctx, tx, in.Key); err != nil {
+			return err
+		} else if used {
+			return errField("key", in.Key+" is already used by "+name+".")
+		}
+		err := tx.QueryRow(ctx, `
+			insert into projects (key, name, group_id, repo_url, created_by) values ($1, $2, $3, $4, $5) returning id`,
+			in.Key, in.Name, in.GroupID, in.RepoURL, currentUser(r).ID).Scan(&id)
+		if isForeignKeyViolation(err) {
+			return errField("group_id", "This group does not exist.")
+		}
+		if err != nil {
+			return err
+		}
+		return seedRunTypes(ctx, tx, id)
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	p, err := scanProject(s.pool.QueryRow(r.Context(), projectSelect+` where p.id = $1`, id))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	var in api.ProjectUpdate
+	if !readJSON(w, r, &in) {
+		return
+	}
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		if in.Name != nil {
+			name := strings.TrimSpace(*in.Name)
+			if name == "" {
+				return errField("name", "Enter a project name.")
+			}
+			if _, err := tx.Exec(ctx, `update projects set name = $2 where id = $1`, p.ID, name); err != nil {
+				return err
+			}
+		}
+		if in.RepoURL != nil {
+			if _, err := tx.Exec(ctx, `update projects set repo_url = $2 where id = $1`, p.ID, strings.TrimSpace(*in.RepoURL)); err != nil {
+				return err
+			}
+		}
+		if in.StoryLabel != nil {
+			if _, err := tx.Exec(ctx, `update projects set story_label = $2 where id = $1`, p.ID, strings.TrimSpace(*in.StoryLabel)); err != nil {
+				return err
+			}
+		}
+		if in.NoGroup || in.GroupID != nil {
+			_, err := tx.Exec(ctx, `update projects set group_id = $2 where id = $1`, p.ID, in.GroupID)
+			if isForeignKeyViolation(err) {
+				return errField("group_id", "This group does not exist.")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if in.Archived != nil {
+			if _, err := tx.Exec(ctx, `
+				update projects set archived_at = case when $2 then coalesce(archived_at, now()) else null end
+				where id = $1`, p.ID, *in.Archived); err != nil {
+				return err
+			}
+		}
+		if in.Key != nil {
+			key := strings.ToUpper(strings.TrimSpace(*in.Key))
+			if !keyRe.MatchString(key) {
+				return errField("key", keyRule)
+			}
+			if key != p.Key {
+				if _, err := tx.Exec(ctx, `lock table projects in share row exclusive mode`); err != nil {
+					return err
+				}
+				if id, name, used, err := keyOwner(ctx, tx, key); err != nil {
+					return err
+				} else if used && id != p.ID {
+					return errField("key", key+" is already used by "+name+".")
+				}
+				// The new key can be one of this project's old keys. The old
+				// key of today becomes an alias, so old IDs keep working.
+				if _, err := tx.Exec(ctx, `delete from project_key_aliases where key = $1`, key); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `insert into project_key_aliases (key, project_id) values ($1, $2)`, p.Key, p.ID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `update projects set key = $2 where id = $1`, p.ID, key); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	out, err := scanProject(s.pool.QueryRow(r.Context(), projectSelect+` where p.id = $1`, p.ID))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// deleteProject removes the project and all its data. The person must send the
+// project name, as a guard against a delete by accident.
+func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	if strings.TrimSpace(r.URL.Query().Get("confirm")) != p.Name {
+		writeFieldError(w, "confirm", "Type the project name to confirm.")
+		return
+	}
+	var fileIDs []string
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `
+			select a.id::text from run_attachments a join run_results rr on rr.id = a.result_id
+			join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id where x.project_id = $1`, p.ID)
+		if err != nil {
+			return err
+		}
+		if fileIDs, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
+		// Steps of other projects' cases do not point here: a shared step is
+		// used only inside its project. Remove the cases first, because a
+		// case step blocks the removal of the shared step it uses.
+		// Runs go first: a run item blocks the removal of the case version it copied.
+		if _, err := tx.Exec(r.Context(), `delete from runs where project_id = $1`, p.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `delete from test_cases where project_id = $1`, p.ID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `delete from projects where id = $1`, p.ID)
+		return err
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.removeFiles(fileIDs)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- Folders ---------------------------------------------------------------
+
+func folderKind(s string) (api.FolderKind, bool) {
+	switch api.FolderKind(s) {
+	case "", api.FolderCase:
+		return api.FolderCase, true
+	case api.FolderShared:
+		return api.FolderShared, true
+	}
+	return "", false
+}
+
+func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
+	kind, ok := folderKind(r.URL.Query().Get("kind"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "The folder kind is not valid.")
+		return
+	}
+	rows, err := s.pool.Query(r.Context(), `
+		select f.id, f.parent_id, f.name,
+		       case when f.kind = 'case'
+		            then (select count(*) from test_cases c where c.folder_id = f.id and c.archived_at is null)
+		            else (select count(*) from shared_steps x where x.folder_id = f.id and x.archived_at is null) end
+		from folders f where f.project_id = $1 and f.kind = $2
+		order by f.position, f.name, f.id`, currentProject(r).ID, kind)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[api.Folder])
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// folderInProject checks that a folder is in the project and has the kind.
+func folderInProject(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, projectID int64, kind api.FolderKind, id *int64) error {
+	if id == nil {
+		return nil
+	}
+	var ok bool
+	if err := q.QueryRow(ctx, `select exists(select 1 from folders where id = $1 and project_id = $2 and kind = $3)`,
+		*id, projectID, kind).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return errField("folder_id", "This folder does not exist.")
+	}
+	return nil
+}
+
+func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	var in api.FolderInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	kind, ok := folderKind(string(in.Kind))
+	in.Name = strings.TrimSpace(in.Name)
+	if !ok || in.Name == "" {
+		writeFieldError(w, "name", "Enter a folder name.")
+		return
+	}
+	if err := folderInProject(r.Context(), s.pool, p.ID, kind, in.ParentID); err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	f := api.Folder{ParentID: in.ParentID, Name: in.Name}
+	err := s.pool.QueryRow(r.Context(), `
+		insert into folders (project_id, parent_id, kind, name, position)
+		values ($1, $2, $3, $4, (select coalesce(max(position), 0) + 1 from folders where project_id = $1))
+		returning id`, p.ID, in.ParentID, kind, in.Name).Scan(&f.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, f)
+}
+
+func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	var in api.FolderInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		writeFieldError(w, "name", "Enter a folder name.")
+		return
+	}
+	tag, err := s.pool.Exec(r.Context(), `update folders set name = $3 where id = $1 and project_id = $2`,
+		id, currentProject(r).ID, in.Name)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeError(w, http.StatusNotFound, "No such folder.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteFolder removes a folder and the folders in it. The cases stay in the
+// project with no folder.
+func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	if _, err := s.pool.Exec(r.Context(), `delete from folders where id = $1 and project_id = $2`,
+		id, currentProject(r).ID); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

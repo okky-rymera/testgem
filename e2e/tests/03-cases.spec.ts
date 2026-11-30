@@ -1,0 +1,463 @@
+import { expect, type Page, test } from '@playwright/test'
+
+import { Api, mainMenu, pageAs } from './lib'
+
+// Test cases: the editor, versions, test data, folders, search and filters.
+// Each test makes its own project, so the tests do not depend on each other.
+
+let api: Api
+test.beforeAll(async () => {
+  api = await Api.admin()
+})
+test.afterAll(() => api.dispose())
+
+/** The row of a case in the case list. */
+const caseRow = (page: Page, id: string) => page.getByRole('link', { name: new RegExp(`^${id}\\b`) })
+
+test('a member writes a case with steps, and the case list shows it', async ({ page }) => {
+  await api.project('Write Cases', 'WRT')
+
+  await page.goto('/p/WRT/cases')
+  await page.getByRole('link', { name: 'Write the first case' }).click()
+
+  // A case needs a title.
+  await expect(page.getByRole('button', { name: 'Create case' })).toBeDisabled()
+  await page.getByLabel('Title').fill('Pay with a saved card')
+
+  await page.getByLabel('Priority').click()
+  await page.getByRole('option', { name: 'High' }).click()
+  await page.getByLabel('Owner').click()
+  await page.getByRole('option', { name: 'Maya Admin' }).click()
+  await page.getByLabel('Tags').fill('Smoke')
+  await page.getByLabel('Tags').press('Enter')
+  await page.getByLabel('Tags').fill('checkout,')
+  await page.getByLabel('Tags').press('Enter')
+  await page.getByLabel('Preconditions').fill('A signed-in customer with one saved card.')
+
+  await page.getByLabel('Step 1 action').fill('Open the cart and select Checkout.')
+  await page.getByLabel('Step 1 expected result').fill('The payment page shows.')
+  await page.getByRole('button', { name: '+ Add step' }).click()
+  await page.getByLabel('Step 2 action').fill('Select Pay now.')
+  await page.getByLabel('Step 2 expected result').fill('The order is confirmed.')
+
+  await page.getByRole('button', { name: 'Create case' }).click()
+  await expect(page.getByText('Created WRT-1')).toBeVisible()
+  await expect(page).toHaveURL(/\/p\/WRT\/cases\/1$/)
+  await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
+  // A saved case has no changes, so there is nothing to save.
+  await expect(page.getByRole('button', { name: 'Save as version 2' })).toBeDisabled()
+
+  // The values are still there after a reload.
+  await page.reload()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with a saved card')
+  await expect(page.getByLabel('Priority')).toHaveText('High')
+  await expect(page.getByLabel('Owner')).toHaveText('Maya Admin')
+  await expect(page.getByLabel('Preconditions')).toHaveValue('A signed-in customer with one saved card.')
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('Select Pay now.')
+  await expect(page.getByRole('button', { name: 'Remove tag smoke' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove tag checkout' })).toBeVisible()
+
+  await mainMenu(page).getByRole('link', { name: /Test cases/ }).click()
+  const row = caseRow(page, 'WRT-1')
+  await expect(row).toContainText('Pay with a saved card')
+  await expect(row).toContainText('Manual')
+  await expect(row).toContainText('High')
+  await expect(row).toContainText('smoke')
+  await expect(row).toContainText('Not run yet')
+  await expect(row).toContainText('Maya Admin')
+  await expect(mainMenu(page).getByRole('link', { name: /Test cases/ })).toContainText('1')
+})
+
+test('steps can be moved and deleted', async ({ page }) => {
+  await api.project('Step Order', 'STP')
+  await api.newCase('STP', 'Three steps', [
+    ['First', 'One'],
+    ['Second', 'Two'],
+    ['Third', 'Three'],
+  ])
+
+  await page.goto('/p/STP/cases/1')
+  await expect(page.getByRole('button', { name: 'Move step 1 up' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Move step 3 down' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Move step 3 up' }).click()
+  await page.getByRole('button', { name: 'Delete step 1' }).click()
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Third')
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('Second')
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Third')
+  await expect(page.getByLabel('Step 2 expected result')).toHaveValue('Two')
+  await expect(page.getByLabel('Step 3 action')).toBeHidden()
+})
+
+test('each save makes a version, and a restore adds a new version', async ({ page }) => {
+  await api.project('Versions', 'VER')
+  await api.newCase('VER', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+
+  await page.goto('/p/VER/cases/1')
+  await page.getByLabel('Title').fill('Pay with a saved Visa card')
+  await page.getByLabel('Step 1 expected result').fill('The order is confirmed and an email is sent.')
+
+  // "Discard changes" goes back to the saved content.
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with a saved card')
+  await expect(page.getByRole('button', { name: 'Save as version 2' })).toBeDisabled()
+
+  await page.getByLabel('Title').fill('Pay with a saved Visa card')
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await expect(page.getByText(/Version 2 · saved/)).toBeVisible()
+
+  await page.getByRole('tab', { name: 'History · 2' }).click()
+  const v2 = page.getByRole('button', { name: /^v2/ })
+  const v1 = page.getByRole('button', { name: /^v1/ })
+  await expect(v2).toContainText('Current')
+  await expect(v2).toContainText('Maya Admin')
+
+  // A version shows what changed.
+  await v2.click()
+  const history = page.getByRole('tabpanel')
+  await expect(history).toContainText('Pay with a saved card')
+  await expect(history).toContainText('Pay with a saved Visa card')
+  // The current version has no restore button.
+  await expect(page.getByRole('button', { name: 'Restore this version' })).toBeHidden()
+
+  await v1.click()
+  await expect(history).toContainText('The first version of the case.')
+  await page.getByRole('button', { name: 'Restore this version' }).click()
+  const confirm = page.getByRole('alertdialog', { name: 'Restore v1?' })
+  await expect(confirm).toContainText('This adds v3 with the content of v1.')
+  await confirm.getByRole('button', { name: 'Restore as v3' }).click()
+  await expect(page.getByText('Restored as v3')).toBeVisible()
+
+  await expect(page.getByRole('tab', { name: 'History · 3' })).toBeVisible()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with a saved card')
+  await expect(page.getByText(/Version 3 · saved/)).toBeVisible()
+  // The versions between them stay in the history.
+  await page.getByRole('tab', { name: 'History · 3' }).click()
+  await expect(page.getByRole('button', { name: /^v3/ })).toContainText('Current')
+  await expect(page.getByRole('button', { name: /^v2/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^v1/ })).toBeVisible()
+})
+
+test('a save on top of a newer version of another member is refused', async ({ page }) => {
+  await api.project('Conflict', 'CNF')
+  const first = await api.newCase('CNF', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+
+  // The test moves the clock of the page later on, so it controls the clock from the start.
+  await page.clock.install()
+  await page.goto('/p/CNF/cases/1')
+  await page.getByLabel('Title').fill('My title')
+
+  // Another member saves version 2 in the meantime.
+  await api.call('PUT', '/projects/CNF/cases/1', {
+    base_version: first.version,
+    title: 'Their title',
+    preconditions: '',
+    priority: 'medium',
+    owner_id: null,
+    tags: [],
+    steps: [{ kind: 'inline', action: 'Select Pay now.', expected: 'The order is confirmed.' }],
+    params: [],
+    rows: [],
+  })
+
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByRole('alert')).toHaveText('This case has a newer version (v2). Reload the case, then make your change again.')
+  // The text of the person is still in the editor. Nothing is lost.
+  await expect(page.getByLabel('Title')).toHaveValue('My title')
+
+  // When the person comes back to the browser tab some seconds later, testgem
+  // gets the newer version and offers to load it. It does not replace the text by itself.
+  await page.clock.fastForward(15_000)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByRole('alert').filter({ hasText: 'Another member saved version 2 of this case.' })).toBeVisible()
+  await expect(page.getByLabel('Title')).toHaveValue('My title')
+
+  // The person loads the newer version.
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Load version 2' }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('Their title')
+})
+
+test('testgem asks before a person leaves with changes that are not saved', async ({ page }) => {
+  await api.project('Leave Guard', 'LEAV')
+  await api.newCase('LEAV', 'Pay with a saved card')
+
+  await page.goto('/p/LEAV/cases/1')
+  await page.getByLabel('Title').fill('Changed title')
+
+  // "Cancel" keeps the person on the page, with the changes.
+  let question = ''
+  page.once('dialog', (d) => {
+    question = d.message()
+    void d.dismiss()
+  })
+  await mainMenu(page).getByRole('link', { name: 'Runs' }).click()
+  await expect.poll(() => question).toContain('You have changes that are not saved.')
+  await expect(page).toHaveURL(/\/cases\/1$/)
+  await expect(page.getByLabel('Title')).toHaveValue('Changed title')
+
+  // "OK" leaves the page.
+  page.once('dialog', (d) => d.accept())
+  await mainMenu(page).getByRole('link', { name: 'Runs' }).click()
+  await expect(page).toHaveURL(/\/p\/LEAV\/runs$/)
+})
+
+test('test data: parameters, rows, and a secret value that a viewer cannot read', async ({ page, browser }) => {
+  await api.project('Test Data', 'DATA')
+  await api.newCase('DATA', 'Pay with a card', [['Pay with {card}.', 'The order is confirmed.']])
+  await api.member('Dana Viewer', 'dana@example.test', 'viewer', 'viewer pass 1')
+
+  await page.goto('/p/DATA/cases/1')
+  await expect(page.getByText('No test data. The case runs one time.')).toBeVisible()
+
+  // The step uses {card}, and no column has that name. testgem offers to make it.
+  await page.getByRole('button', { name: '{card} · Create parameter' }).click()
+  let dialog = page.getByRole('dialog', { name: 'Add parameter' })
+  await expect(dialog.getByLabel('Parameter name')).toHaveValue('card')
+  await dialog.getByLabel('Type').click()
+  await page.getByRole('option', { name: 'List' }).click()
+  // A list needs one option or more.
+  await expect(dialog.getByRole('button', { name: 'Add parameter' })).toBeDisabled()
+  await dialog.getByLabel('Options').fill('Visa, Mastercard')
+  await dialog.getByRole('button', { name: 'Add parameter' }).click()
+
+  // A second parameter with the same name is refused.
+  await page.getByRole('button', { name: 'Add parameter' }).click()
+  dialog = page.getByRole('dialog', { name: 'Add parameter' })
+  await dialog.getByLabel('Parameter name').fill('Card')
+  await expect(dialog.getByRole('alert')).toHaveText('The parameter "card" exists already.')
+  // A name with a space becomes a key with "_".
+  await dialog.getByLabel('Parameter name').fill('Card PIN')
+  await expect(dialog.getByText('{card_pin}')).toBeVisible()
+  await dialog.getByLabel('Type').click()
+  await page.getByRole('option', { name: 'Secret' }).click()
+  await dialog.getByRole('button', { name: 'Add parameter' }).click()
+
+  // No step uses {card_pin}, and the screen says so.
+  const pinHeader = page.getByRole('columnheader', { name: /card_pin/ })
+  await expect(pinHeader).toContainText('secret')
+  await expect(pinHeader).toContainText('not used')
+  await expect(page.getByRole('columnheader', { name: /^card\b/ }).first()).not.toContainText('not used')
+
+  await page.getByRole('button', { name: '+ Add row' }).click()
+  await page.getByRole('button', { name: '+ Add row' }).click()
+  await page.getByRole('combobox', { name: 'Row 1 card', exact: true }).click()
+  await page.getByRole('option', { name: 'Visa' }).click()
+  await page.getByLabel('Row 1 card_pin').fill('1111')
+  await page.getByRole('combobox', { name: 'Row 2 card', exact: true }).click()
+  await page.getByRole('option', { name: 'Mastercard' }).click()
+  await page.getByLabel('Row 2 card_pin').fill('2222')
+  // A secret value is typed in a password field.
+  await expect(page.getByLabel('Row 1 card_pin')).toHaveAttribute('type', 'password')
+  await expect(page.getByText('2 parameters · 2 rows · the case runs once per row')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await expect(page.getByText('Data-driven · 2 rows')).toBeVisible()
+
+  // A member who can write gets the real value back.
+  await page.reload()
+  await expect(page.getByLabel('Row 2 card_pin')).toHaveValue('2222')
+  await expect(page.getByRole('combobox', { name: 'Row 2 card', exact: true })).toHaveText('Mastercard')
+
+  // The history never shows the secret value.
+  await page.getByRole('tab', { name: 'History · 2' }).click()
+  await page.getByRole('button', { name: /^v2/ }).click()
+  await expect(page.getByRole('tabpanel')).toContainText('card_pin')
+  await expect(page.getByRole('tabpanel')).not.toContainText('1111')
+  await expect(page.getByRole('tabpanel')).not.toContainText('2222')
+
+  // A viewer gets a mask in place of the secret value, also in the data from the server.
+  const viewer = await pageAs(browser, 'dana@example.test', 'viewer pass 1')
+  const answer = viewer.waitForResponse((r) => r.url().endsWith('/api/projects/DATA/cases/1'))
+  await viewer.goto('/p/DATA/cases/1')
+  const body = await (await answer).text()
+  expect(body).not.toContain('1111')
+  expect(body).not.toContain('2222')
+  await expect(viewer.getByLabel('Row 1 card_pin')).toHaveValue('•••')
+  await expect(viewer.getByLabel('Row 1 card_pin')).toBeDisabled()
+  await expect(viewer.getByRole('combobox', { name: 'Row 1 card', exact: true })).toHaveText('Visa')
+  await viewer.context().close()
+
+  // Delete a row and a parameter.
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  await page.getByRole('button', { name: 'Delete row 1' }).click()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Delete parameter card_pin' }).click()
+  await expect(page.getByText('1 parameter · 1 row · the case runs once per row')).toBeVisible()
+  await page.getByRole('button', { name: 'Save as version 3' }).click()
+  await expect(page.getByText('Saved as version 3')).toBeVisible()
+  await expect(page.getByText('Data-driven · 1 row')).toBeVisible()
+})
+
+test('folders hold cases, and a deleted folder does not delete its cases', async ({ page }) => {
+  await api.project('Folders', 'FOLD')
+  await api.newCase('FOLD', 'Case with no folder')
+
+  await page.goto('/p/FOLD/cases')
+  const folders = page.getByRole('complementary', { name: 'Folders' })
+  await expect(folders.getByText('No folders yet.')).toBeVisible()
+  await folders.getByRole('button', { name: 'New folder' }).click()
+  let dialog = page.getByRole('dialog', { name: 'New folder' })
+  await dialog.getByLabel('Folder name').fill('Checkout')
+  await dialog.getByRole('button', { name: 'Create folder' }).click()
+
+  // A folder inside the folder.
+  await folders.getByRole('button', { name: 'Checkout', exact: true }).hover()
+  await folders.getByRole('button', { name: 'Actions for folder Checkout' }).click()
+  await page.getByRole('menuitem', { name: 'New folder inside' }).click()
+  dialog = page.getByRole('dialog', { name: 'New folder' })
+  await dialog.getByLabel('Folder name').fill('Cards')
+  await dialog.getByRole('button', { name: 'Create folder' }).click()
+  await expect(folders.getByRole('button', { name: 'Cards', exact: true })).toBeVisible()
+
+  // A new case from inside a folder starts in that folder.
+  await folders.getByRole('button', { name: 'Cards', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'New case' }).click()
+  await expect(page.getByRole('combobox', { name: 'Folder' })).toHaveText('Checkout › Cards')
+  await page.getByLabel('Title').fill('Pay with a saved card')
+  await page.getByRole('button', { name: 'Create case' }).click()
+  await expect(page.getByText('Created FOLD-2')).toBeVisible()
+
+  // Move the other case to the top folder. A move is saved at once, with no new version.
+  await page.goto('/p/FOLD/cases/1')
+  await page.getByRole('combobox', { name: 'Folder' }).click()
+  await page.getByRole('option', { name: 'Checkout', exact: true }).click()
+  await expect(page.getByText('Moved')).toBeVisible()
+  await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
+
+  await page.goto('/p/FOLD/cases')
+  await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
+  await expect(caseRow(page, 'FOLD-1')).toBeVisible()
+  await folders.getByRole('button', { name: 'No folder' }).click()
+  await expect(page.getByRole('heading', { name: 'No test cases here yet' })).toBeVisible()
+
+  // Rename the folder.
+  await folders.getByRole('button', { name: 'Checkout', exact: true }).hover()
+  await folders.getByRole('button', { name: 'Actions for folder Checkout' }).click()
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  dialog = page.getByRole('dialog', { name: 'Rename folder' })
+  await dialog.getByLabel('Folder name').fill('Payments')
+  await dialog.getByRole('button', { name: 'Rename' }).click()
+  await expect(folders.getByRole('button', { name: 'Payments', exact: true })).toBeVisible()
+
+  // Delete the folder. The folder inside it goes too. The cases stay, with no folder.
+  await folders.getByRole('button', { name: 'Payments', exact: true }).hover()
+  await folders.getByRole('button', { name: 'Actions for folder Payments' }).click()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('menuitem', { name: 'Delete folder' }).click()
+  await expect(folders.getByText('No folders yet.')).toBeVisible()
+  await folders.getByRole('button', { name: 'No folder' }).click()
+  await expect(caseRow(page, 'FOLD-1')).toBeVisible()
+  await expect(caseRow(page, 'FOLD-2')).toBeVisible()
+})
+
+test('the search and the filters choose which cases show', async ({ page }) => {
+  await api.project('Search', 'FIND')
+  await api.newCase('FIND', 'Pay with a saved card', [], { priority: 'high', tags: ['smoke'] })
+  await api.newCase('FIND', 'Pay with a gift card', [], { priority: 'low', tags: ['regression'] })
+  await api.newCase('FIND', 'Refund an order', [], { priority: 'medium', tags: ['smoke', 'refund'] })
+
+  await page.goto('/p/FIND/cases')
+  await expect(page.getByText('3 cases')).toBeVisible()
+
+  // By words in the title.
+  await page.getByLabel('Search cases').fill('gift')
+  await expect(caseRow(page, 'FIND-2')).toBeVisible()
+  await expect(caseRow(page, 'FIND-1')).toBeHidden()
+  await expect(page.getByText('1 case', { exact: true })).toBeVisible()
+  // By ID.
+  await page.getByLabel('Search cases').fill('FIND-3')
+  await expect(caseRow(page, 'FIND-3')).toBeVisible()
+  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  await page.getByLabel('Search cases').fill('no such words')
+  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
+  await page.getByLabel('Search cases').fill('')
+
+  await page.getByRole('combobox', { name: 'Priority' }).click()
+  await page.getByRole('option', { name: 'High' }).click()
+  await expect(caseRow(page, 'FIND-1')).toBeVisible()
+  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  await expect(caseRow(page, 'FIND-3')).toBeHidden()
+  await page.getByRole('combobox', { name: 'Priority' }).click()
+  await page.getByRole('option', { name: 'Priority: all' }).click()
+
+  await page.getByRole('combobox', { name: 'Tag' }).click()
+  await page.getByRole('option', { name: 'smoke' }).click()
+  await expect(caseRow(page, 'FIND-1')).toBeVisible()
+  await expect(caseRow(page, 'FIND-3')).toBeVisible()
+  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  // The filter is in the address, so a reload keeps it.
+  await page.reload()
+  await expect(caseRow(page, 'FIND-3')).toBeVisible()
+  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  await page.getByRole('combobox', { name: 'Tag' }).click()
+  await page.getByRole('option', { name: 'Tag: all' }).click()
+
+  // The smart view "Manual only" counts and shows the manual cases.
+  const manual = page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'Manual only' })
+  await manual.click()
+  await expect(page.getByText('3 cases')).toBeVisible()
+  await page.getByRole('combobox', { name: 'Status' }).click()
+  await page.getByRole('option', { name: 'Automated' }).click()
+  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
+})
+
+test('a long case list shows 50 cases for each page', async ({ page }) => {
+  await api.project('Many Cases', 'MANY')
+  for (let i = 1; i <= 53; i++) await api.newCase('MANY', `Case number ${i}`)
+
+  await page.goto('/p/MANY/cases')
+  const pages = page.getByRole('navigation', { name: 'Pagination' })
+  await expect(pages).toContainText('1–50 of 53')
+  await expect(pages.getByRole('button', { name: 'Previous' })).toBeDisabled()
+  await pages.getByRole('button', { name: 'Next' }).click()
+  await expect(pages).toContainText('51–53 of 53')
+  await expect(page.getByRole('link', { name: /^MANY-/ })).toHaveCount(3)
+  await expect(pages.getByRole('button', { name: 'Next' })).toBeDisabled()
+})
+
+test('a case can be duplicated and archived', async ({ page }) => {
+  await api.project('Copy Archive', 'COPY')
+  await api.newCase('COPY', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']], { tags: ['smoke'] })
+
+  await page.goto('/p/COPY/cases/1')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Duplicate' }).click()
+  await expect(page.getByText('Made the copy COPY-2')).toBeVisible()
+  await expect(page).toHaveURL(/\/cases\/2$/)
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now.')
+  await expect(page.getByRole('button', { name: 'Remove tag smoke' })).toBeVisible()
+
+  // An archived case cannot be changed, and the case list does not show it.
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Archive' }).click()
+  await expect(page.getByText('Archived', { exact: true }).first()).toBeVisible()
+  await expect(page.getByLabel('Title')).toBeDisabled()
+  await expect(page.getByRole('button', { name: /Save as version/ })).toBeHidden()
+
+  await page.goto('/p/COPY/cases')
+  await expect(caseRow(page, 'COPY-1')).toBeVisible()
+  await expect(caseRow(page, 'COPY-2')).toBeHidden()
+
+  // Out of the archive, the case can be changed again.
+  await page.goto('/p/COPY/cases/2')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Take out of the archive' }).click()
+  await expect(page.getByLabel('Title')).toBeEnabled()
+  await page.goto('/p/COPY/cases')
+  await expect(caseRow(page, 'COPY-2')).toBeVisible()
+})
+
+test('an address of a case that does not exist shows a clear message', async ({ page }) => {
+  await api.project('Missing', 'MISS')
+  await page.goto('/p/MISS/cases/99')
+  await expect(page.getByText('No such test case.')).toBeVisible()
+  await page.getByRole('link', { name: 'Back to the test cases' }).click()
+  await expect(page).toHaveURL(/\/p\/MISS\/cases$/)
+})

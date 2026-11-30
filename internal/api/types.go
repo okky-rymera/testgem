@@ -1,0 +1,792 @@
+// Package api holds the JSON shapes that the server and the screens share.
+// The TypeScript copy in web/src/api/types.ts is generated from this file
+// with `make types`. Do not edit the TypeScript copy by hand.
+package api
+
+import "time"
+
+type Error struct {
+	Error string `json:"error"`
+	// Field is the form field the error is about, when there is one.
+	Field string `json:"field,omitempty"`
+}
+
+// ---- People ----------------------------------------------------------------
+
+type Role string
+
+const (
+	RoleAdmin  Role = "admin"
+	RoleLead   Role = "lead"
+	RoleTester Role = "tester"
+	RoleViewer Role = "viewer"
+)
+
+type User struct {
+	ID       int64  `json:"id"`
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+	Role     Role   `json:"role"`
+	Disabled bool   `json:"disabled"`
+}
+
+// UserRef is the short form of a user, for owner and author fields.
+type UserRef struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type Session struct {
+	// SetupNeeded is true when no account exists yet. The first person makes the admin account.
+	SetupNeeded   bool  `json:"setup_needed"`
+	User          *User `json:"user"`
+	GitHubEnabled bool  `json:"github_enabled"`
+}
+
+type SetupRequest struct {
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type UserCreate struct {
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Role     Role   `json:"role"`
+	Password string `json:"password"`
+}
+
+type UserUpdate struct {
+	Name     *string `json:"name,omitempty"`
+	Role     *Role   `json:"role,omitempty"`
+	Password *string `json:"password,omitempty"`
+	Disabled *bool   `json:"disabled,omitempty"`
+}
+
+// ---- Projects --------------------------------------------------------------
+
+type Group struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+type GroupInput struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+type Project struct {
+	ID       int64  `json:"id"`
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	GroupID  *int64 `json:"group_id"`
+	RepoURL  string `json:"repo_url"`
+	Archived bool   `json:"archived"`
+	// StoryLabel is the GitHub label that marks an issue as a story. testgem
+	// drafts cases for open issues with this label that have no case.
+	StoryLabel string     `json:"story_label"`
+	SyncedAt   *time.Time `json:"synced_at"` // last sync with GitHub
+	InboxCount int        `json:"inbox_count"`
+	OldKeys    []string   `json:"old_keys"`
+	CaseCount  int        `json:"case_count"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type ProjectCreate struct {
+	Name    string `json:"name"`
+	Key     string `json:"key"`
+	GroupID *int64 `json:"group_id"`
+	RepoURL string `json:"repo_url"`
+}
+
+type ProjectUpdate struct {
+	Name       *string `json:"name,omitempty"`
+	Key        *string `json:"key,omitempty"`
+	GroupID    *int64  `json:"group_id,omitempty"`
+	NoGroup    bool    `json:"no_group,omitempty"`
+	RepoURL    *string `json:"repo_url,omitempty"`
+	StoryLabel *string `json:"story_label,omitempty"`
+	Archived   *bool   `json:"archived,omitempty"`
+}
+
+// KeyCheck is the answer to "can I use this project key?".
+type KeyCheck struct {
+	Key        string `json:"key"`
+	Valid      bool   `json:"valid"`
+	Available  bool   `json:"available"`
+	UsedBy     string `json:"used_by"`    // name of the project that has the key
+	Suggestion string `json:"suggestion"` // a free key made from the project name
+}
+
+type FolderKind string
+
+const (
+	FolderCase   FolderKind = "case"
+	FolderShared FolderKind = "shared"
+)
+
+type Folder struct {
+	ID       int64  `json:"id"`
+	ParentID *int64 `json:"parent_id"`
+	Name     string `json:"name"`
+	Count    int    `json:"count"` // items directly in this folder
+}
+
+type FolderInput struct {
+	Name     string     `json:"name"`
+	ParentID *int64     `json:"parent_id"`
+	Kind     FolderKind `json:"kind"`
+}
+
+// ---- Test cases ------------------------------------------------------------
+
+type StepKind string
+
+const (
+	StepInline StepKind = "inline"
+	StepShared StepKind = "shared"
+)
+
+type Step struct {
+	Kind     StepKind `json:"kind"`
+	Action   string   `json:"action"`
+	Expected string   `json:"expected"`
+	// For kind = shared: the number of the shared step (the n in KEY-Sn).
+	SharedNumber *int `json:"shared_number,omitempty"`
+	// Filled by the server for kind = shared, so the screen can show the content.
+	Shared *SharedStepRef `json:"shared,omitempty"`
+}
+
+type SharedStepRef struct {
+	Number  int           `json:"number"`
+	Title   string        `json:"title"`
+	Version int           `json:"version"`
+	Steps   []SharedLine  `json:"steps"`
+	Params  []SharedParam `json:"params"`
+}
+
+type ParamType string
+
+const (
+	ParamText   ParamType = "text"
+	ParamList   ParamType = "list"
+	ParamSecret ParamType = "secret"
+)
+
+type Param struct {
+	Key     string    `json:"key"`
+	Type    ParamType `json:"type"`
+	Options []string  `json:"options"`
+}
+
+type DataRow struct {
+	// RowKey stays the same when the row is saved again. Empty for a new row.
+	RowKey string            `json:"row_key"`
+	Values map[string]string `json:"values"`
+}
+
+// CaseContent is the part of a case that is versioned. Each save stores all of it.
+type CaseContent struct {
+	Title         string    `json:"title"`
+	Preconditions string    `json:"preconditions"`
+	Priority      string    `json:"priority"` // high | medium | low
+	OwnerID       *int64    `json:"owner_id"`
+	Tags          []string  `json:"tags"`
+	Steps         []Step    `json:"steps"`
+	Params        []Param   `json:"params"`
+	Rows          []DataRow `json:"rows"`
+}
+
+type Case struct {
+	Number      int       `json:"number"`
+	ProjectKey  string    `json:"project_key"`
+	FolderID    *int64    `json:"folder_id"`
+	Automation  string    `json:"automation"`   // manual | automated
+	ReviewState string    `json:"review_state"` // draft | accepted
+	SyncState   string    `json:"sync_state"`   // none | in_sync | drifted
+	CodeFile    string    `json:"code_file"`
+	CodeLine    *int      `json:"code_line"`
+	Archived    bool      `json:"archived"`
+	Version     int       `json:"version"`
+	Versions    int       `json:"versions"` // how many versions exist
+	Owner       *UserRef  `json:"owner"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	CaseContent `tstype:",extends"`
+}
+
+// CaseSummary is one line of the case list.
+type CaseSummary struct {
+	Number      int       `json:"number"`
+	Title       string    `json:"title"`
+	FolderID    *int64    `json:"folder_id"`
+	Priority    string    `json:"priority"`
+	Tags        []string  `json:"tags"`
+	Automation  string    `json:"automation"`
+	ReviewState string    `json:"review_state"`
+	SyncState   string    `json:"sync_state"`
+	Owner       *UserRef  `json:"owner"`
+	StepCount   int       `json:"step_count"`
+	RowCount    int       `json:"row_count"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	// LastRuns are the results of the case in its last 5 runs, oldest first.
+	LastRuns []string `json:"last_runs"`
+}
+
+// CaseCounts are the numbers for the smart views of the case list.
+type CaseCounts struct {
+	Drafts  int `json:"drafts"`
+	Drifted int `json:"drifted"`
+	Manual  int `json:"manual"`
+	Flaky   int `json:"flaky"`
+}
+
+// ProfileUpdate changes the name or the password of the signed-in member.
+type ProfileUpdate struct {
+	Name            *string `json:"name,omitempty"`
+	CurrentPassword string  `json:"current_password,omitempty"`
+	NewPassword     string  `json:"new_password,omitempty"`
+}
+
+type CaseList struct {
+	Cases []CaseSummary `json:"cases"`
+	Total int           `json:"total"`
+}
+
+type CaseCreate struct {
+	FolderID    *int64 `json:"folder_id"`
+	CaseContent `tstype:",extends"`
+}
+
+// CaseSave makes a new version of a case.
+type CaseSave struct {
+	// BaseVersion is the version the person started to edit. The save is
+	// refused when a newer version exists.
+	BaseVersion int `json:"base_version"`
+	CaseContent `tstype:",extends"`
+}
+
+// CaseMove changes things that are not part of a version.
+type CaseMove struct {
+	FolderID *int64 `json:"folder_id,omitempty"`
+	NoFolder bool   `json:"no_folder,omitempty"`
+	Archived *bool  `json:"archived,omitempty"`
+}
+
+type FieldChange struct {
+	Field string `json:"field"`
+	Old   string `json:"old"`
+	New   string `json:"new"`
+}
+
+type Version struct {
+	Version      int           `json:"version"`
+	Current      bool          `json:"current"`
+	AuthorKind   string        `json:"author_kind"` // user | ai
+	Author       *UserRef      `json:"author"`
+	Source       string        `json:"source"`
+	Acceptance   string        `json:"acceptance"` // direct | accepted | auto_accepted
+	AcceptedBy   *UserRef      `json:"accepted_by"`
+	Summary      string        `json:"summary"`
+	Why          string        `json:"why"`
+	RestoredFrom *int          `json:"restored_from"`
+	UndoUntil    *time.Time    `json:"undo_until"`
+	CreatedAt    time.Time     `json:"created_at"`
+	Changes      []FieldChange `json:"changes"`
+}
+
+type RestoreRequest struct {
+	Version int `json:"version"`
+}
+
+// ---- Shared steps ----------------------------------------------------------
+
+type SharedLine struct {
+	Action   string `json:"action"`
+	Expected string `json:"expected"`
+}
+
+type SharedParam struct {
+	Key     string    `json:"key"`
+	Type    ParamType `json:"type"`
+	Options []string  `json:"options"`
+	Default string    `json:"default"`
+}
+
+type SharedContent struct {
+	Title   string        `json:"title"`
+	OwnerID *int64        `json:"owner_id"`
+	Steps   []SharedLine  `json:"steps"`
+	Params  []SharedParam `json:"params"`
+}
+
+type SharedStep struct {
+	Number        int       `json:"number"`
+	ProjectKey    string    `json:"project_key"`
+	FolderID      *int64    `json:"folder_id"`
+	ReviewState   string    `json:"review_state"`
+	Version       int       `json:"version"`
+	Owner         *UserRef  `json:"owner"`
+	UsedIn        int       `json:"used_in"` // cases whose current version uses this step
+	UpdatedAt     time.Time `json:"updated_at"`
+	SharedContent `tstype:",extends"`
+}
+
+type SharedSummary struct {
+	Number      int      `json:"number"`
+	Title       string   `json:"title"`
+	FolderID    *int64   `json:"folder_id"`
+	ReviewState string   `json:"review_state"`
+	StepCount   int      `json:"step_count"`
+	UsedIn      int      `json:"used_in"`
+	Owner       *UserRef `json:"owner"`
+}
+
+type SharedCreate struct {
+	FolderID      *int64 `json:"folder_id"`
+	SharedContent `tstype:",extends"`
+}
+
+type SharedSave struct {
+	BaseVersion   int `json:"base_version"`
+	SharedContent `tstype:",extends"`
+}
+
+type SharedUsage struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+}
+
+// ---- Runs ------------------------------------------------------------------
+
+// RunType says which cases a run gets and when the run counts as passed.
+type RunType struct {
+	ID             int64    `json:"id"`
+	Name           string   `json:"name"`
+	ScopeKind      string   `json:"scope_kind"` // all | tags | folders
+	ScopeTags      []string `json:"scope_tags"`
+	ScopeFolderIDs []int64  `json:"scope_folder_ids"`
+	PassRule       string   `json:"pass_rule"` // all_pass | min_share | no_new_failures
+	PassShare      int      `json:"pass_share"`
+	FailOnHigh     bool     `json:"fail_on_high"`
+	// CaseCount is how many cases a run of this type gets today.
+	CaseCount int `json:"case_count"`
+	// RunCount is how many runs used this type.
+	RunCount int `json:"run_count"`
+}
+
+type RunTypeInput struct {
+	Name           string   `json:"name"`
+	ScopeKind      string   `json:"scope_kind"`
+	ScopeTags      []string `json:"scope_tags"`
+	ScopeFolderIDs []int64  `json:"scope_folder_ids"`
+	PassRule       string   `json:"pass_rule"`
+	PassShare      int      `json:"pass_share"`
+	FailOnHigh     bool     `json:"fail_on_high"`
+}
+
+// RunCounts counts the cases of a run by their result. The result of a case
+// with data rows is its worst row.
+type RunCounts struct {
+	Total    int `json:"total"`
+	Passed   int `json:"passed"`
+	Failed   int `json:"failed"`
+	Blocked  int `json:"blocked"`
+	Skipped  int `json:"skipped"`
+	Untested int `json:"untested"`
+}
+
+type RunSummary struct {
+	Number      int        `json:"number"`
+	Name        string     `json:"name"`
+	TypeName    string     `json:"type_name"`
+	Status      string     `json:"status"`   // open | closed
+	RuleMet     *bool      `json:"rule_met"` // null while the run is open
+	PassRule    string     `json:"pass_rule"`
+	PassShare   int        `json:"pass_share"`
+	FailOnHigh  bool       `json:"fail_on_high"`
+	Environment string     `json:"environment"`
+	Build       string     `json:"build"`
+	Source      string     `json:"source"` // manual | ci
+	Branch      string     `json:"branch"`
+	Commit      string     `json:"commit"`
+	Counts      RunCounts  `json:"counts"`
+	StartedBy   *UserRef   `json:"started_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ClosedAt    *time.Time `json:"closed_at"`
+}
+
+type RunCreate struct {
+	Name        string `json:"name"`
+	RunTypeID   *int64 `json:"run_type_id"`
+	Environment string `json:"environment"`
+	Build       string `json:"build"`
+	// CaseNumbers picks the cases by hand. Empty: the cases of the run type.
+	CaseNumbers []int `json:"case_numbers"`
+	// RepeatRun copies the cases of an earlier run. With RepeatOnlyFailed,
+	// only its failed and blocked cases.
+	RepeatRun        *int   `json:"repeat_run"`
+	RepeatOnlyFailed bool   `json:"repeat_only_failed"`
+	AssigneeID       *int64 `json:"assignee_id"`
+	// SplitBetween shares the cases between these members, in turn. It wins over AssigneeID.
+	SplitBetween []int64 `json:"split_between"`
+}
+
+// RunStep is one step of a case as it was when the run started. The steps of
+// a shared step are written out, with the title of the shared step.
+type RunStep struct {
+	Action      string `json:"action"`
+	Expected    string `json:"expected"`
+	SharedTitle string `json:"shared_title"`
+}
+
+type RunResult struct {
+	ID          int64             `json:"id"`
+	RowPosition int               `json:"row_position"`
+	RowKey      *string           `json:"row_key"`
+	Values      map[string]string `json:"values"`
+	Status      string            `json:"status"` // untested | passed | failed | blocked | skipped
+	Actual      string            `json:"actual"`
+	// StepMarks holds the steps the tester marked: step index to passed or failed.
+	StepMarks    map[string]string `json:"step_marks"`
+	Source       string            `json:"source"`        // manual | playwright
+	FailureLabel *string           `json:"failure_label"` // product_bug | test_issue | environment
+	Flaky        bool              `json:"flaky"`         // passed only after a retry
+	IssueURL     string            `json:"issue_url"`     // the bug that was filed for this result
+	Attachments  []Attachment      `json:"attachments"`
+	Tests        []PlaywrightTest  `json:"tests"` // the Playwright tests behind this result
+	ExecutedBy   *UserRef          `json:"executed_by"`
+	ExecutedAt   *time.Time        `json:"executed_at"`
+}
+
+// Attachment is a screenshot, video or other file of a result.
+type Attachment struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
+}
+
+type RunItem struct {
+	ID            int64     `json:"id"`
+	CaseNumber    int       `json:"case_number"`
+	CaseVersion   int       `json:"case_version"`
+	Title         string    `json:"title"`
+	Priority      string    `json:"priority"`
+	Automation    string    `json:"automation"`
+	Assignee      *UserRef  `json:"assignee"`
+	Status        string    `json:"status"` // the worst row
+	Preconditions string    `json:"preconditions"`
+	Steps         []RunStep `json:"steps"`
+	Params        []Param   `json:"params"`
+	// Defaults are the default values of the shared step parameters. A data
+	// row value wins over a default.
+	Defaults map[string]string `json:"defaults"`
+	Results  []RunResult       `json:"results"`
+}
+
+type Run struct {
+	RunSummary `tstype:",extends"`
+	ProjectKey string `json:"project_key"`
+	// AISummary is what the AI wrote about the failures of the run. Empty when the AI did not look.
+	AISummary string    `json:"ai_summary"`
+	Items     []RunItem `json:"items"`
+}
+
+type ResultUpdate struct {
+	Status    string            `json:"status"`
+	Actual    string            `json:"actual"`
+	StepMarks map[string]string `json:"step_marks"`
+}
+
+type AssignRequest struct {
+	AssigneeID *int64 `json:"assignee_id"`
+}
+
+// ---- API tokens ------------------------------------------------------------
+
+type Token struct {
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Hint       string     `json:"hint"` // the last 4 characters
+	LastUsedAt *time.Time `json:"last_used_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+	// Secret is the token itself. The server gives it one time, when the token is made.
+	Secret string `json:"secret,omitempty"`
+}
+
+type TokenCreate struct {
+	Name string `json:"name"`
+}
+
+// ---- Playwright results ----------------------------------------------------
+
+// PlaywrightReport is what the @testgem/playwright reporter sends when a
+// Playwright process ends. One CI job with shards sends one report per shard.
+type PlaywrightReport struct {
+	Project string `json:"project"` // project key
+	// RunKey is the same for all shards of one CI job. They go in one run.
+	RunKey      string           `json:"run_key"`
+	RunType     string           `json:"run_type"` // name of a run type; can be empty
+	RunName     string           `json:"run_name"`
+	Branch      string           `json:"branch"`
+	Commit      string           `json:"commit"`
+	Environment string           `json:"environment"`
+	Shard       int              `json:"shard"`       // 1 when there are no shards
+	ShardTotal  int              `json:"shard_total"` // 1 when there are no shards
+	Tests       []PlaywrightTest `json:"tests"`
+}
+
+type PlaywrightTest struct {
+	Title      string   `json:"title"` // "checkout.spec.ts › pays with a saved card"
+	File       string   `json:"file"`
+	Line       int      `json:"line"`
+	Tags       []string `json:"tags"`    // "@CHK-128", or "@CHK-128:2" for data row 2 of the case
+	Browser    string   `json:"browser"` // the Playwright project name
+	Status     string   `json:"status"`  // passed | failed | skipped | flaky
+	DurationMS int      `json:"duration_ms"`
+	Error      string   `json:"error"`
+	Retries    int      `json:"retries"`
+}
+
+type PlaywrightReceipt struct {
+	// Results gives the result ID for each case number, so that the reporter
+	// can add screenshots and videos. The key "128" is the case (its first
+	// data row), and "128:2" is data row 2 of the case.
+	Results  map[string]int64 `json:"results"`
+	Run      int              `json:"run"` // the n in RUN-n
+	Linked   int              `json:"linked"`
+	Unlinked int              `json:"unlinked"`
+	Closed   bool             `json:"closed"` // all shards reported, the run is judged
+}
+
+// Automation is the Playwright view of a project.
+type Automation struct {
+	Automated int            `json:"automated"` // cases that a Playwright test reports for
+	Manual    int            `json:"manual"`
+	LastRun   *RunSummary    `json:"last_run"` // the last run that CI reported
+	Unlinked  []UnlinkedTest `json:"unlinked"` // tests of that run with no case
+}
+
+type UnlinkedTest struct {
+	Title  string `json:"title"`
+	File   string `json:"file"`
+	Line   *int   `json:"line"`
+	Status string `json:"status"`
+}
+
+// ---- Admin: AI and GitHub settings -----------------------------------------
+
+type AIModel struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Recommended bool   `json:"recommended"`
+}
+
+// AIRule says what happens with one kind of AI proposal.
+type AIRule struct {
+	Mode          string `json:"mode"`           // ask | notify | auto
+	MinConfidence int    `json:"min_confidence"` // 0: the rule has no confidence limit
+	Locked        bool   `json:"locked"`         // true: a person always reviews this kind
+}
+
+type AISettings struct {
+	Provider string `json:"provider"` // anthropic
+	HasKey   bool   `json:"has_key"`
+	KeyHint  string `json:"key_hint"` // the last 4 characters of the key
+	Model    string `json:"model"`
+	// TaskModels holds another model for a task: triage, draft.
+	TaskModels      map[string]string  `json:"task_models"`
+	MonthlyLimitUSD float64            `json:"monthly_limit_usd"` // 0: no limit
+	SpentUSD        float64            `json:"spent_usd"`         // this month
+	SpentByTask     map[string]float64 `json:"spent_by_task"`
+	Rules           map[string]AIRule  `json:"rules"` // by kind: label, drift, draft, stale, dup
+	Models          []AIModel          `json:"models"`
+	Status          AIStatus           `json:"status"`
+	// Failed are the AI tasks that failed in the last 7 days, newest first.
+	Failed []FailedJob `json:"failed"`
+}
+
+type AISettingsUpdate struct {
+	APIKey          *string           `json:"api_key,omitempty"` // empty text removes the key
+	Model           *string           `json:"model,omitempty"`
+	TaskModels      map[string]string `json:"task_models,omitempty"`
+	MonthlyLimitUSD *float64          `json:"monthly_limit_usd,omitempty"`
+	Rules           map[string]AIRule `json:"rules,omitempty"`
+}
+
+// AIStatus is what every member can see about the AI.
+type AIStatus struct {
+	State   string     `json:"state"` // off | ok | delayed | paused
+	Reason  string     `json:"reason"`
+	Since   *time.Time `json:"since"`
+	Waiting []string   `json:"waiting"` // the jobs that wait, oldest first
+}
+
+type TestResult struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+type GitHubSettings struct {
+	HasToken  bool   `json:"has_token"`
+	TokenHint string `json:"token_hint"`
+	Login     string `json:"login"`   // the GitHub user of the token
+	APIURL    string `json:"api_url"` // empty: github.com
+}
+
+type GitHubSettingsUpdate struct {
+	Token  *string `json:"token,omitempty"` // empty text removes the token
+	APIURL *string `json:"api_url,omitempty"`
+}
+
+type Activity struct {
+	ActorKind string    `json:"actor_kind"` // user | ai
+	Actor     *UserRef  `json:"actor"`
+	Text      string    `json:"text"`
+	Project   string    `json:"project"` // project key, can be empty
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ---- AI inbox --------------------------------------------------------------
+
+// ChangeLine is one line of a proposed change, as the inbox shows it.
+type ChangeLine struct {
+	Op   string `json:"op"` // add | del | ctx
+	Text string `json:"text"`
+}
+
+// Suggestion is one proposal of the AI.
+type Suggestion struct {
+	ID   int64  `json:"id"`
+	Kind string `json:"kind"` // draft | gap | stale | label | dup | drift
+	// Type says what an accept does: case (a new case) | label | update | deleted | shared.
+	Type        string       `json:"type"`
+	Title       string       `json:"title"`
+	Why         string       `json:"why"`
+	Source      string       `json:"source"`
+	SourceURL   string       `json:"source_url"`
+	Model       string       `json:"model"`
+	Confidence  *int         `json:"confidence"`
+	Status      string       `json:"status"` // pending | accepted | rejected | auto_accepted | undone
+	Change      []ChangeLine `json:"change"`
+	AcceptLabel string       `json:"accept_label"`
+	After       string       `json:"after"`       // what the accept does, in words
+	CaseNumber  *int         `json:"case_number"` // the case to open for "Edit first"
+	RunNumber   *int         `json:"run_number"`
+	DecidedBy   *UserRef     `json:"decided_by"`
+	DecidedAt   *time.Time   `json:"decided_at"`
+	UndoUntil   *time.Time   `json:"undo_until"`
+	CreatedAt   time.Time    `json:"created_at"`
+	// Notice is true for a change that a rule accepted with "Accept and
+	// notify" and that no person marked as seen yet.
+	Notice bool `json:"notice"`
+}
+
+// FailedJob is an AI task that did not finish, with the reason.
+type FailedJob struct {
+	ID        int64     `json:"id"`
+	What      string    `json:"what"`
+	Project   string    `json:"project"`
+	Error     string    `json:"error"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Inbox struct {
+	Items []Suggestion `json:"items"`
+	// Failed are the AI tasks of this project that failed in the last 2 days.
+	Failed []FailedJob `json:"failed"`
+	// Counts is the number of waiting proposals of each kind.
+	Counts map[string]int `json:"counts"`
+	// AutoToday is how many proposals an auto-accept rule accepted today.
+	AutoToday int `json:"auto_today"`
+}
+
+// DraftRequest asks the AI to draft cases from a text or from an issue.
+type DraftRequest struct {
+	Text     string `json:"text"`
+	Issue    string `json:"issue"` // "#12" or the address of an issue
+	FolderID *int64 `json:"folder_id"`
+}
+
+type Queued struct {
+	Message string `json:"message"`
+}
+
+// ---- Issues ----------------------------------------------------------------
+
+type CaseIssue struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"`
+	URL    string `json:"url"`
+}
+
+type IssueLinkRequest struct {
+	Issue string `json:"issue"`
+}
+
+type BugDraft struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// ByAI is false when the AI is off and testgem made the draft from a template.
+	ByAI bool `json:"by_ai"`
+}
+
+type LabelRequest struct {
+	Label string `json:"label"` // product_bug | test_issue | environment | "" to remove it
+}
+
+type SyncReport struct {
+	Messages []string `json:"messages"`
+}
+
+// ---- Project overview ------------------------------------------------------
+
+// Attention is one line of "Needs attention" on the overview.
+type Attention struct {
+	Count int    `json:"count"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	Link  string `json:"link"` // path in the app, below /p/KEY
+}
+
+type TrendPoint struct {
+	Run      int     `json:"run"`
+	Name     string  `json:"name"`
+	PassRate float64 `json:"pass_rate"` // 0 to 100
+	RuleMet  bool    `json:"rule_met"`
+}
+
+type Overview struct {
+	Cases        int          `json:"cases"`
+	NewThisWeek  int          `json:"new_this_week"`
+	AutomatedPct int          `json:"automated_pct"`
+	LatestByType []RunSummary `json:"latest_by_type"` // the newest run of each run type
+	Attention    []Attention  `json:"attention"`
+	Trend        []TrendPoint `json:"trend"` // the last 14 closed runs, oldest first
+}
+
+type SharedVersion struct {
+	Version   int       `json:"version"`
+	Current   bool      `json:"current"`
+	Author    *UserRef  `json:"author"`
+	ByAI      bool      `json:"by_ai"`
+	Summary   string    `json:"summary"`
+	StepCount int       `json:"step_count"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// RowHistory is the result of the same case (and the same data row) in an earlier run.
+type RowHistory struct {
+	Run       int       `json:"run"`
+	RunName   string    `json:"run_name"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}

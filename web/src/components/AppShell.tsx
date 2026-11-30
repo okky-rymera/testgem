@@ -1,0 +1,185 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { Code2, FileText, Home, Inbox, LayoutGrid, ListChecks, LogOut, Play, Repeat2, Settings2, ShieldCheck } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { NavLink, useMatch, useNavigate } from 'react-router'
+
+import { api } from '@/api/client'
+import { useAIStatus, useMe, useProject } from '@/api/hooks'
+import { cn } from '@/lib/utils'
+import { initials, roleName } from '@/lib/helpers'
+
+import { LogoMark } from './Logo'
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const me = useMe()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const key = useMatch('/p/:key/*')?.params.key
+  const project = useProject(key ?? '')
+
+  async function signOut() {
+    await api('POST', '/logout')
+    qc.clear()
+    navigate('/login')
+    await qc.invalidateQueries({ queryKey: ['session'] })
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col md:flex-row">
+      <nav aria-label="Main" className="flex shrink-0 flex-col gap-1 px-3 py-4 md:sticky md:top-0 md:h-screen md:w-60">
+        <div className="flex items-center gap-2.5 px-2 pb-3">
+          <LogoMark className="size-[26px] rounded-[7px]" />
+          <span className="font-display text-base font-bold tracking-tight">testgem</span>
+        </div>
+
+        <Item to="/" end icon={<LayoutGrid />}>
+          All projects
+        </Item>
+
+        {key && (
+          <>
+            <Section>{project.data?.name ?? key}</Section>
+            <Item to={`/p/${key}`} end icon={<Home />}>
+              Overview
+            </Item>
+            <Item to={`/p/${key}/inbox`} icon={<Inbox />} badge={project.data?.inbox_count}>
+              AI inbox
+            </Item>
+            <Item to={`/p/${key}/cases`} icon={<ListChecks />} count={project.data?.case_count}>
+              Test cases
+            </Item>
+            <Item to={`/p/${key}/shared`} icon={<Repeat2 />}>
+              Shared steps
+            </Item>
+            <Item to={`/p/${key}/runs`} icon={<Play />}>
+              Runs
+            </Item>
+            <Item to={`/p/${key}/automation`} icon={<Code2 />}>
+              Automation
+            </Item>
+            <Item to={`/p/${key}/settings`} icon={<Settings2 />}>
+              Settings
+            </Item>
+          </>
+        )}
+
+        {me.role === 'admin' && (
+          <>
+            <Section>Workspace</Section>
+            <Item to="/admin" icon={<ShieldCheck />}>
+              Admin
+            </Item>
+          </>
+        )}
+
+        <div className="flex-1" />
+
+        <div className="flex items-center gap-2.5 rounded-lg px-2.5 py-2">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#D9E2FF] text-xs font-bold text-blue-dark">
+            {initials(me.name)}
+          </span>
+          <NavLink to="/settings" title="Your settings" className="flex min-w-0 flex-1 flex-col hover:underline">
+            <span className="truncate text-[13px] font-semibold">{me.name}</span>
+            <span className="text-xs text-muted-foreground">{roleName(me.role)}</span>
+          </NavLink>
+          <button
+            type="button"
+            onClick={signOut}
+            aria-label="Sign out"
+            title="Sign out"
+            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+          >
+            <LogOut className="size-4" aria-hidden />
+          </button>
+        </div>
+      </nav>
+
+      <main className="m-2 flex min-w-0 flex-1 flex-col rounded-[14px] border bg-card md:ml-0">
+        <AIBanner admin={me.role === 'admin'} />
+        {children}
+      </main>
+    </div>
+  )
+}
+
+/** Tells every member when the AI is paused or slow. All other work goes on. */
+function AIBanner({ admin }: { admin: boolean }) {
+  const { data } = useAIStatus()
+  if (!data || (data.state !== 'paused' && data.state !== 'delayed')) return null
+  const n = data.waiting.length
+  if (data.state === 'delayed')
+    return (
+      <div role="status" className="rounded-t-[13px] border-b border-[#C7D3FB] bg-[#F7F9FF] px-6 py-2.5 text-[13px] text-blue-dark">
+        <b className="font-semibold">AI is slower than usual.</b> The provider is busy, so testgem tries again automatically. {n} {n === 1 ? 'task waits' : 'tasks wait'}. Nothing for you to do.
+      </div>
+    )
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-t-[13px] border-b border-amber/30 bg-amber-soft px-6 py-2.5 text-[13px] text-amber">
+      <span className="flex-1">
+        <b className="font-semibold">AI is paused.</b> The AI key does not work. Runs, results and the Playwright reporter still work. {n} AI {n === 1 ? 'task waits' : 'tasks wait'} and will run when the key works again.
+      </span>
+      {admin ? (
+        <NavLink to="/admin/ai" className="rounded-md border border-amber/40 bg-card px-2.5 py-1 font-medium">
+          Fix the key
+        </NavLink>
+      ) : (
+        <span>An admin must fix it.</span>
+      )}
+    </div>
+  )
+}
+
+function Section({ children }: { children: ReactNode }) {
+  return (
+    <div className="truncate px-2.5 pt-4 pb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+      {children}
+    </div>
+  )
+}
+
+function Item(props: { to: string; end?: boolean; icon: ReactNode; count?: number; badge?: number; children: ReactNode }) {
+  return (
+    <NavLink
+      to={props.to}
+      end={props.end}
+      className={({ isActive }) =>
+        cn(
+          'flex h-[34px] items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-ink-soft [&_svg]:size-4',
+          isActive ? 'bg-sidebar-accent font-semibold text-foreground' : 'hover:bg-sidebar-accent/60',
+        )
+      }
+    >
+      {props.icon}
+      <span className="flex-1">{props.children}</span>
+      {props.count !== undefined && <span className="text-xs font-normal text-muted-foreground">{props.count}</span>}
+      {props.badge !== undefined && props.badge > 0 && <span className="rounded-full bg-blue-soft px-1.5 py-px text-[11px] font-semibold text-blue-dark">{props.badge}</span>}
+    </NavLink>
+  )
+}
+
+/** The top bar of a page: where you are on the left, the actions on the right. */
+export function PageBar({ crumbs, children }: { crumbs: ReactNode[]; children?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-[18px]">
+      <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+        {crumbs.map((c, i) => (
+          <span key={i} className="flex min-w-0 items-center gap-2">
+            {i > 0 && <span aria-hidden>/</span>}
+            <span className={cn('truncate', i === crumbs.length - 1 && 'text-foreground')}>{c}</span>
+          </span>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </div>
+  )
+}
+
+export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+      <span className="text-muted-foreground [&_svg]:size-8">{icon ?? <FileText aria-hidden />}</span>
+      <h2 className="text-base font-semibold">{title}</h2>
+      <div className="flex max-w-md flex-col items-center gap-4 text-sm text-muted-foreground">{children}</div>
+    </div>
+  )
+}

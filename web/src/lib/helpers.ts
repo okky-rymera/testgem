@@ -1,0 +1,140 @@
+// Small helpers with no screen parts of their own. They are in one file so
+// that the component files export components only (live reload needs that).
+
+import { useEffect, useState } from 'react'
+
+import type { Folder, KeyCheck, RunCounts, Step } from '@/api/types'
+
+export type CaseState = { automation: string; review_state: string; sync_state: string }
+
+const roleNames: Record<string, string> = { admin: 'Admin', lead: 'Lead', tester: 'Tester', viewer: 'Viewer' }
+
+export function initials(name: string) {
+  const parts = name.trim().split(/\s+/)
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase()
+}
+
+export const roleName = (role: string) => roleNames[role] ?? role
+
+/** The one status word of a case. A case has three separate facts; this shows the one that needs attention most. */
+export function caseStatus(c: CaseState) {
+  if (c.review_state === 'draft') return { text: 'AI draft', className: 'bg-blue-soft text-blue-dark' }
+  if (c.sync_state === 'drifted') return { text: 'Drifted', className: 'bg-amber-soft text-amber' }
+  if (c.automation === 'automated') return { text: 'Automated', className: 'bg-green-soft text-green' }
+  return { text: 'Manual', className: 'bg-[#EEEDE8] text-ink-soft' }
+}
+
+export const priorityName: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' }
+
+/** "2 hours ago" for a time from the server. */
+export function ago(iso: string) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000
+  if (s < 60) return 'just now'
+  const units: [number, string][] = [
+    [60, 'minute'],
+    [3600, 'hour'],
+    [86400, 'day'],
+  ]
+  let text = ''
+  for (const [size, unit] of units) {
+    if (s >= size) {
+      const n = Math.floor(s / size)
+      text = `${n} ${unit}${n === 1 ? '' : 's'} ago`
+    }
+  }
+  if (s >= 86400 * 30) return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  return text
+}
+
+export const resultName: Record<string, string> = {
+  passed: 'Passed',
+  failed: 'Failed',
+  blocked: 'Blocked',
+  skipped: 'Skipped',
+  untested: 'To do',
+}
+
+/** Result colors differ in lightness too, not in hue only. */
+export const resultColor: Record<string, string> = {
+  passed: 'bg-green',
+  failed: 'bg-red',
+  blocked: 'bg-[#C2570C]',
+  skipped: 'bg-[#9A9BA1]',
+  untested: 'bg-[#E2E1DA]',
+}
+
+export const resultPill: Record<string, string> = {
+  passed: 'bg-green-soft text-green',
+  failed: 'bg-red-soft text-red',
+  blocked: 'bg-amber-soft text-amber',
+  skipped: 'bg-[#EEEDE8] text-ink-soft',
+  untested: 'bg-[#EEEDE8] text-ink-soft',
+}
+
+/** The pass rule of a run or a run type, as one sentence. */
+export function ruleText(r: { pass_rule: string; pass_share: number; fail_on_high: boolean }) {
+  const main =
+    r.pass_rule === 'min_share'
+      ? `${r.pass_share}% or more of the cases pass`
+      : r.pass_rule === 'no_new_failures'
+        ? 'no case fails that passed in the last run of this type'
+        : 'every case passes'
+  return r.fail_on_high ? `${main}, and no High-priority case fails` : main
+}
+
+export function passRate(c: RunCounts) {
+  const counted = c.total - c.skipped
+  return counted === 0 ? 0 : Math.round((c.passed / counted) * 1000) / 10
+}
+
+export function folderPath(folders: Folder[], id: number): string {
+  const f = folders.find((x) => x.id === id)
+  if (!f) return ''
+  return f.parent_id === null ? f.name : `${folderPath(folders, f.parent_id)} › ${f.name}`
+}
+
+/** Gives the value some time after the last change, so that typing does not send a request for each letter. */
+export function useDebounced<T>(value: T, ms = 250): T {
+  const [v, setV] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return v
+}
+
+/** The key field text below the input, as in the design. */
+export function keyStatus(key: string, check: KeyCheck | undefined, suggested: boolean) {
+  if (key === '') return { ok: false, text: 'Enter a key, or type a name to get a suggestion.' }
+  if (!/^[A-Z][A-Z0-9]{1,5}$/.test(key)) return { ok: false, text: 'Use 2–6 letters or digits, starting with a letter.' }
+  if (!check || check.key !== key) return { ok: false, text: 'Checking…' }
+  if (!check.available) return { ok: false, text: `${key} is already used by ${check.used_by}.` }
+  return { ok: true, text: suggested ? 'Suggested from the name. You can change it.' : 'Available' }
+}
+
+/** "Card type" becomes "card_type". */
+export function paramKey(name: string) {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .replace(/^(\d)/, 'p_$1')
+}
+
+/** An empty step that the person fills in. */
+export const emptyStep = (): Step => ({ kind: 'inline', action: '', expected: '', shared_number: null, shared: null })
+
+/** The {name} placeholders in the text of the steps. */
+export function placeholders(steps: Step[]): string[] {
+  const found = new Set<string>()
+  for (const st of steps)
+    for (const text of [st.action, st.expected])
+      for (const m of text.matchAll(/\{([a-z][a-z0-9_]*)\}/g)) found.add(m[1])
+  return [...found]
+}
+
+/** How many days are left until the time, rounded up. 0 when the time is over. */
+export function daysLeft(iso: string) {
+  return Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000))
+}

@@ -1,0 +1,242 @@
+import { execFile } from 'node:child_process'
+import path from 'node:path'
+
+import { expect, type Page, test } from '@playwright/test'
+
+import { baseURL } from '../playwright.config'
+import { Api, sendReport, type T } from './lib'
+
+// API tokens, the Playwright reporter package (reporter/), and the Automation page.
+//
+// These tests start a second Playwright process on the small project in
+// fixtures/shop-tests. That process uses the real reporter, which sends its
+// results to the test server.
+
+test.describe.configure({ mode: 'serial' })
+
+const fixture = path.resolve(import.meta.dirname, '../fixtures/shop-tests')
+const playwrightCli = path.resolve(import.meta.dirname, '../node_modules/@playwright/test/cli.js')
+
+/** Runs the Playwright project of the fixture as CI does. Gives all that it printed. */
+function runFixture(env: Record<string, string>, args: string[] = []): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [playwrightCli, 'test', ...args],
+      {
+        cwd: fixture,
+        // A clean environment: nothing of this test process must reach the other one.
+        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', CI: '1', TESTGEM_URL: baseURL, TESTGEM_REPO_ROOT: fixture, ...env },
+      },
+      // Some tests of the fixture fail on purpose, so an exit code that is not 0 is normal.
+      (_err, stdout, stderr) => resolve(stdout + stderr),
+    )
+  })
+}
+
+let api: Api
+let token = ''
+test.beforeAll(async () => {
+  api = await Api.admin()
+})
+test.afterAll(() => api.dispose())
+
+const runList = (page: Page) => page.getByRole('complementary', { name: 'Cases in this run' })
+const openCase = (page: Page) => page.getByRole('region').getByRole('heading', { level: 2 })
+
+/** The 4 cases that the tests of the fixture report for. */
+async function fixtureCases(key: string) {
+  await api.newCase(key, 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']], { tags: ['smoke'] })
+  await api.newCase(key, 'Pay with a gift card', [['Enter the code.', 'The balance shows.']], { tags: ['smoke'] })
+  await api.newCase(key, 'Pay with a card', [['Pay with {card}.', 'The order is confirmed.']], {
+    tags: ['smoke'],
+    params: [{ key: 'card', type: 'text', options: [] }],
+    rows: [
+      { row_key: '', values: { card: 'Visa' } },
+      { row_key: '', values: { card: 'Mastercard' } },
+    ],
+  })
+  await api.newCase(key, 'Refund an order', [['Select Refund.', 'The refund is made.']], { tags: ['smoke'] })
+}
+
+test('a member makes an API token, and testgem shows it one time only', async ({ page }) => {
+  await page.goto('/settings')
+  await expect(page.getByText('No tokens yet.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New token' })).toBeDisabled()
+  await page.getByLabel('Token name').fill('GitHub Actions')
+  await page.getByRole('button', { name: 'New token' }).click()
+
+  const fresh = page.getByRole('status').filter({ hasText: 'Copy the token now. testgem does not show it again.' })
+  token = (await fresh.locator('code').innerText()).trim()
+  expect(token).toMatch(/^tgm_/)
+
+  const row = page.getByRole('listitem').filter({ hasText: 'GitHub Actions' })
+  await expect(row).toContainText(`tgm_••••${token.slice(-4)}`)
+  await expect(row).toContainText('not used yet')
+
+  // After a reload the token is gone from the screen. Only its last characters stay.
+  await page.reload()
+  await expect(page.getByText(token)).toBeHidden()
+  await expect(page.getByRole('listitem').filter({ hasText: 'GitHub Actions' })).toBeVisible()
+})
+
+test('the Automation page says how to connect Playwright before the first report', async ({ page }) => {
+  await api.project('Playwright Shop', 'PW')
+  await fixtureCases('PW')
+
+  await page.goto('/p/PW/automation')
+  await expect(page.getByRole('heading', { name: 'Connect Playwright' })).toBeVisible()
+  await expect(page.getByText("reporter: [['list'], ['@testgem/playwright', { project: 'PW' }]],")).toBeVisible()
+  await expect(page.getByText(`TESTGEM_URL=${baseURL}`)).toBeVisible()
+  await expect(page.getByText("{ tag: '@PW-1' }")).toBeVisible()
+  await expect(page.getByText('0% of the 4 test cases are automated.')).toBeVisible()
+})
+
+test('the reporter sends a CI run, and testgem shows its results on each case', async ({ page }) => {
+  const out = await runFixture({ TESTGEM_TOKEN: token, TESTGEM_PROJECT: 'PW', TESTGEM_RUN_KEY: 'ci-job-1', TESTGEM_RUN_TYPE: 'smoke', TESTGEM_BRANCH: 'main', TESTGEM_COMMIT: '9c41e07' })
+  // The reporter prints one line with the link to the run, and one line for the files.
+  expect(out).toContain(`testgem: 4 cases updated in ${baseURL}/p/PW/runs/1 · 1 tests have no @PW-n tag`)
+  // Each try of a failed test has its own files (the file of the test, and the error notes of Playwright).
+  expect(out).toMatch(/testgem: \d+ files of failed tests added/)
+
+  // ---- The Automation page ----
+  await page.goto('/p/PW/automation')
+  await expect(page.getByRole('heading', { name: 'Playwright is connected' })).toBeVisible()
+  await expect(page.getByText('100% of the 4 test cases are automated.')).toBeVisible()
+  const unlinked = page.locator('section').filter({ has: page.getByRole('heading', { name: 'In code, no case' }) })
+  await expect(unlinked.getByRole('listitem')).toHaveCount(1)
+  await expect(unlinked.getByRole('listitem')).toContainText('checkout.spec.ts › shows the order history')
+  await expect(unlinked.getByRole('listitem')).toContainText('tests/checkout.spec.ts:')
+  const last = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Last report from CI' }) })
+  await expect(last.getByRole('link')).toContainText('RUN-1')
+  await expect(last.getByRole('link')).toContainText('Rule not met')
+  await last.getByRole('link').click()
+
+  // ---- The run: it has the run type from its name, and it closed by itself ----
+  await expect(page).toHaveURL(/\/p\/PW\/runs\/1$/)
+  await expect(page.getByText('Playwright CI')).toBeVisible()
+  await expect(page.getByText('Smoke', { exact: true })).toBeVisible()
+  await expect(page.getByText('2 passed', { exact: true })).toBeVisible()
+  await expect(page.getByText('2 failed', { exact: true })).toBeVisible()
+  await expect(page.getByText(/The pass rule is not met\. 50% passed\./)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Reopen run' })).toBeVisible()
+  // The report: pass rate by browser, the flaky test, the slowest tests.
+  const browsers = page.locator('section').filter({ has: page.getByRole('heading', { name: 'By browser' }) })
+  await expect(browsers).toContainText('chromium')
+  await expect(browsers).toContainText('3 of 5 passed')
+  await expect(browsers).toContainText('1 test passed only after a retry (flaky).')
+  await expect(page.getByRole('heading', { name: 'Slowest tests' })).toBeVisible()
+
+  // ---- A failed case: the test, its error, its file ----
+  await page.getByRole('tab', { name: 'All · 4' }).click()
+  await runList(page).getByRole('button', { name: /Pay with a gift card/ }).click()
+  await expect(openCase(page)).toHaveText('Pay with a gift card')
+  const tests = page.locator('div').filter({ has: page.getByRole('heading', { name: 'Playwright tests' }) }).last()
+  await expect(tests).toContainText('checkout.spec.ts › pays with a gift card')
+  await expect(tests).toContainText('tests/checkout.spec.ts:')
+  await expect(tests).toContainText('the gift card balance must show')
+  await expect(tests).toContainText('1 retry')
+  await expect(page.getByRole('heading', { name: /Screenshots and files · \d+/ })).toBeVisible()
+  const evidence = page.getByRole('listitem').filter({ hasText: 'evidence.txt' }).first()
+  await expect(evidence).toBeVisible()
+  // The file opens from the server.
+  const href = await evidence.getByRole('link', { name: 'File · download' }).getAttribute('href')
+  const file = await page.request.get(href!)
+  expect(await file.text()).toBe('The balance field is empty.')
+
+  // ---- A case with data rows: each row has the result of its own test ----
+  await runList(page).getByRole('button', { name: /Pay with a card/ }).click()
+  const rows = page.getByRole('tablist', { name: 'Data rows' })
+  await expect(rows.getByRole('tab', { name: /Row 1/ })).toContainText('Passed')
+  await expect(rows.getByRole('tab', { name: /Row 2/ })).toContainText('Failed')
+  await rows.getByRole('tab', { name: /Row 2/ }).click()
+  await expect(page.getByText('connect ECONNREFUSED 10.0.0.5:443')).toBeVisible()
+
+  // ---- The flaky test: passed, with a mark ----
+  await expect(runList(page).getByRole('button', { name: /Refund an order/ })).toContainText('Playwright · flaky')
+  await runList(page).getByRole('button', { name: /Refund an order/ }).click()
+  await expect(page.locator('div').filter({ has: page.getByRole('heading', { name: 'Playwright tests' }) }).last()).toContainText('Flaky')
+
+  // ---- The case list: the cases are automated now, and one is flaky ----
+  await page.goto('/p/PW/cases')
+  for (const n of [1, 2, 3, 4]) await expect(page.getByRole('link', { name: new RegExp(`^PW-${n}\\b`) })).toContainText('Automated')
+  const flakyView = page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'Flaky' })
+  await expect(flakyView.locator('..')).toContainText('1')
+  await flakyView.click()
+  await expect(page.getByRole('link', { name: /^PW-4\b/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^PW-1\b/ })).toBeHidden()
+
+  // The case shows the test file that reports for it.
+  await page.goto('/p/PW/cases/1')
+  await expect(page.getByTitle('The Playwright test that reports for this case')).toContainText('tests/checkout.spec.ts:')
+
+  // The token shows that it was used.
+  await page.goto('/settings')
+  await expect(page.getByRole('listitem').filter({ hasText: 'GitHub Actions' })).toContainText(/used (just now|\d+ \w+ ago)/)
+})
+
+test('the shards of one CI job go in one run, and the run closes when the last shard reports', async ({ page }) => {
+  await api.project('Playwright Shards', 'SHRD')
+  await fixtureCases('SHRD')
+  const env = { TESTGEM_TOKEN: token, TESTGEM_PROJECT: 'SHRD', TESTGEM_RUN_KEY: 'ci-job-2' }
+
+  const first = await runFixture(env, ['--shard=1/2'])
+  expect(first).toContain(`${baseURL}/p/SHRD/runs/1`)
+  await page.goto('/p/SHRD/runs/1')
+  // One shard is still missing, so the run is open.
+  await expect(page.getByText('In progress')).toBeVisible()
+  await expect(page.getByText('Playwright CI')).toBeVisible()
+
+  const second = await runFixture(env, ['--shard=2/2'])
+  // The second shard goes in the same run.
+  expect(second).toContain(`${baseURL}/p/SHRD/runs/1`)
+  await page.reload()
+  await expect(page.getByText(/The pass rule is not met\./)).toBeVisible()
+  await expect(page.getByText('2 passed', { exact: true })).toBeVisible()
+  await expect(page.getByText('2 failed', { exact: true })).toBeVisible()
+  await expect(page.getByText('0 to do', { exact: true })).toBeVisible()
+
+  const runs = await api.call<T.RunSummary[]>('GET', '/projects/SHRD/runs?status=all')
+  expect(runs).toHaveLength(1)
+})
+
+test('the reporter does not send results from a developer machine', async () => {
+  await api.project('Playwright Local', 'LOC')
+  await fixtureCases('LOC')
+  // No CI variable and no run key: this is a run on a developer machine.
+  const out = await runFixture({ CI: '', TESTGEM_TOKEN: token, TESTGEM_PROJECT: 'LOC' })
+  expect(out).not.toContain('testgem:')
+  const runs = await api.call<T.RunSummary[]>('GET', '/projects/LOC/runs?status=all')
+  expect(runs).toHaveLength(0)
+})
+
+test('a tag with the old key of a project still reports for its case', async ({ page }) => {
+  await api.project('Playwright Old Key', 'OLDT')
+  await api.newCase('OLDT', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  await api.call('PATCH', '/projects/OLDT', { key: 'NEWT' })
+
+  // The tests in the repository still have the tag with the old key.
+  const receipt = await sendReport('NEWT', token, [{ title: 'checkout.spec.ts › pays with a saved card', tags: ['@OLDT-1'], status: 'passed' }])
+  expect(receipt.linked).toBe(1)
+  expect(receipt.unlinked).toBe(0)
+
+  await page.goto(`/p/NEWT/runs/${receipt.run}`)
+  await expect(page.getByText('1 passed', { exact: true })).toBeVisible()
+  await expect(openCase(page)).toHaveText('Pay with a saved card')
+  await page.goto('/p/NEWT/cases')
+  await expect(page.getByRole('link', { name: /^NEWT-1\b/ })).toContainText('Automated')
+})
+
+test('a revoked token stops to work, and the test run of the team still ends normally', async ({ page }) => {
+  await page.goto('/settings')
+  const row = page.getByRole('listitem').filter({ hasText: 'GitHub Actions' })
+  page.once('dialog', (d) => d.accept())
+  await row.getByRole('button', { name: 'Revoke' }).click()
+  await expect(page.getByText('No tokens yet.')).toBeVisible()
+
+  const out = await runFixture({ TESTGEM_TOKEN: token, TESTGEM_PROJECT: 'PW', TESTGEM_RUN_KEY: 'ci-job-3' })
+  expect(out).toContain('testgem: the results were not saved (401): The API token is not valid.')
+  // No new run was made.
+  const runs = await api.call<T.RunSummary[]>('GET', '/projects/PW/runs?status=all')
+  expect(runs).toHaveLength(1)
+})

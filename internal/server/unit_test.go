@@ -1,0 +1,343 @@
+package server
+
+// Unit tests of the small functions with no database and no HTTP. The other
+// test files of this folder test the server through its API.
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+func TestCut(t *testing.T) {
+	if got := cut("short", 60); got != "short" {
+		t.Errorf("a short text must stay: %q", got)
+	}
+	if got := cut("exactly", 7); got != "exactly" {
+		t.Errorf("a text of the limit must stay: %q", got)
+	}
+	if got := cut("abcdefgh", 3); got != "abc…" {
+		t.Errorf("cut: %q, want %q", got, "abc…")
+	}
+	// "я" has 2 bytes, "›" has 3. No limit may cut inside a character.
+	for _, text := range []string{strings.Repeat("я", 10), strings.Repeat("›", 10), "a›я›a›я"} {
+		for n := 0; n <= len(text); n++ {
+			got := cutBytes(text, n)
+			if !utf8.ValidString(got) || len(got) > n || !strings.HasPrefix(text, got) {
+				t.Errorf("cutBytes(%q, %d) = %q", text, n, got)
+			}
+			if n-len(got) >= utf8.UTFMax {
+				t.Errorf("cutBytes(%q, %d) removed more than one character: %q", text, n, got)
+			}
+		}
+	}
+}
+
+func TestCaseNumbers(t *testing.T) {
+	keys := []string{"PAY", "CHK"} // the key now, and an old key
+	for name, tc := range map[string]struct {
+		test api.PlaywrightTest
+		want map[int][]int
+	}{
+		"no tag":                  {api.PlaywrightTest{Title: "pays"}, map[int][]int{}},
+		"tag in the tags":         {api.PlaywrightTest{Tags: []string{"@PAY-12"}}, map[int][]int{12: {0}}},
+		"tag in the title":        {api.PlaywrightTest{Title: "pays @PAY-12"}, map[int][]int{12: {0}}},
+		"old key":                 {api.PlaywrightTest{Tags: []string{"@CHK-3"}}, map[int][]int{3: {0}}},
+		"key of another project":  {api.PlaywrightTest{Tags: []string{"@WEB-3"}}, map[int][]int{}},
+		"lower case is not a tag": {api.PlaywrightTest{Tags: []string{"@pay-3"}}, map[int][]int{}},
+		"two cases":               {api.PlaywrightTest{Tags: []string{"@PAY-1", "@PAY-2"}}, map[int][]int{1: {0}, 2: {0}}},
+		"one data row":            {api.PlaywrightTest{Tags: []string{"@PAY-5:2"}}, map[int][]int{5: {2}}},
+		"two data rows":           {api.PlaywrightTest{Tags: []string{"@PAY-5:1", "@PAY-5:2"}}, map[int][]int{5: {1, 2}}},
+		"same tag two times":      {api.PlaywrightTest{Title: "pays @PAY-5:1", Tags: []string{"@PAY-5:1"}}, map[int][]int{5: {1}}},
+		"a row wins over no row":  {api.PlaywrightTest{Tags: []string{"@PAY-5", "@PAY-5:2"}}, map[int][]int{5: {2}}},
+		"row 0 is the whole case": {api.PlaywrightTest{Tags: []string{"@PAY-5:0"}}, map[int][]int{5: {0}}},
+		"two tags in one text":    {api.PlaywrightTest{Title: "@PAY-1 and @PAY-2:3"}, map[int][]int{1: {0}, 2: {3}}},
+	} {
+		if got := caseNumbers(tc.test, keys); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestWorst(t *testing.T) {
+	tests := func(statuses ...string) []api.PlaywrightTest {
+		out := []api.PlaywrightTest{}
+		for _, s := range statuses {
+			out = append(out, api.PlaywrightTest{Status: s})
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		in     []api.PlaywrightTest
+		status string
+		flaky  bool
+	}{
+		"no tests":                 {tests(), "skipped", false},
+		"all skipped":              {tests("skipped", "skipped"), "skipped", false},
+		"passed and skipped":       {tests("skipped", "passed"), "passed", false},
+		"one failed":               {tests("passed", "failed", "passed"), "failed", false},
+		"failed first":             {tests("failed", "passed"), "failed", false},
+		"flaky counts as passed":   {tests("flaky"), "passed", true},
+		"flaky and failed":         {tests("flaky", "failed"), "failed", true},
+		"failed, then flaky":       {tests("failed", "flaky"), "failed", true},
+		"flaky in another browser": {tests("passed", "flaky"), "passed", true},
+	} {
+		if status, flaky := worst(tc.in); status != tc.status || flaky != tc.flaky {
+			t.Errorf("%s: %s, flaky %v; want %s, flaky %v", name, status, flaky, tc.status, tc.flaky)
+		}
+	}
+}
+
+func TestCleanTests(t *testing.T) {
+	long := strings.Repeat("a", 7999) + strings.Repeat("›", 100)
+	got := cleanTests([]api.PlaywrightTest{
+		{Status: "passed"}, {Status: "skipped"}, {Status: "flaky"},
+		{Status: "timedOut"}, {Status: "interrupted"}, {Status: ""}, {Status: "failed", Error: long, Tags: []string{"@PAY-1"}},
+	})
+	want := []string{"passed", "skipped", "flaky", "failed", "failed", "failed", "failed"}
+	for i, t2 := range got {
+		if t2.Status != want[i] {
+			t.Errorf("test %d: status %q, want %q", i, t2.Status, want[i])
+		}
+		if t2.Tags == nil {
+			t.Errorf("test %d: the tags must be an empty list, not null (the screens read them)", i)
+		}
+	}
+	e := got[6].Error
+	if !utf8.ValidString(e) || !strings.HasSuffix(e, "\n… (cut)") || len(e) > 8000+len("\n… (cut)") {
+		t.Errorf("a long error must be cut at 8,000 bytes and stay valid text: %d bytes", len(e))
+	}
+	if got[0].Error != "" || len(got[6].Tags) != 1 {
+		t.Errorf("the other fields must stay: %+v", got[6].Tags)
+	}
+}
+
+func TestSameTest(t *testing.T) {
+	a := api.PlaywrightTest{File: "a.spec.ts", Title: "pays", Browser: "chromium", Status: "failed", Line: 3}
+	b := a
+	b.Status, b.Line = "passed", 9 // a retry: another result, and the test moved
+	if !sameTest(a, b) {
+		t.Error("the same file, title and browser is the same test")
+	}
+	for name, change := range map[string]func(*api.PlaywrightTest){
+		"browser": func(x *api.PlaywrightTest) { x.Browser = "webkit" },
+		"title":   func(x *api.PlaywrightTest) { x.Title = "refunds" },
+		"file":    func(x *api.PlaywrightTest) { x.File = "b.spec.ts" },
+	} {
+		c := a
+		change(&c)
+		if sameTest(a, c) {
+			t.Errorf("another %s is another test", name)
+		}
+	}
+}
+
+func TestHashOf(t *testing.T) {
+	if hashOf("a") != hashOf("a") || hashOf("a") == hashOf("b") || len(hashOf("")) != 16 {
+		t.Errorf("hashOf: %q, %q, %q", hashOf("a"), hashOf("b"), hashOf(""))
+	}
+}
+
+const spec = `import { test, expect } from '@playwright/test'
+
+test.describe('checkout', () => {
+  test('pays with a saved card', { tag: '@CHK-1' }, async ({ page }) => {
+    await page.goto('/checkout')
+
+    await page.getByRole('button', { name: 'Pay now' }).click()
+  })
+
+  test.skip('refunds an order',
+    { tag: ['@CHK-12', '@slow'] },
+    async ({ page }) => {
+      await page.goto('/orders')
+    })
+})
+
+test("shows the cart", async () => {})
+`
+
+func TestTestCode(t *testing.T) {
+	got := testCode(spec, 4)
+	if !strings.HasPrefix(got, "  test('pays with a saved card'") || !strings.HasSuffix(got, "  })") || strings.Contains(got, "refunds") {
+		t.Errorf("the code of the test at line 4:\n%s", got)
+	}
+	// The blank line inside the test does not end it.
+	if !strings.Contains(got, "Pay now") {
+		t.Errorf("the code stops at the blank line:\n%s", got)
+	}
+	// A test with its options on the next lines.
+	got = testCode(spec, 10)
+	if !strings.Contains(got, "@CHK-12") || !strings.Contains(got, "/orders") {
+		t.Errorf("the code of the test at line 10:\n%s", got)
+	}
+	// The last test goes to the end of the file, with no empty lines at the end.
+	if got := testCode(spec, 17); got != `test("shows the cart", async () => {})` {
+		t.Errorf("the last test: %q", got)
+	}
+	// A group holds its tests: the next test is deeper, so it does not end the group.
+	if got := testCode(spec, 3); !strings.Contains(got, "refunds an order") || strings.Contains(got, "shows the cart") {
+		t.Errorf("the code of the group at line 3:\n%s", got)
+	}
+	for _, line := range []int{0, -1, 999} {
+		if got := testCode(spec, line); got != "" {
+			t.Errorf("line %d is not in the file, got %q", line, got)
+		}
+	}
+	// A very long test is cut at 150 lines, so that one test cannot fill the request to the model.
+	big := "test('big', () => {\n" + strings.Repeat("  step()\n", 400) + "})\n"
+	if n := strings.Count(testCode(big, 1), "\n") + 1; n != 150 {
+		t.Errorf("a long test gives %d lines, want 150", n)
+	}
+}
+
+func TestFindTest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tags  []string
+		title string
+		line  int
+		want  int // 0: not found
+	}{
+		"by tag on the same line":           {[]string{"@CHK-1"}, "", 0, 4},
+		"by tag in the options below":       {[]string{"@CHK-12"}, "", 0, 10},
+		"@CHK-1 is not @CHK-12":             {[]string{"@CHK-1"}, "another title", 0, 4},
+		"by an old key":                     {[]string{"@PAY-12", "@CHK-12"}, "", 0, 10},
+		"the tag wins over the title":       {[]string{"@CHK-12"}, "pays with a saved card", 0, 10},
+		"by title in single quotes":         {[]string{"@CHK-99"}, "pays with a saved card", 0, 4},
+		"by title in double quotes":         {[]string{"@CHK-99"}, "shows the cart", 0, 17},
+		"title not there, line is not used": {[]string{"@CHK-99"}, "deleted test", 17, 0},
+		"old data: no title, a good line":   {[]string{"@CHK-99"}, "", 17, 17},
+		"old data: the line is not a test":  {[]string{"@CHK-99"}, "", 5, 0},
+		"old data: the line is not there":   {[]string{"@CHK-99"}, "", 999, 0},
+	} {
+		got, ok := findTest(spec, tc.tags, tc.title, tc.line)
+		if got != tc.want || ok != (tc.want != 0) {
+			t.Errorf("%s: line %d, found %v; want line %d", name, got, ok, tc.want)
+		}
+	}
+	// A file that has only the test of CHK-12: the tag @CHK-1 is not in it.
+	only12 := "test('refunds an order', { tag: '@CHK-12' }, async () => {})\n"
+	if line, ok := findTest(only12, []string{"@CHK-1"}, "", 0); ok {
+		t.Errorf("@CHK-1 must not match the tag @CHK-12 (found line %d)", line)
+	}
+	if line, ok := findTest(only12, []string{"@CHK-12"}, "", 0); !ok || line != 1 {
+		t.Errorf("@CHK-12 at the end of the tag text must be found: line %d, %v", line, ok)
+	}
+	// A tag that is only in a comment far from a test is not a test.
+	if _, ok := findTest("// see @CHK-1\n\n\n\n\n\n\n\nconst x = 1\n", []string{"@CHK-1"}, "", 0); ok {
+		t.Error("a tag with no test near it must not be found")
+	}
+}
+
+func TestLastTitle(t *testing.T) {
+	for in, want := range map[string]string{
+		"checkout.spec.ts › checkout › pays with a saved card": "pays with a saved card",
+		"pays with a saved card":                               "pays with a saved card",
+		"a › b ":                                               "b",
+		"":                                                     "",
+	} {
+		if got := lastTitle(in); got != want {
+			t.Errorf("lastTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestScrub(t *testing.T) {
+	// The caller gives the longest value first (secretValues sorts them).
+	secrets := []string{"hunter2-long", "hunter2"}
+	got := scrub("The login with hunter2-long failed. hunter2 worked. HUNTER2 is another text.", secrets)
+	if got != "The login with [secret] failed. [secret] worked. HUNTER2 is another text." {
+		t.Errorf("scrub: %q", got)
+	}
+	if got := scrub("nothing secret here", secrets); got != "nothing secret here" {
+		t.Errorf("a text with no secret must stay: %q", got)
+	}
+	if got := scrub("hunter2", nil); got != "hunter2" {
+		t.Errorf("with no secrets the text must stay: %q", got)
+	}
+	// A value of 1 to 3 characters goes out as a whole word only. An empty
+	// value changes nothing.
+	for _, c := range []struct{ text, want string }{
+		{"PIN 042.", "PIN [secret]."},
+		{"042", "[secret]"},
+		{"pin=042, again (042)", "pin=[secret], again ([secret])"},
+		{"Order 10420 and 0421 and x042 stay.", "Order 10420 and 0421 and x042 stay."},
+		{"042042 stays, 042 042 goes", "042042 stays, [secret] [secret] goes"},
+		{"Use #1#1 or #1.", "Use [secret][secret] or [secret]."},
+		{"Größe é1 and é", "Größe é1 and [secret]"},
+	} {
+		if got := scrub(c.text, []string{"042", "#1", "é", ""}); got != c.want {
+			t.Errorf("scrub(%q) = %q, want %q", c.text, got, c.want)
+		}
+	}
+	// A long value is taken out of each place, also inside a word.
+	if got := scrub("key=abcd1234x", []string{"abcd"}); got != "key=[secret]1234x" {
+		t.Errorf("a value of 4 characters: %q", got)
+	}
+}
+
+func TestPluralAndNormStep(t *testing.T) {
+	if plural(1, "test", "tests") != "test" || plural(0, "test", "tests") != "tests" || plural(2, "test", "tests") != "tests" {
+		t.Error("plural: only 1 gives the form for one")
+	}
+	// Two steps are the same when only spaces and letter case differ.
+	if normStep("  Open the   login page. ", "The FORM is shown.") != normStep("open the login page.", "the form is shown.") {
+		t.Error("normStep must ignore spaces and letter case")
+	}
+	// The action and the expected result stay apart.
+	if normStep("a b", "") == normStep("a", "b") {
+		t.Error("normStep must keep the action and the expected result apart")
+	}
+}
+
+// The rule name decides who may accept a proposal and which auto-accept
+// rule applies. It follows what the accept does.
+func TestRuleKind(t *testing.T) {
+	for name, tc := range map[string]struct {
+		p    sugPayload
+		want string
+	}{
+		"a new case":                 {sugPayload{Type: "case"}, "draft"},
+		"failure labels":             {sugPayload{Type: "label"}, "label"},
+		"a shared step":              {sugPayload{Type: "shared"}, "dup"},
+		"update for changed code":    {sugPayload{Type: "update", VerSource: "code_drift"}, "drift"},
+		"update for a changed issue": {sugPayload{Type: "update", VerSource: "story_change"}, "stale"},
+		"the test is gone":           {sugPayload{Type: "deleted"}, ""}, // a person always decides
+		"an unknown type":            {sugPayload{Type: "something"}, ""},
+	} {
+		if got := ruleKind(tc.p); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestMasks(t *testing.T) {
+	c := api.CaseContent{
+		Params: []api.Param{{Key: "user", Type: api.ParamText}, {Key: "password", Type: api.ParamSecret}},
+		Rows: []api.DataRow{
+			{Values: map[string]string{"user": "maya", "password": "hunter2"}},
+			{Values: map[string]string{"user": "lena", "password": ""}},
+		},
+	}
+	maskSecrets(&c)
+	if c.Rows[0].Values["password"] != secretMask || c.Rows[0].Values["user"] != "maya" {
+		t.Errorf("row 1: %v", c.Rows[0].Values)
+	}
+	// An empty secret stays empty: the screen shows "no value", not a mask.
+	if c.Rows[1].Values["password"] != "" {
+		t.Errorf("row 2: an empty secret got a mask: %v", c.Rows[1].Values)
+	}
+
+	params := []api.SharedParam{
+		{Key: "base_url", Type: api.ParamText, Default: "https://staging.acme.dev"},
+		{Key: "password", Type: api.ParamSecret, Default: "hunter2"},
+		{Key: "token", Type: api.ParamSecret, Default: ""},
+	}
+	maskSharedParams(params)
+	if params[0].Default != "https://staging.acme.dev" || params[1].Default != secretMask || params[2].Default != "" {
+		t.Errorf("shared step defaults: %+v", params)
+	}
+}

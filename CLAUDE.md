@@ -1,0 +1,206 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Status
+
+All 5 phases of version one are built. The Go tests and the browser tests (`make e2e`) pass.
+
+1. Sign-in, members, projects, test cases with versions, shared steps.
+2. Manual runs: run types with pass rules, results for each data row, close and report.
+3. Playwright results: API tokens, the reporter package in `reporter/`, the Automation page.
+4. AI: admin settings (encrypted key, models, auto-accept rules, monthly limit), the job queue, the AI inbox with undo.
+5. GitHub with a personal token: issue links, sync of issues and test code, bug filing.
+
+Never checked against the real service (only against local stand-ins and the real SDK):
+
+- The Claude API. No key was available. The request shape comes from `anthropic-sdk-go/v2`.
+- The GitHub API. No token was available.
+- "Continue with GitHub" sign-in. It needs a GitHub OAuth app.
+
+## Not built (compared with the design, screen by screen)
+
+The owner agreed to leave these out of version one: generated docs, the "Ask testgem" chat, Slack and Teams, Jira, import from other tools, traceability export, billing, the MCP server, Google and company single sign-on, magic links, CI starts, pull requests (so also "test fix" proposals, "automate manual cases" and `npx testgem link`).
+
+These are in the design, are not in that list, and are not built:
+
+- **Sign-in:** "forgot password" (testgem sends no email; an admin sets a password).
+- **Welcome and getting started:** the setup checklist, the sample project. The empty overview page shows three ways to start in their place.
+- **Projects:** starred and "my projects" tabs, drag to a group, health and pass rate on the cards, sort.
+- **Overview:** the weekly AI summary, "manual cases ready to automate".
+- **AI inbox:** "Edit first" for a proposal that updates a case.
+- **Case list:** bulk select and bulk actions, the search language (`priority:high`), an owner filter.
+- **Case editor:** the Code and Results tabs, the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, CSV import of data rows, reusable data sets, the "/" AI command, previous and next case, rename or retype a parameter.
+- **Shared steps:** folders in the screens, convert back to steps, duplicate, compare or restore a version, two approvals.
+- **Runs list:** a filter for the environment.
+- **New run:** environment presets.
+- **Run page:** the 1 to 9 step shortcut, a data set for one run.
+- **Run report:** export as PDF, the trend next to the report.
+- **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
+- **Automation:** the CI pipelines list, quarantine of flaky tests (the flaky rule and the "Flaky" view exist; the rule is fixed).
+- **Admin:** General, Security, the audit log as its own page (the AI tab shows the last 12 entries), members for each project, the guardrail switches (the behavior is fixed: secrets and media never go to the model).
+- **Rules:** "Accept and notify" keeps a notice in the AI inbox. It sends no email or chat message.
+- **Your settings:** notifications, time zone, language, appearance.
+- **Help page.**
+- **Delete project:** the JSON backup download.
+
+## Commands
+
+```sh
+./start.sh      # start all: database, build when the code changed, server on :8787
+./start.sh dev  # the same in development mode, with live reload on :5173
+make db        # start PostgreSQL in Docker on port 5433, and make the test database
+make dev-api   # Go server on :8787 (API only)
+make dev-web   # screens with live reload on :5173, /api goes to :8787
+make types     # make web/src/api/types.ts again from internal/api/types.go
+make build     # one program file with the screens inside: bin/testgem
+make test      # Go tests (need `make db`), the TypeScript check, and the reporter tests (Node)
+make lint
+go test ./internal/server -run TestCaseVersions -count=1   # one test
+make e2e                    # browser tests (Playwright) of the whole app, in e2e/
+make e2e ARGS=03-cases      # one file of the browser tests
+```
+
+The browser tests (`e2e/`):
+
+- `make e2e` builds the app and starts it on port 8788 with its own database (`testgem_e2e`, emptied at each start) and its own data folder (`e2e/.data`). The normal database and `data/` stay untouched.
+- The Claude API and the GitHub API are local stand-ins (`e2e/standins/server.mjs`, ports 8790 and 8791). A test controls them with `fakeAI` and `fakeGitHub` from `e2e/tests/lib.ts`.
+- The tests run one after the other (one server, one AI queue). Each test makes its own project with its own key. The files have numbers because the AI key and the GitHub token are settings of the whole install: `07-ai` and `08-github` run last and remove them at the end.
+- A test finds elements by role and visible label. There are no `data-testid` attributes. Give a new control a label.
+- After a change in `web/src`, build again before the tests (`make e2e` does it). The tests use `bin/testgem`, not the dev server.
+- `e2e/fixtures/shop-tests` is a small Playwright project that `06-playwright-results` runs as a separate process, with the real reporter from `reporter/`.
+- The tests cover the main flows of each built screen, not each branch. Not covered: "Continue with GitHub" sign-in, the real Claude and GitHub services, the sync that the server starts by itself every 15 minutes (the tests use "Sync now"), and video or large files as attachments.
+- Keep `retries` at 0. Each test makes a project with a fixed key, so a second try in the same session fails on "key already used". Start the session again in its place.
+- A session must stay shorter than 15 minutes (the full suite takes 2). After 15 minutes the server syncs each project by itself, and that can race the code drift tests.
+- Never run `playwright install --with-deps`: it calls `sudo`.
+
+Settings are environment variables. `internal/config/config.go` lists them all. The AI key and the GitHub token are not environment variables: an admin sets them in the app (Admin › AI, Admin › Integrations), and the server stores them encrypted.
+
+The encryption key is `TESTGEM_SECRET_KEY`, or the file `data/secret.key` that the server makes on first start. Without it the stored key and token cannot be read. Do not commit `data/`.
+
+The `data` folder also holds the uploaded files (`data/attachments`). Its default place is the folder where the server starts. Start the server from the same folder each time, or set `TESTGEM_DATA_DIR` to a fixed path.
+
+Never run `sudo` here. PostgreSQL runs in Docker for this reason; do not start the system service.
+
+## Architecture
+
+- `cmd/testgem` starts the server. `internal/db` opens the pool and applies the SQL files in `internal/db/migrations` (goose, embedded) at each start.
+- `internal/server` is the HTTP API (chi + pgx, hand-written SQL, no ORM). One file for each area: `auth.go`, `tokens.go`, `projects.go`, `cases.go`, `shared.go`, `runs.go`, `playwright.go`, `settings.go`, `jobs.go`, `inbox.go`, `sync.go`, `overview.go`. Routes and role guards are in `server.go`.
+- A request signs in with the session cookie (browser) or with `Authorization: Bearer tgm_…` (API token, acts as its member).
+- `internal/ai` is the only code that calls the model. It has the `Provider` interface and the Anthropic one (official Go SDK, structured JSON output). Tests use a fake provider. `internal/github` is a small GitHub client (issues, file contents). `internal/secret` encrypts stored secrets.
+- AI work is a queue in the table `ai_jobs`. One worker (`Server.RunWorker` in `jobs.go`) takes jobs in order. A key error pauses all AI work and the jobs wait; an overload makes the job try again later. Tests call `Server.WorkAll` in place of the worker.
+- Each AI result is a row in `ai_suggestions` (`inbox.go`). `addSuggestion` applies the auto-accept rule. `decide` is the one path for accept, reject and undo, for people and for rules. The payload type (`case`, `label`, `update`, `deleted`, `shared`) says what an accept does; `ruleKind` maps it to a rule.
+- A draft of the AI is a real case with `review_state = 'draft'`. It has a number, but runs skip it until it is accepted.
+- `sync.go` compares a project with GitHub (linked issues, issues with the story label, code of automated cases) and looks for steps that repeat. The worker runs it every 15 minutes; "Sync now" runs it at once.
+- `web/src/lib/helpers.ts` holds helpers with no screen parts. Component files export components only (the lint rule for live reload).
+- `reporter/` is the npm package `@testgem/playwright` (plain JavaScript, no build step). It posts one report per Playwright process to `POST /api/projects/{key}/playwright`. It is not published to npm yet.
+- `internal/api/types.go` is the one source of the JSON shapes. `make types` (tygo) writes the TypeScript copy. Do not edit `web/src/api/types.ts` by hand. An embedded struct needs the tag `tstype:",extends"`.
+- `web/` is the React app (Vite, Tailwind 4, shadcn/ui, TanStack Query, React Router). `web/src/api/hooks.ts` holds all server calls. `web/embed.go` puts `web/dist` into the Go program.
+- The server refuses JSON with unknown fields. A screen must send the exact request shape.
+- A handler returns `errField(...)` or `errStatus(...)` for a message that the person can read. All other errors go to the log and show a general message.
+- Tests in `internal/server/server_test.go` run the real HTTP handler on a real database (`testgem_test`). They drop and make the schema again for each test. Do not add mocks of the database.
+- Unit tests: `internal/server/unit_test.go` (the small functions of the server, with no database), and one `_test.go` file in each of `internal/ai`, `internal/github`, `internal/secret`, `internal/config` and `internal/db`. The AI and GitHub tests use a local HTTP server (`httptest`), never the real service. The `internal/db` test makes its own database (`testgem_db_unit`) and removes it, because the server tests empty `testgem_test` at the same time.
+- `reporter/index.test.js` holds the unit tests of the reporter (`node --test`, no dependency). A local HTTP server stands in for testgem.
+
+## Tests for each change
+
+- A change in behavior needs a test in the same change. A bug fix needs a test that fails before the fix.
+- A change to an API route or to the database: add an API test in `internal/server` (real server, real database).
+- A change to a small function with no database: add a case to `internal/server/unit_test.go`, or to the `_test.go` file of that package.
+- A change to the reporter: add a test to `reporter/index.test.js`.
+- A new screen flow, or a change to a main flow: add or update a browser test in `e2e/`. A small screen change needs no browser test.
+- A new test must fail when the rule it checks is broken. Break the rule one time to confirm, then restore it.
+- Before you report "done", run `make test` and `make lint`. Run `make e2e` also when `web/src`, an API route or the reporter changed.
+
+## What testgem is
+
+testgem is a test management program. The goals are: simple, easy to use, and AI first.
+
+The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artifact/KSHjrS7wRQYhoztuLCtUMi
+
+- Read it with the Artifact tool (`action: "read"`), not with a web fetch.
+- The design is a guide, not a contract. The owner said the design can change as development decisions are made.
+- The sample data in the design has mismatches between screens (counts, issue titles). Ignore them.
+
+## Decisions for version one (owner confirmed)
+
+- **Audience:** one team on its own server. One company per install. No billing, no plans, no sign-up for other companies.
+- **Backend:** one Go server.
+- **Database:** PostgreSQL.
+- **Screens:** a separate JavaScript app (React, Tailwind, shadcn/ui) that talks to the Go server. Go does not render the pages.
+- **Features:** projects, test cases with steps and data rows, shared steps, manual runs, run reports, Playwright results, and the AI inbox.
+- **Playwright:** a small JavaScript reporter package sends results to testgem. testgem also reads the code repository, so that it can show when a test changed but its case did not. testgem does not write to the repository.
+- **AI provider:** Anthropic only. Keep the provider behind an interface so that others can be added later. The admin supplies the key.
+- **AI changes:** AI proposals go to the AI inbox. Admins can set auto-accept rules for small changes. Each auto-accepted change is logged and can be undone for 7 days.
+- **Issue tracker:** GitHub Issues (read issues to draft cases, file bugs from failed runs).
+
+## More decisions (owner confirmed on 2026-11-28)
+
+- The AI key is set by an admin in the app and stored encrypted (owner decision, 2026-11-28). GitHub access is a personal access token (owner chose this over a GitHub App).
+- Left out of version one: generated docs pages, the "Ask testgem" chat panel, Slack and Teams messages, Jira, import from other tools, traceability export, billing, the MCP server.
+- Sign-in: email with password, plus "Continue with GitHub". No Google, no company single sign-on, no magic link. There is no open sign-up: the first person makes the admin account, then an admin adds members.
+- testgem does not start CI runs and does not open pull requests. So there is no "test fix" proposal kind.
+- Build order: base, then manual runs, then Playwright results, then AI, then GitHub.
+- Not confirmed: the code host is GitHub and the CI is GitHub Actions.
+
+## Decisions from the code review (owner confirmed on 2026-11-30)
+
+- A Playwright report ignores a test with the tag of an AI draft: no result, no change to the draft, and not "a test with no case". The first report after the accept counts the test.
+- The pass rule "no new failures" also needs a result for each case: a case with no result or a blocked case fails the rule, and so does a run where no case counts.
+- A secret value of 1 to 3 characters is removed from the text for the model as a whole word only (`scrubWord` in `jobs.go`). A longer value is removed from each place. No secret value is refused on save.
+- A person who takes a rejected AI draft out of the archive accepts it. A draft with a proposal that still waits stays a draft.
+- A tester cannot undo an AI change to a case, from the AI inbox or from the case history (`refuseTester` in `inbox.go`).
+- On GitHub Actions the run key is `github-<run id>`, with no attempt number. "Re-run failed jobs" reports into the first run and replaces the old results.
+- "File a bug" checks that the result is a failure of the run before it makes the GitHub issue.
+- A case goes back to "in sync" when the sync finds its test again with the same code. testgem drops the "test is gone" proposal and a code drift update for a change that was taken back. A dropped proposal can come again. A case stays "drifted" after an undo of its code drift update.
+- A rejected "make a shared step" proposal stays rejected while it has the same steps in the same places of the same cases. A proposal that waits for the same steps with other places is out of date, and the next sync replaces it. Two groups with the same first step have the same title and each keeps its own proposal.
+- The state of the AI (ok, delayed, paused) is the settings row `ai_state`, apart from the row `ai` with the key. A result of a model call changes the state only when the key that the call used is still the stored key (`setAIState`).
+
+## Decisions made in the build (the owner has not reviewed these)
+
+- A shared step belongs to one project. The design shows one shared step used by two projects.
+- testgem sends no email. An admin sets each password by hand.
+- A viewer gets a mask in place of secret test data values. The history never shows them.
+- A save with no change makes no version.
+- A run copies each case when it starts (steps with the shared steps written out). An open run does not change when the case changes.
+- Run counts are per case, not per data row. The design counts data rows.
+- A skipped case does not count for or against the pass rule. A case with no result counts as not passed.
+- A Playwright test with the tag `@KEY-n:2` reports for data row 2 of the case. A test with `@KEY-n` reports for each row. The result of a row is the worst of its tests and browsers.
+- Attachments are files in `data/attachments`, with a row in `run_attachments`. HTML and other types that a browser can run are refused.
+- The reporter sends file paths from the top folder of the git repository. The sync finds a test in its file by the `@KEY-n` tag, then by the test title. The stored line number is not trusted.
+- With no AI key, testgem adds no AI jobs. A change that the sync finds stays "not seen" (the old hash stays), so the first sync after a key is set finds it again.
+- A CI run closes by itself when all shards reported. The reporter sends results only when the `CI` variable is set.
+- An API token belongs to a member. There are no project tokens.
+- Models: the default is `claude-sonnet-5-5`, failure triage uses `claude-haiku-5-5`. An admin can change both. These follow the design.
+- The auto-accept rule follows what an accept does. A new case always uses the "case drafts" rule, also when it comes from a test with no case. "The test is gone" always waits for a person.
+- "Accept and notify" accepts at once and keeps a notice in the AI inbox until someone marks it as seen. "Accept automatically" only logs.
+- A flaky case: in its last 10 runs a Playwright test passed only after a retry, or the result changed between passed and failed 3 times or more.
+- Before a text goes to the model, each known secret value of the project is replaced with "[secret]" (`scrub` in `jobs.go`). This covers free text: tester notes, error text, test code.
+- An AI task that fails for a reason that is not the key shows in Admin › AI and in the AI inbox, with a "Try again" for admins.
+- A proposal to change a case is for one version of the case. When the case gets a newer version first, testgem drops the proposal and asks the AI again.
+- A failure with the label "Environment" does not count against the pass rule.
+- A tester can decide case drafts and failure labels. A lead or an admin decides the other kinds.
+- The AI never gets test data rows. A bug draft gets the values of one row, without the secret ones.
+- Model calls use the server-side refusal fallback of the Claude API (`fallbacks: "default"`).
+- The story label is one GitHub label for each project. testgem drafts cases for open issues with that label that have no case.
+- Drift is found by a hash of the test's code, from the file and line that the Playwright reporter sent.
+- A second Playwright report with the same run key (a CI job that runs again) replaces the old result of the same test (same file, title and browser). The run is judged again. When the run was closed already, its AI summary and its waiting label proposals are dropped, and the AI looks at the new failures.
+- A failure label and a linked issue belong to one failure. They go away when the result is not "failed" any more.
+- A proposal that a person rejected does not come back at the next sync. A code drift update stays rejected while the case is at the same version and the test code is the same. "The test is gone" stays rejected until a newer Playwright result names the case. A drift task that failed waits 7 days for "Try again".
+- A test with no case is known by its file and its title, not by its line. It gets one draft, also after a reject.
+- An undo of an AI update is refused when the case has a newer version. The person restores the old version by hand.
+- A tester decides by what the accept does (a new case, a failure label), not by the kind of the proposal. The `type` field of a proposal says it.
+- A viewer gets a mask for the secret default of a shared step parameter, in the shared step and in each case that uses it.
+- One test can have tags for more than one data row of a case (`@KEY-n:1` and `@KEY-n:2`).
+
+## Domain rules taken from the design
+
+These rules affect the data model across many screens.
+
+- **IDs:** each project has a short key (2 to 6 characters, unique). Cases are `KEY-n`, shared steps are `KEY-Sn`, the Playwright tag is `@KEY-n`. When a key changes, the old IDs must keep working.
+- **Versions:** each save of a case or shared step makes a new version. A restore adds a new version. A result stays attached to the case version it ran on.
+- **Data rows:** a case can have parameters (text, list, secret) and rows. The case runs one time per row. The result of the case is its worst row (fail, then blocked, then skip, then pass). Secret values are never sent to the AI model.
+- **Shared steps:** a change to a shared step changes every case that uses it. Open runs keep the old version until they close.
+- **Run types:** each project defines run types (for example Nightly, Smoke, Regression). A run type sets which cases run and the pass rule. A run keeps the pass rule that was in effect when it was judged.
+- **Case fields:** automated or manual, AI draft or accepted, and in sync or drifted are separate fields. The design shows them in one "Status" column, but they can overlap.
+- **One name per concept:** failure labels are "Product bug", "Test issue", "Environment". The design uses "Test issue" and "Test problem" for the same label; use "Test issue".

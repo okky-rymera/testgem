@@ -1,0 +1,438 @@
+import { expect, type Page, test } from '@playwright/test'
+
+import { baseURL } from '../playwright.config'
+import { Api, fakeAI, fakeGitHub, goodAIKey, goodGitHubToken, pageAs, sendReport, sql, type T } from './lib'
+
+// GitHub with a personal token: issue links, drafts from issues, the sync of
+// issues and test code, and bug filing.
+//
+// GitHub is the stand-in in standins/server.mjs. Its one repository is
+// acme/shop. The token and the AI key are settings for the whole install, so
+// these tests run in order, and the end removes both again.
+
+test.describe.configure({ mode: 'serial' })
+
+let api: Api
+test.beforeAll(async () => {
+  api = await Api.admin()
+  await fakeGitHub.reset()
+  await fakeGitHub.issues(
+    { number: 12, title: 'Pay with a saved card', body: 'The default saved card is pre-selected.' },
+    { number: 30, title: 'Klarna for orders of $35 or more', body: 'Show Klarna at $35.' },
+  )
+  await fakeAI.mode('')
+  await api.aiSettings({ api_key: goodAIKey })
+})
+test.afterAll(async () => {
+  await api.aiSettings({ api_key: '', rules: { drift: { mode: 'notify', min_confidence: 0, locked: false } } })
+  await api.call('PATCH', '/admin/github', { token: '' })
+  await fakeGitHub.reset()
+  await api.dispose()
+})
+
+async function waiting(key: string, count: number) {
+  await expect
+    .poll(async () => Object.values((await api.inbox(key)).counts).reduce((a, b) => a + b, 0), { timeout: 20_000, message: `waiting proposals in ${key}` })
+    .toBe(count)
+}
+
+/** Selects "Sync now" on the Automation page and gives the box with the result. */
+async function syncNow(page: Page, key: string) {
+  await page.goto(`/p/${key}/automation`)
+  await page.getByRole('button', { name: 'Sync now' }).click()
+  const done = page.getByRole('status').filter({ hasText: 'Sync done.' })
+  await expect(done).toBeVisible()
+  return done
+}
+
+const proposal = (page: Page, title: string | RegExp) => page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: title }) })
+
+/** A Playwright test file with one test for the case KEY-1. */
+const spec = (key: string, body: string) => `import { test } from '@playwright/test'
+
+test('pays with a saved card', { tag: '@${key}-1' }, async ({ page }) => {
+${body}
+})
+`
+const payNow = `  await page.getByRole('button', { name: 'Pay now' }).click()`
+
+test('before GitHub is connected, the screens say what is missing', async ({ page }) => {
+  await api.project('GitHub Links', 'GHL', { repo_url: 'github.com/acme/shop' })
+  await api.newCase('GHL', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+
+  await page.goto('/admin/integrations')
+  await expect(page.getByText('Not connected')).toBeVisible()
+
+  await page.goto('/p/GHL/cases/1')
+  await page.getByLabel('Issue to link').fill('#12')
+  await page.getByRole('button', { name: 'Add link' }).click()
+  await expect(page.getByText('GitHub is not connected. An admin can connect it in Admin › Integrations.')).toBeVisible()
+
+  const done = await syncNow(page, 'GHL')
+  await expect(done).toContainText('not connected')
+  await expect(page.getByText('No sync with GitHub yet')).toBeVisible()
+})
+
+test('an admin connects GitHub with a personal token, and testgem tests the token first', async ({ page }) => {
+  await page.goto('/admin/integrations')
+  // A token that GitHub refuses is not saved.
+  await page.getByLabel('Personal access token').fill('ghp_expired')
+  await page.getByRole('button', { name: 'Save token' }).click()
+  await expect(page.getByRole('alert')).toHaveText('GitHub refused this token. Check that you copied all of it and that it has not expired.')
+  await expect(page.getByText('Not connected')).toBeVisible()
+
+  await page.getByLabel('Personal access token').fill(goodGitHubToken)
+  await page.getByRole('button', { name: 'Save token' }).click()
+  await expect(page.getByText('Connected as maya').first()).toBeVisible()
+  await expect(page.getByLabel('Personal access token')).toHaveValue('')
+  await expect(page.getByText('A token is saved (it ends with good). Paste a new token to replace it.')).toBeVisible()
+  // The database holds the token encrypted.
+  expect(sql(`select value::text from settings where key = 'github'`)).not.toContain(goodGitHubToken)
+})
+
+test('a member links GitHub issues to a case', async ({ page }) => {
+  await page.goto('/p/GHL/cases/1')
+  // By number, with the Enter key. The Enter key must not save the case.
+  await page.getByLabel('Issue to link').fill('#12')
+  await page.getByLabel('Issue to link').press('Enter')
+  const issues = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Linked issues' }) })
+  await expect(issues.getByRole('link', { name: '#12' })).toHaveAttribute('href', 'https://github.test/acme/shop/issues/12')
+  await expect(issues).toContainText('Pay with a saved card')
+  await expect(issues).toContainText('Open')
+  await expect(page.getByLabel('Issue to link')).toHaveValue('')
+  await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
+
+  // By address.
+  await page.getByLabel('Issue to link').fill('https://github.test/acme/shop/issues/30')
+  await page.getByRole('button', { name: 'Add link' }).click()
+  await expect(issues.getByRole('link', { name: '#30' })).toBeVisible()
+  await expect(issues).toContainText('Klarna for orders of $35 or more')
+
+  // An issue that is not in the repository.
+  await page.getByLabel('Issue to link').fill('#999')
+  await page.getByRole('button', { name: 'Add link' }).click()
+  await expect(page.getByText('GitHub has no issue #999 in acme/shop that the token can see.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Remove the link to issue 30' }).click()
+  await expect(issues.getByRole('link', { name: '#30' })).toBeHidden()
+  await page.reload()
+  await expect(issues.getByRole('link', { name: '#12' })).toBeVisible()
+  await expect(issues.getByRole('link', { name: '#30' })).toBeHidden()
+})
+
+test('the AI drafts cases from a GitHub issue, and an accepted draft is linked to the issue', async ({ page }) => {
+  await api.project('GitHub Drafts', 'GHD', { repo_url: 'acme/shop' })
+  await fakeAI.clear()
+
+  await page.goto('/p/GHD/cases')
+  await page.getByRole('button', { name: 'Draft cases with AI' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Draft cases with AI' })
+  await dialog.getByRole('tab', { name: 'From a GitHub issue' }).click()
+  await dialog.getByRole('textbox', { name: 'Issue' }).fill('#998')
+  await dialog.getByRole('button', { name: 'Draft cases' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('GitHub has no issue #998 in acme/shop that the token can see.')
+  await dialog.getByRole('textbox', { name: 'Issue' }).fill('#30')
+  await dialog.getByRole('button', { name: 'Draft cases' }).click()
+  await expect(page.getByText('The AI drafts the cases now.')).toBeVisible()
+  await waiting('GHD', 2)
+  // The model got the text of the issue.
+  expect((await fakeAI.requests()).at(-1)!.user).toContain('Show Klarna at $35.')
+
+  await page.goto('/p/GHD/inbox')
+  const draft = proposal(page, 'Klarna shows for orders of $35 or more')
+  await expect(draft.getByRole('link', { name: /#30/ })).toHaveAttribute('href', 'https://github.test/acme/shop/issues/30')
+  await expect(draft).toContainText('Adds the case as Manual and links it to #30.')
+  await draft.getByRole('button', { name: 'Accept case' }).click()
+  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+
+  await page.goto('/p/GHD/cases/1')
+  await expect(page.locator('section').filter({ has: page.getByRole('heading', { name: 'Linked issues' }) }).getByRole('link', { name: '#30' })).toBeVisible()
+})
+
+test('the sync drafts cases for the issues with the story label that have no case', async ({ page }) => {
+  await api.project('GitHub Stories', 'GHS', { repo_url: 'acme/shop' })
+  await api.newCase('GHS', 'A case with no issue', [['Do it.', 'It works.']])
+  await fakeGitHub.issues({ number: 40, title: 'Gift cards', body: 'A customer pays with a gift card.', label: 'shop-story' })
+
+  // The story label is a setting of the project.
+  await page.goto('/p/GHS/settings')
+  await page.getByLabel('Story label (optional)').fill('shop-story')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+
+  let done = await syncNow(page, 'GHS')
+  await expect(done).toContainText('1 issue with the label "shop-story" has no case. The AI drafts cases.')
+  await expect(page.getByText(/Last sync with GitHub (just now|\d+ \w+ ago)/)).toBeVisible()
+  await waiting('GHS', 2)
+
+  await done.getByRole('link', { name: 'Open the AI inbox' }).click()
+  await expect(page.getByRole('tab', { name: /^Coverage gaps\s*2$/ })).toBeVisible()
+  const gap = proposal(page, 'Klarna shows for orders of $35 or more')
+  await expect(gap).toContainText('Coverage gap')
+  await expect(gap).toContainText('#40')
+
+  // A second sync does not ask again for the same issue.
+  done = await syncNow(page, 'GHS')
+  await expect(done).not.toContainText('has no case')
+  await waiting('GHS', 2)
+})
+
+test('code drift: the test changed in the repository, and a lead accepts the update of the case', async ({ page, browser }) => {
+  await api.project('GitHub Drift', 'GHC', { repo_url: 'acme/shop' })
+  await api.newCase('GHC', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  await api.member('Dee Tester', 'dee@example.test', 'tester', 'tester pass 1')
+  // For this test a person decides. On a new install the rule is "accept and notify".
+  await api.aiSettings({ rules: { drift: { mode: 'ask', min_confidence: 0, locked: false } } })
+  const token = await api.token('drift')
+  await fakeGitHub.files({ 'tests/ghc.spec.ts': spec('GHC', payNow) })
+  // The report of CI says which file and line hold the test of the case.
+  await sendReport('GHC', token, [{ title: 'ghc.spec.ts › pays with a saved card', tags: ['@GHC-1'], status: 'passed', file: 'tests/ghc.spec.ts', line: 3 }])
+
+  // The first sync takes the code as the base. Nothing changed yet.
+  let done = await syncNow(page, 'GHC')
+  await expect(done).toContainText('All in sync with acme/shop.')
+  await expect(done).toContainText('1 automated cases')
+
+  // Someone changes the test in the repository.
+  await fakeGitHub.files({ 'tests/ghc.spec.ts': spec('GHC', `${payNow}\n  await page.frameLocator('#pay').getByText('Ready').waitFor()`) })
+  await fakeAI.clear()
+  done = await syncNow(page, 'GHC')
+  await expect(done).toContainText('The code of 1 test changed. The AI checks if the cases must change.')
+  await waiting('GHC', 1)
+  // The model got the old code and the new code of the test.
+  const sent = (await fakeAI.requests()).at(-1)!
+  expect(sent.user).toContain(`getByText('Ready').waitFor()`)
+
+  // The case shows that it does not match its test.
+  await page.goto('/p/GHC/cases')
+  await expect(page.getByRole('link', { name: /^GHC-1\b/ })).toContainText('Drifted')
+  await expect(page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'Drifted from code' }).locator('..')).toContainText('1')
+  await page.getByRole('link', { name: /^GHC-1\b/ }).click()
+  await expect(page.getByText('The Playwright test of this case changed, and the case did not.')).toBeVisible()
+
+  // A tester cannot decide a change to an existing case.
+  const tester = await pageAs(browser, 'dee@example.test', 'tester pass 1')
+  await tester.goto('/p/GHC/inbox')
+  await expect(tester.getByRole('listitem').filter({ hasText: 'Code drift' })).toContainText('A lead or an admin decides this kind.')
+  await expect(tester.getByRole('button', { name: 'Update case' })).toBeHidden()
+  await tester.context().close()
+
+  // The proposal shows what goes away and what comes.
+  await page.getByRole('link', { name: 'Open the AI inbox' }).click()
+  const drift = page.getByRole('listitem').filter({ hasText: 'Code drift' })
+  await expect(drift).toContainText('The test waits now.')
+  await expect(drift).toContainText('Removed: ')
+  await expect(drift).toContainText('Select Pay now.')
+  await expect(drift).toContainText('Added: ')
+  await expect(drift).toContainText('Select Pay now and wait for the payment frame.')
+  await expect(drift).toContainText('Updates GHC-1. The old version stays in the case history.')
+  await drift.getByRole('button', { name: 'Update case' }).click()
+  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+
+  // The case has a new version from the AI, and it is in sync again.
+  await page.goto('/p/GHC/cases/1')
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now and wait for the payment frame.')
+  await expect(page.getByText(/Version 2 · saved/)).toBeVisible()
+  await expect(page.getByText('Automated', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'History · 2' }).click()
+  await expect(page.getByRole('button', { name: /^v2/ })).toContainText('AI suggestion · accepted by Maya Admin')
+  await expect(page.getByRole('button', { name: /^v2/ })).toContainText('Code drift')
+  await page.getByRole('radio', { name: 'By AI' }).click()
+  await expect(page.getByRole('button', { name: /^v1/ })).toBeHidden()
+
+  // A test that only moved to another line is not drift.
+  await fakeGitHub.files({
+    'tests/ghc.spec.ts': spec('GHC', `${payNow}\n  await page.frameLocator('#pay').getByText('Ready').waitFor()`).replace("test('pays", "test('a new test above', async () => {})\n\ntest('pays"),
+  })
+  done = await syncNow(page, 'GHC')
+  await expect(done).toContainText('All in sync with acme/shop.')
+  await waiting('GHC', 0)
+})
+
+test('code drift with the rule of a new install: the update is done at once, and a person can undo it', async ({ page }) => {
+  await api.aiSettings({ rules: { drift: { mode: 'notify', min_confidence: 0, locked: false } } })
+  await api.project('GitHub Drift Auto', 'GHA', { repo_url: 'acme/shop' })
+  await api.newCase('GHA', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  const token = await api.token('drift-auto')
+  await fakeGitHub.files({ 'tests/gha.spec.ts': spec('GHA', payNow) })
+  await sendReport('GHA', token, [{ title: 'gha.spec.ts › pays with a saved card', tags: ['@GHA-1'], status: 'passed', file: 'tests/gha.spec.ts', line: 3 }])
+  await syncNow(page, 'GHA')
+
+  await fakeGitHub.files({ 'tests/gha.spec.ts': spec('GHA', `${payNow}\n  await page.getByText('Thank you').waitFor()`) })
+  await syncNow(page, 'GHA')
+  // The rule accepts the update. A notice stays in the inbox.
+  await expect.poll(async () => (await api.inbox('GHA')).items.filter((i) => i.notice).length, { timeout: 20_000 }).toBe(1)
+
+  await page.goto('/p/GHA/inbox')
+  const notice = page.getByRole('listitem').filter({ hasText: 'Code drift' })
+  await expect(notice).toContainText(/A rule accepted this change .*You can undo it for 7 days\./)
+  await expect(notice.getByRole('button', { name: 'Mark as seen' })).toBeVisible()
+
+  // The case has the new steps already. Its history offers the undo.
+  await page.goto('/p/GHA/cases/1')
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now and wait for the payment frame.')
+  await page.getByRole('tab', { name: 'History · 2' }).click()
+  await expect(page.getByRole('button', { name: /^v2/ })).toContainText('AI · accepted automatically')
+  await page.getByRole('button', { name: /^v2/ }).click()
+  await expect(page.getByText(/Can be undone for \d more days?/)).toBeVisible()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Undo this change' }).click()
+  await expect(page.getByText('The change is undone')).toBeVisible()
+  // The undo is a new version with the old content.
+  await expect(page.getByRole('tab', { name: 'History · 3' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now.')
+})
+
+test('when the test is gone from the code, a person decides if the case is manual again', async ({ page }) => {
+  // GHA-1 is automated, and its test is in tests/gha.spec.ts.
+  await fakeGitHub.files({ 'tests/gha.spec.ts': `import { test } from '@playwright/test'\n\ntest('another test', async () => {})\n` })
+  const before = (await api.inbox('GHA')).items.length
+  const done = await syncNow(page, 'GHA')
+  await expect(done).toContainText('1 test is not in the code any more. See the AI inbox.')
+
+  await page.goto('/p/GHA/inbox')
+  const gone = proposal(page, 'The test of GHA-1 is not in the code any more')
+  await expect(gone).toContainText('testgem cannot find a test with the tag @GHA-1')
+  await expect(gone).toContainText('Removed: tests/gha.spec.ts')
+  await expect(gone).toContainText('Marks the case as Manual.')
+  expect((await api.inbox('GHA')).items.length).toBe(before + 1)
+  // No rule accepts this kind. A person selects it.
+  await gone.getByRole('button', { name: 'Mark manual' }).click()
+  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+  await page.goto('/p/GHA/cases')
+  await expect(page.getByRole('link', { name: /^GHA-1\b/ })).toContainText('Manual')
+})
+
+test('when the text of a linked issue changes, the AI proposes an update of the case', async ({ page }) => {
+  // GHL-1 is linked to issue 12.
+  let done = await syncNow(page, 'GHL')
+  await expect(done).toContainText('testgem checked 1 linked issues')
+
+  await fakeGitHub.issues({ number: 12, title: 'Pay with a saved card', body: 'The default saved card is pre-selected. An expired card cannot be used.' })
+  await fakeAI.clear()
+  done = await syncNow(page, 'GHL')
+  await expect(done).toContainText('1 linked issue changed. The AI checks the cases.')
+  await waiting('GHL', 1)
+  expect((await fakeAI.requests()).at(-1)!.user).toContain('An expired card cannot be used.')
+
+  await done.getByRole('link', { name: 'Open the AI inbox' }).click()
+  const change = page.getByRole('listitem').filter({ hasText: 'Story changed' })
+  await expect(change.getByRole('link', { name: /#12/ })).toBeVisible()
+  await expect(change).toContainText('Updates GHL-1. The old version stays in the case history.')
+  await change.getByRole('button', { name: 'Update case' }).click()
+  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+
+  await page.goto('/p/GHL/cases/1')
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now and wait for the payment frame.')
+  await page.getByRole('tab', { name: 'History · 2' }).click()
+  await expect(page.getByRole('button', { name: /^v2/ })).toContainText('Story change')
+})
+
+test('the sync finds steps that repeat, and a lead makes them a shared step', async ({ page }) => {
+  await api.project('GitHub Duplicates', 'GHU')
+  const signIn: [string, string][] = [
+    ['Open the sign-in page.', 'The form shows.'],
+    ['Enter the email and the password.', 'The fields hold the values.'],
+    ['Select Sign in.', 'The home page shows.'],
+  ]
+  await api.newCase('GHU', 'Pay with a saved card', [...signIn, ['Select Pay now.', 'The order is confirmed.']])
+  await api.newCase('GHU', 'Refund an order', [...signIn, ['Select Refund.', 'The refund is made.']])
+
+  const done = await syncNow(page, 'GHU')
+  await expect(done).toContainText('1 group of steps repeats in more than one case. See the AI inbox.')
+
+  await done.getByRole('link', { name: 'Open the AI inbox' }).click()
+  const dup = proposal(page, /^Make ".*" a shared step$/)
+  await expect(dup).toContainText('Duplicate')
+  await expect(dup).toContainText('2 cases write these same 3 steps out by hand.')
+  await expect(dup).toContainText('Open the sign-in page.')
+  await dup.getByRole('button', { name: 'Create shared step' }).click()
+  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+
+  // The shared step exists, and the 2 cases use it in place of their own steps.
+  await page.goto('/p/GHU/shared')
+  const item = page.getByRole('complementary', { name: 'Shared steps' }).getByRole('link')
+  await expect(item).toContainText('GHU-S1 · 3 steps · used in 2 cases')
+  await page.goto('/p/GHU/cases/1')
+  await expect(page.getByText(/GHU-S1 · version 1/)).toBeVisible()
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('Select Pay now.')
+  await expect(page.getByLabel('Step 3 action')).toBeHidden()
+
+  // A second sync does not find the same steps again.
+  const again = await syncNow(page, 'GHU')
+  await expect(again).not.toContainText('repeats in more than one case')
+})
+
+test('a tester files a bug on GitHub from a failed result', async ({ page }) => {
+  await api.project('GitHub Bugs', 'GHB', { repo_url: 'acme/shop' })
+  await api.newCase('GHB', 'Pay with a card', [['Pay with {card} and the PIN {pin}.', 'The order is confirmed.']], {
+    params: [
+      { key: 'card', type: 'text', options: [] },
+      { key: 'pin', type: 'secret', options: [] },
+    ],
+    rows: [{ row_key: '', values: { card: 'Visa', pin: 'pin-4711-secret' } }],
+  })
+  const run = await api.call<T.Run>('POST', '/projects/GHB/runs', {
+    name: 'Bug run',
+    run_type_id: null,
+    environment: 'staging',
+    build: '',
+    case_numbers: [1],
+    repeat_run: null,
+    repeat_only_failed: false,
+    assignee_id: null,
+    split_between: [],
+  })
+  await api.call('PUT', `/projects/GHB/runs/1/results/${run.items[0].results[0].id}`, { status: 'failed', actual: 'The total shows in EUR.', step_marks: {} })
+  await fakeAI.clear()
+
+  await page.goto('/p/GHB/runs/1')
+  await page.getByRole('button', { name: 'File a bug' }).click()
+  const dialog = page.getByRole('dialog', { name: 'File a bug' })
+  // The AI writes the report. The person can change it before it goes to GitHub.
+  await expect(dialog.getByLabel('Title')).toHaveValue('Order page shows the wrong currency')
+  await expect(dialog).toContainText('The AI wrote this report')
+  await expect(dialog.getByLabel('Description (Markdown)')).toHaveValue(/Wrong currency\./)
+  // The model got the note of the tester and the plain value of the row, not the secret value.
+  const sent = (await fakeAI.requests()).at(-1)!
+  expect(sent.user).toContain('The total shows in EUR.')
+  expect(sent.user).toContain('Visa')
+  expect(sent.user).not.toContain('pin-4711-secret')
+
+  await dialog.getByLabel('Title').fill('Checkout shows the total in EUR')
+  await dialog.getByRole('button', { name: 'Create GitHub issue' }).click()
+  await expect(page.getByText('The bug is filed on GitHub')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Bug on GitHub: #500' })).toHaveAttribute('href', 'https://github.test/acme/shop/issues/500')
+
+  // GitHub got the issue, with a link back to the run and with no secret value.
+  const created = await fakeGitHub.created()
+  expect(created).toHaveLength(1)
+  expect(created[0].title).toBe('Checkout shows the total in EUR')
+  expect(created[0].body).toContain(`From testgem: ${baseURL}/p/GHB/runs/1`)
+  expect(created[0].body).not.toContain('pin-4711-secret')
+
+  // The link can be removed, and an existing issue can be linked in its place.
+  await page.getByRole('button', { name: 'Remove the link to the bug' }).click()
+  await expect(page.getByRole('link', { name: /Bug on GitHub/ })).toBeHidden()
+  await page.getByLabel('Existing issue').fill('#12')
+  await page.getByRole('button', { name: 'Link', exact: true }).click()
+  await expect(page.getByRole('link', { name: 'Bug on GitHub: #12' })).toBeVisible()
+
+  // The report of the closed run shows the bug next to the failure.
+  await page.getByRole('button', { name: 'Close run & report' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Close run' }).click()
+  const report = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Failures, grouped by cause' }) })
+  await expect(report.getByRole('link', { name: '#12' })).toBeVisible()
+})
+
+test('an admin disconnects GitHub', async ({ page }) => {
+  await page.goto('/admin/integrations')
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Disconnect' }).click()
+  await expect(page.getByText('Disconnected')).toBeVisible()
+  await expect(page.getByText('Not connected')).toBeVisible()
+
+  const done = await syncNow(page, 'GHL')
+  await expect(done).toContainText('not connected')
+})
