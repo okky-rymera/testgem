@@ -124,11 +124,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	if out.Trend, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.TrendPoint, error) {
 		_, x, err := scanRun(row)
-		t := api.TrendPoint{Run: x.Number, Name: x.Name, RuleMet: x.RuleMet != nil && *x.RuleMet}
-		if counted := x.Counts.Total - x.Counts.Skipped; counted > 0 {
-			t.PassRate = math.Round(float64(x.Counts.Passed)*1000/float64(counted)) / 10
-		}
-		return t, err
+		return trendPoint(x), err
 	}); err != nil {
 		fail(w, r, err)
 		return

@@ -128,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Post("/cases/{number}/duplicate", s.duplicateCase)
 				r.With(manage).Delete("/shared-steps/{number}", s.deleteShared)
 				r.Get("/runs/{number}/results/{result}/history", s.resultHistory)
+				r.Get("/runs/{number}/trend", s.runTrend)
 				r.With(write).Put("/runs/{number}/results/{result}/issue", s.putResultIssue)
 				r.Get("/cases", s.listCases)
 				r.With(write).Post("/cases", s.createCase)

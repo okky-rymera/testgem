@@ -414,3 +414,33 @@ func TestGithubFileURL(t *testing.T) {
 		}
 	}
 }
+
+func TestUseDataSet(t *testing.T) {
+	set := api.DataSet{
+		Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "cvc", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{RowKey: "a", Values: map[string]string{"card": "Visa", "cvc": "111"}}, {RowKey: "b", Values: map[string]string{"card": "Amex"}}},
+	}
+	own := []api.DataRow{{RowKey: "x", Values: map[string]string{"cvc": "9"}}}
+
+	// The parameter of the case is in the data set: its rows, with the type of the data set.
+	params, rows := useDataSet([]api.Param{{Key: "cvc", Type: api.ParamText}}, own, set)
+	if len(params) != 1 || params[0].Type != api.ParamSecret {
+		t.Errorf("the secret of the data set must stay a secret: %+v", params)
+	}
+	if want := []api.DataRow{{RowKey: "a", Values: map[string]string{"cvc": "111"}}, {RowKey: "b", Values: map[string]string{}}}; !reflect.DeepEqual(rows, want) {
+		t.Errorf("rows: %+v, want %+v", rows, want)
+	}
+	// A parameter that the data set does not have, no parameters, or a data set with no rows: the own rows stay.
+	for name, tc := range map[string]struct {
+		params []api.Param
+		set    api.DataSet
+	}{
+		"other parameter": {[]api.Param{{Key: "cvc"}, {Key: "country"}}, set},
+		"no parameters":   {nil, set},
+		"empty data set":  {[]api.Param{{Key: "cvc"}}, api.DataSet{Params: set.Params}},
+	} {
+		if _, rows := useDataSet(tc.params, own, tc.set); !reflect.DeepEqual(rows, own) {
+			t.Errorf("%s: the case must keep its own rows: %+v", name, rows)
+		}
+	}
+}

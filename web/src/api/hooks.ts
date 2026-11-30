@@ -28,6 +28,7 @@ import type {
   CaseRunResult,
   DataSet,
   DataSetInput,
+  TrendPoint,
   CaseMove,
   CaseSave,
   Folder,
@@ -371,6 +372,10 @@ export const useRuns = (key: string, status: string) =>
     refetchInterval: 15_000,
   })
 
+/** The pass rate of the last closed runs of the same type, up to this run. */
+export const useRunTrend = (key: string, number: number, enabled: boolean) =>
+  useQuery({ queryKey: ['run-trend', key, number], queryFn: () => api<TrendPoint[]>('GET', `/projects/${key}/runs/${number}/trend`), enabled })
+
 export const useRun = (key: string, number: number) =>
   useQuery({
     queryKey: ['run', key, number],
@@ -398,6 +403,11 @@ export function useRunActions(key: string, number: number) {
     setResult: useMutation({
       mutationFn: ({ id, ...in_ }: ResultUpdate & { id: number }) => api<Run>('PUT', `${base}/results/${id}`, in_),
       onSuccess: done,
+      // Two saves of one run go one after the other. Each answer holds the full
+      // run: with two saves at the same time, the answer of the first save can
+      // come last and show the old state (a note that is saved on blur, then a
+      // click on a result button).
+      scope: { id: `run-results-${key}-${number}` },
     }),
     assign: useMutation({
       mutationFn: ({ item, assignee_id }: { item: number; assignee_id: number | null }) =>

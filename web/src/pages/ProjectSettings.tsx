@@ -20,7 +20,7 @@ export function ProjectSettings() {
   const project = useProject(key)
   if (project.isError) return <p className="p-6 text-sm text-red">{errorText(project.error)}</p>
   if (!project.data) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>
-  return <Settings key={project.data.key + project.data.name + project.data.story_label} project={project.data} />
+  return <Settings key={project.data.key + project.data.name + project.data.story_label + project.data.environments.join()} project={project.data} />
 }
 
 function Settings({ project }: { project: Project }) {
@@ -34,6 +34,7 @@ function Settings({ project }: { project: Project }) {
   const [groupId, setGroupId] = useState(project.group_id === null ? 'none' : String(project.group_id))
   const [repo, setRepo] = useState(project.repo_url)
   const [storyLabel, setStoryLabel] = useState(project.story_label)
+  const [envs, setEnvs] = useState(project.environments.join(', '))
   const [changeKey, setChangeKey] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
@@ -42,7 +43,7 @@ function Settings({ project }: { project: Project }) {
     // The promise is used, not the callbacks of mutate: a new name or key shows
     // this form again from the start, and the callbacks of a form that is gone do not run.
     update
-      .mutateAsync({ name, repo_url: repo, story_label: storyLabel, ...(groupId === 'none' ? { no_group: true } : { group_id: Number(groupId) }) })
+      .mutateAsync({ name, repo_url: repo, story_label: storyLabel, environments: envs.split(','), ...(groupId === 'none' ? { no_group: true } : { group_id: Number(groupId) }) })
       .then(() => toast.success('Saved'))
       .catch((err) => toast.error(errorText(err)))
   }
@@ -93,6 +94,9 @@ function Settings({ project }: { project: Project }) {
           </Field>
           <Field id="srepo" label="Repository" hint="The GitHub repository with the Playwright tests and the issues of this project.">
             <Input id="srepo" value={repo} disabled={readOnly} onChange={(e) => setRepo(e.target.value)} placeholder="github.com/acme/checkout-web" />
+          </Field>
+          <Field id="penvs" label="Environments (optional)" hint="The names that the “New run” dialog offers, with a comma between them. For example: staging, production.">
+            <Input id="penvs" value={envs} disabled={readOnly} onChange={(e) => setEnvs(e.target.value)} placeholder="staging, production" className="max-w-md" />
           </Field>
           <Field id="slabel" label="Story label (optional)" hint="A GitHub label, for example: story. The AI drafts cases for each open issue with this label that has no case.">
             <Input id="slabel" value={storyLabel} disabled={readOnly} onChange={(e) => setStoryLabel(e.target.value)} placeholder="story" className="max-w-xs" />

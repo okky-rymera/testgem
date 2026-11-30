@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canWrite, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers } from '@/api/hooks'
+import { canWrite, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers, useRunTrend } from '@/api/hooks'
 import type { Run, RunItem, RunResult, RunStep } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { BugDialog } from '@/components/BugDialog'
@@ -122,7 +122,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
     )
   }
 
-  // Keyboard: P F B S for the result, J K for the case, [ ] for the data row.
+  // Keyboard: P F B S for the result, J K for the case, [ ] for the data row, 1 to 9 for a step.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement
@@ -134,7 +134,16 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
       else if (k === 'k') step(-1)
       else if (k === ']' && item) setRowPos(Math.min(item.results.length - 1, (result?.row_position ?? 0) + 1))
       else if (k === '[') setRowPos(Math.max(0, (result?.row_position ?? 0) - 1))
-      else return
+      else if (/^[1-9]$/.test(k)) {
+        // 1 to 9: the step with that number passes, or has no mark again.
+        const i = Number(k) - 1
+        if (!item || !result || !open || !mayWrite || i >= item.steps.length) return
+        const marks = { ...result.step_marks }
+        if (marks[i] === 'passed') delete marks[i]
+        else marks[i] = 'passed'
+        const actual = typed?.id === result.id ? typed.text : result.actual
+        actions.setResult.mutate({ id: result.id, status: result.status, actual, step_marks: marks }, { onError: (err) => toast.error(errorText(err)) })
+      } else return
       e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
@@ -157,12 +166,17 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
             disabled={again.isPending}
             onClick={() =>
               again.mutate(
-                { name: `${run.name} (failed again)`, run_type_id: null, environment: run.environment, build: run.build, case_numbers: [], repeat_run: run.number, repeat_only_failed: true, assignee_id: null, split_between: [] },
+                { name: `${run.name} (failed again)`, run_type_id: null, environment: run.environment, build: run.build, case_numbers: [], repeat_run: run.number, repeat_only_failed: true, data_set_id: null, assignee_id: null, split_between: [] },
                 { onSuccess: (r) => navigate(`/p/${key}/runs/${r.number}`), onError: (err) => toast.error(errorText(err)) },
               )
             }
           >
             Rerun {failedCount} failed
+          </Button>
+        )}
+        {!open && (
+          <Button variant="outline" title="Opens the print window of the browser. Choose “Save as PDF” there." onClick={() => window.print()}>
+            Export PDF
           </Button>
         )}
         {mayWrite && !open && (
@@ -181,7 +195,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
           <h1 className="font-display text-xl font-semibold">{run.name}</h1>
         </div>
         <p className="text-[13px] text-muted-foreground">
-          {[run.environment, run.build, `started ${ago(run.created_at)}${run.started_by ? ` by ${run.started_by.name}` : ''}`].filter(Boolean).join(' · ')}
+          {[run.environment, run.build, run.data_set_name && `Data: ${run.data_set_name} (for this run)`, `started ${ago(run.created_at)}${run.started_by ? ` by ${run.started_by.name}` : ''}`].filter(Boolean).join(' · ')}
         </p>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
           {(['passed', 'failed', 'blocked', 'skipped', 'untested'] as const).map((k) => (
@@ -217,7 +231,9 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-wrap">
+      {!open && <PrintedCases run={run} projectKey={key} />}
+
+      <div className="flex min-h-0 flex-1 flex-wrap print:hidden">
         <aside aria-label="Cases in this run" className="flex flex-[0_1_340px] flex-col border-r">
           <div role="tablist" className="flex gap-4 border-b px-4 text-[13px]">
             {(['mine', 'failed', 'all'] as const).map((t) => (
@@ -320,6 +336,72 @@ const causePill: Record<string, string> = {
 }
 
 /** The report of a closed run: what the AI says, the failures by cause, the pass rate by browser, the slowest tests. */
+/** The list of all cases with their results. It shows only on paper and in the PDF. */
+function PrintedCases({ run, projectKey }: { run: Run; projectKey: string }) {
+  return (
+    <section aria-label="All cases of the run" className="hidden px-6 py-4 print:block">
+      <h2 className="mb-2 text-sm font-semibold">All cases · {run.items.length}</h2>
+      <table className="w-full border-collapse text-[12px]">
+        <thead>
+          <tr className="border-b text-left [&>th]:py-1.5 [&>th]:pr-3 [&>th]:font-semibold">
+            <th>ID</th>
+            <th>Case</th>
+            <th>Result</th>
+            <th>Cause or note</th>
+          </tr>
+        </thead>
+        <tbody>
+          {run.items.map((item) => (
+            <tr key={item.id} className="border-b border-[#E4E3DE] align-top [&>td]:py-1.5 [&>td]:pr-3">
+              <td className="font-mono whitespace-nowrap">
+                {projectKey}-{item.case_number}
+              </td>
+              <td>{item.title}</td>
+              <td className="whitespace-nowrap">
+                {resultName[item.status]}
+                {item.results.length > 1 && ` (${item.results.filter((r) => r.status === 'passed').length} of ${item.results.length} rows passed)`}
+              </td>
+              <td>
+                {item.results
+                  .filter((r) => r.failure_label || r.actual)
+                  .map((r) => [item.results.length > 1 ? `Row ${r.row_position + 1}` : '', r.failure_label ? causeName[r.failure_label] : '', r.actual].filter(Boolean).join(': '))
+                  .join(' · ')}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
+/** The pass rate of the last closed runs of the same type, next to the report. */
+function Trend({ run, projectKey }: { run: Run; projectKey: string }) {
+  const trend = useRunTrend(projectKey, run.number, run.status === 'closed')
+  const points = trend.data ?? []
+  if (points.length < 2) return null
+  const kind = run.type_name ? `${run.type_name} runs` : 'runs with no type'
+  return (
+    <section className="flex flex-col gap-2 rounded-xl border p-3">
+      <h2 className="text-sm font-semibold">
+        Pass rate, last {points.length} {kind}
+      </h2>
+      <div className="flex h-24 items-end gap-1" role="img" aria-label={`Pass rate of the last ${points.length} ${kind}, oldest first: ${points.map((t) => `${t.pass_rate}%`).join(', ')}`}>
+        {points.map((t) => (
+          <Link
+            key={t.run}
+            to={`/p/${projectKey}/runs/${t.run}`}
+            title={`RUN-${t.run} · ${t.name} · ${t.pass_rate}% passed`}
+            className={cn('min-w-1.5 flex-1 rounded-t hover:opacity-80', t.rule_met ? 'bg-green' : 'bg-red', t.run === run.number && 'outline-2 outline-offset-1 outline-foreground')}
+            style={{ height: `${Math.max(4, t.pass_rate)}%` }}
+          />
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">Green: the pass rule was met. Red: it was not met. The bar with the line around it is this run. The axis starts at 0%.</p>
+    </section>
+  )
+}
+
 function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onPick: (itemId: number) => void }) {
   // One line for each failed result (a case, or one data row of a case).
   const failures = run.items.flatMap((item) =>
@@ -335,7 +417,12 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
   const slowest = [...tests].sort((a, b) => b.duration_ms - a.duration_ms).slice(0, 5).filter((t) => t.duration_ms > 0)
   const flaky = tests.filter((t) => t.status === 'flaky').length
 
-  if (!run.ai_summary && failures.length === 0 && tests.length === 0) return null
+  if (!run.ai_summary && failures.length === 0 && tests.length === 0)
+    return (
+      <div className="max-w-sm">
+        <Trend run={run} projectKey={projectKey} />
+      </div>
+    )
   return (
     <div className="flex flex-wrap items-start gap-4">
       <div className="flex min-w-0 flex-[2_1_420px] flex-col gap-4">
@@ -383,6 +470,9 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
           </section>
         )}
       </div>
+      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-4">
+        <Trend run={run} projectKey={projectKey} />
+      </aside>
       {tests.length > 0 && (
         <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-4">
           {browsers.length > 0 && (
@@ -791,6 +881,8 @@ function ItemPane(props: {
             <dd>next and previous case</dd>
             <dt className="font-mono">[ / ]</dt>
             <dd>previous and next data row</dd>
+            <dt className="font-mono">1–9</dt>
+            <dd>the step with that number passes, or has no mark again</dd>
           </dl>
         )}
       </aside>

@@ -94,8 +94,10 @@ type Project struct {
 	SyncedAt   *time.Time `json:"synced_at"` // last sync with GitHub
 	InboxCount int        `json:"inbox_count"`
 	OldKeys    []string   `json:"old_keys"`
-	CaseCount  int        `json:"case_count"`
-	CreatedAt  time.Time  `json:"created_at"`
+	// Environments are the names that the "New run" dialog offers.
+	Environments []string  `json:"environments"`
+	CaseCount    int       `json:"case_count"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type ProjectCreate struct {
@@ -113,6 +115,8 @@ type ProjectUpdate struct {
 	RepoURL    *string `json:"repo_url,omitempty"`
 	StoryLabel *string `json:"story_label,omitempty"`
 	Archived   *bool   `json:"archived,omitempty"`
+	// Environments replaces the list of environment names.
+	Environments *[]string `json:"environments,omitempty"`
 }
 
 // KeyCheck is the answer to "can I use this project key?".
@@ -491,16 +495,18 @@ type RunCounts struct {
 }
 
 type RunSummary struct {
-	Number      int        `json:"number"`
-	Name        string     `json:"name"`
-	TypeName    string     `json:"type_name"`
-	Status      string     `json:"status"`   // open | closed
-	RuleMet     *bool      `json:"rule_met"` // null while the run is open
-	PassRule    string     `json:"pass_rule"`
-	PassShare   int        `json:"pass_share"`
-	FailOnHigh  bool       `json:"fail_on_high"`
-	Environment string     `json:"environment"`
-	Build       string     `json:"build"`
+	Number      int    `json:"number"`
+	Name        string `json:"name"`
+	TypeName    string `json:"type_name"`
+	Status      string `json:"status"`   // open | closed
+	RuleMet     *bool  `json:"rule_met"` // null while the run is open
+	PassRule    string `json:"pass_rule"`
+	PassShare   int    `json:"pass_share"`
+	FailOnHigh  bool   `json:"fail_on_high"`
+	Environment string `json:"environment"`
+	Build       string `json:"build"`
+	// DataSetName is the data set that the run used in place of the test data of its cases, or empty.
+	DataSetName string     `json:"data_set_name"`
 	Source      string     `json:"source"` // manual | ci
 	Branch      string     `json:"branch"`
 	Commit      string     `json:"commit"`
@@ -519,7 +525,10 @@ type RunCreate struct {
 	CaseNumbers []int `json:"case_numbers"`
 	// RepeatRun copies the cases of an earlier run. With RepeatOnlyFailed,
 	// only its failed and blocked cases.
-	RepeatRun        *int   `json:"repeat_run"`
+	RepeatRun *int `json:"repeat_run"`
+	// DataSetID is a data set for this run only. A case whose parameters are
+	// all in the data set runs with the rows of the data set.
+	DataSetID        *int64 `json:"data_set_id"`
 	RepeatOnlyFailed bool   `json:"repeat_only_failed"`
 	AssigneeID       *int64 `json:"assignee_id"`
 	// SplitBetween shares the cases between these members, in turn. It wins over AssigneeID.

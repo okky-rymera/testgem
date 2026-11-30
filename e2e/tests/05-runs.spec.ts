@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 
-import { Api, pageAs, type T } from './lib'
+import { Api, mainMenu, pageAs, type T } from './lib'
 
 // Run types and manual runs: results, data rows, close and report, repeat.
 
@@ -414,7 +414,7 @@ test('a previous run can be repeated with all its cases, and the runs list can b
   await expect(page.getByRole('link', { name: /RUN-1/ })).toBeVisible()
   await expect(page.getByRole('link', { name: /RUN-2/ })).toBeHidden()
   await page.getByLabel('Search runs').fill('no such run')
-  await expect(page.getByText('No runs match the search or the type.')).toBeVisible()
+  await expect(page.getByText('No runs match the search and the filters.')).toBeVisible()
 })
 
 test('a run with a share rule passes when enough cases pass, and fails on a High-priority failure', async ({ page }) => {
@@ -597,4 +597,106 @@ test('a viewer reads a run but cannot record results', async ({ browser }) => {
   await page.goto('/p/RVW/runs')
   await expect(page.getByRole('button', { name: 'New run' })).toBeHidden()
   await page.context().close()
+})
+
+test('a run takes its environment from the list of the project and its rows from a data set, and steps pass with the number keys', async ({ page }) => {
+  await api.project('Run Extras', 'REX')
+  await api.newCase('REX', 'Pay with a card', [['Open the cart.', 'The cart shows.'], ['Pay with {card}.', 'The order is confirmed.']], {
+    tags: ['smoke'],
+    params: [{ key: 'card', type: 'text', options: [] }],
+    rows: [{ row_key: '', values: { card: 'Own card' } }],
+  })
+  await api.call('POST', '/projects/REX/data-sets', {
+    name: 'Staging cards',
+    params: [{ key: 'card', type: 'text', options: [] }],
+    rows: [{ row_key: '', values: { card: 'Test Visa' } }, { row_key: '', values: { card: 'Test Amex' } }],
+  })
+
+  // A lead or an admin gives the project its environments.
+  await page.goto('/p/REX/settings')
+  await page.getByLabel('Environments (optional)').fill('staging, production')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByLabel('Environments (optional)')).toHaveValue('staging, production')
+
+  await page.goto('/p/REX/runs')
+  await page.getByRole('button', { name: 'Start a run' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New run' })
+  await dialog.getByLabel('Run name').fill('With staging data')
+  await dialog.getByRole('combobox', { name: 'Environment' }).click()
+  await page.getByRole('option', { name: 'staging' }).click()
+  await dialog.getByLabel('Test data for this run').click()
+  await page.getByRole('option', { name: 'Data set: Staging cards (2 rows)' }).click()
+  await dialog.getByRole('button', { name: 'Start run' }).click()
+
+  await expect(page).toHaveURL(/\/p\/REX\/runs\/1$/)
+  await expect(page.getByText('staging · Data: Staging cards (for this run)')).toBeVisible()
+  // The case runs with the two rows of the data set, not with its own row.
+  const rows = page.getByRole('tablist', { name: 'Data rows' })
+  await expect(rows.getByRole('tab', { name: /Row 1/ })).toContainText('Test Visa')
+  await expect(rows.getByRole('tab', { name: /Row 2/ })).toContainText('Test Amex')
+
+  // 2 marks step 2 as passed. 2 again removes the mark.
+  const step2 = page.getByRole('button', { name: 'Mark step 2 passed' })
+  await expect(step2).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('2')
+  await expect(step2).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Mark step 1 passed' })).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('2')
+  await expect(step2).toHaveAttribute('aria-pressed', 'false')
+  // The case has 2 steps: 9 does nothing.
+  await page.keyboard.press('9')
+  await expect(page.getByText('previous and next data row')).toBeVisible()
+
+  // The runs list has a filter for the environment. "Other" takes a name that is not in the list.
+  await page.goto('/p/REX/runs')
+  await page.getByRole('button', { name: 'New run' }).click()
+  await dialog.getByLabel('Run name').fill('On a preview')
+  await dialog.getByRole('combobox', { name: 'Environment' }).click()
+  await page.getByRole('option', { name: 'Other…' }).click()
+  await dialog.getByLabel('Other environment').fill('preview-42')
+  await dialog.getByRole('button', { name: 'Start run' }).click()
+  await expect(page).toHaveURL(/\/p\/REX\/runs\/2$/)
+  await expect(page.getByText(/^preview-42 · started/)).toBeVisible()
+  await page.goto('/p/REX/runs')
+  await page.getByRole('combobox', { name: 'Environment' }).click()
+  await page.getByRole('option', { name: 'staging' }).click()
+  await expect(page.getByRole('link', { name: /With staging data/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /On a preview/ })).toBeHidden()
+})
+
+test('a closed run shows the trend of its run type, and prints as a report', async ({ page }) => {
+  await api.project('Run Trend', 'TRD')
+  await api.newCase('TRD', 'Alpha case', [['Do it.', 'It works.']])
+  await api.newCase('TRD', 'Beta case', [['Do it.', 'It works.']])
+  for (const second of ['failed', 'passed']) {
+    const run = await startRun('TRD', [1, 2], { name: `Round ${second}` })
+    const ids = run.items.map((i) => i.results[0].id)
+    await api.call('PUT', `/projects/TRD/runs/${run.number}/results/${ids[0]}`, { status: 'passed', actual: '', step_marks: {} })
+    await api.call('PUT', `/projects/TRD/runs/${run.number}/results/${ids[1]}`, { status: second, actual: second === 'failed' ? 'The page stayed empty.' : '', step_marks: {} })
+    await api.call('POST', `/projects/TRD/runs/${run.number}/close`)
+  }
+
+  await page.goto('/p/TRD/runs/2')
+  const trend = page.getByRole('img', { name: 'Pass rate of the last 2 runs with no type, oldest first: 50%, 100%' })
+  await expect(trend).toBeVisible()
+  await trend.getByRole('link', { name: /RUN-1/ }).click()
+  await expect(page).toHaveURL(/\/p\/TRD\/runs\/1$/)
+  // The first run has no run before it: one point is not a trend.
+  await expect(page.getByText('The pass rule is not met.')).toBeVisible()
+  await expect(page.getByRole('img', { name: /^Pass rate of the last/ })).toBeHidden()
+
+  // On paper: no menu and no buttons, and a table with each case and its result.
+  await expect(page.getByRole('button', { name: 'Export PDF' })).toBeVisible()
+  const all = page.getByRole('region', { name: 'All cases of the run' })
+  await expect(all).toBeHidden()
+  await page.emulateMedia({ media: 'print' })
+  await expect(mainMenu(page)).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Export PDF' })).toBeHidden()
+  await expect(all.getByRole('row', { name: /TRD-1 Alpha case Passed/ })).toBeVisible()
+  await expect(all.getByRole('row', { name: /TRD-2 Beta case Failed The page stayed empty\./ })).toBeVisible()
+  await expect(page.getByText('The pass rule is not met.')).toBeVisible()
+  // The browser makes the PDF. It has the report in it.
+  const pdf = await page.pdf()
+  expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')
+  expect(pdf.length).toBeGreaterThan(5000)
 })

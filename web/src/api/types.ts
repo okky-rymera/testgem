@@ -87,6 +87,10 @@ export interface Project {
   synced_at: string | null; // last sync with GitHub
   inbox_count: number /* int */;
   old_keys: string[];
+  /**
+   * Environments are the names that the "New run" dialog offers.
+   */
+  environments: string[];
   case_count: number /* int */;
   created_at: string;
 }
@@ -104,6 +108,10 @@ export interface ProjectUpdate {
   repo_url: string | null;
   story_label: string | null;
   archived: boolean | null;
+  /**
+   * Environments replaces the list of environment names.
+   */
+  environments: string[] | null;
 }
 /**
  * KeyCheck is the answer to "can I use this project key?".
@@ -489,6 +497,10 @@ export interface RunSummary {
   fail_on_high: boolean;
   environment: string;
   build: string;
+  /**
+   * DataSetName is the data set that the run used in place of the test data of its cases, or empty.
+   */
+  data_set_name: string;
   source: string; // manual | ci
   branch: string;
   commit: string;
@@ -511,6 +523,11 @@ export interface RunCreate {
    * only its failed and blocked cases.
    */
   repeat_run: number /* int */ | null;
+  /**
+   * DataSetID is a data set for this run only. A case whose parameters are
+   * all in the data set runs with the rows of the data set.
+   */
+  data_set_id: number /* int64 */ | null;
   repeat_only_failed: boolean;
   assignee_id: number /* int64 */ | null;
   /**

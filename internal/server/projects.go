@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -221,12 +222,12 @@ const projectSelect = `
 	       (select count(*) from ai_suggestions g where g.project_id = p.id and (g.status = 'pending' or (g.notice and g.seen_at is null and g.status = 'auto_accepted'))),
 	       coalesce((select array_agg(a.key order by a.created_at) from project_key_aliases a where a.project_id = p.id), '{}'),
 	       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null),
-	       p.created_at
+	       p.created_at, p.environments
 	from projects p`
 
 func scanProject(row pgx.Row) (api.Project, error) {
 	var p api.Project
-	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt)
+	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt, &p.Environments)
 	return p, err
 }
 
@@ -340,6 +341,20 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.RepoURL != nil {
 			if _, err := tx.Exec(ctx, `update projects set repo_url = $2 where id = $1`, p.ID, strings.TrimSpace(*in.RepoURL)); err != nil {
+				return err
+			}
+		}
+		if in.Environments != nil {
+			envs := []string{}
+			for _, e := range *in.Environments {
+				if e = strings.TrimSpace(e); e != "" && !slices.Contains(envs, e) {
+					envs = append(envs, e)
+				}
+			}
+			if len(envs) > 20 {
+				return errField("environments", "Use 20 environments or less.")
+			}
+			if _, err := tx.Exec(ctx, `update projects set environments = $2 where id = $1`, p.ID, envs); err != nil {
 				return err
 			}
 		}

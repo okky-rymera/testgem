@@ -26,7 +26,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <nav aria-label="Main" className="flex shrink-0 flex-col gap-1 px-3 py-4 md:sticky md:top-0 md:h-screen md:w-60">
+      <nav aria-label="Main" className="flex shrink-0 flex-col gap-1 px-3 py-4 md:sticky md:top-0 md:h-screen md:w-60 print:hidden">
         <div className="flex items-center gap-2.5 px-2 pb-3">
           <LogoMark className="size-[26px] rounded-[7px]" />
           <span className="font-display text-base font-bold tracking-tight">testgem</span>
@@ -169,7 +169,7 @@ export function PageBar({ crumbs, children }: { crumbs: ReactNode[]; children?: 
           </span>
         ))}
       </div>
-      <div className="flex flex-wrap gap-2">{children}</div>
+      <div className="flex flex-wrap gap-2 print:hidden">{children}</div>
     </div>
   )
 }

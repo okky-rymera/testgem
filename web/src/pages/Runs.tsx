@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canWrite, useCases, useCreateRun, useMe, useProject, useRuns, useRunTypes, useUsers } from '@/api/hooks'
+import { canWrite, useCases, useCreateRun, useDataSets, useMe, useProject, useRuns, useRunTypes, useUsers } from '@/api/hooks'
 import type { RunType } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
@@ -29,10 +29,13 @@ export function Runs() {
   const [creating, setCreating] = useState(false)
   const [text, setText] = useState('')
   const [type, setType] = useState('all')
+  const [env, setEnv] = useState('all')
+  const envNames = [...new Set((runs.data ?? []).map((r) => r.environment).filter(Boolean))].sort()
   const typeNames = [...new Set((runs.data ?? []).map((r) => r.type_name || 'Custom'))]
   const shown = (runs.data ?? []).filter(
     (r) =>
       (type === 'all' || (r.type_name || 'Custom') === type) &&
+      (env === 'all' || (env === 'none' ? r.environment === '' : r.environment === env)) &&
       (text === '' || `${r.name} RUN-${r.number} ${r.build} ${r.environment}`.toLowerCase().includes(text.toLowerCase())),
   )
 
@@ -64,10 +67,24 @@ export function Runs() {
             ))}
           </SelectContent>
         </Select>
+        <Select value={env} onValueChange={setEnv}>
+          <SelectTrigger size="sm" aria-label="Environment" className="h-[34px] text-[13px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Environment: all</SelectItem>
+            {envNames.map((e) => (
+              <SelectItem key={e} value={e}>
+                {e}
+              </SelectItem>
+            ))}
+            <SelectItem value="none">No environment</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       {runs.isError && <p className="p-5 text-sm text-red">{errorText(runs.error)}</p>}
-      {runs.data && runs.data.length > 0 && shown.length === 0 && <p className="p-5 text-sm text-muted-foreground">No runs match the search or the type.</p>}
+      {runs.data && runs.data.length > 0 && shown.length === 0 && <p className="p-5 text-sm text-muted-foreground">No runs match the search and the filters.</p>}
       {runs.data?.length === 0 ? (
         <Empty icon={<Play aria-hidden />} title={tab === 'open' ? 'No active runs' : 'No runs here yet'}>
           <p>A run takes a set of test cases and records a result for each one.</p>
@@ -132,6 +149,12 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
   const past = useRuns(key, 'closed')
   const users = useUsers()
   const create = useCreateRun(key)
+  const project = useProject(key)
+  const dataSets = useDataSets(key)
+  const presets = project.data?.environments ?? []
+  // With presets, the environment is a list. "Other" opens a text box.
+  const [otherEnv, setOtherEnv] = useState(false)
+  const [dataSet, setDataSet] = useState('none')
 
   // "t7" is the run type with ID 7. "repeat" copies an earlier run.
   const [choice, setChoice] = useState<string | null>(null)
@@ -165,6 +188,7 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
         case_numbers: byHand ? picked_ : [],
         repeat_run: type || byHand ? null : (repeatRun?.number ?? null),
         repeat_only_failed: !type && !byHand && onlyFailed,
+        data_set_id: dataSet === 'none' ? null : Number(dataSet),
         assignee_id: null,
         split_between: testers,
       },
@@ -267,13 +291,54 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
             <Input id="rname" value={runName} onChange={(e) => setName(e.target.value)} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="renv" label="Environment (optional)">
-              <Input id="renv" value={environment} onChange={(e) => setEnvironment(e.target.value)} placeholder="staging.acme.dev" />
+            <Field id="renv" label="Environment (optional)" hint={presets.length === 0 ? 'A lead or an admin can give the project a list of environments in the project settings.' : undefined}>
+              {presets.length > 0 && (
+                <Select
+                  value={otherEnv ? 'other' : environment === '' ? 'none' : environment}
+                  onValueChange={(v) => {
+                    setOtherEnv(v === 'other')
+                    setEnvironment(v === 'none' || v === 'other' ? '' : v)
+                  }}
+                >
+                  <SelectTrigger id={otherEnv ? undefined : 'renv'} aria-label="Environment" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No environment</SelectItem>
+                    {presets.map((e) => (
+                      <SelectItem key={e} value={e}>
+                        {e}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="other">Other…</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
+              {(presets.length === 0 || otherEnv) && (
+                <Input id="renv" aria-label={otherEnv ? 'Other environment' : undefined} value={environment} onChange={(e) => setEnvironment(e.target.value)} placeholder="staging.acme.dev" />
+              )}
             </Field>
             <Field id="rbuild" label="Build (optional)">
               <Input id="rbuild" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="release/4.12 @ 9c41e07" />
             </Field>
           </div>
+          {dataSets.data && dataSets.data.length > 0 && (
+            <Field id="rdata" label="Test data for this run" hint="With a data set, each case whose parameters are all in the data set runs with the rows of the data set. The cases do not change.">
+              <Select value={dataSet} onValueChange={setDataSet}>
+                <SelectTrigger id="rdata" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">The test data of each case</SelectItem>
+                  {dataSets.data.map((d) => (
+                    <SelectItem key={d.id} value={String(d.id)}>
+                      Data set: {d.name} ({d.rows.length} {d.rows.length === 1 ? 'row' : 'rows'})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1.5 text-[13px] font-medium">Assign the cases to</legend>
             <div className="flex flex-wrap gap-x-5 gap-y-2">

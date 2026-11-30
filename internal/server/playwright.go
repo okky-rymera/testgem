@@ -213,7 +213,7 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, pgx.ErrNoRows) {
 				// One result for each data row of the case, as in a manual run.
 				var rows []api.DataRow
-				if itemID, rows, err = addRunItem(ctx, tx, p.ID, runID, caseID, versionID, "automated", pos, nil); err != nil {
+				if itemID, rows, err = addRunItem(ctx, tx, p.ID, runID, caseID, versionID, "automated", pos, nil, nil); err != nil {
 					return err
 				}
 				pos++

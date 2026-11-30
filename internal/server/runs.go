@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -196,7 +197,7 @@ const itemStatusRule = `(select case
 
 const runSelect = `
 	select r.id, r.number, r.name, r.type_name, r.status, r.rule_met, r.pass_rule, r.pass_share, r.fail_on_high,
-	       r.environment, r.build, r.source, r.branch, r.commit_sha, u.id, u.name, r.created_at, r.closed_at,
+	       r.environment, r.build, r.source, r.branch, r.commit_sha, u.id, u.name, r.created_at, r.closed_at, r.data_set_name,
 	       count(s.st), count(*) filter (where s.st = 'passed'), count(*) filter (where s.st = 'failed'),
 	       count(*) filter (where s.st = 'blocked'), count(*) filter (where s.st = 'skipped'),
 	       count(*) filter (where s.st = 'untested')
@@ -212,7 +213,7 @@ func scanRun(row pgx.Row) (int64, api.RunSummary, error) {
 	var uid *int64
 	var uname *string
 	err := row.Scan(&id, &x.Number, &x.Name, &x.TypeName, &x.Status, &x.RuleMet, &x.PassRule, &x.PassShare, &x.FailOnHigh,
-		&x.Environment, &x.Build, &x.Source, &x.Branch, &x.Commit, &uid, &uname, &x.CreatedAt, &x.ClosedAt,
+		&x.Environment, &x.Build, &x.Source, &x.Branch, &x.Commit, &uid, &uname, &x.CreatedAt, &x.ClosedAt, &x.DataSetName,
 		&x.Counts.Total, &x.Counts.Passed, &x.Counts.Failed, &x.Counts.Blocked, &x.Counts.Skipped, &x.Counts.Untested)
 	if uid != nil {
 		x.StartedBy = &api.UserRef{ID: *uid, Name: *uname}
@@ -297,6 +298,16 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		// A data set for this run only.
+		var override *api.DataSet
+		if in.DataSetID != nil {
+			set, err := loadDataSet(ctx, tx, p.ID, *in.DataSetID)
+			if err != nil {
+				return err
+			}
+			override = &set
+		}
+
 		// Which cases.
 		args := []any{p.ID}
 		var where string
@@ -346,10 +357,10 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		}
 		var runID int64
 		if err := tx.QueryRow(ctx, `
-			insert into runs (project_id, number, name, run_type_id, type_name, pass_rule, pass_share, fail_on_high, environment, build, started_by)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+			insert into runs (project_id, number, name, run_type_id, type_name, pass_rule, pass_share, fail_on_high, environment, build, started_by, data_set_name)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id`,
 			p.ID, number, in.Name, in.RunTypeID, typeName, rule, share, failHigh,
-			strings.TrimSpace(in.Environment), strings.TrimSpace(in.Build), currentUser(r).ID).Scan(&runID); err != nil {
+			strings.TrimSpace(in.Environment), strings.TrimSpace(in.Build), currentUser(r).ID, dataSetName(override)).Scan(&runID); err != nil {
 			return err
 		}
 
@@ -361,7 +372,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 			if len(testers) > 0 {
 				tester = &testers[pos%len(testers)]
 			}
-			itemID, rows, err := addRunItem(ctx, tx, p.ID, runID, c.CaseID, c.VersionID, c.Automation, pos, tester)
+			itemID, rows, err := addRunItem(ctx, tx, p.ID, runID, c.CaseID, c.VersionID, c.Automation, pos, tester, override)
 			if err != nil {
 				return err
 			}
@@ -669,10 +680,15 @@ func (s *Server) reopenRun(w http.ResponseWriter, r *http.Request) {
 
 // addRunItem copies one case into a run: the content of the version, with the
 // shared steps written out. It gives the data rows of the case back.
-func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versionID int64, automation string, pos int, assignee *int64) (int64, []api.DataRow, error) {
+//
+// override is a data set for this run only, or nil. See useDataSet.
+func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versionID int64, automation string, pos int, assignee *int64, override *api.DataSet) (int64, []api.DataRow, error) {
 	content, err := loadContent(ctx, tx, versionID)
 	if err != nil {
 		return 0, nil, err
+	}
+	if override != nil {
+		content.Params, content.Rows = useDataSet(content.Params, content.Rows, *override)
 	}
 	if err := attachShared(ctx, tx, projectID, content.Steps); err != nil {
 		return 0, nil, err
@@ -705,6 +721,80 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
 		runID, caseID, versionID, pos, content.Title, content.Priority, automation, snap, assignee).Scan(&itemID)
 	return itemID, content.Rows, err
+}
+
+func dataSetName(d *api.DataSet) string {
+	if d == nil {
+		return ""
+	}
+	return d.Name
+}
+
+// useDataSet gives the parameters and rows that a case runs with when the run
+// has its own data set. The case takes the rows of the data set when the data
+// set has each parameter of the case. A case with no parameters, or with a
+// parameter that the data set does not have, keeps its own rows.
+func useDataSet(params []api.Param, rows []api.DataRow, set api.DataSet) ([]api.Param, []api.DataRow) {
+	inSet := map[string]api.Param{}
+	for _, p := range set.Params {
+		inSet[p.Key] = p
+	}
+	if len(params) == 0 || len(set.Rows) == 0 {
+		return params, rows
+	}
+	outParams := make([]api.Param, 0, len(params))
+	for _, p := range params {
+		sp, ok := inSet[p.Key]
+		if !ok {
+			return params, rows
+		}
+		outParams = append(outParams, sp) // the type of the data set: a secret stays a secret
+	}
+	outRows := make([]api.DataRow, 0, len(set.Rows))
+	for _, row := range set.Rows {
+		vals := map[string]string{}
+		for _, p := range outParams {
+			if v := row.Values[p.Key]; v != "" {
+				vals[p.Key] = v
+			}
+		}
+		outRows = append(outRows, api.DataRow{RowKey: row.RowKey, Values: vals})
+	}
+	return outParams, outRows
+}
+
+// runTrend gives the pass rate of the last 14 closed runs of the same run
+// type, up to this run, oldest first. A run with no type is compared with the
+// other runs with no type.
+func (s *Server) runTrend(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	number, _ := pathInt(r, "number")
+	rows, err := s.pool.Query(r.Context(), runSelect+`
+		where r.id in (
+			select x.id from runs x join runs me on me.project_id = x.project_id and me.number = $2
+			where x.project_id = $1 and x.status = 'closed' and x.type_name = me.type_name and x.number <= me.number
+			order by x.number desc limit 14)`+runGroup+` order by r.number`, p.ID, number)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.TrendPoint, error) {
+		_, x, err := scanRun(row)
+		return trendPoint(x), err
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func trendPoint(x api.RunSummary) api.TrendPoint {
+	t := api.TrendPoint{Run: x.Number, Name: x.Name, RuleMet: x.RuleMet != nil && *x.RuleMet}
+	if counted := x.Counts.Total - x.Counts.Skipped; counted > 0 {
+		t.PassRate = math.Round(float64(x.Counts.Passed)*1000/float64(counted)) / 10
+	}
+	return t
 }
 
 // resultHistory gives the results of the same case in the runs before this

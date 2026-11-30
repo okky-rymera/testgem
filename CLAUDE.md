@@ -31,10 +31,6 @@ These are in the design, are not in that list, and are not built:
 - **AI inbox:** "Edit first" for a proposal that updates a case.
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, the "/" AI command.
 - **Shared steps:** folders in the screens, convert back to steps, duplicate, compare or restore a version, two approvals.
-- **Runs list:** a filter for the environment.
-- **New run:** environment presets.
-- **Run page:** the 1 to 9 step shortcut, a data set for one run.
-- **Run report:** export as PDF, the trend next to the report.
 - **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
 - **Automation:** the CI pipelines list, quarantine of flaky tests (the flaky rule and the "Flaky" view exist; the rule is fixed).
 - **Admin:** General, Security, the audit log as its own page (the AI tab shows the last 12 entries), members for each project, the guardrail switches (the behavior is fixed: secrets and media never go to the model).
@@ -169,6 +165,12 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - A parameter can get another name, another place and another type. A new name also changes `{name}` in the steps of the case, not in shared steps. A secret parameter that becomes a text or a list loses its values, on the screen and on the server (`dropRetypedSecrets` in `cases.go`). A value that is not an option of a new list type is removed.
 - "Import CSV" adds the lines of a file as data rows, in the browser (`parseCSV` in `helpers.ts`). The first line holds the parameter names. A name that is new becomes a text parameter. Nothing is saved until the person saves the case.
 - A data set is test data (parameters and rows) with a name, for one project (`datasets.go`, table `data_sets`). "Make reusable" makes a data set from the test data of a case. A case version that uses a data set stores only the link (`case_versions.data_set_id`); `loadContent` reads the parameters and rows from the data set as it is now. A change to a data set changes each case that uses it and makes no version of a case, as a shared step does. A data set has no versions. A run copies the rows when it starts. "Use own rows" gives the case a copy. A data set that a case uses cannot be deleted; a lead or an admin deletes one that no case uses. The secret rules of a case apply (mask for a viewer, `secretValues` for the texts for the model). The data sets have no page of their own: a person manages them from the test data of a case.
+- A project has a list of environment names (project settings, a lead or an admin). "New run" offers them, with "Other" for a name that is not in the list. The runs list has a filter for the environment.
+- "New run" can take a data set for this run only (`useDataSet` in `runs.go`). A case runs with the rows of the data set when the data set has each parameter of the case. A case with no parameters, or with a parameter that the data set does not have, keeps its own rows. The cases do not change. The run keeps the name of the data set.
+- On the run page, the keys 1 to 9 give the step with that number the mark "passed", or take the mark away.
+- "Export PDF" of a closed run opens the print window of the browser (the person chooses "Save as PDF"). testgem does not make the PDF file on the server. On paper the menu and the buttons are hidden, and a table shows each case with its result.
+- The trend next to the report of a closed run is the pass rate of the last 14 closed runs with the same run type name, up to that run (`runTrend`). A run with no type is compared with the other runs with no type. One run is not a trend, so the chart needs two.
+- Two saves of results in one run go one after the other (`scope` of the mutation in `hooks.ts`). Each answer holds the full run, so the answer of an older save must not come last.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

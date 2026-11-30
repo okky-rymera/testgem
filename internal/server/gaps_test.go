@@ -414,3 +414,83 @@ func TestDataSets(t *testing.T) {
 	a.must(201, "POST", "/api/projects/OTH/data-sets", api.DataSetInput{Name: "Theirs", Params: []api.Param{{Key: "x", Type: api.ParamText}}}, &other)
 	a.must(422, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Wrong set", DataSetID: &other.ID}}, nil)
 }
+
+// The environment names of a project, a data set for one run, and the trend
+// of a run type.
+func TestRunExtras(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+
+	var p api.Project
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{Environments: &[]string{" staging ", "production", "staging", ""}}, &p)
+	if !reflect.DeepEqual(p.Environments, []string{"staging", "production"}) {
+		t.Fatalf("environments: %v", p.Environments)
+	}
+	lena := a.tester(t)
+	lena.must(403, "PATCH", "/api/projects/CHK", api.ProjectUpdate{Environments: &[]string{"x"}}, nil)
+
+	step := []api.Step{{Kind: api.StepInline, Action: "Pay with {card}."}}
+	// Case 1: its parameter is in the data set. Case 2: one parameter is not. Case 3: no parameters.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay", Steps: step,
+		Params: []api.Param{{Key: "card", Type: api.ParamText}}, Rows: []api.DataRow{{Values: map[string]string{"card": "Own card"}}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay abroad", Steps: step,
+		Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "country", Type: api.ParamText}},
+		Rows:   []api.DataRow{{Values: map[string]string{"card": "Own card", "country": "DE"}}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Refund", Steps: step}}, nil)
+	var set api.DataSet
+	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Staging cards",
+		Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "cvc", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"card": "Test Visa", "cvc": "111"}}, {Values: map[string]string{"card": "Test Amex", "cvc": "2222"}}}}, &set)
+
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "With staging data", DataSetID: &set.ID}, &run)
+	if run.DataSetName != "Staging cards" || len(run.Items) != 3 {
+		t.Fatalf("run with a data set: %+v", run.RunSummary)
+	}
+	one, two, three := run.Items[0], run.Items[1], run.Items[2]
+	if len(one.Results) != 2 || one.Results[1].Values["card"] != "Test Amex" || one.Results[1].Values["cvc"] != "" {
+		t.Fatalf("case 1 must run with the rows of the data set, and only with its own parameter: %+v", one.Results)
+	}
+	if len(two.Results) != 1 || two.Results[0].Values["card"] != "Own card" || len(three.Results) != 1 {
+		t.Fatalf("cases 2 and 3 keep their own data: %+v / %+v", two.Results, three.Results)
+	}
+	// The case itself does not change.
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Version != 1 || c.Rows[0].Values["card"] != "Own card" || c.DataSetID != nil {
+		t.Fatalf("a run with a data set changed the case: %+v", c.CaseContent)
+	}
+	bad := int64(999)
+	a.must(422, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "No such set", DataSetID: &bad}, nil)
+
+	// The trend: the closed runs of the same type, up to the run, oldest first.
+	finish := func(n int, statuses ...string) {
+		t.Helper()
+		var x api.Run
+		a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", n), nil, &x)
+		for i, st := range statuses {
+			for _, res := range x.Items[i].Results {
+				a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", n, res.ID), api.ResultUpdate{Status: st}, nil)
+			}
+		}
+		a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/runs/%d/close", n), nil, nil)
+	}
+	finish(1, "passed", "passed", "failed")
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Second"}, nil)
+	finish(2, "passed", "passed", "passed")
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Third, still open"}, nil)
+	var trend []api.TrendPoint
+	a.must(200, "GET", "/api/projects/CHK/runs/2/trend", nil, &trend)
+	if len(trend) != 2 || trend[0].Run != 1 || trend[0].PassRate != 66.7 || trend[1].PassRate != 100 || !trend[1].RuleMet || trend[0].RuleMet {
+		t.Fatalf("trend of run 2: %+v", trend)
+	}
+	a.must(200, "GET", "/api/projects/CHK/runs/1/trend", nil, &trend)
+	if len(trend) != 1 {
+		t.Fatalf("the trend of run 1 must not have later runs: %+v", trend)
+	}
+	a.must(200, "GET", "/api/projects/CHK/runs/3/trend", nil, &trend)
+	if len(trend) != 2 {
+		t.Fatalf("an open run is not a point of the trend: %+v", trend)
+	}
+}
