@@ -57,7 +57,8 @@ test('a shared step is written one time, used in a case, and a change reaches th
   await page.getByLabel('Step 1 action').fill('Open the new sign-in page.')
   await expect(page.getByText('Saving updates 1 case.')).toBeVisible()
   await page.getByRole('button', { name: 'Save as version 2' }).click()
-  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  // The message of the case save (the same text) can still be on the screen. The history proves this save.
+  await expect(page.getByText('Saved as version 2').first()).toBeVisible()
   await expect(page.getByRole('heading', { name: 'History · 2' })).toBeVisible()
 
   // The case shows the new text, with no edit of the case.

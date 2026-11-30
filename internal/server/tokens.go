@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -69,14 +71,20 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	logActivity(r.Context(), s.pool, nil, &currentUser(r).ID, fmt.Sprintf("Made the API token %q", t.Name))
 	writeJSON(w, http.StatusCreated, t)
 }
 
 func (s *Server) deleteToken(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathInt(r, "id")
-	if _, err := s.pool.Exec(r.Context(), `delete from api_tokens where id = $1 and user_id = $2`, id, currentUser(r).ID); err != nil {
+	var name string
+	err := s.pool.QueryRow(r.Context(), `delete from api_tokens where id = $1 and user_id = $2 returning name`, id, currentUser(r).ID).Scan(&name)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		fail(w, r, err)
 		return
+	}
+	if err == nil {
+		logActivity(r.Context(), s.pool, nil, &currentUser(r).ID, fmt.Sprintf("Deleted the API token %q", name))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

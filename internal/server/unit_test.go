@@ -483,3 +483,19 @@ func TestWriteOut(t *testing.T) {
 		t.Errorf("writeOut: %+v, want %+v", got, want)
 	}
 }
+
+func TestCSVSafe(t *testing.T) {
+	for text, want := range map[string]string{
+		"":                  "",
+		"Closed RUN-1":      "Closed RUN-1",
+		"=HYPERLINK(\"x\")": "'=HYPERLINK(\"x\")",
+		"+1":                "'+1",
+		"-1":                "'-1",
+		"@name":             "'@name",
+		"a = b":             "a = b",
+	} {
+		if got := csvSafe(text); got != want {
+			t.Errorf("csvSafe(%q) = %q, want %q", text, got, want)
+		}
+	}
+}

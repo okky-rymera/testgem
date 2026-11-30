@@ -1,6 +1,6 @@
 import { Sparkles } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
-import { Navigate, NavLink, useParams } from 'react-router'
+import { Link, Navigate, NavLink, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
@@ -15,12 +15,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils'
 import { ago } from '@/lib/helpers'
 
+import { AuditLog } from './AuditLog'
 import { MembersPanel } from './Members'
 
 const tabs = [
   ['ai', 'AI'],
   ['integrations', 'Integrations'],
   ['members', 'Members & roles'],
+  ['audit', 'Audit log'],
 ]
 
 export function Admin() {
@@ -46,6 +48,7 @@ export function Admin() {
       {tab === 'ai' && <AIPanel />}
       {tab === 'integrations' && <IntegrationsPanel />}
       {tab === 'members' && <MembersPanel />}
+      {tab === 'audit' && <AuditLog />}
     </>
   )
 }
@@ -312,7 +315,14 @@ function AIForm({ s }: { s: AISettings }) {
           </Card>
         )}
 
-        <Card title="Recent activity">
+        <Card
+          title="Recent activity"
+          aside={
+            <Link to="/admin/audit" className="text-[13px] font-medium text-blue hover:underline">
+              Open audit log
+            </Link>
+          }
+        >
           {activity.data?.length === 0 && <p className="text-[13px] text-muted-foreground">Nothing yet.</p>}
           <ul className="flex flex-col gap-2.5">
             {activity.data?.slice(0, 12).map((a, i) => (

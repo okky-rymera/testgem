@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { admin, Api, mainMenu, signedOutPage, signIn } from './lib'
+import { admin, Api, mainMenu, pageAs, signedOutPage, signIn } from './lib'
 
 // Members, roles, sign-in and personal settings.
 // The member of these tests is Lena. The tests run in order and build on each other.
@@ -177,4 +177,52 @@ test('a viewer can read a project but cannot change it', async ({ browser }) => 
   await expect(page.getByRole('button', { name: 'Save changes' })).toBeHidden()
   await expect(page.getByRole('heading', { name: 'Danger zone' })).toBeHidden()
   await page.context().close()
+})
+
+test('an admin reads the audit log, filters it and downloads it', async ({ page, browser }) => {
+  const api = await Api.admin()
+  await api.member('Aud Tester', 'aud@example.test', 'tester', 'tester pass 123')
+  await api.project('Audit Trail', 'AUDIT')
+  await api.token('audit-token')
+
+  await page.goto('/admin/ai')
+  await page.getByRole('link', { name: 'Open audit log' }).click()
+  await expect(page).toHaveURL(/\/admin\/audit$/)
+  const log = page.getByRole('table', { name: 'Audit log' })
+  await expect(log.getByRole('row', { name: /Maya Admin .*Made the API token "audit-token"/ })).toBeVisible()
+  await expect(log.getByRole('row', { name: /Maya Admin AUDIT Made the project Audit Trail \(AUDIT\)/ })).toBeVisible()
+  await expect(log.getByRole('row', { name: /Added the member Aud Tester as tester/ })).toBeVisible()
+
+  // The filters.
+  await page.getByLabel('Search the audit log').fill('audit trail')
+  await expect(log.getByRole('row')).toHaveCount(2) // the heading line and one entry
+  await page.getByLabel('Search the audit log').fill('')
+  await page.getByRole('combobox', { name: 'Project' }).click()
+  await page.getByRole('option', { name: 'Audit Trail' }).click()
+  await expect(log.getByRole('row', { name: /Made the project Audit Trail/ })).toBeVisible()
+  await expect(log.getByRole('row', { name: /audit-token/ })).toBeHidden()
+  await page.getByRole('combobox', { name: 'Who' }).click()
+  await page.getByRole('option', { name: 'testgem AI' }).click()
+  await expect(page.getByText('No entries match.')).toBeVisible()
+
+  // The CSV file has the entries of the filters.
+  await page.getByRole('combobox', { name: 'Who' }).click()
+  await page.getByRole('option', { name: 'Who: all' }).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('link', { name: 'Download CSV' }).click()
+  const file = await (await download).createReadStream()
+  let text = ''
+  for await (const chunk of file) text += chunk
+  expect(text.split('\n')[0]).toBe('time,who,project,what')
+  expect(text).toContain(',Maya Admin,AUDIT,Made the project Audit Trail (AUDIT)')
+  expect(text).not.toContain('audit-token')
+
+  // A member who is not an admin does not get the page.
+  const tester = await pageAs(browser, 'aud@example.test', 'tester pass 123')
+  await tester.goto('/admin/audit')
+  await expect(tester).toHaveURL(/\/$/)
+  await tester.context().close()
+  // Other tests start with no tokens for the admin.
+  for (const t of await api.call<{ id: number; name: string }[]>('GET', '/tokens')) if (t.name === 'audit-token') await api.call('DELETE', `/tokens/${t.id}`)
+  await api.dispose()
 })

@@ -503,6 +503,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	logActivity(r.Context(), s.pool, nil, &currentUser(r).ID, fmt.Sprintf("Added the member %s as %s", u.Name, u.Role))
 	writeJSON(w, http.StatusCreated, u)
 }
 
@@ -573,6 +574,24 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			if _, err := tx.Exec(ctx, `delete from sessions where user_id = $1`, id); err != nil {
 				return err
 			}
+		}
+		// One line for each thing that the admin changed. A password is never in the log.
+		me := currentUser(r).ID
+		if in.Role != nil {
+			logActivity(ctx, tx, nil, &me, fmt.Sprintf("Changed the role of %s to %s", u.Name, u.Role))
+		}
+		if in.Disabled != nil {
+			word := "Turned on"
+			if *in.Disabled {
+				word = "Turned off"
+			}
+			logActivity(ctx, tx, nil, &me, fmt.Sprintf("%s the account of %s", word, u.Name))
+		}
+		if hash != nil {
+			logActivity(ctx, tx, nil, &me, fmt.Sprintf("Set a new password for %s", u.Name))
+		}
+		if in.Name != nil {
+			logActivity(ctx, tx, nil, &me, fmt.Sprintf("Changed the name of a member to %s", u.Name))
 		}
 		return nil
 	})

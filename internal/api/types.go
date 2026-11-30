@@ -776,7 +776,15 @@ type GitHubSettingsUpdate struct {
 	APIURL *string `json:"api_url,omitempty"`
 }
 
+// AuditPage is one page of the audit log, newest first.
+type AuditPage struct {
+	Entries []Activity `json:"entries"`
+	// More: there are older entries. Ask again with before = the ID of the last entry.
+	More bool `json:"more"`
+}
+
 type Activity struct {
+	ID        int64     `json:"id"`
 	ActorKind string    `json:"actor_kind"` // user | ai
 	Actor     *UserRef  `json:"actor"`
 	Text      string    `json:"text"`

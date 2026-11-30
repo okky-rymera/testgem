@@ -32,7 +32,7 @@ These are in the design, are not in that list, and are not built:
 - **Shared steps:** two approvals for a change.
 - **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
 - **Automation:** the CI pipelines list, quarantine of flaky tests (the flaky rule and the "Flaky" view exist; the rule is fixed).
-- **Admin:** General, Security, the audit log as its own page (the AI tab shows the last 12 entries), members for each project, the guardrail switches (the behavior is fixed: secrets and media never go to the model).
+- **Admin:** General, Security (the design has only the names of these two tabs, no content), members for each project, the guardrail switches (the behavior is fixed: secrets and media never go to the model).
 - **Rules:** "Accept and notify" keeps a notice in the AI inbox. It sends no email or chat message.
 - **Your settings:** notifications, time zone, language, appearance.
 - **Help page.**
@@ -177,6 +177,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - Shared steps have folders (one level in the screen), a search by title, and "Duplicate" (`shared_more.go`). A move to a folder is saved at once and is not a version.
 - "Compare" shows an old version of a shared step next to the current one. "Restore" adds a new version with the old content; each case that uses the shared step changes with it.
 - "Convert back to steps" is for a lead or an admin. Each case that uses the shared step (archived cases too) gets the lines written out, as a new version by that member. Then the shared step is archived. All cases change or none. A parameter of the shared step that the case does not have gets its default in the text; a secret default never goes into the text, its `{name}` stays (`writeOut`).
+- Admin › Audit log shows the activity log (table `activity`) in pages of 50, with filters for the member or the AI, the project and the text, and a CSV download with the same filters (10,000 entries at most; `csvSafe` stops a text from being read as a formula). The log also records: a new member, a change of role, name, password or on/off state of a member, a new or deleted API token, a new or deleted project, a closed or reopened run, and a change of the AI model, limit or rules. A password is never in the log. The entries of a project go away with the project; one entry "Deleted the project" stays.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

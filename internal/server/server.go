@@ -94,6 +94,8 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/github", s.getGitHubSettings)
 				r.Patch("/github", s.updateGitHubSettings)
 				r.Get("/activity", s.listActivity)
+				r.Get("/audit", s.listAudit)
+				r.Get("/audit.csv", s.exportAudit)
 			})
 
 			manage := requireRole(api.RoleAdmin, api.RoleLead)

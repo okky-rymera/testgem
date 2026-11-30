@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"regexp"
@@ -403,6 +404,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		logActivity(ctx, tx, &id, &currentUser(r).ID, fmt.Sprintf("Made the project %s (%s)", in.Name, in.Key))
 		return seedRunTypes(ctx, tx, id)
 	})
 	if err != nil {
@@ -544,8 +546,12 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(r.Context(), `delete from test_cases where project_id = $1`, p.ID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(r.Context(), `delete from projects where id = $1`, p.ID)
-		return err
+		if _, err = tx.Exec(r.Context(), `delete from projects where id = $1`, p.ID); err != nil {
+			return err
+		}
+		// The entries of the project went away with it. This one stays, with no project.
+		logActivity(r.Context(), tx, nil, &currentUser(r).ID, fmt.Sprintf("Deleted the project %s (%s)", p.Name, p.Key))
+		return nil
 	})
 	if err != nil {
 		fail(w, r, err)

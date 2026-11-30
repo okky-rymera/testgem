@@ -5,8 +5,10 @@ package server_test
 
 import (
 	"fmt"
+	"io"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -701,3 +703,104 @@ func TestSharedStepActions(t *testing.T) {
 		t.Fatalf("history of case 1: %+v", history)
 	}
 }
+
+// The audit log: who did what, with filters, pages and a CSV file.
+func TestAuditLog(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Gone Soon", Key: "GONE"}, nil)
+	lena := a.tester(t) // "Added the member Lena as tester"
+	var users []api.User
+	a.must(200, "GET", "/api/users", nil, &users)
+	var lenaID int64
+	for _, u := range users {
+		if u.Name == "Lena" {
+			lenaID = u.ID
+		}
+	}
+	lead := api.RoleLead
+	pw := "a new password 1"
+	a.must(200, "PATCH", fmt.Sprintf("/api/users/%d", lenaID), api.UserUpdate{Role: &lead, Password: &pw}, nil)
+	lena.must(401, "GET", "/api/projects", nil, nil) // a new password signs the member out
+	lena.must(200, "POST", "/api/login", api.LoginRequest{Email: "lena@example.test", Password: pw}, nil)
+	var tok api.Token
+	lena.must(201, "POST", "/api/tokens", api.TokenCreate{Name: "CI"}, &tok)
+	lena.must(204, "DELETE", fmt.Sprintf("/api/tokens/%d", tok.ID), nil, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay"}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round"}, nil)
+	lena.must(200, "POST", "/api/projects/CHK/runs/1/close", nil, nil)
+	a.must(204, "DELETE", "/api/projects/GONE?confirm=Gone+Soon", nil, nil)
+
+	texts := func(c *client, query string) []string {
+		t.Helper()
+		var page api.AuditPage
+		c.must(200, "GET", "/api/admin/audit"+query, nil, &page)
+		out := []string{}
+		for _, e := range page.Entries {
+			out = append(out, e.Text)
+		}
+		return out
+	}
+	all := texts(a.client, "")
+	for _, want := range []string{
+		"Made the project Checkout Web (CHK)", "Added the member Lena as tester", "Changed the role of Lena to lead",
+		"Set a new password for Lena", `Made the API token "CI"`, `Deleted the API token "CI"`, "Closed RUN-1", "Deleted the project Gone Soon (GONE)",
+	} {
+		if !slices.Contains(all, want) {
+			t.Errorf("the audit log has no entry %q: %v", want, all)
+		}
+	}
+	// The newest entry is first. A password is never in the log.
+	if all[0] != "Deleted the project Gone Soon (GONE)" {
+		t.Errorf("the newest entry must be first: %v", all)
+	}
+	if strings.Contains(strings.Join(all, "\n"), pw) {
+		t.Error("the audit log holds a password")
+	}
+
+	// Filters.
+	if got := texts(a.client, "?project=CHK"); !reflect.DeepEqual(got, []string{"Closed RUN-1", "Made the project Checkout Web (CHK)"}) {
+		t.Errorf("entries of CHK: %v", got)
+	}
+	if got := texts(a.client, fmt.Sprintf("?actor=%d", lenaID)); !reflect.DeepEqual(got, []string{"Closed RUN-1", `Deleted the API token "CI"`, `Made the API token "CI"`}) {
+		t.Errorf("entries of Lena: %v", got)
+	}
+	if got := texts(a.client, "?q=api+token&project=none"); len(got) != 2 {
+		t.Errorf("search for 'api token' in the entries with no project: %v", got)
+	}
+	if got := texts(a.client, "?actor=ai"); len(got) != 0 {
+		t.Errorf("the AI did nothing: %v", got)
+	}
+
+	// Pages: 50 entries, then the older ones.
+	for i := 0; i < auditPageSize; i++ {
+		a.must(201, "POST", "/api/tokens", api.TokenCreate{Name: fmt.Sprintf("T%d", i)}, nil)
+	}
+	var first, second api.AuditPage
+	a.must(200, "GET", "/api/admin/audit", nil, &first)
+	if len(first.Entries) != auditPageSize || !first.More {
+		t.Fatalf("first page: %d entries, more = %v", len(first.Entries), first.More)
+	}
+	a.must(200, "GET", fmt.Sprintf("/api/admin/audit?before=%d", first.Entries[auditPageSize-1].ID), nil, &second)
+	if len(second.Entries) != len(all) || second.More || second.Entries[0].Text != "Deleted the project Gone Soon (GONE)" {
+		t.Fatalf("second page: %d entries, more = %v", len(second.Entries), second.More)
+	}
+
+	// Only an admin reads the audit log. The CSV file has the same entries.
+	lena.must(403, "GET", "/api/admin/audit", nil, nil)
+	lena.must(403, "GET", "/api/admin/audit.csv", nil, nil)
+	res, err := a.http.Get(a.base + "/api/admin/audit.csv?project=CHK")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/csv") || len(lines) != 3 ||
+		lines[0] != "time,who,project,what" || !strings.HasSuffix(lines[1], ",Lena,CHK,Closed RUN-1") {
+		t.Fatalf("CSV file: status %d, %q", res.StatusCode, body)
+	}
+}
+
+const auditPageSize = 50

@@ -1,9 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api, ApiError } from './client'
 import type {
   Activity,
   Attachment,
+  AuditPage,
   AISettings,
   AISettingsUpdate,
   AIStatus,
@@ -529,6 +530,15 @@ export function useUpdateGitHub() {
 
 export const useActivity = () =>
   useQuery({ queryKey: ['activity'], queryFn: () => api<Activity[]>('GET', '/admin/activity') })
+
+/** The audit log, one page after the other. filter is the query text of the filters. */
+export const useAudit = (filter: string) =>
+  useInfiniteQuery({
+    queryKey: ['audit', filter],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api<AuditPage>('GET', `/admin/audit?${filter}${pageParam ? `&before=${pageParam}` : ''}`),
+    getNextPageParam: (last) => (last.more ? last.entries[last.entries.length - 1].id : undefined),
+  })
 
 export const useInbox = (key: string, show: '' | 'done') =>
   useQuery({

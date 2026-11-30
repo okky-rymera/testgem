@@ -788,7 +788,18 @@ export interface GitHubSettingsUpdate {
   token: string | null; // empty text removes the token
   api_url: string | null;
 }
+/**
+ * AuditPage is one page of the audit log, newest first.
+ */
+export interface AuditPage {
+  entries: Activity[];
+  /**
+   * More: there are older entries. Ask again with before = the ID of the last entry.
+   */
+  more: boolean;
+}
 export interface Activity {
+  id: number /* int64 */;
   actor_kind: string; // user | ai
   actor: UserRef | null;
   text: string;

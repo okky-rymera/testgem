@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -388,6 +390,9 @@ func (s *Server) updateAISettings(w http.ResponseWriter, r *http.Request) {
 			if !ai.KnownModel(*in.Model) {
 				return errField("model", "Choose a model from the list.")
 			}
+			if c.Model != *in.Model {
+				logActivity(ctx, tx, nil, &me, "Changed the AI model to "+*in.Model)
+			}
 			c.Model = *in.Model
 		}
 		if in.TaskModels != nil {
@@ -405,6 +410,9 @@ func (s *Server) updateAISettings(w http.ResponseWriter, r *http.Request) {
 			if *in.MonthlyLimitUSD < 0 || *in.MonthlyLimitUSD > 1e6 {
 				return errField("monthly_limit_usd", "Enter 0 for no limit, or a limit in US dollars.")
 			}
+			if c.MonthlyLimit != *in.MonthlyLimitUSD {
+				logActivity(ctx, tx, nil, &me, fmt.Sprintf("Changed the monthly AI limit to $%g", *in.MonthlyLimitUSD))
+			}
 			c.MonthlyLimit = *in.MonthlyLimitUSD
 			if state.State == "paused" && strings.HasPrefix(state.Reason, "The monthly limit") {
 				state = aiState{State: "ok"}
@@ -417,6 +425,9 @@ func (s *Server) updateAISettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if def.Locked {
 				continue
+			}
+			if old := c.Rules[kind]; old.Mode != rule.Mode || old.MinConfidence != rule.MinConfidence {
+				logActivity(ctx, tx, nil, &me, fmt.Sprintf("Changed the auto-accept rule %q to %q", kind, rule.Mode))
 			}
 			c.Rules[kind] = api.AIRule{Mode: rule.Mode, MinConfidence: rule.MinConfidence}
 		}
@@ -530,28 +541,113 @@ func (s *Server) updateGitHubSettings(w http.ResponseWriter, r *http.Request) {
 	s.getGitHubSettings(w, r)
 }
 
-func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.pool.Query(r.Context(), `
-		select a.actor_kind, u.id, u.name, a.text, coalesce(p.key, ''), a.created_at
-		from activity a left join users u on u.id = a.actor_id left join projects p on p.id = a.project_id
-		order by a.id desc limit 50`)
-	if err != nil {
-		fail(w, r, err)
-		return
+// auditPage is how many entries one page of the audit log has.
+const auditPage = 50
+
+// activityRows reads entries of the activity log, newest first. The filters
+// come from the address: project (a key, or "none" for the entries of the
+// install), actor ("ai", or the ID of a member), q (a part of the text) and
+// before (an entry ID: only older entries).
+func (s *Server) activityRows(r *http.Request, limit int) ([]api.Activity, error) {
+	q := r.URL.Query()
+	where := []string{"true"}
+	args := []any{}
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
 	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Activity, error) {
+	if v := strings.ToUpper(strings.TrimSpace(q.Get("project"))); v == "NONE" {
+		where = append(where, "a.project_id is null")
+	} else if v != "" {
+		where = append(where, "p.key = "+arg(v))
+	}
+	if v := q.Get("actor"); v == "ai" {
+		where = append(where, "a.actor_kind = 'ai'")
+	} else if id, err := strconv.ParseInt(v, 10, 64); err == nil {
+		where = append(where, "a.actor_kind = 'user' and a.actor_id = "+arg(id))
+	}
+	if v := strings.TrimSpace(q.Get("q")); v != "" {
+		where = append(where, "a.text ilike "+arg("%"+likeEscape(v)+"%"))
+	}
+	if id, err := strconv.ParseInt(q.Get("before"), 10, 64); err == nil {
+		where = append(where, "a.id < "+arg(id))
+	}
+	rows, err := s.pool.Query(r.Context(), `
+		select a.id, a.actor_kind, u.id, u.name, a.text, coalesce(p.key, ''), a.created_at
+		from activity a left join users u on u.id = a.actor_id left join projects p on p.id = a.project_id
+		where `+strings.Join(where, " and ")+` order by a.id desc limit `+arg(limit), args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Activity, error) {
 		var a api.Activity
 		var uid *int64
 		var uname *string
-		err := row.Scan(&a.ActorKind, &uid, &uname, &a.Text, &a.Project, &a.CreatedAt)
+		err := row.Scan(&a.ID, &a.ActorKind, &uid, &uname, &a.Text, &a.Project, &a.CreatedAt)
 		if uid != nil {
 			a.Actor = &api.UserRef{ID: *uid, Name: *uname}
 		}
 		return a, err
 	})
+}
+
+// listActivity gives the newest entries, for "Recent activity".
+func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
+	out, err := s.activityRows(r, auditPage)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// listAudit gives one page of the audit log, with the filters of the address.
+func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.activityRows(r, auditPage+1) // one more: is there a next page?
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out := api.AuditPage{Entries: rows}
+	if len(rows) > auditPage {
+		out.Entries, out.More = rows[:auditPage], true
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// actorName is who made an entry of the activity log, as text.
+func actorName(a api.Activity) string {
+	switch {
+	case a.ActorKind == "ai":
+		return "testgem AI"
+	case a.Actor != nil:
+		return a.Actor.Name
+	}
+	return "A removed member"
+}
+
+// exportAudit gives the audit log as a CSV file, with the same filters, up to
+// 10,000 entries.
+func (s *Server) exportAudit(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.activityRows(r, 10000)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="testgem-audit-log.csv"`)
+	out := csv.NewWriter(w)
+	_ = out.Write([]string{"time", "who", "project", "what"})
+	for _, a := range rows {
+		_ = out.Write([]string{a.CreatedAt.UTC().Format(time.RFC3339), actorName(a), a.Project, csvSafe(a.Text)})
+	}
+	out.Flush()
+}
+
+// csvSafe stops a spreadsheet program from reading a text as a formula.
+func csvSafe(text string) string {
+	if text != "" && strings.ContainsRune("=+-@\t\r", rune(text[0])) {
+		return "'" + text
+	}
+	return text
 }

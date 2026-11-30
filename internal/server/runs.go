@@ -662,6 +662,7 @@ func (s *Server) closeRun(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
+	logActivity(r.Context(), s.pool, &p.ID, &currentUser(r).ID, fmt.Sprintf("Closed RUN-%d", number))
 	s.afterRunClosed(r.Context(), p.ID, int(number))
 	s.writeRun(w, r, http.StatusOK, p, int(number))
 }
@@ -675,6 +676,7 @@ func (s *Server) reopenRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	logActivity(r.Context(), s.pool, &p.ID, &currentUser(r).ID, fmt.Sprintf("Opened RUN-%d again", number))
 	s.writeRun(w, r, http.StatusOK, p, int(number))
 }
 
