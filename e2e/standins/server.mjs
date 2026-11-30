@@ -93,6 +93,13 @@ function aiAnswer(required, user) {
   return oneCase('Check a gift card balance')
 }
 
+/** How many pictures the request has. */
+function countImages(body) {
+  let n = 0
+  for (const m of body?.messages ?? []) if (Array.isArray(m.content)) n += m.content.filter((b) => b.type === 'image').length
+  return n
+}
+
 function findRequired(body) {
   const schema = body?.output_config?.format?.schema ?? body?.output_format?.schema
   return Array.isArray(schema?.required) ? schema.required : []
@@ -114,7 +121,7 @@ const aiServer = http.createServer(async (req, res) => {
       .flatMap((m) => (typeof m.content === 'string' ? [m.content] : (m.content || []).map((b) => b.text || '')))
       .join('\n')
     const system = typeof body.system === 'string' ? body.system : (body.system || []).map((b) => b.text || '').join('\n')
-    ai.requests.push({ key, model: body.model, system, user, required: findRequired(body), raw: process.env.E2E_AI_RAW ? body : undefined })
+    ai.requests.push({ key, model: body.model, system, user, required: findRequired(body), images: countImages(body), raw: process.env.E2E_AI_RAW ? body : undefined })
     // A key with "wrong" in it is always refused. This lets a test type a bad key in the screen.
     const mode = key.includes('wrong') ? 'key' : ai.mode
     if (aiErrors[mode]) {

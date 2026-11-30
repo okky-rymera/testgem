@@ -49,6 +49,8 @@ type fakeAI struct {
 	mode  string // "", "key", "busy", "bad"
 	calls int
 	sent  []string // the text of each request, to check what goes to the model
+	// pictures holds the pictures of each request, in the order of the requests.
+	pictures [][]ai.Image
 	// before runs when a request arrives, after runs when its answer is ready.
 	// A test uses them to change something while a task is at the provider.
 	before, after func()
@@ -57,6 +59,7 @@ type fakeAI struct {
 func (f *fakeAI) Complete(_ context.Context, key string, req ai.Request) (ai.Response, error) {
 	f.calls++
 	f.sent = append(f.sent, req.System+"\n"+req.User)
+	f.pictures = append(f.pictures, req.Images)
 	if f.before != nil {
 		f.before()
 	}

@@ -5,6 +5,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"regexp"
@@ -21,7 +22,26 @@ type Request struct {
 	System string
 	User   string
 	Schema map[string]any
+	// Images go to the model before the text of User. Each has a line of
+	// text before it that says what it shows.
+	Images []Image
 }
+
+// Image is a picture for the model.
+type Image struct {
+	// Caption says what the picture shows, for example "Screenshot of failure 12".
+	Caption string
+	// MediaType is one of ImageTypes.
+	MediaType string
+	Data      []byte
+}
+
+// ImageTypes are the picture types that the model reads.
+var ImageTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+// MaxImageBytes is the largest picture that testgem sends. The API refuses a
+// picture of more than 5 MB after base64, which is about 3.7 MB of file.
+const MaxImageBytes = 3_500_000
 
 type Response struct {
 	JSON         []byte
@@ -111,7 +131,7 @@ func (a Anthropic) Complete(ctx context.Context, key string, req Request) (Respo
 		Model:     req.Model,
 		MaxTokens: 16000,
 		Messages: []anthropic.BetaMessageParam{
-			anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(req.User)),
+			anthropic.NewBetaUserMessage(userBlocks(req)...),
 		},
 		OutputConfig: anthropic.BetaOutputConfigParam{
 			Format: anthropic.BetaJSONOutputFormatParam{Schema: req.Schema},
@@ -150,6 +170,21 @@ func (a Anthropic) Complete(ctx context.Context, key string, req Request) (Respo
 		InputTokens:  msg.Usage.InputTokens + msg.Usage.CacheCreationInputTokens + msg.Usage.CacheReadInputTokens,
 		OutputTokens: msg.Usage.OutputTokens,
 	}, nil
+}
+
+// userBlocks gives the content of the user message: each picture with its
+// caption, then the text.
+func userBlocks(req Request) []anthropic.BetaContentBlockParamUnion {
+	blocks := make([]anthropic.BetaContentBlockParamUnion, 0, 2*len(req.Images)+1)
+	for _, img := range req.Images {
+		blocks = append(blocks,
+			anthropic.NewBetaTextBlock(img.Caption),
+			anthropic.NewBetaImageBlock(anthropic.BetaBase64ImageSourceParam{
+				Data:      base64.StdEncoding.EncodeToString(img.Data),
+				MediaType: anthropic.BetaBase64ImageSourceMediaType(img.MediaType),
+			}))
+	}
+	return append(blocks, anthropic.NewBetaTextBlock(req.User))
 }
 
 func classify(err error) error {

@@ -29,6 +29,9 @@ type aiConfig struct {
 	TaskModels   map[string]string     `json:"task_models"`
 	MonthlyLimit float64               `json:"monthly_limit"`
 	Rules        map[string]api.AIRule `json:"rules"`
+	// SendScreenshots lets the failure triage send the screenshots of a
+	// failed result to the model.
+	SendScreenshots bool `json:"send_screenshots"`
 	// The state is not a part of the "ai" row. aiConfig reads it from its
 	// own row, and only setAIState and updateAISettings write it.
 	aiState `json:"-"`
@@ -339,7 +342,7 @@ func (s *Server) readAISettings(ctx context.Context) (api.AISettings, error) {
 		return api.AISettings{}, err
 	}
 	out := api.AISettings{Provider: "anthropic", HasKey: c.KeyEnc != "", KeyHint: c.KeyHint, Model: c.Model,
-		TaskModels: c.TaskModels, MonthlyLimitUSD: c.MonthlyLimit, Rules: c.Rules}
+		TaskModels: c.TaskModels, MonthlyLimitUSD: c.MonthlyLimit, Rules: c.Rules, SendScreenshots: c.SendScreenshots}
 	for _, m := range ai.Models {
 		out.Models = append(out.Models, api.AIModel{ID: m.ID, Name: m.Name, Recommended: m.Recommended})
 	}
@@ -419,6 +422,14 @@ func (s *Server) updateAISettings(w http.ResponseWriter, r *http.Request) {
 			if state.State == "paused" && strings.HasPrefix(state.Reason, "The monthly limit") {
 				state = aiState{State: "ok"}
 			}
+		}
+		if in.SendScreenshots != nil && c.SendScreenshots != *in.SendScreenshots {
+			c.SendScreenshots = *in.SendScreenshots
+			word := "Turned off"
+			if c.SendScreenshots {
+				word = "Turned on"
+			}
+			logActivity(ctx, tx, nil, &me, word+" \"Send screenshots to the model\"")
 		}
 		for kind, rule := range in.Rules {
 			def, ok := defaultRules()[kind]

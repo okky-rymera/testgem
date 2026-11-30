@@ -22,7 +22,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   // Leave the install as the other test files expect it: the AI off, the rules as new.
   await fakeAI.mode('')
-  await api.aiSettings({ api_key: '', monthly_limit_usd: 0, rules: { label: { mode: 'auto', min_confidence: 90, locked: false } } })
+  await api.aiSettings({ api_key: '', monthly_limit_usd: 0, send_screenshots: false, rules: { label: { mode: 'auto', min_confidence: 90, locked: false } } })
   await api.dispose()
 })
 
@@ -427,6 +427,54 @@ test('the AI sorts the failures of a run that a tester closes by hand', async ({
   const report = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Failures, grouped by cause' }) })
   await expect(report).toContainText('Product bug')
   await expect(report).not.toContainText('No cause yet')
+})
+
+test('an admin lets the AI see the screenshots of failures, and the switch is off before that', async ({ page }) => {
+  await api.project('AI Screenshots', 'AISH')
+  await api.newCase('AISH', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  await api.newCase('AISH', 'Refund an order', [['Select Refund.', 'The money is back.']])
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+
+  /** A run with one failed case that has a screenshot. The tester closes it, and the AI looks at the failure. */
+  async function failWithScreenshot(caseNumber: number, runNumber: number) {
+    const run = await api.call<{ items: { results: { id: number }[] }[] }>('POST', '/projects/AISH/runs', { name: `Round ${runNumber}`, case_numbers: [caseNumber] })
+    await api.call('PUT', `/projects/AISH/runs/${runNumber}/results/${run.items[0].results[0].id}`, { status: 'failed', actual: 'The page stayed empty.', step_marks: {} })
+    await page.goto(`/p/AISH/runs/${runNumber}`)
+    await page.getByLabel('Attach screenshot or video').setInputFiles({ name: 'empty-page.png', mimeType: 'image/png', buffer: png })
+    await expect(page.getByRole('heading', { name: 'Screenshots and files · 1' })).toBeVisible()
+    await fakeAI.clear()
+    await page.getByRole('button', { name: 'Close run & report' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Close run' }).click()
+    await expect.poll(async () => (await modelRequests('groups')).length, { timeout: 20_000 }).toBe(1)
+    return (await modelRequests('groups'))[0]
+  }
+
+  // A new install sends no picture.
+  await page.goto('/admin/ai')
+  const rails = page.getByRole('list', { name: 'Guardrails' })
+  await expect(rails.getByRole('listitem').filter({ hasText: 'Mask secrets before sending' })).toContainText('Always on')
+  const shots = rails.getByRole('switch', { name: 'Send screenshots to the model' })
+  await expect(shots).toHaveAttribute('aria-checked', 'false')
+  await expect(rails).toContainText('testgem cannot find a secret inside a picture.')
+  const off = await failWithScreenshot(1, 1)
+  expect(off.images).toBe(0)
+  expect(off.user).toContain('The page stayed empty.')
+
+  // The admin turns the switch on. The next failure goes to the model with its picture.
+  await page.goto('/admin/ai')
+  await shots.click()
+  await expect(page.getByText('Screenshots of failures go to the model now')).toBeVisible()
+  await expect(shots).toHaveAttribute('aria-checked', 'true')
+  await page.reload()
+  await expect(shots).toHaveAttribute('aria-checked', 'true')
+  const on = await failWithScreenshot(2, 2)
+  expect(on.images).toBe(1)
+  expect(on.system).toContain('Some failures have a screenshot')
+
+  // Off again, for the other tests.
+  await page.goto('/admin/ai')
+  await shots.click()
+  await expect(shots).toHaveAttribute('aria-checked', 'false')
 })
 
 test('a key that stops to work pauses the AI, and the waiting work runs after the fix', async ({ page, browser }) => {

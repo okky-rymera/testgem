@@ -256,3 +256,51 @@ func TestCompleteWhenTheRequestIsCancelled(t *testing.T) {
 		t.Fatalf("a cancelled request: %v (kind %q), want the kind \"busy\"", err, KindOf(err))
 	}
 }
+
+// A picture goes to the model as a base64 image block, after a line of text
+// that says what it shows, and before the text of the request.
+func TestCompleteSendsPictures(t *testing.T) {
+	c, provider := standIn(t, 200, message("end_turn", `{"ok":true}`))
+	req := request
+	req.Images = []Image{
+		{Caption: "Screenshot of failure 7:", MediaType: "image/png", Data: []byte("png bytes")},
+		{Caption: "Screenshot of failure 9:", MediaType: "image/jpeg", Data: []byte{0xff, 0xd8, 0xff}},
+	}
+	if _, err := provider.Complete(context.Background(), "sk-ant-test", req); err != nil {
+		t.Fatal(err)
+	}
+	messages, _ := c.body["messages"].([]any)
+	if len(messages) != 1 {
+		t.Fatalf("messages: %v", c.body["messages"])
+	}
+	content, _ := messages[0].(map[string]any)["content"].([]any)
+	kinds := []string{}
+	for _, block := range content {
+		kinds = append(kinds, fmt.Sprint(block.(map[string]any)["type"]))
+	}
+	if got := strings.Join(kinds, " "); got != "text image text image text" {
+		t.Fatalf("content blocks: %s", got)
+	}
+	if got := content[0].(map[string]any)["text"]; got != "Screenshot of failure 7:" {
+		t.Errorf("the caption of the first picture: %v", got)
+	}
+	source, _ := content[1].(map[string]any)["source"].(map[string]any)
+	if source["type"] != "base64" || source["media_type"] != "image/png" || source["data"] != "cG5nIGJ5dGVz" {
+		t.Errorf("the first picture: %v", source)
+	}
+	source, _ = content[3].(map[string]any)["source"].(map[string]any)
+	if source["media_type"] != "image/jpeg" || source["data"] != "/9j/" {
+		t.Errorf("the second picture: %v", source)
+	}
+	if got := content[4].(map[string]any)["text"]; got != "Write one case." {
+		t.Errorf("the text of the request must be last: %v", got)
+	}
+	// A request with no pictures has the text only, as before.
+	if _, err := provider.Complete(context.Background(), "sk-ant-test", request); err != nil {
+		t.Fatal(err)
+	}
+	messages, _ = c.body["messages"].([]any)
+	if content, _ := messages[0].(map[string]any)["content"].([]any); len(content) != 1 {
+		t.Errorf("a request with no pictures: %v", content)
+	}
+}

@@ -152,7 +152,7 @@ export const fakeAI = {
   mode: (mode: '' | 'key' | 'busy' | 'bad') => post(`${aiStandIn}/__control`, { mode }),
   clear: () => post(`${aiStandIn}/__control`, { clear: true }),
   /** What testgem sent to the model. */
-  requests: async (): Promise<{ key: string; model: string; system: string; user: string; required: string[] }[]> =>
+  requests: async (): Promise<{ key: string; model: string; system: string; user: string; required: string[]; images: number }[]> =>
     (await fetch(`${aiStandIn}/__requests`)).json(),
 }
 

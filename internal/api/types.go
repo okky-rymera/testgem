@@ -784,8 +784,11 @@ type AISettings struct {
 	SpentUSD        float64            `json:"spent_usd"`         // this month
 	SpentByTask     map[string]float64 `json:"spent_by_task"`
 	Rules           map[string]AIRule  `json:"rules"` // by kind: label, drift, draft, stale, dup
-	Models          []AIModel          `json:"models"`
-	Status          AIStatus           `json:"status"`
+	// SendScreenshots: the AI gets the screenshots of a failed result when it
+	// looks for the cause of the failure. Off on a new install.
+	SendScreenshots bool      `json:"send_screenshots"`
+	Models          []AIModel `json:"models"`
+	Status          AIStatus  `json:"status"`
 	// Failed are the AI tasks that failed in the last 7 days, newest first.
 	Failed []FailedJob `json:"failed"`
 }
@@ -796,6 +799,7 @@ type AISettingsUpdate struct {
 	TaskModels      map[string]string `json:"task_models,omitempty"`
 	MonthlyLimitUSD *float64          `json:"monthly_limit_usd,omitempty"`
 	Rules           map[string]AIRule `json:"rules,omitempty"`
+	SendScreenshots *bool             `json:"send_screenshots,omitempty"`
 }
 
 // AIStatus is what every member can see about the AI.

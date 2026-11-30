@@ -245,15 +245,50 @@ function AIForm({ s }: { s: AISettings }) {
           </ul>
         </Card>
 
+        <Card title="Guardrails" text="What testgem sends to the model, and what it never sends.">
+          <ul aria-label="Guardrails" className="flex flex-col divide-y">
+            <li className="flex items-start gap-4 py-3 first:pt-0">
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-sm font-medium">Mask secrets before sending</span>
+                <span className="text-[13px] text-muted-foreground">
+                  Before a text goes to the model, testgem replaces each value of a secret test data parameter of the project with "[secret]", also inside error text and notes. A secret that is
+                  not a secret parameter in testgem (for example a password that only the test code holds) is not known to testgem and is not removed.
+                </span>
+              </span>
+              <Pill className="bg-green-soft text-green">Always on</Pill>
+            </li>
+            <li className="flex items-start gap-4 py-3 last:pb-0">
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span id="send-shots" className="text-sm font-medium">
+                  Send screenshots to the model
+                </span>
+                <span id="send-shots-text" className="text-[13px] text-muted-foreground">
+                  When the AI looks for the cause of a failure, it also gets the pictures of the failed result (2 for each failure and 8 for each run at most). This helps with failures that
+                  show on the screen, and it sends more data and costs more. Videos and other files are never sent.{' '}
+                  <b className="font-semibold text-foreground">testgem cannot find a secret inside a picture.</b> A password or a card number that shows on a screenshot goes to the model.
+                </span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={s.send_screenshots}
+                aria-labelledby="send-shots"
+                aria-describedby="send-shots-text"
+                disabled={update.isPending}
+                onClick={() => save({ send_screenshots: !s.send_screenshots }, s.send_screenshots ? 'Screenshots stay in testgem' : 'Screenshots of failures go to the model now')}
+                className={cn('relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors', s.send_screenshots ? 'bg-blue' : 'bg-[#C9C8C1]')}
+              >
+                <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform', s.send_screenshots && 'translate-x-5')} />
+              </button>
+            </li>
+          </ul>
+        </Card>
+
         <Card title="What goes to the model">
           <ul className="list-disc pl-5 text-[13px] leading-relaxed text-ink-soft">
             <li>The text that the task is about: the steps of a case, the text of a GitHub issue, the code of a Playwright test, the error text of a failed test, and the note of the tester ("Actual result").</li>
-            <li>Screenshots, videos and other files are never sent.</li>
-            <li>Test data rows are not sent. A bug report draft gets the values of one row, without the secret ones.</li>
-            <li>
-              Before a text goes to the model, testgem replaces each value of a secret test data parameter of the project with "[secret]", also inside error text and notes. This cannot be turned off. A secret
-              that is not a secret parameter in testgem (for example a password that only the test code holds) is not known to testgem and is not removed.
-            </li>
+            <li>{s.send_screenshots ? 'The screenshots of a failed result, for the failure triage. An admin turned this on above.' : 'Screenshots are not sent. An admin can turn this on above.'} Videos and other files are never sent.</li>
+            <li>Test data rows go to the model in two places only, and never with a secret value: "Fill with AI" gets the rows of its one case, and a bug report draft gets the values of one row.</li>
           </ul>
         </Card>
       </div>

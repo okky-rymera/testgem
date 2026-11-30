@@ -14,7 +14,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
-- The Claude API. No key was available. The request shape comes from `anthropic-sdk-go/v2`.
+- The Claude API. No key was available. The request shape comes from `anthropic-sdk-go/v2`. This also covers the image blocks of "Send screenshots to the model".
 - The GitHub API. No token was available.
 - "Continue with GitHub" sign-in. It needs a GitHub OAuth app.
 
@@ -31,7 +31,7 @@ These are in the design, are not in that list, and are not built:
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, the "/" AI command.
 - **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
 - **Automation:** the CI pipelines list, quarantine of flaky tests (the flaky rule and the "Flaky" view exist; the rule is fixed).
-- **Admin:** General, Security (the design has only the names of these two tabs, no content), the guardrail switches.
+- **Admin:** General, Security (the design has only the names of these two tabs, no content).
 - **Rules:** "Accept and notify" keeps a notice in the AI inbox. It sends no email or chat message.
 - **Your settings:** notifications, time zone, language, appearance.
 - **Help page.**
@@ -187,6 +187,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - A member who changes the members of a project must stay a lead of it after the change (an admin is free of this rule). A member who can no longer open a project loses the cases of its open runs. A run cannot give a case to a member who cannot open the project.
 - On a page of a project the screens use the project role (`useMe` in `hooks.ts`; `useInstallRole` for the install). While the project loads, the role is "viewer".
 - "Fill with AI" (`rows.go`, job kind `suggest_rows`, table `row_suggestions`) asks the AI for up to 5 new data rows for one case. The text for the model has the steps and the rows, with no place for a secret parameter (`rowsForModel`); the general scrub of secret values is a second protection. The answer is cleaned (`cleanSuggestedRows`): no value for a secret, for a name that is not a parameter, or for a list value that is not an option; no row that the case has. A suggestion is not a proposal of the AI inbox and changes nothing: a member adds the row in the case editor and saves the case. The button is off while the case has changes that are not saved, and it is not there for a case that uses a data set (the rows belong to all cases of the data set).
+- Admin › AI has a "Guardrails" section. "Mask secrets before sending" shows as "Always on", with no switch. "Send screenshots to the model" is a switch, off on a new install (`aiConfig.SendScreenshots`). When it is on, the failure triage sends the pictures of the failed results that have no cause yet (`failureScreenshots` in `jobs.go`): PNG, JPEG, GIF and WebP only, 3.5 MB each at most, 2 for each failure and 8 for each run. No video and no other file goes. The scrub of secret values cannot see inside a picture, and the text of the switch says so. `ai.Request.Images` holds the pictures; the Anthropic provider sends each as a base64 image block after a caption. The design also has "Two approvals for shared steps" in this section; the owner said to leave it out.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

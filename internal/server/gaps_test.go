@@ -4,6 +4,7 @@ package server_test
 // between the app and the design.
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/testgem/testgem/internal/ai"
 	"github.com/testgem/testgem/internal/api"
 )
 
@@ -890,4 +892,85 @@ func TestFillWithAI(t *testing.T) {
 	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Cards", Params: []api.Param{{Key: "card", Type: api.ParamText}}}, &set)
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "With a set", DataSetID: &set.ID}}, nil)
 	a.must(409, "POST", "/api/projects/CHK/cases/4/row-suggestions", nil, nil)
+}
+
+// "Send screenshots to the model": off on a new install. When an admin turns
+// it on, the failure triage gets the pictures of the failed results.
+func TestScreenshotsForTriage(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.setKey(t)
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	for _, title := range []string{"Pay", "Refund", "Search"} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title}}, nil)
+	}
+	var settings api.AISettings
+	a.must(200, "GET", "/api/admin/ai", nil, &settings)
+	if settings.SendScreenshots {
+		t.Fatal("a new install must not send screenshots")
+	}
+
+	// closed starts a run, fails cases 1 and 2 with files, passes case 3 with a picture, and closes it.
+	closed := func(name string) []int64 {
+		t.Helper()
+		var run api.Run
+		a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: name}, &run)
+		ids := []int64{}
+		for i, status := range []string{"failed", "failed", "passed"} {
+			id := run.Items[i].Results[0].ID
+			ids = append(ids, id)
+			a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, id), api.ResultUpdate{Status: status, Actual: "The page stayed empty."}, nil)
+		}
+		a.upload(t, "CHK", run.Number, ids[0], "one.png", pngBytes)
+		a.upload(t, "CHK", run.Number, ids[0], "two.png", pngBytes)
+		a.upload(t, "CHK", run.Number, ids[0], "three.png", pngBytes) // more than 2 for one failure
+		// The only file of the second failure is a text file: no picture goes for it.
+		a.upload(t, "CHK", run.Number, ids[1], "log.txt", []byte("a log, not a picture"))
+		a.upload(t, "CHK", run.Number, ids[2], "passed.png", pngBytes) // the result passed
+		a.ai.pictures = nil
+		a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/runs/%d/close", run.Number), nil, nil)
+		a.srv.WorkAll(t.Context())
+		return ids
+	}
+
+	closed("Switch off")
+	if len(a.ai.pictures) != 1 || len(a.ai.pictures[0]) != 0 {
+		t.Fatalf("with the switch off the model must get no picture: %d requests, %v", len(a.ai.pictures), a.ai.pictures)
+	}
+
+	yes := true
+	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{SendScreenshots: &yes}, &settings)
+	if !settings.SendScreenshots {
+		t.Fatal("the switch did not stay on")
+	}
+	ids := closed("Switch on")
+	if len(a.ai.pictures) != 1 {
+		t.Fatalf("the triage must be one request: %d", len(a.ai.pictures))
+	}
+	got := a.ai.pictures[0]
+	// Two pictures of the first failure: not the third, not the text file, not the picture of the passed result.
+	if len(got) != 2 || got[0].MediaType != "image/png" || !bytes.Equal(got[0].Data, pngBytes) ||
+		got[0].Caption != fmt.Sprintf("Screenshot of failure %d (one.png):", ids[0]) || !strings.Contains(got[1].Caption, "two.png") {
+		t.Fatalf("pictures for the model: %d, captions %q", len(got), captions(got))
+	}
+	if !strings.Contains(a.ai.sent[len(a.ai.sent)-1], "Some failures have a screenshot") {
+		t.Error("the instructions do not say that pictures come with the failures")
+	}
+
+	// Only an admin changes the switch, and the audit log has the change.
+	lena := a.tester(t)
+	lena.must(403, "PATCH", "/api/admin/ai", api.AISettingsUpdate{SendScreenshots: &yes}, nil)
+	var page api.AuditPage
+	a.must(200, "GET", "/api/admin/audit?q=screenshots", nil, &page)
+	if len(page.Entries) != 1 || page.Entries[0].Text != `Turned on "Send screenshots to the model"` {
+		t.Fatalf("audit log: %+v", page.Entries)
+	}
+}
+
+func captions(images []ai.Image) []string {
+	out := []string{}
+	for _, img := range images {
+		out = append(out, img.Caption)
+	}
+	return out
 }

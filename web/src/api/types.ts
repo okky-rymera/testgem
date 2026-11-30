@@ -803,6 +803,11 @@ export interface AISettings {
   spent_usd: number /* float64 */; // this month
   spent_by_task: { [key: string]: number /* float64 */};
   rules: { [key: string]: AIRule}; // by kind: label, drift, draft, stale, dup
+  /**
+   * SendScreenshots: the AI gets the screenshots of a failed result when it
+   * looks for the cause of the failure. Off on a new install.
+   */
+  send_screenshots: boolean;
   models: AIModel[];
   status: AIStatus;
   /**
@@ -816,6 +821,7 @@ export interface AISettingsUpdate {
   task_models: { [key: string]: string} | null;
   monthly_limit_usd: number /* float64 */ | null;
   rules: { [key: string]: AIRule} | null;
+  send_screenshots: boolean | null;
 }
 /**
  * AIStatus is what every member can see about the AI.
