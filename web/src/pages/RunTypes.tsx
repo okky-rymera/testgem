@@ -60,7 +60,10 @@ export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnl
                 <td className="font-medium">{t.name}</td>
                 <td className="text-ink-soft">
                   {scopeText(t)}
+                  {t.scope_kind !== 'all' && t.always_tags.length > 0 && `, and always the cases tagged ${t.always_tags.join(', ')}`}
                   <span className="block text-xs text-muted-foreground">
+                    {startNames[t.started_by] ?? t.started_by}
+                    {t.branch && ` on ${t.branch}`} ·{' '}
                     {t.case_count} {t.case_count === 1 ? 'case' : 'cases'} today
                   </span>
                 </td>
@@ -82,6 +85,13 @@ export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnl
   )
 }
 
+const startNames: Record<string, string> = {
+  person: 'A person, by hand',
+  ci_schedule: 'CI, on a schedule',
+  ci_pr: 'CI, on each pull request',
+  ci_deploy: 'CI, after a deploy',
+}
+
 function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type: RunType | null; onClose: () => void }) {
   const folders = useFolders(projectKey, 'case')
   const { save, remove } = useRunTypeActions(projectKey)
@@ -92,6 +102,9 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
   const [rule, setRule] = useState(type?.pass_rule ?? 'all_pass')
   const [share, setShare] = useState(String(type?.pass_share ?? 98))
   const [high, setHigh] = useState(type?.fail_on_high ?? false)
+  const [startedBy, setStartedBy] = useState(type?.started_by ?? 'person')
+  const [branch, setBranch] = useState(type?.branch ?? '')
+  const [always, setAlways] = useState(type?.always_tags.join(', ') ?? '')
 
   const error = save.error instanceof ApiError ? save.error : null
   const fieldError = (f: string) => (error?.field === f ? error.message : undefined)
@@ -108,6 +121,9 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
         pass_rule: rule,
         pass_share: Number(share) || 0,
         fail_on_high: high,
+        started_by: startedBy,
+        branch: startedBy === 'person' ? '' : branch,
+        always_tags: scope === 'all' ? [] : always.split(',').map((t) => t.trim()).filter(Boolean),
       },
       {
         onSuccess: () => {
@@ -134,6 +150,41 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
           <Field id="tname" label="Name" error={fieldError('name')}>
             <Input id="tname" value={name} onChange={(e) => setName(e.target.value)} autoFocus={!type} />
           </Field>
+
+          <fieldset className="flex flex-col gap-3">
+            <legend className="mb-1.5 text-[13px] font-medium">How it starts</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field id="tstart" label="Started by">
+                <Select value={startedBy} onValueChange={setStartedBy}>
+                  <SelectTrigger id="tstart" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(startNames).map(([value, text]) => (
+                      <SelectItem key={value} value={value}>
+                        {text}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              {startedBy !== 'person' && (
+                <Field id="tbranch" label="Branch (optional)" error={fieldError('branch')}>
+                  <Input id="tbranch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" />
+                </Field>
+              )}
+            </div>
+            <p className="text-[13px] text-muted-foreground">
+              {startedBy === 'person' ? (
+                'A member starts a run of this type with "New run".'
+              ) : (
+                <>
+                  Your CI decides when the tests run. testgem does not start them. A Playwright report gets this run type when it names it (
+                  <span className="font-mono text-xs">TESTGEM_RUN_TYPE={name.trim().toLowerCase() || 'name'}</span>), or when it names no run type and comes from this branch.
+                </>
+              )}
+            </p>
+          </fieldset>
 
           <Field id="tscope" label="Which cases">
             <Select value={scope} onValueChange={setScope}>
@@ -167,6 +218,12 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
               ))}
               {fieldError('scope_folder_ids') && <p className="text-[13px] text-red">{fieldError('scope_folder_ids')}</p>}
             </fieldset>
+          )}
+
+          {scope !== 'all' && (
+            <Field id="talways" label="Always include the cases with these tags (optional)" hint="A case with one of these tags is in each run of this type, also when it is not one of the cases above. Put a comma between the tags.">
+              <Input id="talways" value={always} onChange={(e) => setAlways(e.target.value)} placeholder="smoke" />
+            </Field>
           )}
 
           <Field id="trule" label="Pass rule">

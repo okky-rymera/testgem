@@ -598,6 +598,13 @@ type RunType struct {
 	PassRule       string   `json:"pass_rule"` // all_pass | min_share | no_new_failures
 	PassShare      int      `json:"pass_share"`
 	FailOnHigh     bool     `json:"fail_on_high"`
+	// StartedBy says how a run of this type starts: person | ci_schedule | ci_pr | ci_deploy.
+	StartedBy string `json:"started_by"`
+	// Branch: a Playwright report from this branch with no run type name gets
+	// this run type, when CI starts the type. Empty: no match by branch.
+	Branch string `json:"branch"`
+	// AlwaysTags: the cases with one of these tags are in each run of the type.
+	AlwaysTags []string `json:"always_tags"`
 	// CaseCount is how many cases a run of this type gets today.
 	CaseCount int `json:"case_count"`
 	// RunCount is how many runs used this type.
@@ -612,6 +619,9 @@ type RunTypeInput struct {
 	PassRule       string   `json:"pass_rule"`
 	PassShare      int      `json:"pass_share"`
 	FailOnHigh     bool     `json:"fail_on_high"`
+	StartedBy      string   `json:"started_by"` // empty: person
+	Branch         string   `json:"branch"`
+	AlwaysTags     []string `json:"always_tags"`
 }
 
 // RunCounts counts the cases of a run by their result. The result of a case

@@ -212,7 +212,11 @@ CHK-128               (a case by its ID)`}</Block>
           <>
             <p>Each project has run types, for example Smoke, Regression and Nightly. A lead changes them in the project settings. A run type has:</p>
             <ul>
-              <li>The cases: all cases, the cases with a tag, or the cases of folders.</li>
+              <li>The cases: all cases, the cases with a tag, or the cases of folders. A run type can also always include the cases with a tag, for example "smoke".</li>
+              <li>
+                How it starts: a person, or your CI. testgem does not start CI. A Playwright report gets a run type when it names the type, or when it names no type and comes
+                from the branch of a run type that CI starts.
+              </li>
               <li>
                 The pass rule: every case passes, a share of the cases passes (for example 98%), or no case fails that passed in the last run of this type. A rule can also say that
                 no High-priority case may fail.

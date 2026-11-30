@@ -28,7 +28,7 @@ These are in the design, are not in that list, and are not built:
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, the "/" AI command.
-- **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
+- **Run types:** "AI picks cases for what changed", notifications (they need email or chat).
 - **Rules:** "Accept and notify" keeps a notice in the AI inbox. It sends no email or chat message.
 - **Your settings:** notifications (they need email or chat), "Change photo". The language field is left out by an owner decision.
 
@@ -195,6 +195,8 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - "Your settings" also says which model the install uses ("AI assistant"). `/api/ai/status` gives the model name to each member.
 - The overview of a project shows a setup list until its 4 needed steps are done, or until a lead or an admin hides it (`projects.setup_hidden`). The steps are: the project, an AI key, the first accepted case, a Playwright report; optional: the GitHub repository, a second member. A step is done when testgem finds its result (`setupSteps` in `setup.go`); nobody ticks a step. The design has "Link a Jira project" and "Invite your team" by email; testgem has the repository and "add your team" in their place.
 - "Open the sample project" (a lead or an admin of the install) makes the project "Sample project" with the key DEMO (DEMO2 and so on when the key is in use): 6 cases, a shared step, test data, two closed "Full" runs and one open "Smoke" run. `createSample` makes it through the API of testgem itself, as the member who asks, so the sample follows each rule of a real project. A second request gives the same project. It is a normal project; an admin deletes it.
+- A run type says how it starts (`run_types.started_by`: a person, or CI on a schedule, on each pull request, or after a deploy) and can have a branch. testgem does not start CI. A Playwright report gets its run type by the name that it sends; a report with no name gets the run type of its branch, when exactly one run type that CI starts has that branch (`startCIRun`). With two such run types, the run has no type. A run type that a person starts has no branch.
+- A run type with tags or folders can always include the cases with given tags (`run_types.always_tags`, `scopeWhere`). The design shows a fixed checkbox for the tag "smoke"; testgem takes any tags.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

@@ -20,30 +20,39 @@ import (
 // scopeWhere gives the SQL condition for the cases of a run type. The case
 // table is c and its current version is v. Drafts and archived cases never
 // go in a run.
-func scopeWhere(kind string, tags []string, folders []int64, args *[]any) string {
+//
+// always are the tags that a run of the type always includes: a case with
+// one of them is in, also when the scope does not have it.
+func scopeWhere(kind string, tags []string, folders []int64, always []string, args *[]any) string {
 	base := "c.archived_at is null and c.review_state = 'accepted'"
 	add := func(v any) string {
 		*args = append(*args, v)
 		return fmt.Sprintf("$%d", len(*args))
 	}
+	scope := ""
 	switch kind {
 	case "tags":
-		return base + " and v.tags && " + add(tags) + "::text[]"
+		scope = "v.tags && " + add(tags) + "::text[]"
 	case "folders":
-		return base + ` and c.folder_id in (
+		scope = `c.folder_id in (
 			with recursive tree as (
 				select id from folders where id = any(` + add(folders) + `::bigint[])
 				union all select f.id from folders f join tree on f.parent_id = tree.id)
 			select id from tree)`
+	default:
+		return base // all cases: the tags add nothing
 	}
-	return base
+	if len(always) > 0 {
+		scope = "(" + scope + " or v.tags && " + add(always) + "::text[])"
+	}
+	return base + " and " + scope
 }
 
 func (s *Server) listRunTypes(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	rows, err := s.pool.Query(r.Context(), `
 		select t.id, t.name, t.scope_kind, t.scope_tags, t.scope_folder_ids, t.pass_rule, t.pass_share, t.fail_on_high,
-		       (select count(*) from runs x where x.run_type_id = t.id)
+		       (select count(*) from runs x where x.run_type_id = t.id), t.started_by, t.branch, t.always_tags
 		from run_types t where t.project_id = $1 and t.deleted_at is null order by t.position, t.id`, p.ID)
 	if err != nil {
 		fail(w, r, err)
@@ -51,7 +60,7 @@ func (s *Server) listRunTypes(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.RunType, error) {
 		var t api.RunType
-		return t, row.Scan(&t.ID, &t.Name, &t.ScopeKind, &t.ScopeTags, &t.ScopeFolderIDs, &t.PassRule, &t.PassShare, &t.FailOnHigh, &t.RunCount)
+		return t, row.Scan(&t.ID, &t.Name, &t.ScopeKind, &t.ScopeTags, &t.ScopeFolderIDs, &t.PassRule, &t.PassShare, &t.FailOnHigh, &t.RunCount, &t.StartedBy, &t.Branch, &t.AlwaysTags)
 	})
 	if err != nil {
 		fail(w, r, err)
@@ -59,7 +68,7 @@ func (s *Server) listRunTypes(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range out {
 		args := []any{p.ID}
-		where := scopeWhere(out[i].ScopeKind, out[i].ScopeTags, out[i].ScopeFolderIDs, &args)
+		where := scopeWhere(out[i].ScopeKind, out[i].ScopeTags, out[i].ScopeFolderIDs, out[i].AlwaysTags, &args)
 		if err := s.pool.QueryRow(r.Context(), `
 			select count(*) from test_cases c join case_versions v on v.id = c.current_version_id
 			where c.project_id = $1 and `+where, args...).Scan(&out[i].CaseCount); err != nil {
@@ -97,6 +106,26 @@ func cleanRunType(in *api.RunTypeInput) error {
 	if !slices.Contains([]string{"all_pass", "min_share", "no_new_failures"}, in.PassRule) {
 		return errField("pass_rule", "Choose a pass rule.")
 	}
+	if in.StartedBy == "" {
+		in.StartedBy = "person"
+	}
+	if !slices.Contains([]string{"person", "ci_schedule", "ci_pr", "ci_deploy"}, in.StartedBy) {
+		return errField("started_by", "Choose how a run of this type starts.")
+	}
+	in.Branch = strings.TrimSpace(in.Branch)
+	if in.StartedBy == "person" {
+		in.Branch = "" // a person starts the run: no report finds it by its branch
+	}
+	if len(in.Branch) > 200 {
+		return errField("branch", "Use 200 characters or less.")
+	}
+	always := []string{}
+	for _, t := range in.AlwaysTags {
+		if t = strings.ToLower(strings.TrimSpace(t)); t != "" && !slices.Contains(always, t) {
+			always = append(always, t)
+		}
+	}
+	in.AlwaysTags = always
 	if in.PassRule != "min_share" {
 		in.PassShare = 98
 	} else if in.PassShare < 1 || in.PassShare > 100 {
@@ -127,16 +156,16 @@ func (s *Server) writeRunType(w http.ResponseWriter, r *http.Request, id int64) 
 	var err error
 	if id == 0 {
 		err = s.pool.QueryRow(r.Context(), `
-			insert into run_types (project_id, name, scope_kind, scope_tags, scope_folder_ids, pass_rule, pass_share, fail_on_high, position)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, (select coalesce(max(position), 0) + 1 from run_types where project_id = $1))
-			returning id`, p.ID, in.Name, in.ScopeKind, in.ScopeTags, in.ScopeFolderIDs, in.PassRule, in.PassShare, in.FailOnHigh).Scan(&id)
+			insert into run_types (project_id, name, scope_kind, scope_tags, scope_folder_ids, pass_rule, pass_share, fail_on_high, position, started_by, branch, always_tags)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, (select coalesce(max(position), 0) + 1 from run_types where project_id = $1), $9, $10, $11)
+			returning id`, p.ID, in.Name, in.ScopeKind, in.ScopeTags, in.ScopeFolderIDs, in.PassRule, in.PassShare, in.FailOnHigh, in.StartedBy, in.Branch, in.AlwaysTags).Scan(&id)
 	} else {
 		// A change applies to new runs only. A run keeps its own copy of the rule.
 		err = s.pool.QueryRow(r.Context(), `
 			update run_types set name = $3, scope_kind = $4, scope_tags = $5, scope_folder_ids = $6,
-				pass_rule = $7, pass_share = $8, fail_on_high = $9
+				pass_rule = $7, pass_share = $8, fail_on_high = $9, started_by = $10, branch = $11, always_tags = $12
 			where id = $1 and project_id = $2 and deleted_at is null returning id`,
-			id, p.ID, in.Name, in.ScopeKind, in.ScopeTags, in.ScopeFolderIDs, in.PassRule, in.PassShare, in.FailOnHigh).Scan(&id)
+			id, p.ID, in.Name, in.ScopeKind, in.ScopeTags, in.ScopeFolderIDs, in.PassRule, in.PassShare, in.FailOnHigh, in.StartedBy, in.Branch, in.AlwaysTags).Scan(&id)
 	}
 	switch {
 	case isUniqueViolation(err):
@@ -147,7 +176,8 @@ func (s *Server) writeRunType(w http.ResponseWriter, r *http.Request, id int64) 
 		fail(w, r, err)
 	default:
 		writeJSON(w, http.StatusOK, api.RunType{ID: id, Name: in.Name, ScopeKind: in.ScopeKind, ScopeTags: in.ScopeTags,
-			ScopeFolderIDs: in.ScopeFolderIDs, PassRule: in.PassRule, PassShare: in.PassShare, FailOnHigh: in.FailOnHigh})
+			ScopeFolderIDs: in.ScopeFolderIDs, PassRule: in.PassRule, PassShare: in.PassShare, FailOnHigh: in.FailOnHigh,
+			StartedBy: in.StartedBy, Branch: in.Branch, AlwaysTags: in.AlwaysTags})
 	}
 }
 
@@ -273,12 +303,12 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		typeName, rule, share, failHigh := "", "all_pass", 98, false
-		scopeKind, scopeTags, scopeFolders := "all", []string{}, []int64{}
+		scopeKind, scopeTags, scopeFolders, alwaysTags := "all", []string{}, []int64{}, []string{}
 		if in.RunTypeID != nil {
 			err := tx.QueryRow(ctx, `
-				select name, pass_rule, pass_share, fail_on_high, scope_kind, scope_tags, scope_folder_ids
+				select name, pass_rule, pass_share, fail_on_high, scope_kind, scope_tags, scope_folder_ids, always_tags
 				from run_types where id = $1 and project_id = $2 and deleted_at is null`, *in.RunTypeID, p.ID).
-				Scan(&typeName, &rule, &share, &failHigh, &scopeKind, &scopeTags, &scopeFolders)
+				Scan(&typeName, &rule, &share, &failHigh, &scopeKind, &scopeTags, &scopeFolders, &alwaysTags)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errField("run_type_id", "This run type does not exist.")
 			}
@@ -337,7 +367,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 			args = append(args, in.CaseNumbers)
 			where = `c.archived_at is null and c.review_state = 'accepted' and c.number = any($2::int[])`
 		default:
-			where = scopeWhere(scopeKind, scopeTags, scopeFolders, &args)
+			where = scopeWhere(scopeKind, scopeTags, scopeFolders, alwaysTags, &args)
 		}
 		rows, err := tx.Query(ctx, `
 			select c.id, v.id, c.automation from test_cases c join case_versions v on v.id = c.current_version_id

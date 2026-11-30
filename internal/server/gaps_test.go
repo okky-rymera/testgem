@@ -1496,3 +1496,91 @@ func TestSetupAndSample(t *testing.T) {
 		t.Fatalf("the sample must take the next free key: %+v", p)
 	}
 }
+
+// A run type says how it starts. A CI report finds its run type by the name,
+// or by the branch. A run type can always include the cases with a tag.
+func TestRunTypeStartAndAlwaysTags(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	for title, tags := range map[string][]string{"A smoke case": {"smoke"}, "B payment case": {"payment"}, "C other case": {"other"}} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, Tags: tags}}, nil)
+	}
+	numberOf := func(title string) int {
+		t.Helper()
+		var list api.CaseList
+		a.must(200, "GET", "/api/projects/CHK/cases?q="+url.QueryEscape(title), nil, &list)
+		return list.Cases[0].Number
+	}
+
+	// "Payment" has the cases with the tag payment, and always the smoke cases.
+	in := api.RunTypeInput{Name: "Payment", ScopeKind: "tags", ScopeTags: []string{"payment"}, PassRule: "all_pass", AlwaysTags: []string{" Smoke ", "smoke"}}
+	var rt api.RunType
+	a.must(200, "POST", "/api/projects/CHK/run-types", in, &rt)
+	if rt.StartedBy != "person" || !reflect.DeepEqual(rt.AlwaysTags, []string{"smoke"}) {
+		t.Fatalf("new run type: %+v", rt)
+	}
+	var types []api.RunType
+	a.must(200, "GET", "/api/projects/CHK/run-types", nil, &types)
+	var payment api.RunType
+	for _, x := range types {
+		if x.Name == "Payment" {
+			payment = x
+		}
+	}
+	if payment.CaseCount != 2 {
+		t.Fatalf("the run type must count the payment case and the smoke case: %d", payment.CaseCount)
+	}
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Payment round", RunTypeID: &rt.ID}, &run)
+	got := []int{}
+	for _, it := range run.Items {
+		got = append(got, it.CaseNumber)
+	}
+	want := []int{numberOf("A smoke case"), numberOf("B payment case")}
+	slices.Sort(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("cases of the run: %v, want %v", got, want)
+	}
+
+	// How it starts. A branch is only for a run type that CI starts.
+	in.StartedBy, in.Branch = "person", "main"
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/run-types/%d", rt.ID), in, &rt)
+	if rt.Branch != "" {
+		t.Fatalf("a run type that a person starts has no branch: %+v", rt)
+	}
+	in.StartedBy = "by magic"
+	a.must(422, "PUT", fmt.Sprintf("/api/projects/CHK/run-types/%d", rt.ID), in, nil)
+	in.StartedBy, in.Branch = "ci_schedule", " main "
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/run-types/%d", rt.ID), in, &rt)
+	if rt.StartedBy != "ci_schedule" || rt.Branch != "main" {
+		t.Fatalf("run type that CI starts: %+v", rt)
+	}
+
+	// A report with no run type name finds the run type of its branch.
+	send := func(key, runType, branch string) api.RunSummary {
+		t.Helper()
+		if code, _ := a.report(t, "CHK", api.PlaywrightReport{RunKey: key, RunType: runType, Branch: branch, Shard: 1, ShardTotal: 1,
+			Tests: []api.PlaywrightTest{{Title: "smoke", File: "s.spec.ts", Line: 1, Tags: []string{"@CHK-1"}, Status: "passed"}}}); code != 200 {
+			t.Fatalf("report %s: status %d", key, code)
+		}
+		var runs []api.RunSummary
+		a.must(200, "GET", "/api/projects/CHK/runs?status=all", nil, &runs)
+		return runs[0]
+	}
+	if r := send("gh-1", "", "main"); r.TypeName != "Payment" {
+		t.Fatalf("a report from main must get the run type of main: %q", r.TypeName)
+	}
+	if r := send("gh-2", "", "feature/x"); r.TypeName != "" {
+		t.Fatalf("a report from another branch has no run type: %q", r.TypeName)
+	}
+	// The name in the report wins over the branch.
+	if r := send("gh-3", "smoke", "main"); r.TypeName != "Smoke" {
+		t.Fatalf("the name of the report must win: %q", r.TypeName)
+	}
+	// With two run types for one branch, testgem cannot choose.
+	a.must(200, "POST", "/api/projects/CHK/run-types", api.RunTypeInput{Name: "Nightly", ScopeKind: "all", PassRule: "all_pass", StartedBy: "ci_pr", Branch: "main"}, nil)
+	if r := send("gh-4", "", "main"); r.TypeName != "" {
+		t.Fatalf("two run types for one branch: the run must have no type, got %q", r.TypeName)
+	}
+}

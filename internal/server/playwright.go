@@ -369,6 +369,19 @@ func startCIRun(ctx context.Context, tx pgx.Tx, projectID, userID int64, in api.
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return 0, 0, err
 		}
+	} else if branch := strings.TrimSpace(in.Branch); branch != "" {
+		// A report with no run type name gets the run type of its branch, when
+		// exactly one run type that CI starts has that branch. With two, testgem
+		// cannot choose, and the run has no type.
+		err = tx.QueryRow(ctx, `
+			select id, name, pass_rule, pass_share, fail_on_high from run_types t
+			where project_id = $1 and deleted_at is null and started_by <> 'person' and branch = $2
+			  and (select count(*) from run_types x where x.project_id = $1 and x.deleted_at is null
+			       and x.started_by <> 'person' and x.branch = $2) = 1`, projectID, branch).
+			Scan(&typeID, &typeName, &rule, &share, &failHigh)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return 0, 0, err
+		}
 	}
 	short := cutBytes(in.Commit, 7)
 	build := strings.Trim(in.Branch+" @ "+short, " @")

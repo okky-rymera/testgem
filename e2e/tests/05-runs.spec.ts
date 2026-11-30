@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 
-import { Api, mainMenu, pageAs, type T } from './lib'
+import { Api, mainMenu, pageAs, sendReport, type T } from './lib'
 
 // Run types and manual runs: results, data rows, close and report, repeat.
 
@@ -71,7 +71,7 @@ test('a project starts with two run types, and a lead can add, change and delete
   dialog = page.getByRole('dialog', { name: 'Edit Release check' })
   await dialog.getByLabel('Which cases').click()
   await page.getByRole('option', { name: 'Cases with these tags…' }).click()
-  await dialog.getByLabel('Tags').fill('release, hotfix')
+  await dialog.getByLabel('Tags', { exact: true }).fill('release, hotfix')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(row).toContainText('Tagged release or hotfix')
   await expect(row).toContainText('1 case today')
@@ -699,4 +699,48 @@ test('a closed run shows the trend of its run type, and prints as a report', asy
   const pdf = await page.pdf()
   expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')
   expect(pdf.length).toBeGreaterThan(5000)
+})
+
+test('a run type says how it starts, takes the reports of its branch, and always includes the cases with a tag', async ({ page }) => {
+  await api.project('Run Start', 'RST')
+  await api.newCase('RST', 'A smoke case', [['Do it.', 'It works.']], { tags: ['smoke'] })
+  await api.newCase('RST', 'A payment case', [['Do it.', 'It works.']], { tags: ['payment'] })
+  await api.newCase('RST', 'Another case', [['Do it.', 'It works.']], { tags: ['other'] })
+
+  await page.goto('/p/RST/settings')
+  await page.getByRole('button', { name: 'Add run type' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add run type' })
+  await dialog.getByLabel('Name').fill('Nightly')
+  await dialog.getByLabel('Started by').click()
+  await page.getByRole('option', { name: 'CI, on a schedule' }).click()
+  await dialog.getByLabel('Branch (optional)').fill('main')
+  await expect(dialog).toContainText('TESTGEM_RUN_TYPE=nightly')
+  await dialog.getByLabel('Tags', { exact: true }).fill('payment')
+  await dialog.getByLabel('Always include the cases with these tags (optional)').fill('smoke')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  const row = page.getByRole('row', { name: /^Nightly/ })
+  await expect(row).toContainText('and always the cases tagged smoke')
+  await expect(row).toContainText('CI, on a schedule on main')
+  // The payment case and the smoke case: not the third case.
+  await expect(row).toContainText('2 cases today')
+
+  // A person can still start a run of the type. It has the two cases.
+  await page.goto('/p/RST/runs')
+  await page.getByRole('button', { name: 'Start a run' }).click()
+  const run = page.getByRole('dialog', { name: 'New run' })
+  await run.getByRole('radio', { name: /^Nightly/ }).click()
+  await expect(run.getByRole('radio', { name: /^Nightly/ })).toContainText('2 cases today')
+  await run.getByRole('button', { name: 'Start run' }).click()
+  await expect(page).toHaveURL(/\/p\/RST\/runs\/1$/)
+  const list = page.getByRole('complementary', { name: 'Cases in this run' })
+  await list.getByRole('tab', { name: /^All/ }).click()
+  await expect(list.getByRole('listitem')).toHaveText([/A smoke case/, /A payment case/])
+
+  // A report of CI from the branch "main" names no run type. It gets the run type of the branch.
+  const token = await api.token('run-start')
+  await sendReport('RST', token, [{ title: 'smoke', tags: ['@RST-1'], status: 'passed' }])
+  await page.goto('/p/RST/runs')
+  await page.getByRole('tab', { name: 'Completed' }).click()
+  await expect(page.getByRole('link', { name: /Nightly · main/ })).toBeVisible()
+  for (const t of await api.call<{ id: number; name: string }[]>('GET', '/tokens')) if (t.name === 'run-start') await api.call('DELETE', `/tokens/${t.id}`)
 })

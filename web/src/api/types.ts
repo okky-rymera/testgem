@@ -621,6 +621,19 @@ export interface RunType {
   pass_share: number /* int */;
   fail_on_high: boolean;
   /**
+   * StartedBy says how a run of this type starts: person | ci_schedule | ci_pr | ci_deploy.
+   */
+  started_by: string;
+  /**
+   * Branch: a Playwright report from this branch with no run type name gets
+   * this run type, when CI starts the type. Empty: no match by branch.
+   */
+  branch: string;
+  /**
+   * AlwaysTags: the cases with one of these tags are in each run of the type.
+   */
+  always_tags: string[];
+  /**
    * CaseCount is how many cases a run of this type gets today.
    */
   case_count: number /* int */;
@@ -637,6 +650,9 @@ export interface RunTypeInput {
   pass_rule: string;
   pass_share: number /* int */;
   fail_on_high: boolean;
+  started_by: string; // empty: person
+  branch: string;
+  always_tags: string[];
 }
 /**
  * RunCounts counts the cases of a run by their result. The result of a case
