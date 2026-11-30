@@ -1029,6 +1029,20 @@ export interface Suggestion {
    * notify" and that no person marked as seen yet.
    */
   notice: boolean;
+  /**
+   * Editable is the text that a person can change before the accept
+   * ("Edit first"). Only a waiting proposal that updates a case has it.
+   */
+  editable: SuggestionEdit | null;
+}
+/**
+ * SuggestionEdit is the part of a proposed update that a person can change
+ * before the accept. The test data of the case is not a part of it.
+ */
+export interface SuggestionEdit {
+  title: string;
+  preconditions: string;
+  steps: Step[];
 }
 /**
  * FailedJob is an AI task that did not finish, with the reason.

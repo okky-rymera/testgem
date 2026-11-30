@@ -129,7 +129,7 @@ func (s *Server) addSuggestion(ctx context.Context, projectID int64, kind, title
 	}
 	// An auto-accept that fails is not an error of the job. The proposal
 	// stays in the inbox for a person.
-	if err := s.decide(ctx, projectID, id, nil, "accept"); err != nil {
+	if err := s.decide(ctx, projectID, id, nil, "accept", nil); err != nil {
 		var he *httpError
 		if !errors.As(err, &he) {
 			return err
@@ -158,7 +158,10 @@ func loadSuggestion(ctx context.Context, tx pgx.Tx, projectID, id int64) (sugges
 
 // decide accepts, rejects or undoes a proposal. user is nil when an
 // auto-accept rule decides.
-func (s *Server) decide(ctx context.Context, projectID, id int64, user *int64, action string) error {
+//
+// edit is what a person changed in the proposal before the accept ("Edit
+// first"), or nil. Only an accept of a proposal that updates a case takes it.
+func (s *Server) decide(ctx context.Context, projectID, id int64, user *int64, action string, edit *api.SuggestionEdit) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		g, err := loadSuggestion(ctx, tx, projectID, id)
 		if err != nil {
@@ -174,7 +177,10 @@ func (s *Server) decide(ctx context.Context, projectID, id int64, user *int64, a
 			if g.Status != "pending" {
 				return errStatus(http.StatusConflict, "This proposal is not waiting any more. Reload the inbox.")
 			}
-			if g.Result, err = applySuggestion(ctx, tx, key, g, user); err != nil {
+			if edit != nil && g.Payload.Type != "update" {
+				return errStatus(http.StatusConflict, "Only a proposal that updates a case can be changed before the accept. Open the case to change it.")
+			}
+			if g.Result, err = applySuggestion(ctx, tx, key, g, user, edit); err != nil {
 				return err
 			}
 			status = "accepted"
@@ -233,7 +239,7 @@ func aiMeta(source, summary, why string, user *int64) versionMeta {
 	return m
 }
 
-func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, user *int64) (sugResult, error) {
+func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, user *int64, edit *api.SuggestionEdit) (sugResult, error) {
 	p := g.Payload
 	res := sugResult{}
 	acceptance := "accepted"
@@ -278,7 +284,7 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		}
 
 	case "update":
-		id, version, _, err := lockCase(ctx, tx, g.ProjectID, p.CaseNumber)
+		id, version, curVID, err := lockCase(ctx, tx, g.ProjectID, p.CaseNumber)
 		if err != nil {
 			return res, err
 		}
@@ -288,11 +294,23 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 				key, p.CaseNumber, version))
 		}
 		content := *p.Content
+		summary := g.Title
+		if edit != nil {
+			// The person changed the text of the proposal. The test data and the
+			// data set stay the ones of the case now: the screen does not send them.
+			cur, err := loadContent(ctx, tx, curVID)
+			if err != nil {
+				return res, err
+			}
+			content.Title, content.Preconditions, content.Steps = edit.Title, edit.Preconditions, edit.Steps
+			content.Params, content.Rows, content.DataSetID = cur.Params, cur.Rows, cur.DataSetID
+			summary += " (a person changed the proposal before the accept)"
+		}
 		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &content)
 		if err != nil {
 			return res, err
 		}
-		if err := insertVersion(ctx, tx, id, version+1, content, sharedIDs, aiMeta(p.VerSource, g.Title, "", user)); err != nil {
+		if err := insertVersion(ctx, tx, id, version+1, content, sharedIDs, aiMeta(p.VerSource, summary, "", user)); err != nil {
 			return res, err
 		}
 		if p.VerSource == "code_drift" {
@@ -597,6 +615,13 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 			}
 		}
 		g.After = fmt.Sprintf("Updates %s-%d. The old version stays in the case history.", key, p.CaseNumber)
+		if g.Status == "pending" {
+			steps := append([]api.Step{}, p.Content.Steps...)
+			if err := attachShared(ctx, s.pool, projectID, steps); err != nil {
+				return err
+			}
+			g.Editable = &api.SuggestionEdit{Title: p.Content.Title, Preconditions: p.Content.Preconditions, Steps: steps}
+		}
 	case "deleted":
 		g.CaseNumber = &p.CaseNumber
 		g.AcceptLabel = "Mark manual"
@@ -706,7 +731,15 @@ func (s *Server) decideSuggestion(w http.ResponseWriter, r *http.Request) {
 	if s.refuseTester(w, r, id) {
 		return
 	}
-	if err := s.decide(r.Context(), p.ID, id, &me.ID, action); err != nil {
+	// "Edit first": an accept can come with the text that the person changed.
+	var edit *api.SuggestionEdit
+	if action == "accept" && r.ContentLength != 0 {
+		edit = &api.SuggestionEdit{}
+		if !readJSON(w, r, edit) {
+			return
+		}
+	}
+	if err := s.decide(r.Context(), p.ID, id, &me.ID, action, edit); err != nil {
 		respondErr(w, r, err)
 		return
 	}

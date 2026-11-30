@@ -1584,3 +1584,76 @@ func TestRunTypeStartAndAlwaysTags(t *testing.T) {
 		t.Fatalf("two run types for one branch: the run must have no type, got %q", r.TypeName)
 	}
 }
+
+// "Edit first": a person changes the text of a proposed update, then accepts.
+func TestEditFirst(t *testing.T) {
+	a, gh := driftApp(t) // CHK-1 "Pay with a saved card", with a Playwright test
+	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{Rules: map[string]api.AIRule{"drift": {Mode: "ask"}}}, nil)
+	// The case gets test data with a secret, and a data set is there too.
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	content := c.CaseContent
+	content.Params = []api.Param{{Key: "cvc", Type: api.ParamSecret}}
+	content.Rows = []api.DataRow{{Values: map[string]string{"cvc": "7421"}}}
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: content}, &c)
+
+	gh.set("tests/checkout.spec.ts", strings.Replace(specV1, ".click()", ".click()\n  await page.getByText('Ready').waitFor()", 1))
+	a.sync(t)
+	in := a.inbox(t, "CHK", "")
+	if len(in.Items) != 1 || in.Items[0].Type != "update" || in.Items[0].Editable == nil {
+		t.Fatalf("the proposal must wait, with text to edit: %+v", in.Items)
+	}
+	g := in.Items[0]
+	if len(g.Editable.Steps) != 1 || g.Editable.Steps[0].Action != "Select Pay now and wait for the payment frame." || g.Editable.Title != "Pay with a saved card" {
+		t.Fatalf("text to edit: %+v", g.Editable)
+	}
+	path := fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", g.ID)
+
+	// A tester cannot decide an update, with or without changes. A change with no title is refused.
+	edit := *g.Editable
+	edit.Steps = []api.Step{{Kind: api.StepInline, Action: "Select Pay now.", Expected: "The payment frame shows."}, {Kind: api.StepInline, Action: "Wait for the frame.", Expected: "The order is confirmed."}}
+	lena := a.tester(t)
+	lena.must(403, "POST", path, edit, nil)
+	bad := edit
+	bad.Title = " "
+	a.must(422, "POST", path, bad, nil)
+
+	a.must(204, "POST", path, edit, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Version != 3 || len(c.Steps) != 2 || c.Steps[1].Action != "Wait for the frame." {
+		t.Fatalf("the case must have the text of the person: v%d %+v", c.Version, c.Steps)
+	}
+	// The test data of the case stays, with its secret value. The screen did not send it.
+	if len(c.Rows) != 1 || c.Rows[0].Values["cvc"] != "7421" {
+		t.Fatalf("the test data of the case changed: %+v", c.Rows)
+	}
+	// The accept does what a normal accept does: the case is in sync again, and the history says who did what.
+	if c.SyncState != "in_sync" {
+		t.Fatalf("after the accept the case must be in sync: %s", c.SyncState)
+	}
+	var versions []api.Version
+	a.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &versions)
+	v := versions[0]
+	if v.AuthorKind != "ai" || v.AcceptedBy == nil || v.AcceptedBy.Name != "Maya Reyes" || !strings.Contains(v.Summary, "a person changed the proposal before the accept") {
+		t.Fatalf("version of the accept: %+v", v)
+	}
+	// The undo of the inbox still works for it.
+	done := a.inbox(t, "CHK", "done")
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/undo", done.Items[0].ID), nil, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Version != 4 || len(c.Steps) != 1 {
+		t.Fatalf("after the undo: v%d %+v", c.Version, c.Steps)
+	}
+
+	// A proposal of another kind takes no changed text.
+	a.must(202, "POST", "/api/projects/CHK/ai/draft", api.DraftRequest{Text: "Klarna must show for orders of $35 or more, and stay hidden below $35."}, nil)
+	a.srv.WorkAll(t.Context())
+	for _, item := range a.inbox(t, "CHK", "").Items {
+		if item.Type == "case" {
+			if item.Editable != nil {
+				t.Fatal("a case draft has no text to edit in the inbox: the person opens the case")
+			}
+			a.must(409, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", item.ID), edit, nil)
+		}
+	}
+}

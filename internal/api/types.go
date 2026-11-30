@@ -971,6 +971,17 @@ type Suggestion struct {
 	// Notice is true for a change that a rule accepted with "Accept and
 	// notify" and that no person marked as seen yet.
 	Notice bool `json:"notice"`
+	// Editable is the text that a person can change before the accept
+	// ("Edit first"). Only a waiting proposal that updates a case has it.
+	Editable *SuggestionEdit `json:"editable"`
+}
+
+// SuggestionEdit is the part of a proposed update that a person can change
+// before the accept. The test data of the case is not a part of it.
+type SuggestionEdit struct {
+	Title         string `json:"title"`
+	Preconditions string `json:"preconditions"`
+	Steps         []Step `json:"steps"`
 }
 
 // FailedJob is an AI task that did not finish, with the reason.

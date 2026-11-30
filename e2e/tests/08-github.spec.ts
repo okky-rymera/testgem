@@ -291,6 +291,44 @@ test('code drift with the rule of a new install: the update is done at once, and
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now.')
 })
 
+test('"Edit first": a lead changes the text of a code drift proposal, then accepts it', async ({ page }) => {
+  await api.project('GitHub Edit First', 'GHE', { repo_url: 'acme/shop' })
+  await api.newCase('GHE', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  await api.aiSettings({ rules: { drift: { mode: 'ask', min_confidence: 0, locked: false } } })
+  const token = await api.token('edit-first')
+  await fakeGitHub.files({ 'tests/ghe.spec.ts': spec('GHE', payNow) })
+  await sendReport('GHE', token, [{ title: 'ghe.spec.ts › pays with a saved card', tags: ['@GHE-1'], status: 'passed', file: 'tests/ghe.spec.ts', line: 3 }])
+  await syncNow(page, 'GHE')
+  await fakeGitHub.files({ 'tests/ghe.spec.ts': spec('GHE', `${payNow}\n  await page.frameLocator('#pay').getByText('Ready').waitFor()`) })
+  await syncNow(page, 'GHE')
+  await waiting('GHE', 1)
+
+  await page.goto('/p/GHE/inbox')
+  const drift = page.getByRole('listitem').filter({ hasText: 'Code drift' })
+  await drift.getByRole('button', { name: /^Edit first/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit the proposal for GHE-1' })
+  // The dialog starts with the text of the AI.
+  await expect(dialog.getByLabel('Step 1 action')).toHaveValue('Select Pay now and wait for the payment frame.')
+  await dialog.getByLabel('Step 1 action').fill('Select Pay now.')
+  await dialog.getByLabel('Step 1 expected result').fill('The payment frame shows "Ready".')
+  await dialog.getByRole('button', { name: '+ Add step' }).click()
+  await dialog.getByLabel('Step 2 action').fill('Wait for the confirmation.')
+  await dialog.getByLabel('Step 2 expected result').fill('The order is confirmed.')
+  await dialog.getByRole('button', { name: 'Accept with these changes' }).click()
+  await expect(page.getByText('Updated GHE-1 with your changes')).toBeVisible()
+  await expect(drift).toBeHidden()
+
+  // The case has the text of the person, as one new version. It matches its test again.
+  await page.goto('/p/GHE/cases/1')
+  await expect(page.getByLabel('Step 1 expected result')).toHaveValue('The payment frame shows "Ready".')
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('Wait for the confirmation.')
+  await expect(page.getByText(/Version 2 · saved/)).toBeVisible()
+  await expect(page.getByText('The Playwright test of this case changed, and the case did not.')).toBeHidden()
+  await page.getByRole('tab', { name: 'History · 2' }).click()
+  await expect(page.getByRole('button', { name: /^v2/ })).toContainText('a person changed the proposal before the accept')
+  for (const t of await api.call<{ id: number; name: string }[]>('GET', '/tokens')) if (t.name === 'edit-first') await api.call('DELETE', `/tokens/${t.id}`)
+})
+
 test('when the test is gone from the code, a person decides if the case is manual again', async ({ page }) => {
   // GHA-1 is automated, and its test is in tests/gha.spec.ts.
   await fakeGitHub.files({ 'tests/gha.spec.ts': `import { test } from '@playwright/test'\n\ntest('another test', async () => {})\n` })

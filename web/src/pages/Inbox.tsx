@@ -8,6 +8,7 @@ import { canManage, canWrite, useAIStatus, useDecide, useInbox, useMarkSeen, use
 import type { Suggestion } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
+import { EditFirstDialog } from '@/components/EditFirstDialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { ago } from '@/lib/helpers'
@@ -38,6 +39,7 @@ export function InboxPage() {
   const [kind, setKind] = useState('all')
   const inbox = useInbox(key, show)
   const decide = useDecide(key)
+  const [editing, setEditing] = useState<Suggestion | null>(null)
   const seen = useMarkSeen(key)
 
   const all = inbox.data?.items ?? []
@@ -214,6 +216,11 @@ export function InboxPage() {
                           <Link to={`/p/${key}/cases/${s.case_number}`}>Edit first</Link>
                         </Button>
                       )}
+                      {s.editable && (
+                        <Button variant="outline" size="sm" aria-label={`Edit first: ${s.title}`} onClick={() => setEditing(s)}>
+                          Edit first
+                        </Button>
+                      )}
                       {s.run_number !== null && (
                         <Button asChild variant="outline" size="sm">
                           <Link to={`/p/${key}/runs/${s.run_number}`}>Open run</Link>
@@ -245,6 +252,7 @@ export function InboxPage() {
           ))}
         </ul>
       </div>
+      {editing?.editable && <EditFirstDialog projectKey={key} suggestion={editing} start={editing.editable} onClose={() => setEditing(null)} />}
     </>
   )
 }

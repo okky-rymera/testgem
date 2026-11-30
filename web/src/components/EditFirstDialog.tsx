@@ -1,0 +1,68 @@
+import { useState } from 'react'
+import { toast } from 'sonner'
+
+import { errorText } from '@/api/client'
+import { useDecide } from '@/api/hooks'
+import type { Suggestion, SuggestionEdit } from '@/api/types'
+import { Field } from '@/components/Field'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { GrowText, StepsEditor } from '@/pages/case-editor/Steps'
+
+/** "Edit first": a person changes the text that the AI proposes for a case, then accepts it. */
+export function EditFirstDialog(props: { projectKey: string; suggestion: Suggestion; start: SuggestionEdit; onClose: () => void }) {
+  const decide = useDecide(props.projectKey)
+  const [draft, setDraft] = useState<SuggestionEdit>(props.start)
+  const steps = draft.steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
+  const id = `${props.projectKey}-${props.suggestion.case_number}`
+  return (
+    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Edit the proposal for {id}</DialogTitle>
+          <DialogDescription>
+            This is the text that the AI proposes. Change it, then accept. The case gets one new version with your text. The test data of the case does not change.
+          </DialogDescription>
+        </DialogHeader>
+        <Field id="ef-title" label="Title">
+          <Input id="ef-title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+        </Field>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="ef-pre" className="text-[13px] font-medium">
+            Preconditions
+          </label>
+          <GrowText id="ef-pre" className="border-border" value={draft.preconditions} onChange={(e) => setDraft({ ...draft, preconditions: e.target.value })} />
+        </div>
+        <StepsEditor projectKey={props.projectKey} steps={draft.steps} readOnly={false} onChange={(next) => setDraft({ ...draft, steps: next })} />
+        {decide.isError && (
+          <p role="alert" className="text-[13px] text-red">
+            {errorText(decide.error)}
+          </p>
+        )}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={decide.isPending || draft.title.trim() === '' || steps.length === 0}
+            onClick={() =>
+              decide.mutate(
+                { id: props.suggestion.id, action: 'accept', edit: { ...draft, steps: steps.map((s) => ({ ...s, shared: null })) } },
+                {
+                  onSuccess: () => {
+                    toast.success(`Updated ${id} with your changes`)
+                    props.onClose()
+                  },
+                },
+              )
+            }
+          >
+            Accept with these changes
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

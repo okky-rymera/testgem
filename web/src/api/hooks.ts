@@ -69,6 +69,7 @@ import type {
   SharedSummary,
   SharedUsage,
   SharedVersion,
+  SuggestionEdit,
   Token,
   User,
   UserCreate,
@@ -688,8 +689,9 @@ export const useInbox = (key: string, show: '' | 'done') =>
 export function useDecide(key: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, action }: { id: number; action: 'accept' | 'reject' | 'undo' }) =>
-      api<void>('POST', `/projects/${key}/inbox/${id}/${action}`),
+    // edit: the text that a person changed before the accept ("Edit first").
+    mutationFn: ({ id, action, edit }: { id: number; action: 'accept' | 'reject' | 'undo'; edit?: SuggestionEdit }) =>
+      api<void>('POST', `/projects/${key}/inbox/${id}/${action}`, edit),
     onSettled: () => qc.invalidateQueries(),
   })
 }

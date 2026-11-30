@@ -26,7 +26,6 @@ These are in the design, are not in that list, and are not built:
 
 - **Sign-in:** "forgot password" (testgem sends no email; an admin sets a password). The owner said on 2026-11-30: leave it out for now, maybe a Supabase account later.
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
-- **AI inbox:** "Edit first" for a proposal that updates a case.
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, the "/" AI command.
 - **Run types:** "AI picks cases for what changed", notifications (they need email or chat).
 - **Rules:** "Accept and notify" keeps a notice in the AI inbox. It sends no email or chat message.
@@ -197,6 +196,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - "Open the sample project" (a lead or an admin of the install) makes the project "Sample project" with the key DEMO (DEMO2 and so on when the key is in use): 6 cases, a shared step, test data, two closed "Full" runs and one open "Smoke" run. `createSample` makes it through the API of testgem itself, as the member who asks, so the sample follows each rule of a real project. A second request gives the same project. It is a normal project; an admin deletes it.
 - A run type says how it starts (`run_types.started_by`: a person, or CI on a schedule, on each pull request, or after a deploy) and can have a branch. testgem does not start CI. A Playwright report gets its run type by the name that it sends; a report with no name gets the run type of its branch, when exactly one run type that CI starts has that branch (`startCIRun`). With two such run types, the run has no type. A run type that a person starts has no branch.
 - A run type with tags or folders can always include the cases with given tags (`run_types.always_tags`, `scopeWhere`). The design shows a fixed checkbox for the tag "smoke"; testgem takes any tags.
+- "Edit first" for a proposal that updates a case: the accept takes the title, the preconditions and the steps that the person changed (`SuggestionEdit`, the optional body of `POST …/inbox/{id}/accept`). It is the same accept path (`decide`): the base version check, the tester rule, the code hash of a drift accept and the undo stay. The test data and the data set of the new version come from the case as it is now, never from the browser. The version stays a version of the AI that a person accepted, and its summary says that a person changed the proposal. A case draft has "Edit first" as a link to the case, as before.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

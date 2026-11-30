@@ -163,7 +163,7 @@ func (s *Server) undoVersion(w http.ResponseWriter, r *http.Request) {
 	if s.refuseTester(w, r, id) {
 		return
 	}
-	if err := s.decide(r.Context(), p.ID, id, &currentUser(r).ID, "undo"); err != nil {
+	if err := s.decide(r.Context(), p.ID, id, &currentUser(r).ID, "undo", nil); err != nil {
 		respondErr(w, r, err)
 		return
 	}
