@@ -104,6 +104,19 @@ func (f *fakeAI) Complete(_ context.Context, key string, req ai.Request) (ai.Res
 			"steps": []map[string]any{{"action": "Select Pay now and wait for the payment frame.", "expected": "The order is confirmed.", "shared_number": nil}}}
 	case has("body"):
 		out = map[string]any{"title": "Order page shows the wrong currency", "body": "## What happens\nWrong currency."}
+	case has("ratings"):
+		ratings := []map[string]any{}
+		for _, m := range regexp.MustCompile(`(?m)^Case (\d+): (.*)$`).FindAllStringSubmatch(req.User, -1) {
+			n, _ := strconv.Atoi(m[1])
+			ready := !strings.Contains(m[2], "look")
+			reason := "Each step is exact and each result shows on the page."
+			if !ready {
+				reason = "A person must judge how the page looks."
+			}
+			ratings = append(ratings, map[string]any{"number": n, "ready": ready, "reason": reason})
+		}
+		ratings = append(ratings, map[string]any{"number": 9999, "ready": true, "reason": "A case that is not in the request."})
+		out = map[string]any{"ratings": ratings}
 	case has("week_summary"):
 		out = map[string]any{"week_summary": " One of two runs met its pass rule. One product bug in Pay is open. "}
 	case has("new_steps"):

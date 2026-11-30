@@ -1924,3 +1924,81 @@ func TestWeekSummary(t *testing.T) {
 		t.Fatal("a project with no run got a summary task")
 	}
 }
+
+// "Ready to automate": the AI rates the manual cases, when a lead asks.
+func TestAutomationRating(t *testing.T) {
+	a, _ := driftApp(t) // CHK-1 is automated: a rating is for manual cases only
+	mk := func(title string) {
+		t.Helper()
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title,
+			Steps:  []api.Step{{Kind: api.StepInline, Action: "Do the thing with {cvc}.", Expected: "It works."}},
+			Params: []api.Param{{Key: "cvc", Type: api.ParamSecret}},
+			Rows:   []api.DataRow{{Values: map[string]string{"cvc": "7421"}}}}}, nil)
+	}
+	mk("Apply a discount code")      // CHK-2
+	mk("Check the look of the cart") // CHK-3: the fake AI says "not ready"
+	rating := func() api.AutomationRating {
+		t.Helper()
+		var out api.AutomationRating
+		a.must(200, "GET", "/api/projects/CHK/automation/rating", nil, &out)
+		return out
+	}
+	if r := rating(); r.Unrated != 2 || r.ReadyCount != 0 || r.Waiting {
+		t.Fatalf("before the rating: %+v", r)
+	}
+	lena := a.tester(t)
+	lena.must(403, "POST", "/api/projects/CHK/automation/rating", nil, nil)
+
+	calls := a.ai.calls
+	a.must(202, "POST", "/api/projects/CHK/automation/rating", nil, nil)
+	a.must(202, "POST", "/api/projects/CHK/automation/rating", nil, nil) // one task for two requests
+	if !rating().Waiting {
+		t.Fatal("the rating must show as running")
+	}
+	a.srv.WorkAll(t.Context())
+	if a.ai.calls != calls+1 {
+		t.Fatalf("2 cases must be one model call: %d", a.ai.calls-calls)
+	}
+	// The model got the two manual cases with their steps. It got no data row, and not the automated case.
+	sent := a.ai.sent[len(a.ai.sent)-1]
+	if !strings.Contains(sent, "Case 2: Apply a discount code") || !strings.Contains(sent, "1. Do the thing with {cvc}.") ||
+		strings.Contains(sent, "Case 1:") || strings.Contains(sent, "7421") {
+		t.Fatalf("what went to the model: %s", sent)
+	}
+	r := rating()
+	if r.ReadyCount != 1 || r.NotReadyCount != 1 || r.Unrated != 0 || r.Waiting || len(r.Ready) != 1 ||
+		r.Ready[0].Number != 2 || r.Ready[0].Reason != "Each step is exact and each result shows on the page." {
+		t.Fatalf("after the rating: %+v", r)
+	}
+	var o api.Overview
+	a.must(200, "GET", "/api/projects/CHK/overview", nil, &o)
+	if o.ReadyToAutomate != 1 {
+		t.Fatalf("the overview must count 1 case as ready: %d", o.ReadyToAutomate)
+	}
+	var list api.CaseList
+	a.must(200, "GET", "/api/projects/CHK/cases?ready=1", nil, &list)
+	if list.Total != 1 || list.Cases[0].Number != 2 {
+		t.Fatalf("the filter for the ready cases: %+v", list)
+	}
+	// Each case has a rating: there is nothing to rate.
+	a.must(409, "POST", "/api/projects/CHK/automation/rating", nil, nil)
+
+	// A new version of a case has no rating. Only that case is rated again.
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/2", nil, &c)
+	content := c.CaseContent
+	content.Title = "Apply a discount code at the checkout"
+	a.must(200, "PUT", "/api/projects/CHK/cases/2", api.CaseSave{BaseVersion: 1, CaseContent: content}, nil)
+	if r := rating(); r.ReadyCount != 0 || r.Unrated != 1 || r.NotReadyCount != 1 {
+		t.Fatalf("after a change of case 2: %+v", r)
+	}
+	a.must(202, "POST", "/api/projects/CHK/automation/rating", nil, nil)
+	a.srv.WorkAll(t.Context())
+	sent = a.ai.sent[len(a.ai.sent)-1]
+	if !strings.Contains(sent, "Case 2:") || strings.Contains(sent, "Case 3:") {
+		t.Fatalf("only the case with no rating goes to the model again: %s", sent)
+	}
+	if r := rating(); r.ReadyCount != 1 || r.Unrated != 0 {
+		t.Fatalf("after the second rating: %+v", r)
+	}
+}

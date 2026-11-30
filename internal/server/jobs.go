@@ -36,6 +36,8 @@ type jobPayload struct {
 	Code      string `json:"code,omitempty"`
 	// triage_run
 	RunID int64 `json:"run_id,omitempty"`
+	// rate_automation
+	CaseIDs []int64 `json:"case_ids,omitempty"`
 	// drift_case, stale_case
 	CaseID  int64  `json:"case_id,omitempty"`
 	OldCode string `json:"old_code,omitempty"`
@@ -326,6 +328,8 @@ func (s *Server) runJob(ctx context.Context, j job, call *aiCall) error {
 		return s.jobWriteSteps(ctx, j, call)
 	case "week_summary":
 		return s.jobWeekSummary(ctx, j, call)
+	case "rate_automation":
+		return s.jobRateAutomation(ctx, j, call)
 	}
 	return fmt.Errorf("unknown job kind %q", j.Kind)
 }

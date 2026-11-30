@@ -13,6 +13,7 @@ import type {
   AISettingsUpdate,
   AIStatus,
   Automation,
+  AutomationRating,
   BugDraft,
   CaseIssue,
   DraftRequest,
@@ -606,6 +607,23 @@ export function useTokenActions() {
     create: useMutation({ mutationFn: (name: string) => api<Token>('POST', '/tokens', { name }), onSuccess: done }),
     remove: useMutation({ mutationFn: (id: number) => api<void>('DELETE', `/tokens/${id}`), onSuccess: done }),
   }
+}
+
+/** The rating of the manual cases by the AI: which are ready to automate. It asks again every few seconds while the AI works. */
+export const useAutomationRating = (key: string) =>
+  useQuery({
+    queryKey: ['automation-rating', key],
+    queryFn: () => api<AutomationRating>('GET', `/projects/${key}/automation/rating`),
+    refetchInterval: (q) => (q.state.data?.waiting ? 3000 : false),
+  })
+
+/** Asks the AI to rate the manual cases that have no rating. For a lead or an admin. */
+export function useRateAutomation(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<Queued>('POST', `/projects/${key}/automation/rating`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['automation-rating', key] }),
+  })
 }
 
 /** Puts a case in quarantine, or takes it out. For a lead or an admin. */

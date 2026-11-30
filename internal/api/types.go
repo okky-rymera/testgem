@@ -839,6 +839,24 @@ type Automation struct {
 	Quarantined    []QuarantinedCase `json:"quarantined"`
 }
 
+// AutomationRating is the rating of the manual cases by the AI.
+type AutomationRating struct {
+	ReadyCount    int `json:"ready_count"`
+	NotReadyCount int `json:"not_ready_count"`
+	// Unrated is how many manual cases have no rating for their current version.
+	Unrated int `json:"unrated"`
+	// Waiting: the AI rates cases now.
+	Waiting bool `json:"waiting"`
+	// Ready are the cases that are ready to automate, 100 at most.
+	Ready []RatedCase `json:"ready"`
+}
+
+type RatedCase struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
+}
+
 // Pipeline is the CI runs with one run type name on one branch.
 type Pipeline struct {
 	TypeName string `json:"type_name"` // empty: reports with no run type
@@ -1107,6 +1125,8 @@ type Overview struct {
 	WeekSummaryAt *time.Time `json:"week_summary_at"`
 	// WeekSummaryWaiting: the AI writes a summary now.
 	WeekSummaryWaiting bool `json:"week_summary_waiting"`
+	// ReadyToAutomate is how many manual cases the AI rated as ready to automate.
+	ReadyToAutomate int `json:"ready_to_automate"`
 	// Setup is the setup checklist of the project.
 	Setup []SetupStep `json:"setup"`
 	// SetupHidden: a lead or an admin hid the checklist.

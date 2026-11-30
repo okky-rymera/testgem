@@ -37,6 +37,10 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	if err := s.pool.QueryRow(ctx, `select count(*)`+manualCases+` and `+rated+` and c.automation_rating = 'ready'`, p.ID).Scan(&out.ReadyToAutomate); err != nil {
+		fail(w, r, err)
+		return
+	}
 	if out.Cases > 0 {
 		out.AutomatedPct = int(math.Round(float64(automated) * 100 / float64(out.Cases)))
 	}

@@ -579,6 +579,10 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	if q.Get("quarantined") == "1" {
 		where = append(where, "c.quarantined_at is not null")
 	}
+	if q.Get("ready") == "1" {
+		// The manual cases that the AI rated as ready to automate.
+		where = append(where, "c.automation = 'manual' and c.review_state = 'accepted' and "+rated+" and c.automation_rating = 'ready'")
+	}
 	if v := q.Get("tag"); v != "" {
 		where = append(where, arg(v)+" = any(v.tags)")
 	}

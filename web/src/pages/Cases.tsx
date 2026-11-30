@@ -66,6 +66,7 @@ export function Cases() {
     delete params.status
     if (s === 'flaky') params.flaky = '1'
     else if (s === 'quarantined') params.quarantined = '1'
+    else if (s === 'ready') params.ready = '1'
     else if (s === 'draft') params.review_state = 'draft'
     else if (s === 'drifted') params.sync_state = 'drifted'
     else params.automation = s
@@ -211,7 +212,7 @@ export function Cases() {
               onChange={(e) => set('q', e.target.value)}
             />
             <Filter label="Status" value={search.get('status')} onChange={(v) => set('status', v)}
-              options={[['manual', 'Manual'], ['automated', 'Automated'], ['draft', 'AI draft'], ['drifted', 'Drifted'], ['flaky', 'Flaky'], ['quarantined', 'Quarantined']]} />
+              options={[['manual', 'Manual'], ['automated', 'Automated'], ['draft', 'AI draft'], ['drifted', 'Drifted'], ['flaky', 'Flaky'], ['quarantined', 'Quarantined'], ['ready', 'Ready to automate']]} />
             <Filter label="Priority" value={search.get('priority')} onChange={(v) => set('priority', v)}
               options={[['high', 'High'], ['medium', 'Medium'], ['low', 'Low']]} />
             <Filter label="Owner" value={search.get('owner')} onChange={(v) => set('owner', v)}

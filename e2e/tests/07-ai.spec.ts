@@ -600,6 +600,32 @@ test('a lead asks for the weekly summary of a project, and the overview shows it
   await tina.context().close()
 })
 
+test('a lead asks the AI which manual cases are ready to automate', async ({ page }) => {
+  await api.project('AI Rating', 'AIRAT')
+  await api.newCase('AIRAT', 'Apply a discount code', [['Enter the code SPRING10 and select Apply.', 'The total is 10% lower.']])
+  await api.newCase('AIRAT', 'Check the look of the cart', [['Open the cart.', 'The cart looks good.']])
+
+  await page.goto('/p/AIRAT/automation')
+  const ready = page.getByRole('region', { name: 'Manual cases ready to automate' })
+  await expect(ready).toContainText('0 ready · 0 not ready · 2 with no rating')
+  await ready.getByRole('button', { name: 'Rate 2 manual cases' }).click()
+  await expect(page.getByText('The AI rates 2 manual cases now.')).toBeVisible()
+  await expect(ready).toContainText('1 ready · 1 not ready · 0 with no rating', { timeout: 20_000 })
+  const list = ready.getByRole('list', { name: 'Cases that are ready to automate' })
+  await expect(list.getByRole('listitem')).toHaveText([/AIRAT-1 Apply a discount code.*Each step is exact/])
+  await expect(ready.getByRole('button', { name: 'All manual cases have a rating' })).toBeDisabled()
+
+  // The overview counts the ready cases, and the case list has a filter for them.
+  await page.goto('/p/AIRAT')
+  await page.getByRole('link', { name: '1 manual case is ready to automate' }).click()
+  await expect(page).toHaveURL(/\/p\/AIRAT\/automation#ready$/)
+  await page.goto('/p/AIRAT/cases')
+  await page.getByRole('combobox', { name: 'Status' }).click()
+  await page.getByRole('option', { name: 'Ready to automate' }).click()
+  await expect(page.getByRole('link', { name: /^AIRAT-1/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^AIRAT-2/ })).toBeHidden()
+})
+
 test('a key that stops to work pauses the AI, and the waiting work runs after the fix', async ({ page, browser }) => {
   await api.project('AI Paused', 'AIK')
   await api.member('Pat Tester', 'pat@example.test', 'tester', 'tester pass 1')

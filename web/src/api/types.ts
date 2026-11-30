@@ -892,6 +892,30 @@ export interface Automation {
   quarantined: QuarantinedCase[];
 }
 /**
+ * AutomationRating is the rating of the manual cases by the AI.
+ */
+export interface AutomationRating {
+  ready_count: number /* int */;
+  not_ready_count: number /* int */;
+  /**
+   * Unrated is how many manual cases have no rating for their current version.
+   */
+  unrated: number /* int */;
+  /**
+   * Waiting: the AI rates cases now.
+   */
+  waiting: boolean;
+  /**
+   * Ready are the cases that are ready to automate, 100 at most.
+   */
+  ready: RatedCase[];
+}
+export interface RatedCase {
+  number: number /* int */;
+  title: string;
+  reason: string;
+}
+/**
  * Pipeline is the CI runs with one run type name on one branch.
  */
 export interface Pipeline {
@@ -1184,6 +1208,10 @@ export interface Overview {
    * WeekSummaryWaiting: the AI writes a summary now.
    */
   week_summary_waiting: boolean;
+  /**
+   * ReadyToAutomate is how many manual cases the AI rated as ready to automate.
+   */
+  ready_to_automate: number /* int */;
   /**
    * Setup is the setup checklist of the project.
    */

@@ -25,7 +25,7 @@ The owner agreed to leave these out of version one: generated docs, the "Ask tes
 These are in the design, are not in that list, and are not built:
 
 - **Sign-in:** "forgot password" (testgem sends no email; an admin sets a password). The owner said on 2026-11-30: leave it out for now, maybe a Supabase account later.
-- **Overview:** "manual cases ready to automate".
+- **Overview and Automation:** "Automate manual cases" as the design shows it (the AI writes Playwright code and opens a pull request). The rating alone is built.
 - **Case editor:** the AI panel has no "Review PR" kind, because testgem opens no pull requests.
 - **Run types:** "AI picks cases for what changed", notifications (they need email or chat).
 - **Rules:** "Accept and notify" keeps a notice in the AI inbox. It sends no email or chat message.
@@ -204,6 +204,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - The "/" command (`steps_ai.go`, job kind `write_steps`, table `step_suggestions`): a member says what new steps must do, and the AI writes them. "/" starts the command only as the first character of an empty action, because steps have "/" in their text (`{base_url}/login`); the button "Ask AI for steps" does the same. The AI gets the saved case and the names of its parameters, never a data row. The steps are a suggestion in the case editor, not a proposal of the AI inbox: the member adds them and saves the case. An answer with no steps shows as a failed AI task with a reason.
 - The weekly summary (`summary.go`, job kind `week_summary`, `projects.week_summary`): 2 or 3 sentences about the last 7 days on the overview. The model gets counts and the names of runs and cases only (`weekFacts`): no steps, no test data, no notes, no error text. The worker asks for a new one every 7 days, only for a project with a closed run in that time (`QueueWeekSummaries`, called from `RunWorker` with the sync; `WorkAll` does not call it, so a test has no model call that it did not ask for). A lead or an admin can ask for one at any time ("Write again").
 - A part of a screen that can leave the page when its own request is done must use the promise of the mutation for its message (`mutateAsync().then(…)`), not the callbacks of `mutate`: the callbacks of a part that is gone do not run.
+- "Ready to automate" (`rating.go`, job kind `rate_automation`): a lead or an admin asks the AI to rate the manual cases that have no rating for their current version, 40 cases for each model call and 400 for each request. Each case gets "ready" or "not ready" with one reason (`test_cases.automation_rating`). The model gets the titles and the steps, no data rows. A new version of a case has no rating. testgem does not rate by itself. The Automation page lists the ready cases, the overview counts them, and the case list has the filter "Ready to automate".
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

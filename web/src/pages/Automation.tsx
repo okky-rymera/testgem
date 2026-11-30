@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canManage, useAutomation, useMe, useProject, useQuarantine, useSync, useUpdateProject } from '@/api/hooks'
+import { canManage, useAIStatus, useAutomation, useAutomationRating, useMe, useProject, useQuarantine, useRateAutomation, useSync, useUpdateProject } from '@/api/hooks'
 import { PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
 import { RunStatus } from '@/components/run-bits'
@@ -193,6 +193,8 @@ export function AutomationPage() {
           </section>
         )}
 
+        <ReadyToAutomate projectKey={key} />
+
         {a && a.unlinked.length > 0 && (
           <section className="flex flex-col gap-3">
             <div className="flex flex-col gap-1">
@@ -251,6 +253,58 @@ export function AutomationPage() {
         </section>
       </div>
     </>
+  )
+}
+
+/** The manual cases that the AI rated as ready to automate. The AI rates when a lead or an admin asks. */
+function ReadyToAutomate({ projectKey }: { projectKey: string }) {
+  const me = useMe()
+  const rating = useAutomationRating(projectKey)
+  const rate = useRateAutomation(projectKey)
+  const aiOn = useAIStatus().data?.state !== 'off'
+  const r = rating.data
+  if (!r || (r.ready_count + r.not_ready_count + r.unrated === 0 && !r.waiting)) return null // the project has no manual cases
+  return (
+    <section id="ready" aria-labelledby="ready-h" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id="ready-h" className="font-display text-xl font-semibold">
+            Manual cases ready to automate
+          </h2>
+          <p className="max-w-2xl text-[13px] text-muted-foreground">
+            The AI reads the steps of each manual case, and says if they are exact enough for a Playwright test. It rates only: testgem writes no test code. A case that changes needs a
+            new rating.
+          </p>
+        </div>
+        {canManage(me) && aiOn && (
+          <Button
+            variant="outline"
+            disabled={r.waiting || r.unrated === 0 || rate.isPending}
+            onClick={() => rate.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
+          >
+            {r.waiting ? 'The AI rates the cases…' : r.unrated === 0 ? 'All manual cases have a rating' : `Rate ${r.unrated} manual ${r.unrated === 1 ? 'case' : 'cases'}`}
+          </Button>
+        )}
+      </div>
+      <p className="text-sm">
+        <b className="font-semibold">{r.ready_count}</b> ready · <b className="font-semibold">{r.not_ready_count}</b> not ready · <b className="font-semibold">{r.unrated}</b> with no rating
+      </p>
+      {r.ready.length > 0 && (
+        <ul aria-label="Cases that are ready to automate" className="flex flex-col overflow-hidden rounded-xl border">
+          {r.ready.map((c) => (
+            <li key={c.number} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-line-soft px-4 py-2.5 text-sm last:border-b-0">
+              <Link to={`/p/${projectKey}/cases/${c.number}`} className="font-medium hover:underline">
+                <span className="font-mono text-xs text-muted-foreground">
+                  {projectKey}-{c.number}
+                </span>{' '}
+                {c.title}
+              </Link>
+              <span className="flex-1 text-[13px] text-muted-foreground">{c.reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 

@@ -132,6 +132,11 @@ export function OverviewPage() {
                   <span className="text-[13px] text-muted-foreground">Automated</span>
                 </Link>
               </section>
+              {o.ready_to_automate > 0 && (
+                <Link to={`/p/${key}/automation#ready`} className="text-[13px] font-medium text-blue hover:underline">
+                  {o.ready_to_automate} manual {o.ready_to_automate === 1 ? 'case is' : 'cases are'} ready to automate
+                </Link>
+              )}
             </aside>
           </div>
         )
