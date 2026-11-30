@@ -548,6 +548,7 @@ function Editor(props: {
                 }
                 lastRun={saved ? lastRun : undefined}
                 projectKey={key}
+                fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
                 dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
                 onDataSet={(d) =>
                   d

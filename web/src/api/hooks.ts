@@ -44,6 +44,7 @@ import type {
   ProjectCreate,
   ProjectUpdate,
   Role,
+  RowSuggestions,
   ProjectAccessUpdate,
   ProjectAccess,
   ResultUpdate,
@@ -264,6 +265,30 @@ export const useCaseVersions = (key: string, number: number, enabled: boolean) =
     queryFn: () => api<Version[]>('GET', `/projects/${key}/cases/${number}/versions`),
     enabled,
   })
+
+/** The data rows that the AI suggests for a case. It asks again every few seconds while the AI works. */
+export const useRowSuggestions = (key: string, number: number | null) =>
+  useQuery({
+    queryKey: ['row-suggestions', key, number],
+    queryFn: () => api<RowSuggestions>('GET', `/projects/${key}/cases/${number}/row-suggestions`),
+    enabled: number !== null,
+    refetchInterval: (q) => (q.state.data?.waiting ? 3000 : false),
+  })
+
+export function useRowSuggestionActions(key: string, number: number) {
+  const qc = useQueryClient()
+  const base = `/projects/${key}/cases/${number}/row-suggestions`
+  return {
+    ask: useMutation({
+      mutationFn: () => api<Queued>('POST', base),
+      onSuccess: () => qc.invalidateQueries({ queryKey: ['row-suggestions', key, number] }),
+    }),
+    decide: useMutation({
+      mutationFn: ({ id, status }: { id: number; status: 'added' | 'dismissed' }) => api<RowSuggestions>('POST', `${base}/${id}`, { status }),
+      onSuccess: (data) => qc.setQueryData(['row-suggestions', key, number], data),
+    }),
+  }
+}
 
 export const useDataSets = (key: string, enabled = true) =>
   useQuery({ queryKey: ['data-sets', key], queryFn: () => api<DataSet[]>('GET', `/projects/${key}/data-sets`), enabled })

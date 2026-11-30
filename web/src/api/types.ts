@@ -369,6 +369,24 @@ export interface CaseMove {
   archived: boolean | null;
 }
 /**
+ * RowSuggestions are the data rows that the AI suggests for a case.
+ */
+export interface RowSuggestions {
+  /**
+   * Waiting: the AI still works on a request for this case.
+   */
+  waiting: boolean;
+  rows: RowSuggestion[];
+}
+export interface RowSuggestion {
+  id: number /* int64 */;
+  values: { [key: string]: string};
+  why: string;
+}
+export interface RowSuggestionDecide {
+  status: string; // added | dismissed
+}
+/**
  * CaseBulk makes one change to many cases. Each field that is set is one
  * change; the others stay.
  */

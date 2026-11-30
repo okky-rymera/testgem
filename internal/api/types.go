@@ -361,6 +361,23 @@ type CaseMove struct {
 	Archived *bool  `json:"archived,omitempty"`
 }
 
+// RowSuggestions are the data rows that the AI suggests for a case.
+type RowSuggestions struct {
+	// Waiting: the AI still works on a request for this case.
+	Waiting bool            `json:"waiting"`
+	Rows    []RowSuggestion `json:"rows"`
+}
+
+type RowSuggestion struct {
+	ID     int64             `json:"id"`
+	Values map[string]string `json:"values"`
+	Why    string            `json:"why"`
+}
+
+type RowSuggestionDecide struct {
+	Status string `json:"status"` // added | dismissed
+}
+
 // CaseBulk makes one change to many cases. Each field that is set is one
 // change; the others stay.
 type CaseBulk struct {

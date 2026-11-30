@@ -1,10 +1,10 @@
-import { MoreHorizontal, Trash2 } from 'lucide-react'
+import { MoreHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import { type FormEvent, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canManage, useDataSetActions, useDataSets, useMe } from '@/api/hooks'
+import { canManage, useDataSetActions, useDataSets, useMe, useRowSuggestionActions, useRowSuggestions } from '@/api/hooks'
 import type { DataRow, DataSet, Param, ParamType } from '@/api/types'
 import { Field } from '@/components/Field'
 import { NameDialog } from '@/components/NameDialog'
@@ -42,6 +42,8 @@ export function DataEditor(props: {
   dataSet?: { id: number; name: string } | null
   /** The case starts to use a data set, or (null) goes back to its own rows. */
   onDataSet?: (set: DataSet | null) => void
+  /** "Fill with AI" for a saved case. unsaved: the case has changes that the AI cannot see yet. */
+  fill?: { number: number; unsaved: boolean }
 }) {
   const { params, rows, onChange } = props
   const linked = props.dataSet != null
@@ -152,6 +154,9 @@ export function DataEditor(props: {
             <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
               Import CSV
             </Button>
+            {props.fill && !linked && props.projectKey && params.some((p) => p.type !== 'secret') && (
+              <FillButton projectKey={props.projectKey} number={props.fill.number} unsaved={props.fill.unsaved} />
+            )}
             {canLink && params.length > 0 && (
               <Button type="button" variant="outline" size="sm" onClick={() => setSetDialog('make')}>
                 Make reusable
@@ -308,6 +313,15 @@ export function DataEditor(props: {
         </div>
       )}
 
+      {props.fill && !linked && !readOnly && props.projectKey && (
+        <SuggestedRows
+          projectKey={props.projectKey}
+          number={props.fill.number}
+          params={params}
+          onAdd={(values) => onChange(params, [...rows, { row_key: '', values }])}
+        />
+      )}
+
       {dialogOpen && (
         <AddParam
           taken={params.map((p) => p.key)}
@@ -349,6 +363,77 @@ export function DataEditor(props: {
         />
       )}
     </div>
+  )
+}
+
+/** Asks the AI for data rows. The rows show below the table when the AI is done. */
+function FillButton(props: { projectKey: string; number: number; unsaved: boolean }) {
+  const { ask } = useRowSuggestionActions(props.projectKey, props.number)
+  const waiting = useRowSuggestions(props.projectKey, props.number).data?.waiting ?? false
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="border-[#C7D3FB] bg-blue-soft text-blue-dark hover:bg-[#DDE6FF] hover:text-blue-dark"
+      disabled={props.unsaved || waiting || ask.isPending}
+      title={props.unsaved ? 'Save the case first. The AI reads the saved case.' : 'The AI reads the steps and the rows of this case, without the secret values, and suggests new rows.'}
+      onClick={() => ask.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
+    >
+      <Sparkles aria-hidden /> {waiting ? 'The AI looks for rows…' : 'Fill with AI'}
+    </Button>
+  )
+}
+
+/** The rows that the AI suggests. A row goes into the case only when the person adds it, and saves the case. */
+function SuggestedRows(props: { projectKey: string; number: number; params: Param[]; onAdd: (values: Record<string, string>) => void }) {
+  const list = useRowSuggestions(props.projectKey, props.number)
+  const { decide } = useRowSuggestionActions(props.projectKey, props.number)
+  const rows = list.data?.rows ?? []
+  if (rows.length === 0) return null
+  const shown = props.params.filter((p) => p.type !== 'secret')
+  return (
+    <section aria-label="Rows that the AI suggests" className="flex flex-col gap-2 rounded-xl border border-[#C7D3FB] bg-[#F7F9FF] p-3">
+      <div className="flex flex-wrap items-center gap-2 text-[13px] text-blue-dark">
+        <Sparkles className="size-4" aria-hidden />
+        <b className="font-semibold">The AI suggests {rows.length === 1 ? 'this row' : 'these rows'}</b>
+        <span>Nothing is saved until you add a row and save the case.</span>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {rows.map((row) => {
+          // A parameter that the case does not have any more is left out.
+          const values = Object.fromEntries(shown.filter((p) => row.values[p.key]).map((p) => [p.key, row.values[p.key]]))
+          const text = shown.map((p) => `${p.key}: ${row.values[p.key] ?? '—'}`).join(' · ')
+          return (
+            <li key={row.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="font-medium">{text}</span>
+                {row.why && <span className="text-[13px] text-muted-foreground">{row.why}</span>}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                aria-label={`Add the row ${text}`}
+                disabled={decide.isPending}
+                onClick={() => decide.mutate({ id: row.id, status: 'added' }, { onSuccess: () => props.onAdd(values), onError: (err) => toast.error(errorText(err)) })}
+              >
+                Add row
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-label={`Dismiss the row ${text}`}
+                disabled={decide.isPending}
+                onClick={() => decide.mutate({ id: row.id, status: 'dismissed' }, { onError: (err) => toast.error(errorText(err)) })}
+              >
+                Dismiss
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 

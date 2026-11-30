@@ -352,6 +352,50 @@ test('the AI drafts a case for a CI test that has no case', async ({ page }) => 
   await waiting('AIU', 0)
 })
 
+test('"Fill with AI" suggests data rows, and a member adds one to the case', async ({ page }) => {
+  await api.project('AI Rows', 'AIROW')
+  await api.newCase('AIROW', 'Pay with a card', [['Pay with {card} and {cvc}.', 'The order is confirmed.']], {
+    params: [
+      { key: 'card', type: 'text', options: [] },
+      { key: 'cvc', type: 'secret', options: [] },
+    ],
+    rows: [{ row_key: '', values: { card: 'Visa', cvc: '7421' } }],
+  })
+  await fakeAI.clear()
+
+  await page.goto('/p/AIROW/cases/1')
+  // The AI reads the saved case. With changes that are not saved, the button is off.
+  await page.getByLabel('Row 1 card').fill('Visa Debit')
+  await expect(page.getByRole('button', { name: 'Fill with AI' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await page.getByRole('button', { name: 'Fill with AI' }).click()
+  await expect(page.getByText('The AI looks for rows now.')).toBeVisible()
+
+  const suggested = page.getByRole('region', { name: 'Rows that the AI suggests' })
+  await expect(suggested.getByRole('listitem')).toHaveCount(2, { timeout: 20_000 })
+  await expect(suggested).toContainText('Nothing is saved until you add a row and save the case.')
+  const expired = suggested.getByRole('listitem').filter({ hasText: 'card: Visa expired' })
+  await expect(expired).toContainText('An expired card must be refused.')
+  // The model got the row of the case, without the secret value. Its value for the secret is not used.
+  const [request] = await modelRequests('rows')
+  expect(request.user).toContain('card = "Visa"')
+  expect(request.user).not.toContain('7421')
+  await expect(suggested).not.toContainText('999')
+
+  await suggested.getByRole('button', { name: 'Dismiss the row card: Mastercard 3-D Secure' }).click()
+  await expect(suggested.getByRole('listitem')).toHaveCount(1)
+  await expired.getByRole('button', { name: /^Add the row/ }).click()
+  await expect(suggested).toBeHidden()
+  // The row is in the test data now, with an empty secret. It is saved with the case.
+  await expect(page.getByLabel('Row 2 card')).toHaveValue('Visa expired')
+  await expect(page.getByLabel('Row 2 cvc')).toHaveValue('')
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Row 2 card')).toHaveValue('Visa expired')
+  await expect(page.getByRole('region', { name: 'Rows that the AI suggests' })).toBeHidden()
+})
+
 test('the AI sorts the failures of a run that a tester closes by hand', async ({ page }) => {
   await api.project('AI Manual Run', 'AIN')
   await api.newCase('AIN', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])

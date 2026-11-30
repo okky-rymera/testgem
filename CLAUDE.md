@@ -28,7 +28,7 @@ These are in the design, are not in that list, and are not built:
 - **Welcome and getting started:** the setup checklist, the sample project. The empty overview page shows three ways to start in their place.
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
-- **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, the "/" AI command.
+- **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, the "/" AI command.
 - **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
 - **Automation:** the CI pipelines list, quarantine of flaky tests (the flaky rule and the "Flaky" view exist; the rule is fixed).
 - **Admin:** General, Security (the design has only the names of these two tabs, no content), the guardrail switches.
@@ -186,6 +186,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - A member who is a lead in a project only (not a lead or admin of the install) can change its name, story label, environments, run types and members. The key, the repository, the group, the archive state and the delete are for a lead or an admin of the install: the repository decides what testgem reads with the GitHub token of the install.
 - A member who changes the members of a project must stay a lead of it after the change (an admin is free of this rule). A member who can no longer open a project loses the cases of its open runs. A run cannot give a case to a member who cannot open the project.
 - On a page of a project the screens use the project role (`useMe` in `hooks.ts`; `useInstallRole` for the install). While the project loads, the role is "viewer".
+- "Fill with AI" (`rows.go`, job kind `suggest_rows`, table `row_suggestions`) asks the AI for up to 5 new data rows for one case. The text for the model has the steps and the rows, with no place for a secret parameter (`rowsForModel`); the general scrub of secret values is a second protection. The answer is cleaned (`cleanSuggestedRows`): no value for a secret, for a name that is not a parameter, or for a list value that is not an option; no row that the case has. A suggestion is not a proposal of the AI inbox and changes nothing: a member adds the row in the case editor and saves the case. The button is off while the case has changes that are not saved, and it is not there for a case that uses a data set (the rows belong to all cases of the data set).
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.
@@ -210,7 +211,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - A proposal to change a case is for one version of the case. When the case gets a newer version first, testgem drops the proposal and asks the AI again.
 - A failure with the label "Environment" does not count against the pass rule.
 - A tester can decide case drafts and failure labels. A lead or an admin decides the other kinds.
-- The AI never gets test data rows. A bug draft gets the values of one row, without the secret ones.
+- The AI gets test data rows in two places only, and never a secret value: a bug draft gets the values of one row, and "Fill with AI" gets the rows of its one case (owner decision of 2026-11-30).
 - Model calls use the server-side refusal fallback of the Claude API (`fallbacks: "default"`).
 - The story label is one GitHub label for each project. testgem drafts cases for open issues with that label that have no case.
 - Drift is found by a hash of the test's code, from the file and line that the Playwright reporter sent.

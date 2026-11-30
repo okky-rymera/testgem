@@ -214,12 +214,13 @@ func logActivity(ctx context.Context, q execer, projectID *int64, user *int64, t
 // ---- AI status and spend ---------------------------------------------------
 
 var jobNames = map[string]string{
-	"draft_text":  "case draft",
-	"draft_issue": "case draft from an issue",
-	"draft_test":  "case draft from a Playwright test",
-	"triage_run":  "failure labels",
-	"drift_case":  "code drift check",
-	"stale_case":  "story change check",
+	"draft_text":   "case draft",
+	"draft_issue":  "case draft from an issue",
+	"draft_test":   "case draft from a Playwright test",
+	"triage_run":   "failure labels",
+	"drift_case":   "code drift check",
+	"stale_case":   "story change check",
+	"suggest_rows": "data rows",
 }
 
 // aiStatus is the state that every member can see. The waiting tasks are the

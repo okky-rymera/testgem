@@ -81,6 +81,15 @@ function aiAnswer(required, user) {
       steps: [{ action: 'Select Pay now and wait for the payment frame.', expected: 'The order is confirmed.', shared_number: null }],
     }
   if (has('body')) return { title: 'Order page shows the wrong currency', body: '## What happens\nWrong currency.' }
+  if (has('rows')) {
+    const row = (why, pairs) => ({ why, values: Object.entries(pairs).map(([name, value]) => ({ name, value })) })
+    return {
+      rows: [
+        row('An expired card must be refused.', { card: 'Visa expired', cvc: '999' }),
+        row('The bank asks for a second check.', { card: 'Mastercard 3-D Secure' }),
+      ],
+    }
+  }
   return oneCase('Check a gift card balance')
 }
 

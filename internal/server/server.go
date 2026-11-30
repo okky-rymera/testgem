@@ -147,6 +147,9 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/cases/{number}/neighbors", s.caseNeighbors)
 				r.Get("/cases/{number}/code", s.caseCode)
 				r.Get("/cases/{number}/results", s.caseResults)
+				r.Get("/cases/{number}/row-suggestions", s.listRowSuggestions)
+				r.With(write).Post("/cases/{number}/row-suggestions", s.postRowSuggestions)
+				r.With(write).Post("/cases/{number}/row-suggestions/{id}", s.decideRowSuggestion)
 				r.With(write).Post("/cases/{number}/restore", s.restoreCase)
 
 				r.Get("/run-types", s.listRunTypes)

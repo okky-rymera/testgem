@@ -305,6 +305,8 @@ func (s *Server) runJob(ctx context.Context, j job, call *aiCall) error {
 		return s.jobTriage(ctx, j, call)
 	case "drift_case", "stale_case":
 		return s.jobUpdateCase(ctx, j, call)
+	case "suggest_rows":
+		return s.jobSuggestRows(ctx, j, call)
 	}
 	return fmt.Errorf("unknown job kind %q", j.Kind)
 }

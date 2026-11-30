@@ -804,3 +804,90 @@ func TestAuditLog(t *testing.T) {
 }
 
 const auditPageSize = 50
+
+// "Fill with AI": the AI suggests data rows. It gets the rows of the case
+// without the secret values, and a person adds a row to the case.
+func TestFillWithAI(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	content := api.CaseContent{Title: "Pay with a card",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Pay with {card} of {brand} and {cvc}.", Expected: "The order is confirmed."}},
+		Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "brand", Type: api.ParamList, Options: []string{"Visa", "Amex"}},
+			{Key: "cvc", Type: api.ParamSecret}},
+		Rows: []api.DataRow{{Values: map[string]string{"card": "Visa", "brand": "Visa", "cvc": "7421"}}}}
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: content}, nil)
+
+	// With no AI key there is nothing to ask.
+	a.must(409, "POST", "/api/projects/CHK/cases/1/row-suggestions", nil, nil)
+	a.setKey(t)
+	a.ai.sent = nil
+	var q api.Queued
+	a.must(202, "POST", "/api/projects/CHK/cases/1/row-suggestions", nil, &q)
+	a.must(202, "POST", "/api/projects/CHK/cases/1/row-suggestions", nil, nil) // a second request while the first waits makes no second task
+	var sug api.RowSuggestions
+	a.must(200, "GET", "/api/projects/CHK/cases/1/row-suggestions", nil, &sug)
+	if !sug.Waiting || len(sug.Rows) != 0 {
+		t.Fatalf("before the AI answers: %+v", sug)
+	}
+	a.srv.WorkAll(t.Context())
+	if len(a.ai.sent) != 1 {
+		t.Fatalf("two requests must make one task: %d calls to the model", len(a.ai.sent))
+	}
+	// The model got the row, without the secret value.
+	sent := a.ai.sent[0]
+	if !strings.Contains(sent, `card = "Visa"`) || !strings.Contains(sent, "cvc (secret") || strings.Contains(sent, "7421") {
+		t.Fatalf("what went to the model: %s", sent)
+	}
+	// The row has no place for the secret parameter at all. This does not lean on
+	// the general scrub of secret values, which would also hide the value.
+	if strings.Contains(sent, "cvc =") {
+		t.Fatalf("the rows for the model have a value for the secret parameter: %s", sent)
+	}
+
+	// Of the four rows of the model, two stay. A row that the case has, and a row with a value for the
+	// secret only, are left out. No row has a value for the secret, for a name that is not a parameter,
+	// or for a list value that is not an option.
+	a.must(200, "GET", "/api/projects/CHK/cases/1/row-suggestions", nil, &sug)
+	if sug.Waiting || len(sug.Rows) != 2 || !reflect.DeepEqual(sug.Rows[0].Values, map[string]string{"card": "Visa expired", "brand": "Visa"}) ||
+		sug.Rows[0].Why != "An expired card must be refused." || !reflect.DeepEqual(sug.Rows[1].Values, map[string]string{"card": "Diners"}) {
+		t.Fatalf("suggestions: %+v", sug)
+	}
+	// A suggestion changes nothing in the case.
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Version != 1 || len(c.Rows) != 1 {
+		t.Fatalf("a suggestion changed the case: v%d, %d rows", c.Version, len(c.Rows))
+	}
+
+	// A viewer cannot ask or decide. A tester can.
+	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Vic", Email: "vic@example.test", Role: api.RoleViewer, Password: "viewer pass 1"}, nil)
+	vic := newClient(t, a.base)
+	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
+	vic.must(403, "POST", "/api/projects/CHK/cases/1/row-suggestions", nil, nil)
+	path := fmt.Sprintf("/api/projects/CHK/cases/1/row-suggestions/%d", sug.Rows[0].ID)
+	vic.must(403, "POST", path, api.RowSuggestionDecide{Status: "added"}, nil)
+	lena := a.tester(t)
+	lena.must(422, "POST", path, api.RowSuggestionDecide{Status: "maybe"}, nil)
+	lena.must(200, "POST", path, api.RowSuggestionDecide{Status: "dismissed"}, &sug)
+	if len(sug.Rows) != 1 || sug.Rows[0].Values["card"] != "Diners" {
+		t.Fatalf("a dismissed row still shows: %+v", sug.Rows)
+	}
+	lena.must(404, "POST", path, api.RowSuggestionDecide{Status: "added"}, nil)
+
+	// The row of another case cannot be decided through this case.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: content}, nil)
+	a.must(202, "POST", "/api/projects/CHK/cases/2/row-suggestions", nil, nil)
+	a.srv.WorkAll(t.Context())
+	a.must(200, "GET", "/api/projects/CHK/cases/2/row-suggestions", nil, &sug)
+	lena.must(404, "POST", fmt.Sprintf("/api/projects/CHK/cases/1/row-suggestions/%d", sug.Rows[0].ID), api.RowSuggestionDecide{Status: "added"}, nil)
+
+	// A case with only secret parameters, and a case that uses a data set, are refused.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Only a secret",
+		Params: []api.Param{{Key: "pin", Type: api.ParamSecret}}}}, nil)
+	a.must(409, "POST", "/api/projects/CHK/cases/3/row-suggestions", nil, nil)
+	var set api.DataSet
+	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Cards", Params: []api.Param{{Key: "card", Type: api.ParamText}}}, &set)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "With a set", DataSetID: &set.ID}}, nil)
+	a.must(409, "POST", "/api/projects/CHK/cases/4/row-suggestions", nil, nil)
+}

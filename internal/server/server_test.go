@@ -101,6 +101,20 @@ func (f *fakeAI) Complete(_ context.Context, key string, req ai.Request) (ai.Res
 			"steps": []map[string]any{{"action": "Select Pay now and wait for the payment frame.", "expected": "The order is confirmed.", "shared_number": nil}}}
 	case has("body"):
 		out = map[string]any{"title": "Order page shows the wrong currency", "body": "## What happens\nWrong currency."}
+	case has("rows"):
+		row := func(why string, pairs ...string) map[string]any {
+			values := []map[string]any{}
+			for i := 0; i+1 < len(pairs); i += 2 {
+				values = append(values, map[string]any{"name": pairs[i], "value": pairs[i+1]})
+			}
+			return map[string]any{"values": values, "why": why}
+		}
+		out = map[string]any{"rows": []any{
+			row("An expired card must be refused.", "card", "Visa expired", "brand", "Visa", "cvc", "999", "unknown", "x"),
+			row("The case has this row already.", "card", "Visa", "brand", "Visa"),
+			row("The brand is not an option.", "card", "Diners", "brand", "Diners"),
+			row("Only a value for the secret.", "cvc", "123"),
+		}}
 	default:
 		out = oneCase("Check a gift card balance")
 	}
