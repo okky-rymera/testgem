@@ -23,6 +23,9 @@ import type {
   CaseList,
   CaseBulk,
   CaseBulkResult,
+  CaseCode,
+  CaseNeighbors,
+  CaseRunResult,
   CaseMove,
   CaseSave,
   Folder,
@@ -205,12 +208,30 @@ export const useCaseVersions = (key: string, number: number, enabled: boolean) =
     enabled,
   })
 
+/** Where the case is in its folder, with the previous and the next case. */
+export const useCaseNeighbors = (key: string, number: number | null) =>
+  useQuery({
+    queryKey: ['case-neighbors', key, number],
+    queryFn: () => api<CaseNeighbors>('GET', `/projects/${key}/cases/${number}/neighbors`),
+    enabled: number !== null,
+  })
+
+export const useCaseCode = (key: string, number: number) =>
+  useQuery({ queryKey: ['case-code', key, number], queryFn: () => api<CaseCode>('GET', `/projects/${key}/cases/${number}/code`) })
+
+export const useCaseResults = (key: string, number: number | null) =>
+  useQuery({
+    queryKey: ['case-results', key, number],
+    queryFn: () => api<CaseRunResult[]>('GET', `/projects/${key}/cases/${number}/results`),
+    enabled: number !== null,
+  })
+
 /** Refreshes all that can show a case of the project. */
 function useCaseChanged(key: string) {
   const qc = useQueryClient()
   return (c: Case) => {
     qc.setQueryData(['case', key, c.number], c)
-    for (const k of ['cases', 'case-versions', 'folders', 'tags', 'shared', 'shared-usage', 'project'])
+    for (const k of ['cases', 'case-versions', 'case-neighbors', 'folders', 'tags', 'shared', 'shared-usage', 'project'])
       qc.invalidateQueries({ queryKey: [k, key] })
     qc.invalidateQueries({ queryKey: ['projects'] })
   }
@@ -246,7 +267,7 @@ export function useBulkCases(key: string) {
   return useMutation({
     mutationFn: (in_: Partial<CaseBulk>) => api<CaseBulkResult>('POST', `/projects/${key}/cases/bulk`, in_),
     onSuccess: () => {
-      for (const k of ['cases', 'case', 'case-versions', 'case-counts', 'folders', 'tags', 'project'])
+      for (const k of ['cases', 'case', 'case-versions', 'case-neighbors', 'case-counts', 'folders', 'tags', 'project'])
         qc.invalidateQueries({ queryKey: [k, key] })
       qc.invalidateQueries({ queryKey: ['projects'] })
     },

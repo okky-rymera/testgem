@@ -29,7 +29,7 @@ These are in the design, are not in that list, and are not built:
 - **Projects:** starred and "my projects" tabs, drag to a group, health and pass rate on the cards, sort.
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
-- **Case editor:** the Code and Results tabs, the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, CSV import of data rows, reusable data sets, the "/" AI command, previous and next case, rename or retype a parameter.
+- **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, reusable data sets, the "/" AI command.
 - **Shared steps:** folders in the screens, convert back to steps, duplicate, compare or restore a version, two approvals.
 - **Runs list:** a filter for the environment.
 - **New run:** environment presets.
@@ -163,6 +163,11 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 ## Decisions made in the build (the owner has not reviewed these)
 
 - The case list has bulk actions for the selected cases of one page: move to a folder, set the priority, set the owner, add a tag, remove a tag, archive. The design shows the checkboxes, but no actions. One request changes all the cases or none (`bulkCases` in `cases.go`, 200 cases at most). A change of priority, owner or tags makes a version of each case that it changes, with the member as the author. A viewer gets no checkboxes.
+- "2 of 24" and the previous and next links of a case are for the cases of its folder (or the cases with no folder), in the order of their numbers, without the archived cases.
+- The Code tab shows the code of the one test of the case, as the last sync stored it (`code_text`), with a link to the file on GitHub. testgem does not read the repository when a person opens the tab. A viewer gets "[secret]" in place of a secret test data value inside the code.
+- The Results tab shows the case in its last 50 runs. The test data table shows the last result of each data row (the newest result that is not "to do").
+- A parameter can get another name, another place and another type. A new name also changes `{name}` in the steps of the case, not in shared steps. A secret parameter that becomes a text or a list loses its values, on the screen and on the server (`dropRetypedSecrets` in `cases.go`). A value that is not an option of a new list type is removed.
+- "Import CSV" adds the lines of a file as data rows, in the browser (`parseCSV` in `helpers.ts`). The first line holds the parameter names. A name that is new becomes a text parameter. Nothing is saved until the person saves the case.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

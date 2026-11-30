@@ -833,6 +833,32 @@ func keepSecrets(c *api.CaseContent, old api.CaseContent) {
 	}
 }
 
+// dropRetypedSecrets empties the values of a parameter that was a secret and is
+// a text or a list now. Without this, a change of the type shows the old
+// secret values to viewers, in the case and in its history.
+func dropRetypedSecrets(c *api.CaseContent, old api.CaseContent) {
+	wasSecret := map[string]bool{}
+	for _, p := range old.Params {
+		wasSecret[p.Key] = p.Type == api.ParamSecret
+	}
+	oldRows := map[string]api.DataRow{}
+	for _, row := range old.Rows {
+		oldRows[row.RowKey] = row
+	}
+	for _, p := range c.Params {
+		if p.Type == api.ParamSecret || !wasSecret[p.Key] {
+			continue
+		}
+		for _, row := range c.Rows {
+			// A value that the person typed after the change of the type stays.
+			prev, ok := oldRows[row.RowKey]
+			if (ok && row.Values[p.Key] == prev.Values[p.Key]) || row.Values[p.Key] == secretMask {
+				delete(row.Values, p.Key)
+			}
+		}
+	}
+}
+
 func (s *Server) saveCase(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	number := caseNumber(r)
@@ -860,6 +886,7 @@ func (s *Server) saveCase(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		keepSecrets(&in.CaseContent, old)
+		dropRetypedSecrets(&in.CaseContent, old)
 		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent)
 		if err != nil {
 			return err

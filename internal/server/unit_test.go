@@ -366,3 +366,51 @@ func TestParseCaseSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestDropRetypedSecrets(t *testing.T) {
+	old := api.CaseContent{
+		Params: []api.Param{{Key: "cvc", Type: api.ParamSecret}, {Key: "card", Type: api.ParamText}, {Key: "pin", Type: api.ParamSecret}},
+		Rows: []api.DataRow{
+			{RowKey: "a", Values: map[string]string{"cvc": "123", "card": "Visa", "pin": "0000"}},
+			{RowKey: "b", Values: map[string]string{"cvc": "456", "card": "Amex", "pin": "1111"}},
+		},
+	}
+	cur := api.CaseContent{
+		// "cvc" is a text now. "pin" stays a secret.
+		Params: []api.Param{{Key: "cvc", Type: api.ParamText}, {Key: "card", Type: api.ParamText}, {Key: "pin", Type: api.ParamSecret}},
+		Rows: []api.DataRow{
+			{RowKey: "a", Values: map[string]string{"cvc": "123", "card": "Visa", "pin": "0000"}},
+			{RowKey: "b", Values: map[string]string{"cvc": "typed again", "card": "Amex", "pin": "1111"}},
+			{RowKey: "", Values: map[string]string{"cvc": "new row", "card": "JCB"}},
+		},
+	}
+	dropRetypedSecrets(&cur, old)
+	want := []map[string]string{
+		{"card": "Visa", "pin": "0000"},
+		{"cvc": "typed again", "card": "Amex", "pin": "1111"},
+		{"cvc": "new row", "card": "JCB"},
+	}
+	for i, row := range cur.Rows {
+		if !reflect.DeepEqual(row.Values, want[i]) {
+			t.Errorf("row %d: %v, want %v", i+1, row.Values, want[i])
+		}
+	}
+}
+
+func TestGithubFileURL(t *testing.T) {
+	line := 42
+	for _, tc := range []struct {
+		repo, file string
+		line       *int
+		want       string
+	}{
+		{"https://github.com/acme/shop", "tests/pay.spec.ts", &line, "https://github.com/acme/shop/blob/HEAD/tests/pay.spec.ts#L42"},
+		{"github.com/acme/shop.git", "/tests/pay.spec.ts", nil, "https://github.com/acme/shop/blob/HEAD/tests/pay.spec.ts"},
+		{"", "tests/pay.spec.ts", &line, ""},
+		{"https://github.com/acme/shop", "", nil, ""},
+	} {
+		if got := githubFileURL(tc.repo, tc.file, tc.line); got != tc.want {
+			t.Errorf("githubFileURL(%q, %q) = %q, want %q", tc.repo, tc.file, got, tc.want)
+		}
+	}
+}

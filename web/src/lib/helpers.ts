@@ -138,3 +138,46 @@ export function placeholders(steps: Step[]): string[] {
 export function daysLeft(iso: string) {
   return Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000))
 }
+
+/**
+ * Reads CSV text into lines of cells. A cell in double quotes can hold commas,
+ * line ends and "" for one quote. Empty lines are left out.
+ */
+export function parseCSV(text: string): string[][] {
+  const out: string[][] = []
+  let line: string[] = []
+  let cell = ''
+  let quoted = false
+  const endLine = () => {
+    line.push(cell)
+    cell = ''
+    if (line.some((c) => c.trim() !== '')) out.push(line)
+    line = []
+  }
+  const t = text.replace(/^\uFEFF/, '')
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i]
+    if (quoted) {
+      if (ch === '"' && t[i + 1] === '"') {
+        cell += '"'
+        i++
+      } else if (ch === '"') quoted = false
+      else cell += ch
+    } else if (ch === '"' && cell === '') quoted = true
+    else if (ch === ',') {
+      line.push(cell)
+      cell = ''
+    } else if (ch === '\n') endLine()
+    else if (ch !== '\r') cell += ch
+  }
+  if (cell !== '' || line.length > 0) endLine()
+  return out
+}
+
+/** Changes {old} to {new} in a text of a step. */
+export const renamePlaceholder = (text: string, from: string, to: string) => text.split(`{${from}}`).join(`{${to}}`)
+
+/** "1.2 s" or "350 ms" for a duration. */
+export function duration(ms: number) {
+  return ms >= 1000 ? `${Math.round(ms / 100) / 10} s` : `${ms} ms`
+}

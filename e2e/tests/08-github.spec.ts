@@ -193,6 +193,13 @@ test('code drift: the test changed in the repository, and a lead accepts the upd
   await expect(done).toContainText('All in sync with acme/shop.')
   await expect(done).toContainText('1 automated cases')
 
+  // The Code tab of the case shows the test that testgem read, with a link to the file.
+  await page.goto('/p/GHC/cases/1')
+  await page.getByRole('tab', { name: 'Code' }).click()
+  await expect(page.getByLabel('Code of the test')).toContainText("getByRole('button', { name: 'Pay now' })")
+  await expect(page.getByRole('link', { name: 'tests/ghc.spec.ts:3' })).toHaveAttribute('href', 'https://github.com/acme/shop/blob/HEAD/tests/ghc.spec.ts#L3')
+  await expect(page.getByRole('tabpanel')).toContainText('In sync')
+
   // Someone changes the test in the repository.
   await fakeGitHub.files({ 'tests/ghc.spec.ts': spec('GHC', `${payNow}\n  await page.frameLocator('#pay').getByText('Ready').waitFor()`) })
   await fakeAI.clear()

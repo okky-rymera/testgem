@@ -4,8 +4,10 @@ package server_test
 // between the app and the design.
 
 import (
+	"fmt"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/testgem/testgem/internal/api"
@@ -154,4 +156,140 @@ func TestBulkCases(t *testing.T) {
 	vic := newClient(t, a.base)
 	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
 	vic.must(403, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{3}, Priority: "high"}, nil)
+}
+
+// "2 of 3" and the previous and next case are for the folder of the case.
+func TestCaseNeighbors(t *testing.T) {
+	a, _ := threeCases(t)
+	var folder api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase}, &folder)
+	get := func(number int) api.CaseNeighbors {
+		t.Helper()
+		var n api.CaseNeighbors
+		a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases/%d/neighbors", number), nil, &n)
+		return n
+	}
+	num := func(p *int) int {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	if n := get(2); n.Position != 2 || n.Total != 3 || num(n.Prev) != 1 || num(n.Next) != 3 {
+		t.Fatalf("case 2 of 3: %+v", n)
+	}
+	if n := get(1); n.Position != 1 || n.Prev != nil || num(n.Next) != 2 {
+		t.Fatalf("the first case has no previous case: %+v", n)
+	}
+	// Case 2 goes to a folder: cases 1 and 3 are neighbors now.
+	a.must(200, "PATCH", "/api/projects/CHK/cases/2", api.CaseMove{FolderID: &folder.ID}, nil)
+	if n := get(1); n.Total != 2 || num(n.Next) != 3 {
+		t.Fatalf("case 1 after the move of case 2: %+v", n)
+	}
+	if n := get(2); n.Position != 1 || n.Total != 1 || n.Prev != nil || n.Next != nil {
+		t.Fatalf("the only case of a folder: %+v", n)
+	}
+	// An archived case is not in the list, and the others do not count it.
+	yes := true
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{Archived: &yes}, nil)
+	if n := get(3); n.Position != 0 || n.Total != 1 {
+		t.Fatalf("an archived case: %+v", n)
+	}
+	if n := get(1); n.Total != 1 || n.Next != nil {
+		t.Fatalf("case 1 after the archive of case 3: %+v", n)
+	}
+	a.must(404, "GET", "/api/projects/CHK/cases/99/neighbors", nil, nil)
+}
+
+// The Code tab shows the test code that the sync read.
+func TestCaseCode(t *testing.T) {
+	a, _ := driftApp(t)
+	var code api.CaseCode
+	a.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
+	if code.File != "tests/checkout.spec.ts" || !strings.Contains(code.Code, "Pay now") || code.SyncState != "in_sync" ||
+		!strings.HasPrefix(code.URL, "https://github.com/acme/shop/blob/HEAD/tests/checkout.spec.ts") {
+		t.Fatalf("code of the case: %+v", code)
+	}
+	if strings.Contains(code.Code, "test('other'") {
+		t.Fatalf("the code must be the one test of the case, not the file: %s", code.Code)
+	}
+	// A viewer does not get a secret test data value inside the code.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Holds a secret",
+		Params: []api.Param{{Key: "word", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"word": "Pay now"}}}}}, nil)
+	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Vic", Email: "vic@example.test", Role: api.RoleViewer, Password: "viewer pass 1"}, nil)
+	vic := newClient(t, a.base)
+	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
+	vic.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
+	if strings.Contains(code.Code, "Pay now") || !strings.Contains(code.Code, "[secret]") {
+		t.Fatalf("a viewer got the secret value in the code: %s", code.Code)
+	}
+	// A manual case has no code.
+	a.must(200, "GET", "/api/projects/CHK/cases/2/code", nil, &code)
+	if code.File != "" || code.Code != "" || code.URL != "" {
+		t.Fatalf("a manual case has no code: %+v", code)
+	}
+}
+
+// The Results tab shows the case in each run, newest first, with its rows.
+func TestCaseResults(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Steps:  []api.Step{{Kind: api.StepInline, Action: "Pay with {card}."}},
+		Params: []api.Param{{Key: "card", Type: api.ParamText}},
+		Rows:   []api.DataRow{{Values: map[string]string{"card": "Visa"}}, {Values: map[string]string{"card": "Amex"}}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Refund"}}, nil)
+
+	var results []api.CaseRunResult
+	a.must(200, "GET", "/api/projects/CHK/cases/1/results", nil, &results)
+	if len(results) != 0 {
+		t.Fatalf("a case with no run has no results: %+v", results)
+	}
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "First", Environment: "staging"}, &run)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", run.Items[0].Results[0].ID), api.ResultUpdate{Status: "passed"}, nil)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", run.Items[0].Results[1].ID), api.ResultUpdate{Status: "failed"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Second"}, &run)
+
+	a.must(200, "GET", "/api/projects/CHK/cases/1/results", nil, &results)
+	if len(results) != 2 || results[0].Run != 2 || results[0].Status != "untested" || results[1].RunName != "First" ||
+		results[1].Status != "failed" || results[1].Environment != "staging" || results[1].Version != 1 {
+		t.Fatalf("results of case 1: %+v", results)
+	}
+	rows := results[1].Rows
+	if len(rows) != 2 || rows[0].Position != 0 || rows[1].Position != 1 || rows[0].Status != "passed" || rows[1].Status != "failed" || rows[0].RowKey == "" {
+		t.Fatalf("rows of the first run: %+v", rows)
+	}
+	a.must(200, "GET", "/api/projects/CHK/cases/2/results", nil, &results)
+	if len(results) != 2 || len(results[0].Rows) != 1 || results[0].Rows[0].RowKey != "" {
+		t.Fatalf("a case with no data rows has one result for each run: %+v", results)
+	}
+	a.must(404, "GET", "/api/projects/CHK/cases/9/results", nil, nil)
+}
+
+// A secret parameter that becomes a text loses its values: a viewer and the
+// history must never show them.
+func TestSecretParameterToText(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	var c api.Case
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Steps:  []api.Step{{Kind: api.StepInline, Action: "Enter {cvc}."}},
+		Params: []api.Param{{Key: "cvc", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"cvc": "9731"}}}}}, &c)
+	content := c.CaseContent
+	content.Params = []api.Param{{Key: "cvc", Type: api.ParamText}}
+	var saved api.Case // a new value: a decode into c keeps the old map of values
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 1, CaseContent: content}, &saved)
+	if saved.Version != 2 || saved.Rows[0].Values["cvc"] != "" {
+		t.Fatalf("the old secret value must be gone: version %d, rows %+v", saved.Version, saved.Rows)
+	}
+	var raw []map[string]any
+	a.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &raw)
+	if text := fmt.Sprint(raw[0]["changes"], raw[0]["summary"]); strings.Contains(text, "9731") {
+		t.Fatalf("the history shows the old secret value: %s", text)
+	}
 }

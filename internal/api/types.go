@@ -299,6 +299,52 @@ type CaseBulkResult struct {
 	Versions int `json:"versions"`
 }
 
+// CaseNeighbors says where a case is in its folder, for "2 of 24" and the
+// previous and next links. The cases are in the order of their numbers.
+type CaseNeighbors struct {
+	Position int  `json:"position"` // 1 for the first case; 0 for an archived case
+	Total    int  `json:"total"`
+	Prev     *int `json:"prev"`
+	Next     *int `json:"next"`
+}
+
+// CaseCode is the Playwright test of an automated case, as testgem read it
+// from the repository at the last sync.
+type CaseCode struct {
+	File  string `json:"file"`
+	Line  *int   `json:"line"`
+	Title string `json:"title"` // the title of the test in the code
+	// Code is empty when testgem did not read the code yet.
+	Code      string `json:"code"`
+	SyncState string `json:"sync_state"`
+	// URL is the file on GitHub, or empty when the project has no repository.
+	URL string `json:"url"`
+}
+
+// CaseRunResult is the result of a case in one run.
+type CaseRunResult struct {
+	Run         int             `json:"run"`
+	RunName     string          `json:"run_name"`
+	TypeName    string          `json:"type_name"`
+	Source      string          `json:"source"`     // manual | ci
+	RunStatus   string          `json:"run_status"` // open | closed
+	Environment string          `json:"environment"`
+	CreatedAt   time.Time       `json:"created_at"`
+	Version     int             `json:"version"` // the version of the case that ran
+	Status      string          `json:"status"`  // the worst row
+	Rows        []CaseRowResult `json:"rows"`
+}
+
+type CaseRowResult struct {
+	// Position is the place of the data row in the run, from 0.
+	Position int `json:"position"`
+	// RowKey is the data row. It is empty for a case with no data rows.
+	RowKey       string `json:"row_key"`
+	Status       string `json:"status"`
+	FailureLabel string `json:"failure_label"`
+	DurationMS   *int   `json:"duration_ms"`
+}
+
 type FieldChange struct {
 	Field string `json:"field"`
 	Old   string `json:"old"`

@@ -284,6 +284,62 @@ export interface CaseBulkResult {
    */
   versions: number /* int */;
 }
+/**
+ * CaseNeighbors says where a case is in its folder, for "2 of 24" and the
+ * previous and next links. The cases are in the order of their numbers.
+ */
+export interface CaseNeighbors {
+  position: number /* int */; // 1 for the first case; 0 for an archived case
+  total: number /* int */;
+  prev: number /* int */ | null;
+  next: number /* int */ | null;
+}
+/**
+ * CaseCode is the Playwright test of an automated case, as testgem read it
+ * from the repository at the last sync.
+ */
+export interface CaseCode {
+  file: string;
+  line: number /* int */ | null;
+  title: string; // the title of the test in the code
+  /**
+   * Code is empty when testgem did not read the code yet.
+   */
+  code: string;
+  sync_state: string;
+  /**
+   * URL is the file on GitHub, or empty when the project has no repository.
+   */
+  url: string;
+}
+/**
+ * CaseRunResult is the result of a case in one run.
+ */
+export interface CaseRunResult {
+  run: number /* int */;
+  run_name: string;
+  type_name: string;
+  source: string; // manual | ci
+  run_status: string; // open | closed
+  environment: string;
+  created_at: string;
+  version: number /* int */; // the version of the case that ran
+  status: string; // the worst row
+  rows: CaseRowResult[];
+}
+export interface CaseRowResult {
+  /**
+   * Position is the place of the data row in the run, from 0.
+   */
+  position: number /* int */;
+  /**
+   * RowKey is the data row. It is empty for a case with no data rows.
+   */
+  row_key: string;
+  status: string;
+  failure_label: string;
+  duration_ms: number /* int */ | null;
+}
 export interface FieldChange {
   field: string;
   old: string;

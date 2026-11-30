@@ -1,4 +1,4 @@
-import { MoreHorizontal, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, MoreHorizontal, X } from 'lucide-react'
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -7,6 +7,8 @@ import { ApiError, errorText } from '@/api/client'
 import {
   canWrite,
   useCase,
+  useCaseNeighbors,
+  useCaseResults,
   useCreateCase,
   useDuplicateCase,
   useFolders,
@@ -24,11 +26,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, emptyStep, folderPath, placeholders, priorityName } from '@/lib/helpers'
+import { ago, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder } from '@/lib/helpers'
 
+import { Code } from './case-editor/Code'
 import { DataEditor } from './case-editor/Data'
 import { History } from './case-editor/History'
 import { Issues } from './case-editor/Issues'
+import { Results } from './case-editor/Results'
 import { GrowText, StepsEditor } from './case-editor/Steps'
 
 const blank: CaseContent = {
@@ -171,6 +175,15 @@ function Editor(props: {
   const save = useSaveCase(key, saved?.number ?? 0)
   const move = useMoveCase(key, saved?.number ?? 0)
   const duplicate = useDuplicateCase(key, saved?.number ?? 0)
+  const neighbors = useCaseNeighbors(key, saved?.number ?? null)
+  const results = useCaseResults(key, saved?.number ?? null)
+  // The newest result of each data row. The results come newest first.
+  const lastRun = useMemo(() => {
+    const out: Record<string, { status: string; run: number }> = {}
+    for (const r of results.data ?? [])
+      for (const row of r.rows) if (row.row_key && row.status !== 'untested' && !out[row.row_key]) out[row.row_key] = { status: row.status, run: r.run }
+    return out
+  }, [results.data])
 
   const start = useMemo(() => (saved ? content(saved) : blank), [saved])
   const [draft, setDraft] = useState<CaseContent>(start)
@@ -262,6 +275,19 @@ function Editor(props: {
           <b key="c4" className="font-semibold">{id}</b>,
         ]}
       >
+        {saved && neighbors.data && neighbors.data.position > 0 && (
+          <nav aria-label="Cases of this folder" className="flex items-center gap-1 text-[13px] text-muted-foreground">
+            <span className="mr-1 whitespace-nowrap">
+              {neighbors.data.position} of {neighbors.data.total}
+            </span>
+            <Neighbor projectKey={key} number={neighbors.data.prev} label="Previous case">
+              <ChevronLeft aria-hidden />
+            </Neighbor>
+            <Neighbor projectKey={key} number={neighbors.data.next} label="Next case">
+              <ChevronRight aria-hidden />
+            </Neighbor>
+          </nav>
+        )}
         {!readOnly && (
           <>
             {dirty && saved && (
@@ -461,6 +487,8 @@ function Editor(props: {
         <Tabs defaultValue="steps">
           <TabsList>
             <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
+            {saved && <TabsTrigger value="code">Code</TabsTrigger>}
+            {saved && <TabsTrigger value="results">Results{results.data && results.data.length > 0 ? ` · ${results.data.length}` : ''}</TabsTrigger>}
             {saved && <TabsTrigger value="history">History · {saved.versions}</TabsTrigger>}
           </TabsList>
 
@@ -505,10 +533,30 @@ function Editor(props: {
                 onChange={(params, rows) => set({ params, rows })}
                 addRequest={addParam}
                 onAddRequestDone={() => setAddParam(null)}
+                onRename={(from, to) =>
+                  setDraft((d) => ({
+                    ...d,
+                    steps: d.steps.map((st) =>
+                      st.kind === 'shared' ? st : { ...st, action: renamePlaceholder(st.action, from, to), expected: renamePlaceholder(st.expected, from, to) },
+                    ),
+                  }))
+                }
+                lastRun={saved ? lastRun : undefined}
+                projectKey={key}
               />
             </Block>
           </TabsContent>
 
+          {saved && (
+            <TabsContent value="code" className="pt-4">
+              <Code projectKey={key} number={saved.number} />
+            </TabsContent>
+          )}
+          {saved && (
+            <TabsContent value="results" className="pt-4">
+              <Results projectKey={key} number={saved.number} />
+            </TabsContent>
+          )}
           {saved && (
             <TabsContent value="history" className="pt-4">
               <History projectKey={key} number={saved.number} canRestore={canWrite(me) && !saved.archived} />
@@ -517,6 +565,24 @@ function Editor(props: {
         </Tabs>
       </div>
     </form>
+  )
+}
+
+/** A link to the previous or the next case of the folder. With no such case it is a button that is off. */
+function Neighbor(props: { projectKey: string; number: number | null; label: string; children: React.ReactNode }) {
+  if (props.number === null)
+    return (
+      <Button type="button" variant="outline" size="icon" disabled aria-label={`${props.label}: none`}>
+        {props.children}
+      </Button>
+    )
+  const id = `${props.projectKey}-${props.number}`
+  return (
+    <Button asChild variant="outline" size="icon">
+      <Link to={`/p/${props.projectKey}/cases/${props.number}`} aria-label={`${props.label}: ${id}`} title={`${props.label}: ${id}`}>
+        {props.children}
+      </Link>
+    </Button>
   )
 }
 

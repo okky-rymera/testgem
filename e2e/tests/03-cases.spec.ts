@@ -287,7 +287,8 @@ test('test data: parameters, rows, and a secret value that a viewer cannot read'
   await page.getByRole('tab', { name: 'Steps & data' }).click()
   await page.getByRole('button', { name: 'Delete row 1' }).click()
   page.once('dialog', (d) => d.accept())
-  await page.getByRole('button', { name: 'Delete parameter card_pin' }).click()
+  await page.getByRole('button', { name: 'Options for card_pin' }).click()
+  await page.getByRole('menuitem', { name: 'Delete parameter' }).click()
   await expect(page.getByText('1 parameter · 1 row · the case runs once per row')).toBeVisible()
   await page.getByRole('button', { name: 'Save as version 3' }).click()
   await expect(page.getByText('Saved as version 3')).toBeVisible()
@@ -500,6 +501,124 @@ test('a viewer has no checkboxes in the case list', async ({ browser }) => {
   await expect(caseRow(page, 'BVIEW-1')).toBeVisible()
   await expect(page.getByRole('checkbox')).toHaveCount(0)
   await page.context().close()
+})
+
+test('a case has links to the previous and the next case, and tabs for its code and its results', async ({ page }) => {
+  await api.project('Case Tabs', 'TABS')
+  await api.newCase('TABS', 'First case', [['Do it.', 'It works.']])
+  await api.newCase('TABS', 'Pay with {card}', [['Pay with {card}.', 'The order is confirmed.']], {
+    params: [{ key: 'card', type: 'text', options: [] }],
+    rows: [{ row_key: '', values: { card: 'Visa' } }, { row_key: '', values: { card: 'Amex' } }],
+  })
+  await api.newCase('TABS', 'Third case', [['Do it.', 'It works.']])
+  const run = await api.call<T.Run>('POST', '/projects/TABS/runs', { name: 'First round', environment: 'staging', case_numbers: [2] })
+  const results = run.items[0].results
+  await api.call('PUT', `/projects/TABS/runs/1/results/${results[0].id}`, { status: 'passed', actual: '', step_marks: {} })
+  await api.call('PUT', `/projects/TABS/runs/1/results/${results[1].id}`, { status: 'failed', actual: '', step_marks: {} })
+
+  await page.goto('/p/TABS/cases/2')
+  const nav = page.getByRole('navigation', { name: 'Cases of this folder' })
+  await expect(nav).toContainText('2 of 3')
+  await nav.getByRole('link', { name: 'Previous case: TABS-1' }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('First case')
+  await expect(nav).toContainText('1 of 3')
+  // The first case has no previous case.
+  await expect(nav.getByRole('button', { name: 'Previous case: none' })).toBeDisabled()
+  await nav.getByRole('link', { name: 'Next case: TABS-2' }).click()
+  await nav.getByRole('link', { name: 'Next case: TABS-3' }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('Third case')
+  await expect(nav.getByRole('button', { name: 'Next case: none' })).toBeDisabled()
+
+  // A manual case: the Code tab says how a test gets linked.
+  await page.getByRole('tab', { name: 'Code' }).click()
+  await expect(page.getByText('No Playwright test reports for this case.')).toBeVisible()
+  await expect(page.getByLabel('Example of a test with the tag')).toContainText("tag: '@TABS-3'")
+  // A case that no run has.
+  await page.getByRole('tab', { name: 'Results' }).click()
+  await expect(page.getByText('No run has this case yet.')).toBeVisible()
+
+  // The results of case 2, with one mark for each data row.
+  await page.goto('/p/TABS/cases/2')
+  // Each data row shows its last result.
+  await expect(page.getByRole('link', { name: 'Row 1 last run: Passed in RUN-1' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Row 2 last run: Failed in RUN-1' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Results · 1' }).click()
+  const row = page.getByRole('row', { name: /RUN-1 First round/ })
+  await expect(row).toContainText('Failed')
+  await expect(row).toContainText('staging')
+  await expect(row).toContainText('v1')
+  await expect(row.getByRole('img', { name: 'row 1: passed, row 2: failed' })).toBeVisible()
+  await row.getByRole('link', { name: /RUN-1 First round/ }).click()
+  await expect(page).toHaveURL(/\/p\/TABS\/runs\/1$/)
+})
+
+test('a parameter can get another name, place and type, and a CSV file adds rows', async ({ page }) => {
+  await api.project('Param Edit', 'PRM')
+  await api.newCase('PRM', 'Pay with a card', [['Pay with {card} and {pin}.', 'The {card} order is confirmed.']], {
+    params: [
+      { key: 'card', type: 'text', options: [] },
+      { key: 'pin', type: 'secret', options: [] },
+    ],
+    rows: [{ row_key: '', values: { card: 'Visa', pin: '1111' } }],
+  })
+
+  await page.goto('/p/PRM/cases/1')
+  // Rename: the column and the steps change together.
+  await page.getByRole('button', { name: 'Options for card' }).click()
+  await page.getByRole('menuitem', { name: 'Rename or change type' }).click()
+  let dialog = page.getByRole('dialog', { name: 'Change the parameter card' })
+  await dialog.getByLabel('Parameter name').fill('pin')
+  await expect(dialog.getByRole('alert')).toHaveText('The parameter "pin" exists already.')
+  await dialog.getByLabel('Parameter name').fill('Card brand')
+  await dialog.getByRole('button', { name: 'Change parameter' }).click()
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Pay with {card_brand} and {pin}.')
+  await expect(page.getByLabel('Step 1 expected result')).toHaveValue('The {card_brand} order is confirmed.')
+  await expect(page.getByLabel('Row 1 card_brand')).toHaveValue('Visa')
+
+  // Move: the secret column goes to the first place.
+  await page.getByRole('button', { name: 'Options for pin' }).click()
+  await page.getByRole('menuitem', { name: 'Move left' }).click()
+  await expect(page.getByRole('columnheader').nth(1)).toContainText('pin')
+  await page.getByRole('button', { name: 'Options for pin' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Move left' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+
+  // A secret that becomes a text loses its values.
+  await page.getByRole('button', { name: 'Options for pin' }).click()
+  await page.getByRole('menuitem', { name: 'Rename or change type' }).click()
+  dialog = page.getByRole('dialog', { name: 'Change the parameter pin' })
+  await dialog.getByLabel('Type').click()
+  await page.getByRole('option', { name: 'Text' }).click()
+  await expect(dialog.getByRole('status')).toContainText('The secret values of this parameter are removed.')
+  await dialog.getByRole('button', { name: 'Change parameter' }).click()
+  await expect(page.getByLabel('Row 1 pin')).toHaveValue('')
+  await expect(page.getByLabel('Row 1 pin')).toHaveAttribute('type', 'text')
+
+  // A CSV file: the first line holds the names. A name that is new becomes a parameter.
+  await page.getByLabel('CSV file with data rows').setInputFiles({
+    name: 'cards.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('Card brand,Country,pin\nMastercard,"Germany, EU",2222\n"Amex ""Gold""",US,\n\n'),
+  })
+  await expect(page.getByText('Added 2 rows and 1 parameter.')).toBeVisible()
+  await expect(page.getByLabel('Row 2 card_brand')).toHaveValue('Mastercard')
+  await expect(page.getByLabel('Row 2 country')).toHaveValue('Germany, EU')
+  await expect(page.getByLabel('Row 2 pin')).toHaveValue('2222')
+  await expect(page.getByLabel('Row 3 card_brand')).toHaveValue('Amex "Gold"')
+  await expect(page.getByText('3 parameters · 3 rows · the case runs once per row')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Row 3 country')).toHaveValue('US')
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Pay with {card_brand} and {pin}.')
+  // The old secret value is not in the saved case.
+  const saved = await api.call<T.Case>('GET', '/projects/PRM/cases/1')
+  expect(saved.rows[0].values).toEqual({ card_brand: 'Visa' })
+
+  // A file with no values is refused.
+  await page.getByLabel('CSV file with data rows').setInputFiles({ name: 'empty.csv', mimeType: 'text/csv', buffer: Buffer.from('card_brand,country\n') })
+  await expect(page.getByText('The file needs one line with the parameter names')).toBeVisible()
 })
 
 test('a long case list shows 50 cases for each page', async ({ page }) => {
