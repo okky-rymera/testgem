@@ -155,6 +155,8 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - "Send screenshots to the model": build the switch, off by default, screenshots only (no videos). When it is on, the AI gets the screenshots of a failed result for failure triage.
 - "Two approvals for shared steps": leave it out. A change to a shared step goes live at once.
 - Members for each project: build it. A project can be for "project members only", with a role for each member in that project. Admins always have access.
+- Admin › General and Admin › Security have no content in the design. Build this: General has the name of the install (in the menu and the browser tab). Security has the shortest password that is allowed, how many days a sign-in lasts, "sign a member out on all devices", and a list of all API tokens with a delete.
+- Language: English only. "Your settings" gets no language field, because a field with one choice does nothing.
 
 ## Decisions made in the build (the owner has not reviewed these)
 
