@@ -572,9 +572,8 @@ func (s *Server) failureScreenshots(ctx context.Context, runID int64) ([]ai.Imag
 	rows, err := s.pool.Query(ctx, `
 		select a.id::text, a.name, a.content_type, rr.id
 		from run_attachments a join run_results rr on rr.id = a.result_id join run_items i on i.id = rr.run_item_id
-		where i.run_id = $1 and rr.status = 'failed' and rr.failure_label is null
-		  and a.content_type = any($2) and a.size <= $3
-		order by rr.id, a.created_at`, runID, ai.ImageTypes, ai.MaxImageBytes)
+		where i.run_id = $1 and rr.status = 'failed' and rr.failure_label is null and a.size <= $2
+		order by rr.id, a.created_at`, runID, ai.MaxImageBytes)
 	if err != nil {
 		return nil, err
 	}

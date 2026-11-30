@@ -942,8 +942,10 @@ func TestScreenshotsForTriage(t *testing.T) {
 		a.upload(t, "CHK", run.Number, ids[0], "one.png", pngBytes)
 		a.upload(t, "CHK", run.Number, ids[0], "two.png", pngBytes)
 		a.upload(t, "CHK", run.Number, ids[0], "three.png", pngBytes) // more than 2 for one failure
-		// The only file of the second failure is a text file: no picture goes for it.
+		// The second failure has a text file, and a picture that was uploaded as a
+		// text file. The bytes decide: the picture goes, the text does not.
 		a.upload(t, "CHK", run.Number, ids[1], "log.txt", []byte("a log, not a picture"))
+		a.upload(t, "CHK", run.Number, ids[1], "shot.txt", pngBytes)
 		a.upload(t, "CHK", run.Number, ids[2], "passed.png", pngBytes) // the result passed
 		a.ai.pictures = nil
 		a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/runs/%d/close", run.Number), nil, nil)
@@ -966,9 +968,11 @@ func TestScreenshotsForTriage(t *testing.T) {
 		t.Fatalf("the triage must be one request: %d", len(a.ai.pictures))
 	}
 	got := a.ai.pictures[0]
-	// Two pictures of the first failure: not the third, not the text file, not the picture of the passed result.
-	if len(got) != 2 || got[0].MediaType != "image/png" || !bytes.Equal(got[0].Data, pngBytes) ||
-		got[0].Caption != fmt.Sprintf("Screenshot of failure %d (one.png):", ids[0]) || !strings.Contains(got[1].Caption, "two.png") {
+	// Two pictures of the first failure, not the third. The picture of the second failure with the wrong
+	// type goes as a PNG. Not the text file, not the picture of the passed result.
+	if len(got) != 3 || got[0].MediaType != "image/png" || !bytes.Equal(got[0].Data, pngBytes) ||
+		got[0].Caption != fmt.Sprintf("Screenshot of failure %d (one.png):", ids[0]) || !strings.Contains(got[1].Caption, "two.png") ||
+		got[2].Caption != fmt.Sprintf("Screenshot of failure %d (shot.txt):", ids[1]) || got[2].MediaType != "image/png" {
 		t.Fatalf("pictures for the model: %d, captions %q", len(got), captions(got))
 	}
 	if !strings.Contains(a.ai.sent[len(a.ai.sent)-1], "Some failures have a screenshot") {
