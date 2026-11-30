@@ -1022,6 +1022,23 @@ type CaseIssue struct {
 	Title  string `json:"title"`
 	State  string `json:"state"`
 	URL    string `json:"url"`
+	// Criteria are the acceptance criteria that the AI read in the issue, with
+	// the step of the case that covers each one. Null: no check was made.
+	Criteria []Criterion `json:"criteria"`
+	// CheckedAt is when the check was made.
+	CheckedAt *time.Time `json:"checked_at"`
+	// Stale: the case or the text of the issue changed after the check.
+	Stale bool `json:"stale"`
+	// Checking: the AI works on a check now.
+	Checking bool `json:"checking"`
+}
+
+// Criterion is one acceptance criterion of an issue.
+type Criterion struct {
+	Text string `json:"text"`
+	// Step is the number of the step of the case that checks it. 0: no step.
+	Step int    `json:"step"`
+	Note string `json:"note"`
 }
 
 type IssueLinkRequest struct {

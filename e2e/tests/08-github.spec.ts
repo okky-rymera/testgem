@@ -120,6 +120,39 @@ test('a member links GitHub issues to a case', async ({ page }) => {
   await expect(issues.getByRole('link', { name: '#30' })).toBeHidden()
 })
 
+test('the AI checks the acceptance criteria of a linked issue against the steps of the case', async ({ page }) => {
+  await page.goto('/p/GHL/cases/1')
+  const issue = page.getByRole('group', { name: 'Issue 12' })
+  await expect(issue).toBeVisible()
+  await fakeAI.clear()
+  await issue.getByRole('button', { name: 'Check acceptance criteria' }).click()
+  await expect(page.getByText('The AI reads the issue now.')).toBeVisible()
+
+  // The result shows below the issue: a step for a criterion that the case covers, and a gap.
+  const criteria = issue.getByRole('list', { name: 'Acceptance criteria of issue 12' })
+  await expect(criteria.getByRole('listitem')).toHaveCount(2, { timeout: 20_000 })
+  await expect(issue).toContainText('The AI read 2 acceptance criteria')
+  await expect(criteria.getByRole('listitem').nth(0)).toContainText('The default saved card is selected. · this case, step 1')
+  await expect(criteria.getByRole('listitem').nth(1)).toContainText('An expired saved card cannot be used. · no step of this case covers it')
+  // The model got the text of the issue and the steps of the case.
+  const [request] = (await fakeAI.requests()).filter((r) => r.required.includes('criteria'))
+  expect(request.user).toContain('The issue #12')
+  expect(request.user).toContain('The test case GHL-1')
+  // The check is not a change: the case has no new version, and the AI inbox has no proposal.
+  await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
+  expect((await api.inbox('GHL')).items).toHaveLength(0)
+
+  // For a gap, the draft dialog opens with the issue. The drafts go to the AI inbox, and the case is not saved.
+  await issue.getByRole('button', { name: 'Draft cases for #12 with AI' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Draft cases with AI' })
+  await expect(dialog.getByRole('tab', { name: 'From a GitHub issue' })).toHaveAttribute('aria-selected', 'true')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  // The case of this project is used by later tests, so this test does not change it.
+  // The server test covers "a change of the case makes the check old".
+  await expect(issue.getByRole('button', { name: 'Check again' })).toBeVisible()
+})
+
 test('the AI drafts cases from a GitHub issue, and an accepted draft is linked to the issue', async ({ page }) => {
   await api.project('GitHub Drafts', 'GHD', { repo_url: 'acme/shop' })
   await fakeAI.clear()

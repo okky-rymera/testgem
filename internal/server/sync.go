@@ -812,7 +812,15 @@ func (s *Server) listCaseIssues(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	rows, err := s.pool.Query(r.Context(), `select repo, number, title, state, url from case_issues where case_id = $1 order by number`, id)
+	// A check is old when the case has another version now, or when the sync
+	// found another text of the issue (body_hash) after the check.
+	rows, err := s.pool.Query(r.Context(), `
+		select ci.repo, ci.number, ci.title, ci.state, ci.url, ci.criteria, ci.criteria_at,
+		       ci.criteria is not null and (ci.criteria_case_version <> v.version
+		           or (ci.criteria_body_hash <> ci.body_hash and ci.synced_at > ci.criteria_at)),
+		       `+criteriaWaiting+`
+		from case_issues ci join test_cases c on c.id = ci.case_id join case_versions v on v.id = c.current_version_id
+		where ci.case_id = $1 order by ci.number`, id)
 	if err != nil {
 		fail(w, r, err)
 		return

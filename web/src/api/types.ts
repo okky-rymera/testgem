@@ -1086,6 +1086,34 @@ export interface CaseIssue {
   title: string;
   state: string;
   url: string;
+  /**
+   * Criteria are the acceptance criteria that the AI read in the issue, with
+   * the step of the case that covers each one. Null: no check was made.
+   */
+  criteria: Criterion[];
+  /**
+   * CheckedAt is when the check was made.
+   */
+  checked_at: string | null;
+  /**
+   * Stale: the case or the text of the issue changed after the check.
+   */
+  stale: boolean;
+  /**
+   * Checking: the AI works on a check now.
+   */
+  checking: boolean;
+}
+/**
+ * Criterion is one acceptance criterion of an issue.
+ */
+export interface Criterion {
+  text: string;
+  /**
+   * Step is the number of the step of the case that checks it. 0: no step.
+   */
+  step: number /* int */;
+  note: string;
 }
 export interface IssueLinkRequest {
   issue: string;

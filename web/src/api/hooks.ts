@@ -736,6 +736,8 @@ export const useCaseIssues = (key: string, number: number) =>
   useQuery({
     queryKey: ['case-issues', key, number],
     queryFn: () => api<CaseIssue[]>('GET', `/projects/${key}/cases/${number}/issues`),
+    // While the AI checks an issue, ask again every few seconds.
+    refetchInterval: (q) => (q.state.data?.some((i) => i.checking) ? 3000 : false),
   })
 
 export function useCaseIssueActions(key: string, number: number) {
@@ -749,6 +751,11 @@ export function useCaseIssueActions(key: string, number: number) {
     unlink: useMutation({
       mutationFn: (issue: number) => api<CaseIssue[]>('DELETE', `/projects/${key}/cases/${number}/issues/${issue}`),
       onSuccess: done,
+    }),
+    /** Asks the AI which step of the case covers each acceptance criterion of the issue. */
+    check: useMutation({
+      mutationFn: (issue: number) => api<Queued>('POST', `/projects/${key}/cases/${number}/issues/${issue}/check`),
+      onSuccess: () => qc.invalidateQueries({ queryKey: ['case-issues', key, number] }),
     }),
   }
 }

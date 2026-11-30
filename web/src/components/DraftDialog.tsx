@@ -12,15 +12,17 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 /** Asks the AI to draft test cases from a pasted text or from a GitHub issue. */
-export function DraftDialog(props: { projectKey: string; folderId: number | null; onClose: () => void }) {
+/** issue: the dialog starts on "From a GitHub issue", with this issue filled in. */
+export function DraftDialog(props: { projectKey: string; folderId: number | null; issue?: string; onClose: () => void }) {
   const draft = useDraftWithAI(props.projectKey)
-  const [from, setFrom] = useState('text')
+  const [from, setFrom] = useState(props.issue ? 'issue' : 'text')
   const [text, setText] = useState('')
-  const [issue, setIssue] = useState('')
+  const [issue, setIssue] = useState(props.issue ?? '')
   const error = draft.error instanceof ApiError ? draft.error : null
 
   function submit(e: FormEvent) {
     e.preventDefault()
+    e.stopPropagation() // the dialog can be inside the form of a case
     draft.mutate(
       { text: from === 'text' ? text : '', issue: from === 'issue' ? issue : '', folder_id: props.folderId },
       {

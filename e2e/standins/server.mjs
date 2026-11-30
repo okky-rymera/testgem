@@ -81,6 +81,13 @@ function aiAnswer(required, user) {
       steps: [{ action: 'Select Pay now and wait for the payment frame.', expected: 'The order is confirmed.', shared_number: null }],
     }
   if (has('body')) return { title: 'Order page shows the wrong currency', body: '## What happens\nWrong currency.' }
+  if (has('criteria'))
+    return {
+      criteria: [
+        { text: 'The default saved card is selected.', step: 1, note: 'Step 1 selects the card.' },
+        { text: 'An expired saved card cannot be used.', step: 0, note: 'No step uses an expired card.' },
+      ],
+    }
   if (has('rows')) {
     const row = (why, pairs) => ({ why, values: Object.entries(pairs).map(([name, value]) => ({ name, value })) })
     return {
