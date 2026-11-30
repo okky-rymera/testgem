@@ -124,7 +124,7 @@ export function DataEditor(props: {
   return (
     <div className="flex flex-col gap-3">
       {linked && (
-        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-[#C7D3FB] bg-[#F7F9FF] px-3 py-2 text-[13px] text-blue-dark">
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-line bg-blue-faint px-3 py-2 text-[13px] text-blue-dark">
           <span className="flex-1">
             This case uses the data set <b className="font-semibold">{props.dataSet?.name}</b>. A change to the data set changes each case that uses it.
           </span>
@@ -188,13 +188,13 @@ export function DataEditor(props: {
         <div className="overflow-x-auto rounded-xl border">
           <table className="w-full min-w-max border-collapse text-sm">
             <thead>
-              <tr className="border-b bg-[#FAFAF8] text-left text-xs text-muted-foreground">
+              <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground">
                 <th className="w-11 px-3 py-2.5 font-semibold">#</th>
                 {params.map((p, i) => (
                   <th key={p.key} className="px-3 py-2 font-semibold">
                     <span className="flex items-center gap-1.5">
                       <span className="font-mono text-foreground">{p.key}</span>
-                      {p.type !== 'text' && <span className="rounded bg-[#EEEDE8] px-1.5 py-px text-[10px] font-medium">{p.type}</span>}
+                      {p.type !== 'text' && <span className="rounded bg-accent px-1.5 py-px text-[10px] font-medium">{p.type}</span>}
                       {!props.usedInSteps.includes(p.key) && (
                         <span title="No step uses this parameter yet." className="rounded bg-amber-soft px-1.5 py-px text-[10px] font-medium text-amber">
                           not used
@@ -255,7 +255,7 @@ export function DataEditor(props: {
                 </tr>
               )}
               {rows.map((row, r) => (
-                <tr key={r} className="border-b border-[#F0EFEA] last:border-b-0">
+                <tr key={r} className="border-b border-line-soft last:border-b-0">
                   <td className="px-3 text-[13px] text-muted-foreground">{r + 1}</td>
                   {params.map((p) => (
                     <td key={p.key} className="p-1.5">
@@ -375,7 +375,7 @@ function FillButton(props: { projectKey: string; number: number; unsaved: boolea
       type="button"
       variant="outline"
       size="sm"
-      className="border-[#C7D3FB] bg-blue-soft text-blue-dark hover:bg-[#DDE6FF] hover:text-blue-dark"
+      className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark"
       disabled={props.unsaved || waiting || ask.isPending}
       title={props.unsaved ? 'Save the case first. The AI reads the saved case.' : 'The AI reads the steps and the rows of this case, without the secret values, and suggests new rows.'}
       onClick={() => ask.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
@@ -393,7 +393,7 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
   if (rows.length === 0) return null
   const shown = props.params.filter((p) => p.type !== 'secret')
   return (
-    <section aria-label="Rows that the AI suggests" className="flex flex-col gap-2 rounded-xl border border-[#C7D3FB] bg-[#F7F9FF] p-3">
+    <section aria-label="Rows that the AI suggests" className="flex flex-col gap-2 rounded-xl border border-blue-line bg-blue-faint p-3">
       <div className="flex flex-wrap items-center gap-2 text-[13px] text-blue-dark">
         <Sparkles className="size-4" aria-hidden />
         <b className="font-semibold">The AI suggests {rows.length === 1 ? 'this row' : 'these rows'}</b>

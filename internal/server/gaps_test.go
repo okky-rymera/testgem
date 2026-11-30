@@ -1351,3 +1351,50 @@ func TestInstallSettings(t *testing.T) {
 		}
 	}
 }
+
+// "Your settings": a member chooses a time zone and an appearance.
+func TestUserPrefs(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	var session api.Session
+	a.must(200, "GET", "/api/session", nil, &session)
+	if session.Prefs == nil || session.Prefs.TimeZone != "" || session.Prefs.Theme != "system" {
+		t.Fatalf("choices of a new member: %+v", session.Prefs)
+	}
+	a.must(200, "PATCH", "/api/me", api.ProfileUpdate{TimeZone: ptr("Asia/Makassar"), Theme: ptr("dark")}, nil)
+	a.must(200, "GET", "/api/session", nil, &session)
+	if session.Prefs.TimeZone != "Asia/Makassar" || session.Prefs.Theme != "dark" {
+		t.Fatalf("after the change: %+v", session.Prefs)
+	}
+	// One field at a time keeps the other. An empty time zone is the time zone of the browser.
+	a.must(200, "PATCH", "/api/me", api.ProfileUpdate{TimeZone: ptr("")}, nil)
+	a.must(200, "GET", "/api/session", nil, &session)
+	if session.Prefs.TimeZone != "" || session.Prefs.Theme != "dark" {
+		t.Fatalf("after the empty time zone: %+v", session.Prefs)
+	}
+	for _, bad := range []api.ProfileUpdate{{TimeZone: ptr("Mars/Olympus")}, {TimeZone: ptr("Local")}, {Theme: ptr("pink")}} {
+		a.must(422, "PATCH", "/api/me", bad, nil)
+	}
+	// The choices are for one member.
+	lena := a.tester(t)
+	lena.must(200, "GET", "/api/session", nil, &session)
+	if session.Prefs.Theme != "system" {
+		t.Fatalf("the choice of the admin changed Lena: %+v", session.Prefs)
+	}
+	// A visitor has no choices.
+	newClient(t, a.base).must(200, "GET", "/api/session", nil, &session)
+	if session.Prefs != nil {
+		t.Fatalf("a visitor has choices: %+v", session.Prefs)
+	}
+	// Each member sees which model the install uses, and nothing with no key.
+	var st api.AIStatus
+	lena.must(200, "GET", "/api/ai/status", nil, &st)
+	if st.Model != "" || st.State != "off" {
+		t.Fatalf("AI status with no key: %+v", st)
+	}
+	a.setKey(t)
+	lena.must(200, "GET", "/api/ai/status", nil, &st)
+	if st.Model != "claude-sonnet-5-5" {
+		t.Fatalf("AI status with a key: %+v", st)
+	}
+}

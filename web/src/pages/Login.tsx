@@ -141,7 +141,7 @@ export function Login() {
         <p className="text-xs text-muted-foreground">Self-hosted</p>
       </div>
 
-      <div className="flex flex-[1_1_520px] flex-col justify-center gap-9 bg-primary px-6 py-16 text-[#F4F4F1] sm:px-14">
+      <div className="flex flex-[1_1_520px] flex-col justify-center gap-9 bg-code px-6 py-16 text-[#F4F4F1] sm:px-14">
         <div className="flex max-w-[520px] flex-col gap-3.5">
           <span className="font-mono text-xs tracking-wider text-[#A9B8F5]">AI-FIRST TEST MANAGEMENT</span>
           <h2 className="font-display text-[40px] leading-[1.1] font-semibold tracking-tight">

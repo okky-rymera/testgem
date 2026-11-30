@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the time zone names, for a server with no zone files
 
 	"github.com/testgem/testgem/internal/ai"
 	"github.com/testgem/testgem/internal/config"

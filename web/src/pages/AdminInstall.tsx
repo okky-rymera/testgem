@@ -162,7 +162,7 @@ function Tokens() {
             </thead>
             <tbody>
               {tokens.data.map((t) => (
-                <tr key={t.id} className="border-b border-[#F0EFEA] last:border-b-0 [&>td]:py-2 [&>td]:pr-3">
+                <tr key={t.id} className="border-b border-line-soft last:border-b-0 [&>td]:py-2 [&>td]:pr-3">
                   <td>
                     <span className="font-medium">{t.name}</span> <span className="font-mono text-xs text-muted-foreground">tgm_…{t.hint}</span>
                   </td>

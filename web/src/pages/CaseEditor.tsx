@@ -367,7 +367,7 @@ function Editor(props: {
         )}
 
         {saved?.review_state === 'draft' && !saved.archived && (
-          <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-[#C7D3FB] bg-[#F7F9FF] px-4 py-3 text-[13px] text-blue-dark">
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-line bg-blue-faint px-4 py-3 text-[13px] text-blue-dark">
             <span className="flex-1">
               <b className="font-semibold">The AI wrote this case.</b> It is a draft: it is not in runs until someone accepts it. You can change it here first.
             </span>
@@ -389,12 +389,12 @@ function Editor(props: {
 
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded bg-[#F1F0EC] px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>
+            <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>
             {saved && <StatusPill c={saved} />}
-            {saved?.archived && <Pill className="bg-[#EEEDE8] text-ink-soft">Archived</Pill>}
+            {saved?.archived && <Pill className="bg-accent text-ink-soft">Archived</Pill>}
             {saved?.quarantined && (
               <span title="This case still runs, but it does not count for the pass rule of a run.">
-                <Pill className="bg-[#F0EBFA] text-[#5B34B5]">Quarantined</Pill>
+                <Pill className="bg-purple-soft text-purple">Quarantined</Pill>
               </span>
             )}
             {draft.rows.length > 0 && (

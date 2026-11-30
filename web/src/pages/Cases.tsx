@@ -102,7 +102,7 @@ export function Cases() {
       <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Test cases']}>
         {canWrite(me) && (
           <>
-            <Button variant="outline" className="border-[#C7D3FB] bg-blue-soft text-blue-dark hover:bg-[#DDE6FF] hover:text-blue-dark" onClick={() => setDrafting(true)}>
+            <Button variant="outline" className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark" onClick={() => setDrafting(true)}>
               <Sparkles aria-hidden /> Draft cases with AI
             </Button>
             <Button asChild>
@@ -176,8 +176,8 @@ export function Cases() {
             [
               ['draft', 'AI drafts to review', counts.data?.drafts, 'bg-blue'],
               ['drifted', 'Drifted from code', counts.data?.drifted, 'bg-amber'],
-              ['flaky', 'Flaky', counts.data?.flaky, 'bg-[#6941C6]'],
-              ['manual', 'Manual only', counts.data?.manual, 'bg-[#5E6068]'],
+              ['flaky', 'Flaky', counts.data?.flaky, 'bg-purple'],
+              ['manual', 'Manual only', counts.data?.manual, 'bg-muted-foreground'],
             ] as const
           ).map(([value, name, n, dot]) => (
             <FolderRow
@@ -293,7 +293,7 @@ export function Cases() {
           ) : (
             <div className="overflow-x-auto">
               <div className="min-w-[920px]">
-                <div className="flex items-center border-b bg-[#FAFAF8]">
+                <div className="flex items-center border-b bg-surface-soft">
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
                       <Checkbox
@@ -314,7 +314,7 @@ export function Cases() {
                 </div>
                 </div>
                 {cases.data?.cases.map((c) => (
-                  <div key={c.number} className={cn('flex items-center border-b border-[#F0EFEA] hover:bg-[#FAFAF8]', selected.includes(c.number) && 'bg-blue-soft/60')}>
+                  <div key={c.number} className={cn('flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
                       <Checkbox
@@ -334,7 +334,7 @@ export function Cases() {
                     <span className="truncate text-sm font-medium">{c.title}</span>
                     <span className="flex flex-wrap items-center gap-1">
                       <StatusPill c={c} />
-                      {c.quarantined && <Pill className="bg-[#F0EBFA] text-[#5B34B5]">Quarantined</Pill>}
+                      {c.quarantined && <Pill className="bg-purple-soft text-purple">Quarantined</Pill>}
                     </span>
                     <span className="text-ink-soft">{priorityName[c.priority]}</span>
                     <span className="flex min-w-0 items-center gap-1 overflow-hidden">
@@ -342,7 +342,7 @@ export function Cases() {
                         <Tag key={t}>{t}</Tag>
                       ))}
                       {c.tags.length > 2 && (
-                        <span title={c.tags.slice(2).join(', ')} className="rounded border border-[#C9C8C1] px-1.5 text-xs font-medium text-ink-soft">
+                        <span title={c.tags.slice(2).join(', ')} className="rounded border border-line-strong px-1.5 text-xs font-medium text-ink-soft">
                           +{c.tags.length - 2}
                         </span>
                       )}

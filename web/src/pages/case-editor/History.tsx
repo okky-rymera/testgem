@@ -79,12 +79,12 @@ export function History(props: { projectKey: string; number: number; canRestore:
         {shown.map((v) => {
           const expanded = open === v.version
           return (
-            <li key={v.version} className="border-b border-[#F0EFEA] last:border-b-0">
+            <li key={v.version} className="border-b border-line-soft last:border-b-0">
               <button
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => setOpen(expanded ? null : v.version)}
-                className="flex w-full items-start gap-3 px-1 py-3.5 text-left hover:bg-[#FAFAF8]"
+                className="flex w-full items-start gap-3 px-1 py-3.5 text-left hover:bg-surface-soft"
               >
                 <span className="w-9 shrink-0 pt-0.5 font-mono text-xs text-muted-foreground">v{v.version}</span>
                 {v.author_kind === 'ai' ? (
@@ -103,7 +103,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
                     {who(v)} · <time dateTime={v.created_at} title={new Date(v.created_at).toLocaleString()}>{ago(v.created_at)}</time>
                   </span>
                 </span>
-                <span className="rounded bg-[#F1F0EC] px-2 py-0.5 text-xs text-ink-soft">{sourceName[v.source] ?? v.source}</span>
+                <span className="rounded bg-muted px-2 py-0.5 text-xs text-ink-soft">{sourceName[v.source] ?? v.source}</span>
               </button>
 
               {expanded && (
@@ -112,7 +112,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
                   {v.changes.length === 0 ? (
                     <p className="text-[13px] text-muted-foreground">{v.version === 1 ? 'The first version of the case.' : 'The content is the same as the version before.'}</p>
                   ) : (
-                    <dl className="flex flex-col gap-2 rounded-lg border bg-[#FAFAF8] p-3 text-[13px]">
+                    <dl className="flex flex-col gap-2 rounded-lg border bg-surface-soft p-3 text-[13px]">
                       {v.changes.map((ch, i) => (
                         <div key={i} className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[130px_1fr]">
                           <dt className="font-medium text-muted-foreground">{ch.field}</dt>

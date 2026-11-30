@@ -139,6 +139,14 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	if c, err := s.install(r.Context()); err == nil {
 		out.InstallName = c.Name
 	}
+	if out.User != nil {
+		var p api.Prefs
+		if err := s.pool.QueryRow(r.Context(), `select time_zone, theme from users where id = $1`, out.User.ID).Scan(&p.TimeZone, &p.Theme); err != nil {
+			fail(w, r, err)
+			return
+		}
+		out.Prefs = &p
+	}
 	if out.User == nil {
 		n, err := s.userCount(r.Context())
 		if err != nil {
@@ -437,6 +445,28 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		me.Name = name
+	}
+	if in.TimeZone != nil {
+		zone := strings.TrimSpace(*in.TimeZone)
+		// "Local" is the zone of the server: it is not a choice for a member.
+		if _, err := time.LoadLocation(zone); zone != "" && (err != nil || zone == "Local") {
+			writeFieldError(w, "time_zone", "Choose a time zone from the list.")
+			return
+		}
+		if _, err := s.pool.Exec(ctx, `update users set time_zone = $2 where id = $1`, me.ID, zone); err != nil {
+			fail(w, r, err)
+			return
+		}
+	}
+	if in.Theme != nil {
+		if !slices.Contains([]string{"system", "light", "dark"}, *in.Theme) {
+			writeFieldError(w, "theme", "Choose an appearance from the list.")
+			return
+		}
+		if _, err := s.pool.Exec(ctx, `update users set theme = $2 where id = $1`, me.ID, *in.Theme); err != nil {
+			fail(w, r, err)
+			return
+		}
 	}
 	if in.NewPassword != "" {
 		if min := s.passwordMin(r.Context()); len(in.NewPassword) < min || len(in.NewPassword) > 72 {

@@ -17,7 +17,7 @@ export function ResultBar({ counts, className }: { counts: RunCounts; className?
   const parts = (['passed', 'failed', 'blocked', 'skipped', 'untested'] as const).filter((k) => counts[k] > 0)
   const label = parts.map((k) => `${counts[k]} ${resultName[k].toLowerCase()}`).join(', ')
   return (
-    <span role="img" aria-label={label || 'No cases'} title={label} className={cn('flex h-1.5 overflow-hidden rounded-full bg-[#E2E1DA]', className)}>
+    <span role="img" aria-label={label || 'No cases'} title={label} className={cn('flex h-1.5 overflow-hidden rounded-full bg-track', className)}>
       {parts.map((k) => (
         <span key={k} className={resultColor[k]} style={{ width: `${(counts[k] / counts.total) * 100}%` }} />
       ))}

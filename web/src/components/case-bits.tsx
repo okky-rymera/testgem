@@ -18,7 +18,7 @@ export function StatusPill({ c }: { c: CaseState }) {
 
 export function Tag({ children }: { children: React.ReactNode }) {
   return (
-    <span className="rounded bg-[#E2E1DA] px-2 py-0.5 text-xs font-medium whitespace-nowrap text-[#26282D]">
+    <span className="rounded bg-track px-2 py-0.5 text-xs font-medium whitespace-nowrap text-foreground">
       {children}
     </span>
   )
@@ -26,7 +26,7 @@ export function Tag({ children }: { children: React.ReactNode }) {
 
 export function Avatar({ name }: { name: string }) {
   return (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#EEEDE8] text-[10px] font-bold">
+    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-[10px] font-bold">
       {initials(name)}
     </span>
   )

@@ -180,7 +180,7 @@ export function Projects() {
             <span className="text-[13px] text-muted-foreground">
               {projects.length} {projects.length === 1 ? 'project' : 'projects'}
             </span>
-            <span className="h-px flex-1 bg-[#EEEDE8]" />
+            <span className="h-px flex-1 bg-accent" />
             {group && canManage(me) && (
               <span className="flex gap-3 text-[13px] text-muted-foreground">
                 <button type="button" className="hover:text-foreground hover:underline" onClick={() => setRenaming(group)}>
@@ -216,7 +216,7 @@ export function Projects() {
                   setDragged(null)
                   setOver(null)
                 }}
-                className={cn('relative flex flex-col gap-3.5 rounded-xl border bg-card p-[18px] hover:border-[#C9C8C1]', dragged === p.key && 'opacity-50')}
+                className={cn('relative flex flex-col gap-3.5 rounded-xl border bg-card p-[18px] hover:border-line-strong', dragged === p.key && 'opacity-50')}
               >
                 <div className="flex items-start gap-2">
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -238,7 +238,7 @@ export function Projects() {
                     onClick={() => star.mutate({ key: p.key, on: !p.card?.starred }, { onError: (err) => toast.error(errorText(err)) })}
                     className="relative z-10 -m-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
-                    <Star className={cn('size-4', p.card?.starred && 'fill-[#C99A2E] text-[#C99A2E]')} aria-hidden />
+                    <Star className={cn('size-4', p.card?.starred && 'fill-star text-star')} aria-hidden />
                   </button>
                 </div>
                 {p.card?.last_run ? (
@@ -247,7 +247,7 @@ export function Projects() {
                       <span className="truncate">Last run · {ago(p.card.last_run.closed_at)}</span>
                       <span className="shrink-0 font-medium text-foreground">{p.card.last_run.pass_rate}% passed</span>
                     </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-[#E2E1DA]" aria-hidden>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-track" aria-hidden>
                       <div className={cn('h-full rounded-full', p.card.last_run.rule_met ? 'bg-green' : 'bg-red')} style={{ width: `${p.card.last_run.pass_rate}%` }} />
                     </div>
                   </div>

@@ -11,12 +11,12 @@ import { cn } from '@/lib/utils'
 type Topic = { id: string; title: string; summary: string; body: React.ReactNode }
 
 function Code({ children }: { children: React.ReactNode }) {
-  return <code className="rounded bg-[#F1F0EC] px-1.5 py-0.5 font-mono text-[13px]">{children}</code>
+  return <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[13px]">{children}</code>
 }
 
 function Block({ label, children }: { label: string; children: string }) {
   return (
-    <pre aria-label={label} className="overflow-x-auto rounded-[10px] bg-foreground px-4 py-3 font-mono text-[13px] leading-relaxed text-[#E6E6E2]">
+    <pre aria-label={label} className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
       {children}
     </pre>
   )
@@ -510,7 +510,7 @@ export function Help() {
             {topic.body}
             <div className="mt-6 flex flex-wrap justify-between gap-3 border-t pt-5 text-sm">
               {at > 0 ? (
-                <Link to={`/help/${all[at - 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 hover:border-[#C9C8C1]">
+                <Link to={`/help/${all[at - 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 hover:border-line-strong">
                   <span className="text-xs text-muted-foreground">Previous</span>
                   <span className="font-semibold">{all[at - 1].title}</span>
                 </Link>
@@ -518,7 +518,7 @@ export function Help() {
                 <span className="flex-[1_1_200px]" />
               )}
               {at < all.length - 1 && (
-                <Link to={`/help/${all[at + 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 text-right hover:border-[#C9C8C1]">
+                <Link to={`/help/${all[at + 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 text-right hover:border-line-strong">
                   <span className="text-xs text-muted-foreground">Next</span>
                   <span className="font-semibold">{all[at + 1].title}</span>
                 </Link>

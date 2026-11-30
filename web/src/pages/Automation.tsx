@@ -35,7 +35,7 @@ export function AutomationPage() {
         {auto.isError && <p className="text-sm text-red">{errorText(auto.error)}</p>}
         {sync.error && <p className="text-sm text-red">{errorText(sync.error)}</p>}
         {sync.data && (
-          <div role="status" className="flex flex-col gap-1 rounded-xl border border-[#C7D3FB] bg-[#F7F9FF] px-4 py-3 text-[13px] text-blue-dark">
+          <div role="status" className="flex flex-col gap-1 rounded-xl border border-blue-line bg-blue-faint px-4 py-3 text-[13px] text-blue-dark">
             <b className="font-semibold">Sync done.</b>
             {sync.data.messages.map((m, i) => (
               <span key={i}>{m}</span>
@@ -66,7 +66,7 @@ export function AutomationPage() {
         {a?.last_run && (
           <section className="flex flex-col gap-3">
             <h2 className="font-display text-xl font-semibold">Last report from CI</h2>
-            <Link to={`/p/${key}/runs/${a.last_run.number}`} className="flex flex-wrap items-center gap-3 rounded-xl border p-4 hover:border-[#C9C8C1]">
+            <Link to={`/p/${key}/runs/${a.last_run.number}`} className="flex flex-wrap items-center gap-3 rounded-xl border p-4 hover:border-line-strong">
               <RunStatus run={a.last_run} />
               <span className="text-sm font-medium">{a.last_run.name}</span>
               <span className="font-mono text-xs text-muted-foreground">
@@ -97,7 +97,7 @@ export function AutomationPage() {
               {a.pipelines.map((p) => {
                 const state = p.last_status === 'open' ? 'In progress' : p.rule_met ? 'Passing' : 'Failing'
                 return (
-                  <li key={`${p.type_name}@${p.branch}`} className="flex flex-wrap items-center gap-3 border-b border-[#F0EFEA] px-4 py-2.5 text-sm last:border-b-0">
+                  <li key={`${p.type_name}@${p.branch}`} className="flex flex-wrap items-center gap-3 border-b border-line-soft px-4 py-2.5 text-sm last:border-b-0">
                     <span className={cn('size-2 shrink-0 rounded-full', p.last_status === 'open' ? 'bg-blue' : p.rule_met ? 'bg-green' : 'bg-red')} aria-hidden />
                     <span className="font-medium">{p.type_name || 'No run type'}</span>
                     {p.branch && <span className="font-mono text-xs text-muted-foreground">{p.branch}</span>}
@@ -151,7 +151,7 @@ export function AutomationPage() {
                       { onSuccess: () => toast.success(a.auto_quarantine ? 'Automatic quarantine is off' : 'Automatic quarantine is on'), onError: (err) => toast.error(errorText(err)) },
                     )
                   }
-                  className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60', a.auto_quarantine ? 'bg-blue' : 'bg-[#C9C8C1]')}
+                  className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60', a.auto_quarantine ? 'bg-blue' : 'bg-line-strong')}
                 >
                   <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform', a.auto_quarantine && 'translate-x-5')} />
                 </button>
@@ -203,7 +203,7 @@ export function AutomationPage() {
             </div>
             <ul className="flex flex-col overflow-hidden rounded-xl border">
               {a.unlinked.map((t, i) => (
-                <li key={i} className="flex flex-wrap items-center gap-3 border-b border-[#F0EFEA] px-4 py-2.5 last:border-b-0">
+                <li key={i} className="flex flex-wrap items-center gap-3 border-b border-line-soft px-4 py-2.5 last:border-b-0">
                   <Pill className={resultPill[t.status] ?? resultPill.skipped}>{resultName[t.status] ?? t.status}</Pill>
                   <span className="text-sm font-medium">{t.title}</span>
                   <span className="font-mono text-xs text-muted-foreground">
@@ -267,7 +267,7 @@ function Tile({ n, title, text, warn }: { n: number; title: string; text: string
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
     <li className="grid grid-cols-[28px_1fr] gap-x-2">
-      <span className="flex size-6 items-center justify-center rounded-full bg-[#EEEDE8] text-xs font-semibold">{n}</span>
+      <span className="flex size-6 items-center justify-center rounded-full bg-accent text-xs font-semibold">{n}</span>
       <div className="flex min-w-0 flex-col gap-2">
         <span className="font-medium">{title}</span>
         {children}
@@ -277,5 +277,5 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 }
 
 function Code({ children }: { children: React.ReactNode }) {
-  return <pre className="overflow-x-auto rounded-lg bg-primary px-3 py-2.5 font-mono text-[13px] leading-relaxed text-[#F4F4F1]">{children}</pre>
+  return <pre className="overflow-x-auto rounded-lg bg-code px-3 py-2.5 font-mono text-[13px] leading-relaxed text-code-fg">{children}</pre>
 }

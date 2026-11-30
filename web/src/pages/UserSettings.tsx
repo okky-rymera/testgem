@@ -1,9 +1,10 @@
 import { Check, Copy } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { useMe, usePasswordMin, useTokenActions, useTokens, useUpdateProfile } from '@/api/hooks'
+import { useAIStatus, useMe, usePasswordMin, useSession, useTokenActions, useTokens, useUpdateProfile } from '@/api/hooks'
 import type { Token } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
@@ -64,6 +65,112 @@ function Profile() {
   )
 }
 
+const themes: [string, string, string][] = [
+  ['system', 'As the device', 'Light or dark, as your device is set.'],
+  ['light', 'Light', ''],
+  ['dark', 'Dark', ''],
+]
+
+/** The time zones that the browser knows, for example "Asia/Makassar". An old browser gives none. */
+function timeZones(): string[] {
+  try {
+    return Intl.supportedValuesOf('timeZone')
+  } catch {
+    return []
+  }
+}
+
+/** The appearance and the time zone. Each change is saved at once. */
+function Preferences() {
+  const prefs = useSession().data?.prefs
+  const update = useUpdateProfile()
+  const zones = timeZones()
+  const device = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (!prefs) return null
+  const save = (patch: { theme?: string; time_zone?: string }, done: string) =>
+    update.mutate(patch, { onSuccess: () => toast.success(done), onError: (err) => toast.error(errorText(err)) })
+  return (
+    <section aria-labelledby="prefs" className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 id="prefs" className="font-display text-xl font-semibold">
+          Appearance and time zone
+        </h2>
+        <p className="text-[13px] text-muted-foreground">These are for you only. A change is saved at once.</p>
+      </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1.5 text-[13px] font-medium">Appearance</legend>
+        <div className="flex flex-wrap gap-2">
+          {themes.map(([value, name]) => (
+            <label key={value} className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm has-checked:border-foreground has-checked:font-medium">
+              <input type="radio" name="theme" value={value} checked={prefs.theme === value} onChange={() => save({ theme: value }, 'Saved the appearance')} />
+              {name}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <Field id="tz" label="Time zone" hint={`For the dates and times that testgem shows. Your device uses ${device}.`}>
+        <select
+          id="tz"
+          className="h-9 w-full max-w-sm rounded-md border border-input bg-card px-3 text-sm"
+          value={prefs.time_zone}
+          onChange={(e) => save({ time_zone: e.target.value }, 'Saved the time zone')}
+        >
+          <option value="">The time zone of the device</option>
+          {/* A zone that the member has and the browser does not know stays in the list. */}
+          {prefs.time_zone && !zones.includes(prefs.time_zone) && <option value={prefs.time_zone}>{prefs.time_zone}</option>}
+          {zones.map((z) => (
+            <option key={z} value={z}>
+              {z}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </section>
+  )
+}
+
+/** What the AI of this install is, for a member who is not an admin. */
+function Assistant() {
+  const me = useMe()
+  const status = useAIStatus().data
+  if (!status) return null
+  return (
+    <section aria-labelledby="assistant" className="flex flex-col gap-2">
+      <h2 id="assistant" className="font-display text-xl font-semibold">
+        AI assistant
+      </h2>
+      <p className="rounded-xl border border-blue-line bg-blue-faint px-4 py-3 text-sm text-blue-dark">
+        {status.state === 'off' ? (
+          <>The AI of this install is off. It has no AI key.</>
+        ) : (
+          <>
+            This install uses <b className="font-semibold">{status.model}</b>. Each AI change waits in the AI inbox of its project until a person accepts it, or a rule of an admin
+            accepts it.
+          </>
+        )}
+      </p>
+      <p className="text-[13px] text-muted-foreground">
+        {me.role === 'admin' ? (
+          <>
+            You manage the key, the model and the rules in{' '}
+            <Link to="/admin/ai" className="text-blue hover:underline">
+              Admin › AI
+            </Link>
+            .
+          </>
+        ) : (
+          'An admin manages the key, the model and the rules.'
+        )}{' '}
+        The help says{' '}
+        <Link to="/help/ai-data" className="text-blue hover:underline">
+          what goes to the model
+        </Link>
+        .
+      </p>
+    </section>
+  )
+}
+
 export function UserSettings() {
   const tokens = useTokens()
   const { create, remove } = useTokenActions()
@@ -88,6 +195,8 @@ export function UserSettings() {
       <PageBar crumbs={[<b key="c1" className="font-semibold">Your settings</b>]} />
       <div className="flex max-w-2xl flex-col gap-10 px-6 py-7 sm:px-9">
         <Profile />
+        <Preferences />
+        <Assistant />
 
         <section className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
@@ -127,7 +236,7 @@ export function UserSettings() {
           <ul className="flex flex-col overflow-hidden rounded-xl border">
             {tokens.data?.length === 0 && <li className="px-4 py-5 text-center text-sm text-muted-foreground">No tokens yet.</li>}
             {tokens.data?.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-3 border-b border-[#F0EFEA] px-4 py-3 last:border-b-0">
+              <li key={t.id} className="flex flex-wrap items-center gap-3 border-b border-line-soft px-4 py-3 last:border-b-0">
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="text-sm font-medium">{t.name}</span>
                   <span className="text-xs text-muted-foreground">

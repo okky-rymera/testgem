@@ -116,7 +116,7 @@ export function SharedSteps() {
               key={x.number}
               to={`/p/${key}/shared/${x.number}${q}`}
               aria-current={x.number === number}
-              className={cn('flex flex-col gap-0.5 border-b border-[#F0EFEA] px-5 py-3 hover:bg-[#FAFAF8]', x.number === number && 'bg-sidebar-accent hover:bg-sidebar-accent')}
+              className={cn('flex flex-col gap-0.5 border-b border-line-soft px-5 py-3 hover:bg-surface-soft', x.number === number && 'bg-sidebar-accent hover:bg-sidebar-accent')}
             >
               <span className="text-sm font-medium">{x.title}</span>
               <span className="text-xs text-muted-foreground">
@@ -216,7 +216,7 @@ function SharedForm(props: { projectKey: string; saved: SharedStep | null; readO
   return (
     <form onSubmit={submit} className="flex flex-col gap-5 px-6 py-6 sm:px-8">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span className="rounded bg-[#F1F0EC] px-2 py-0.5 font-mono text-ink-soft">{saved ? `${key}-S${saved.number}` : 'New shared step'}</span>
+        <span className="rounded bg-muted px-2 py-0.5 font-mono text-ink-soft">{saved ? `${key}-S${saved.number}` : 'New shared step'}</span>
         {saved && (
           <span>
             Version {saved.version} · saved {ago(saved.updated_at)} · used in {saved.used_in} {saved.used_in === 1 ? 'case' : 'cases'}
@@ -303,14 +303,14 @@ function SharedForm(props: { projectKey: string; saved: SharedStep | null; readO
       />
 
       <div className="overflow-hidden rounded-xl border">
-        <div className="hidden grid-cols-[44px_1fr_1fr_44px] border-b bg-[#FAFAF8] text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5">
+        <div className="hidden grid-cols-[44px_1fr_1fr_44px] border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5">
           <span>#</span>
           <span>Action</span>
           <span>Expected result</span>
           <span />
         </div>
         {draft.steps.map((st, i) => (
-          <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-[#F0EFEA] last:border-b-0 sm:grid-cols-[44px_1fr_1fr_44px]">
+          <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[44px_1fr_1fr_44px]">
             <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
             <div className="p-1.5">
               <GrowText aria-label={`Step ${i + 1} action`} placeholder="What to do" value={st.action} disabled={readOnly} onChange={(e) => setStep(i, { action: e.target.value })} />
@@ -451,7 +451,7 @@ function SharedHistory({ projectKey, shared, canRestore }: { projectKey: string;
       <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">History · {versions.data?.length ?? 0}</h2>
       <ol aria-label="Versions" className="flex flex-col">
         {versions.data?.map((v) => (
-          <li key={v.version} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-[#F0EFEA] py-2 text-sm last:border-b-0">
+          <li key={v.version} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line-soft py-2 text-sm last:border-b-0">
             <span className="w-8 font-mono text-xs text-muted-foreground">v{v.version}</span>
             <span className="font-medium">{v.summary}</span>
             <span className="flex-1 text-[13px] text-muted-foreground">
@@ -526,7 +526,7 @@ function Compare(props: { projectKey: string; shared: SharedStep; version: numbe
                   const [ca, ce] = text(cur.steps[i])
                   const changed = oa !== ca || oe !== ce
                   return (
-                    <tr key={i} aria-label={`Step ${i + 1}${changed ? ', changed' : ', the same'}`} className={cn('border-b border-[#F0EFEA] align-top [&>td]:px-2 [&>td]:py-2', changed && 'bg-amber-soft/60')}>
+                    <tr key={i} aria-label={`Step ${i + 1}${changed ? ', changed' : ', the same'}`} className={cn('border-b border-line-soft align-top [&>td]:px-2 [&>td]:py-2', changed && 'bg-amber-soft/60')}>
                       <td className="text-[13px] text-muted-foreground">{i + 1}</td>
                       {[
                         [oa, oe],

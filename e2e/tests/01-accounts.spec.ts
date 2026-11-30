@@ -308,3 +308,70 @@ test('an admin names the install and sets the sign-in rules, signs a member out,
   await sam.context().close()
   await api.dispose()
 })
+
+test('a member chooses the dark appearance and a time zone in "Your settings"', async ({ page, browser }) => {
+  const api = await Api.admin()
+  await api.member('Dara Dark', 'dara.dark@example.test', 'lead', 'lead pass 12345')
+  await api.project('Dark Mode', 'DARK')
+  await api.newCase('DARK', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']], { tags: ['smoke'], priority: 'high' })
+  const dara = await pageAs(browser, 'dara.dark@example.test', 'lead pass 12345')
+
+  await dara.goto('/settings')
+  const prefs = dara.getByRole('region', { name: 'Appearance and time zone' })
+  const html = dara.locator('html')
+  const background = () => dara.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  // The test browser has a light device, so "As the device" is light.
+  await expect(prefs.getByRole('radio', { name: 'As the device' })).toBeChecked()
+  await expect(html).not.toHaveClass(/dark/)
+  expect(await background()).toBe('rgb(244, 244, 241)')
+
+  // The choice shows as checked when the server saved it, so the test clicks and then waits.
+  await prefs.getByRole('radio', { name: 'Dark' }).click()
+  await expect(dara.getByText('Saved the appearance')).toBeVisible()
+  await expect(prefs.getByRole('radio', { name: 'Dark' })).toBeChecked()
+  await expect(html).toHaveClass(/dark/)
+  expect(await background()).toBe('rgb(17, 18, 21)')
+  // The choice is saved for the member: it is there after a reload, on each page.
+  await dara.goto('/p/DARK/cases')
+  await expect(html).toHaveClass(/dark/)
+  await expect(dara.getByRole('link', { name: /^DARK-1/ })).toBeVisible()
+  await dara.goto('/p/DARK/cases/1')
+  await expect(dara.getByLabel('Title')).toHaveValue('Pay with a saved card')
+  await dara.goto('/help/playwright')
+  await expect(dara.getByRole('heading', { level: 1 })).toBeVisible()
+  // "As the device" follows the device, also while the page is open.
+  await dara.goto('/settings')
+  await prefs.getByRole('radio', { name: 'As the device' }).click()
+  await expect(html).not.toHaveClass(/dark/)
+  await dara.emulateMedia({ colorScheme: 'dark' })
+  await expect(html).toHaveClass(/dark/)
+  await dara.emulateMedia({ colorScheme: 'light' })
+  await expect(html).not.toHaveClass(/dark/)
+  // The choice is for one member: the admin still has the light page.
+  await page.goto('/settings')
+  await expect(page.locator('html')).not.toHaveClass(/dark/)
+
+  // The time zone changes the dates that testgem shows. The admin reads the audit log in two zones a day apart.
+  const zone = page.getByLabel('Time zone', { exact: true })
+  const time = page.getByRole('table', { name: 'Audit log' }).getByRole('row').nth(1).getByRole('time')
+  await zone.selectOption('Pacific/Kiritimati') // 14 hours after UTC
+  await expect(page.getByText('Saved the time zone')).toBeVisible()
+  await page.goto('/admin/audit')
+  const east = await time.innerText()
+  await page.goto('/settings')
+  await zone.selectOption('Pacific/Pago_Pago') // 11 hours before UTC
+  await expect(page.getByText('Saved the time zone')).toBeVisible()
+  await page.goto('/admin/audit')
+  await expect(time).not.toHaveText(east)
+  // Back to the time zone of the device.
+  await page.goto('/settings')
+  await zone.selectOption('')
+  await expect(zone).toHaveValue('')
+
+  // "AI assistant" says the state of the AI for a member who is not an admin.
+  await expect(dara.getByRole('region', { name: 'AI assistant' })).toContainText('The AI of this install is off.')
+  await expect(dara.getByRole('region', { name: 'AI assistant' })).toContainText('An admin manages the key, the model and the rules.')
+
+  await dara.context().close()
+  await api.dispose()
+})

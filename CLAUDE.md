@@ -31,7 +31,7 @@ These are in the design, are not in that list, and are not built:
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, the "/" AI command.
 - **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
 - **Rules:** "Accept and notify" keeps a notice in the AI inbox. It sends no email or chat message.
-- **Your settings:** notifications (they need email or chat), time zone, appearance. The language field is left out by an owner decision.
+- **Your settings:** notifications (they need email or chat), "Change photo". The language field is left out by an owner decision.
 
 ## Commands
 
@@ -191,6 +191,9 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - Quarantine (`quarantine.go`): a lead or an admin puts a case in quarantine, or takes it out. The case still runs and shows its results, but it counts like a skipped case for the pass rule (`itemStatusRule` reads `run_items.quarantined`). A run item copies the state when the run starts. A change of the quarantine changes the items of open runs, and never a closed run. With "Put flaky cases in quarantine automatically" on (a project setting, off by default), testgem quarantines each flaky case when a run closes; this changes the next runs, not the run that just closed. Only a person takes a case out. The flaky rule itself stays fixed.
 - "CI pipelines" on the Automation page are the runs that CI reported, grouped by run type name and branch (`pipelines`), with the state of the last run of each. testgem does not start a pipeline and has no list of pipelines to connect; "add a pipeline" is to set up the reporter in it.
 - Admin › General and Admin › Security (`install.go`, the settings row `install`). General has the name of the install; it shows in the menu and in the browser tab. Security has the shortest password (8 to 64, default 10; for each new password, an old password keeps working), how many days a sign-in lasts (1 to 90, default 30; a shorter time also ends older sign-ins), "Sign out on all devices" for a member (the API tokens stay), and the API tokens of all members with a delete. `/api/session` gives the name and the password length to each visitor, also before the sign-in.
+- "Your settings" has an appearance (as the device, light, dark) and a time zone, for one member (`users.theme`, `users.time_zone`; `/api/session` gives them as `prefs`). `usePrefs` in `hooks.ts` puts the class `dark` on the page and sets the time zone for the date helpers (`formatDate`, `formatDateTime`, `formatDay` in `helpers.ts`). Use these helpers for each date that a screen shows. An empty time zone is the time zone of the browser. The program holds the time zone names (`time/tzdata`).
+- Colours: a screen uses the colour names of `web/src/index.css` (for example `bg-surface-soft`, `border-line-soft`, `text-purple`, `bg-code`), not a fixed colour such as `bg-[#FAFAF8]`. A fixed colour does not change in the dark appearance. The dark panel of the sign-in page is the one exception: it is dark in both.
+- "Your settings" also says which model the install uses ("AI assistant"). `/api/ai/status` gives the model name to each member.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

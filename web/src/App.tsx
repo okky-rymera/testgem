@@ -1,6 +1,6 @@
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 
-import { useSession } from './api/hooks'
+import { usePrefs, useSession } from './api/hooks'
 import { AppShell } from './components/AppShell'
 import { Admin } from './pages/Admin'
 import { InboxPage } from './pages/Inbox'
@@ -19,6 +19,7 @@ import { UserSettings } from './pages/UserSettings'
 
 export default function App() {
   const session = useSession()
+  usePrefs()
   if (session.isPending) return <FullPage>Loading…</FullPage>
   if (session.isError)
     return <FullPage>testgem cannot reach its server. Check that the server runs, then reload.</FullPage>

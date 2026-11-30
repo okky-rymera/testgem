@@ -60,7 +60,7 @@ export function OverviewPage() {
                 {o.latest_by_type.length === 0 && <p className="text-[13px] text-muted-foreground">No runs yet.</p>}
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
                   {o.latest_by_type.map((r) => (
-                    <Link key={r.number} to={`/p/${key}/runs/${r.number}`} className="flex flex-col gap-2.5 rounded-xl border p-4 hover:border-[#C9C8C1]">
+                    <Link key={r.number} to={`/p/${key}/runs/${r.number}`} className="flex flex-col gap-2.5 rounded-xl border p-4 hover:border-line-strong">
                       <span className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold">{r.type_name || 'Custom'}</span>
                         <RunStatus run={r} />
@@ -84,8 +84,8 @@ export function OverviewPage() {
                 ) : (
                   <ul className="flex flex-col overflow-hidden rounded-xl border">
                     {o.attention.map((a, i) => (
-                      <li key={i} className="border-b border-[#F0EFEA] last:border-b-0">
-                        <Link to={`/p/${key}${a.link}`} className="flex items-center gap-4 px-4 py-3 hover:bg-[#FAFAF8]">
+                      <li key={i} className="border-b border-line-soft last:border-b-0">
+                        <Link to={`/p/${key}${a.link}`} className="flex items-center gap-4 px-4 py-3 hover:bg-surface-soft">
                           <span className="w-10 text-right font-display text-2xl font-semibold">{a.count}</span>
                           <span className="flex min-w-0 flex-col">
                             <span className="text-sm font-medium">{a.title}</span>
@@ -122,11 +122,11 @@ export function OverviewPage() {
                 )}
               </section>
               <section className="grid grid-cols-2 gap-3">
-                <Link to={`/p/${key}/cases`} className="flex flex-col gap-1 rounded-xl border p-4 hover:border-[#C9C8C1]">
+                <Link to={`/p/${key}/cases`} className="flex flex-col gap-1 rounded-xl border p-4 hover:border-line-strong">
                   <span className="font-display text-3xl font-semibold">{o.cases}</span>
                   <span className="text-[13px] text-muted-foreground">Test cases{o.new_this_week > 0 && `, +${o.new_this_week} this week`}</span>
                 </Link>
-                <Link to={`/p/${key}/automation`} className="flex flex-col gap-1 rounded-xl border p-4 hover:border-[#C9C8C1]">
+                <Link to={`/p/${key}/automation`} className="flex flex-col gap-1 rounded-xl border p-4 hover:border-line-strong">
                   <span className="font-display text-3xl font-semibold">{o.automated_pct}%</span>
                   <span className="text-[13px] text-muted-foreground">Automated</span>
                 </Link>

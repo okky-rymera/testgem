@@ -44,7 +44,7 @@ export function StepsEditor(props: {
   return (
     <div className="flex flex-col gap-2">
       <div className="overflow-hidden rounded-xl border">
-        <div className="hidden grid-cols-[44px_1fr_1fr_96px] border-b bg-[#FAFAF8] text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5">
+        <div className="hidden grid-cols-[44px_1fr_1fr_96px] border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5">
           <span>#</span>
           <span>Action</span>
           <span>Expected result</span>
@@ -52,10 +52,10 @@ export function StepsEditor(props: {
         </div>
         {steps.length === 0 && <p className="px-4 py-6 text-center text-sm text-muted-foreground">No steps yet.</p>}
         {steps.map((st, i) => (
-          <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-[#F0EFEA] last:border-b-0 sm:grid-cols-[44px_1fr_1fr_96px]">
+          <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[44px_1fr_1fr_96px]">
             <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
             {st.kind === 'shared' ? (
-              <div className="col-span-1 m-2 flex flex-col gap-1.5 rounded-lg border border-[#C7D3FB] bg-[#F7F9FF] px-3 py-2.5 sm:col-span-2">
+              <div className="col-span-1 m-2 flex flex-col gap-1.5 rounded-lg border border-blue-line bg-blue-faint px-3 py-2.5 sm:col-span-2">
                 <div className="flex flex-wrap items-center gap-2 text-[13px]">
                   <Repeat2 className="size-3.5 text-blue-dark" aria-hidden />
                   <Link to={`/p/${props.projectKey}/shared/${st.shared_number}`} className="font-semibold text-blue-dark hover:underline">

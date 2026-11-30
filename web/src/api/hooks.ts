@@ -1,5 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { useMatch } from 'react-router'
+
+import { setTimeZone } from '@/lib/helpers'
 
 import { api, ApiError } from './client'
 import type {
@@ -91,6 +94,26 @@ export function useMe(): User {
   const project = useProject(key ?? '', key !== undefined)
   if (key === undefined) return me
   return { ...me, role: project.data?.my_role ?? 'viewer' }
+}
+
+/**
+ * Applies the choices of the member to the page: the appearance (the class
+ * "dark" on the page) and the time zone of the dates. With "system", the page
+ * follows the device, also when the device changes while the page is open.
+ */
+export function usePrefs() {
+  const prefs = useSession().data?.prefs
+  const theme = prefs?.theme ?? 'system'
+  const zone = prefs?.time_zone ?? ''
+  // The dates read the time zone while they render, so set it before the screens render.
+  setTimeZone(zone)
+  useEffect(() => {
+    const device = window.matchMedia('(prefers-color-scheme: dark)')
+    const apply = () => document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && device.matches))
+    apply()
+    device.addEventListener('change', apply)
+    return () => device.removeEventListener('change', apply)
+  }, [theme])
 }
 
 /** The shortest password that the install allows. An admin sets it in Admin › Security. */

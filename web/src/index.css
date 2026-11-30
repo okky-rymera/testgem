@@ -18,6 +18,20 @@
     --color-amber-soft: var(--amber-soft);
     --color-red: var(--red);
     --color-red-soft: var(--red-soft);
+    --color-line-soft: var(--line-soft);
+    --color-line-strong: var(--line-strong);
+    --color-surface-soft: var(--surface-soft);
+    --color-track: var(--track);
+    --color-blue-line: var(--blue-line);
+    --color-blue-faint: var(--blue-faint);
+    --color-blue-soft-hover: var(--blue-soft-hover);
+    --color-purple: var(--purple);
+    --color-purple-soft: var(--purple-soft);
+    --color-orange: var(--orange);
+    --color-skipped: var(--skipped);
+    --color-star: var(--star);
+    --color-code: var(--code);
+    --color-code-fg: var(--code-fg);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -102,6 +116,83 @@
     --amber-soft: #FBF1DC;
     --red: #B93815;
     --red-soft: #FCEAE3;
+    --line-soft: #F0EFEA;
+    --line-strong: #C9C8C1;
+    --surface-soft: #FAFAF8;
+    --track: #E2E1DA;
+    --blue-line: #C7D3FB;
+    --blue-faint: #F7F9FF;
+    --blue-soft-hover: #DDE6FF;
+    --purple: #5B34B5;
+    --purple-soft: #F0EBFA;
+    --orange: #C2570C;
+    --skipped: #9A9BA1;
+    --star: #C99A2E;
+    /* A block of code is dark in the light and the dark appearance. */
+    --code: #17181C;
+    --code-fg: #E6E6E2;
+}
+
+/* The dark appearance. Each pair of text and background keeps a contrast of
+   4.5 to 1 or more. A color that is text and also a fill (green, red, blue,
+   amber) is lighter here, so that it reads on a dark background. */
+.dark {
+    color-scheme: dark;
+    --background: #111215;
+    --foreground: #ECECE8;
+    --card: #1A1B20;
+    --card-foreground: #ECECE8;
+    --popover: #202127;
+    --popover-foreground: #ECECE8;
+    --primary: #ECECE8;
+    --primary-foreground: #17181C;
+    --secondary: #24262C;
+    --secondary-foreground: #ECECE8;
+    --muted: #24262C;
+    --muted-foreground: #A7A9B1;
+    --accent: #2A2C33;
+    --accent-foreground: #ECECE8;
+    --destructive: #D4532F;
+    --border: #30323A;
+    --input: #40434C;
+    --ring: #7C9BFF;
+    --chart-1: #8AA6FF;
+    --chart-2: #5CC98F;
+    --chart-3: #E58B4A;
+    --chart-4: #B79CF5;
+    --chart-5: #A7A9B1;
+    --sidebar: #111215;
+    --sidebar-foreground: #ECECE8;
+    --sidebar-primary: #ECECE8;
+    --sidebar-primary-foreground: #17181C;
+    --sidebar-accent: #26282F;
+    --sidebar-accent-foreground: #ECECE8;
+    --sidebar-border: #30323A;
+    --sidebar-ring: #7C9BFF;
+    --ink-soft: #CDCED4;
+    --blue: #8AA6FF;
+    --blue-dark: #B4C4FF;
+    --blue-soft: #1B2547;
+    --green: #5CC98F;
+    --green-soft: #12301F;
+    --amber: #E3B75B;
+    --amber-soft: #35280C;
+    --red: #F2917A;
+    --red-soft: #3A1A10;
+    --line-soft: #25272D;
+    --line-strong: #4C4F59;
+    --surface-soft: #1F2026;
+    --track: #363942;
+    --blue-line: #2F4080;
+    --blue-faint: #161C33;
+    --blue-soft-hover: #24336B;
+    --purple: #B79CF5;
+    --purple-soft: #2A1F47;
+    --orange: #E58B4A;
+    --skipped: #70737D;
+    --star: #D9AC45;
+    --code: #0B0C0E;
+    --code-fg: #E6E6E2;
 }
 
 

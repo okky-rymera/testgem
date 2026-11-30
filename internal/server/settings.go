@@ -236,6 +236,8 @@ func (s *Server) aiStatus(ctx context.Context, viewer int64) (api.AIStatus, erro
 	out := api.AIStatus{State: c.State, Reason: c.Reason, Since: c.Since, Waiting: []string{}}
 	if c.KeyEnc == "" {
 		out.State, out.Reason, out.Since = "off", "", nil
+	} else {
+		out.Model = c.Model
 	}
 	rows, err := s.pool.Query(ctx, `
 		select j.kind, coalesce(p.key, '') from ai_jobs j left join projects p on p.id = j.project_id

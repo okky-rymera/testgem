@@ -130,7 +130,7 @@ function AIForm({ s }: { s: AISettings }) {
           </div>
         )}
         {st.state === 'delayed' && (
-          <div role="status" className="rounded-xl border border-[#C7D3FB] bg-[#F7F9FF] p-4 text-[13px] text-blue-dark">
+          <div role="status" className="rounded-xl border border-blue-line bg-blue-faint p-4 text-[13px] text-blue-dark">
             <b className="font-semibold">AI is slower than usual.</b> The provider is busy, so testgem tries again automatically. {st.waiting.length} tasks wait. There is nothing for you to do.
             <span className="mt-1 block font-mono text-xs">{st.reason}</span>
           </div>
@@ -140,7 +140,7 @@ function AIForm({ s }: { s: AISettings }) {
           title="Workspace AI provider"
           text="Used for every AI feature in the workspace. The key is stored encrypted. Usage is billed by your provider."
           aside={
-            <Pill className={!s.has_key ? 'bg-[#EEEDE8] text-ink-soft' : paused ? 'bg-amber-soft text-amber' : 'bg-green-soft text-green'}>
+            <Pill className={!s.has_key ? 'bg-accent text-ink-soft' : paused ? 'bg-amber-soft text-amber' : 'bg-green-soft text-green'}>
               {!s.has_key ? 'Not connected' : paused ? 'Paused' : 'Connected'}
             </Pill>
           }
@@ -214,7 +214,7 @@ function AIForm({ s }: { s: AISettings }) {
                     <span className="text-[13px] text-muted-foreground">{text}</span>
                   </div>
                   {rule.locked ? (
-                    <Pill className="bg-[#EEEDE8] text-ink-soft">Always ask first</Pill>
+                    <Pill className="bg-accent text-ink-soft">Always ask first</Pill>
                   ) : (
                     <>
                       <Select value={rule.mode} onValueChange={(mode) => setRule(kind, { mode })}>
@@ -281,7 +281,7 @@ function AIForm({ s }: { s: AISettings }) {
                 aria-describedby="send-shots-text"
                 disabled={update.isPending}
                 onClick={() => save({ send_screenshots: !s.send_screenshots }, s.send_screenshots ? 'Screenshots stay in testgem' : 'Screenshots of failures go to the model now')}
-                className={cn('relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors', s.send_screenshots ? 'bg-blue' : 'bg-[#C9C8C1]')}
+                className={cn('relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors', s.send_screenshots ? 'bg-blue' : 'bg-line-strong')}
               >
                 <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform', s.send_screenshots && 'translate-x-5')} />
               </button>
@@ -305,7 +305,7 @@ function AIForm({ s }: { s: AISettings }) {
             {s.monthly_limit_usd > 0 && <span className="text-base font-normal text-muted-foreground"> of ${s.monthly_limit_usd} limit</span>}
           </p>
           {s.monthly_limit_usd > 0 && (
-            <span role="img" aria-label={`${Math.round(limitPct)}% of the limit`} className="flex h-1.5 overflow-hidden rounded-full bg-[#E2E1DA]">
+            <span role="img" aria-label={`${Math.round(limitPct)}% of the limit`} className="flex h-1.5 overflow-hidden rounded-full bg-track">
               <span className={limitPct >= 100 ? 'bg-red' : 'bg-blue'} style={{ width: `${limitPct}%` }} />
             </span>
           )}
@@ -434,7 +434,7 @@ function IntegrationsPanel() {
       <Card
         title="GitHub"
         text="testgem reads issues to draft cases, reads the test code to see when a case no longer matches it, and files bugs from failed runs."
-        aside={s && <Pill className={s.has_token ? 'bg-green-soft text-green' : 'bg-[#EEEDE8] text-ink-soft'}>{s.has_token ? `Connected as ${s.login}` : 'Not connected'}</Pill>}
+        aside={s && <Pill className={s.has_token ? 'bg-green-soft text-green' : 'bg-accent text-ink-soft'}>{s.has_token ? `Connected as ${s.login}` : 'Not connected'}</Pill>}
       >
         <form onSubmit={submit} className="flex flex-col gap-2">
           <Field

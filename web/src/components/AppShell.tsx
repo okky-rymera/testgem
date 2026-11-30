@@ -86,7 +86,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           Help
         </Item>
         <div className="flex items-center gap-2.5 rounded-lg px-2.5 py-2">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#D9E2FF] text-xs font-bold text-blue-dark">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-blue-soft-hover text-xs font-bold text-blue-dark">
             {initials(me.name)}
           </span>
           <NavLink to="/settings" title="Your settings" className="flex min-w-0 flex-1 flex-col hover:underline">
@@ -120,7 +120,7 @@ function AIBanner({ admin }: { admin: boolean }) {
   const n = data.waiting.length
   if (data.state === 'delayed')
     return (
-      <div role="status" className="rounded-t-[13px] border-b border-[#C7D3FB] bg-[#F7F9FF] px-6 py-2.5 text-[13px] text-blue-dark">
+      <div role="status" className="rounded-t-[13px] border-b border-blue-line bg-blue-faint px-6 py-2.5 text-[13px] text-blue-dark">
         <b className="font-semibold">AI is slower than usual.</b> The provider is busy, so testgem tries again automatically. {n} {n === 1 ? 'task waits' : 'tasks wait'}. Nothing for you to do.
       </div>
     )

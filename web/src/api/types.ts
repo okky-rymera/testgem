@@ -42,6 +42,10 @@ export interface Session {
   user: User | null;
   github_enabled: boolean;
   /**
+   * Prefs are what the signed-in member chose in "Your settings". Null with no sign-in.
+   */
+  prefs: Prefs | null;
+  /**
    * InstallName is the name that an admin gave the install, or empty.
    */
   install_name: string;
@@ -49,6 +53,16 @@ export interface Session {
    * MinPassword is the shortest password that the install allows.
    */
   min_password: number /* int */;
+}
+/**
+ * Prefs are the choices of one member for the screens.
+ */
+export interface Prefs {
+  /**
+   * TimeZone is an IANA name such as "Asia/Makassar". Empty: the time zone of the browser.
+   */
+  time_zone: string;
+  theme: string; // system | light | dark
 }
 /**
  * InstallSettings are the name of the install and its rules for sign-in.
@@ -391,6 +405,8 @@ export interface ProfileUpdate {
   name: string | null;
   current_password: string | null;
   new_password: string | null;
+  time_zone: string | null; // empty text: the time zone of the browser
+  theme: string | null;
 }
 export interface CaseList {
   cases: CaseSummary[];
@@ -921,6 +937,10 @@ export interface AIStatus {
   reason: string;
   since: string | null;
   waiting: string[]; // the jobs that wait, oldest first
+  /**
+   * Model is the model for most AI tasks. Empty when the AI is off.
+   */
+  model: string;
 }
 export interface TestResult {
   ok: boolean;

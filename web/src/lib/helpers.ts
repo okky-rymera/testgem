@@ -21,10 +21,35 @@ export function caseStatus(c: CaseState) {
   if (c.review_state === 'draft') return { text: 'AI draft', className: 'bg-blue-soft text-blue-dark' }
   if (c.sync_state === 'drifted') return { text: 'Drifted', className: 'bg-amber-soft text-amber' }
   if (c.automation === 'automated') return { text: 'Automated', className: 'bg-green-soft text-green' }
-  return { text: 'Manual', className: 'bg-[#EEEDE8] text-ink-soft' }
+  return { text: 'Manual', className: 'bg-accent text-ink-soft' }
 }
 
 export const priorityName: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' }
+
+// The time zone that the member chose in "Your settings". Empty: the time zone of the browser.
+let timeZone = ''
+
+/** Sets the time zone for all dates that the screens show. */
+export function setTimeZone(zone: string) {
+  timeZone = zone
+}
+
+const zoneOption = () => (timeZone ? { timeZone } : {})
+
+/** "Nov 30, 2026" in the time zone of the member. */
+export function formatDate(iso: string | Date) {
+  return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', ...zoneOption() })
+}
+
+/** "Nov 30, 2026, 2:05 PM" in the time zone of the member. */
+export function formatDateTime(iso: string | Date) {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', ...zoneOption() })
+}
+
+/** "Nov 30" for the date of today in the time zone of the member, for the name of a new run. */
+export function formatDay(date: Date) {
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...zoneOption() })
+}
 
 /** "2 hours ago" for a time from the server. */
 export function ago(iso: string) {
@@ -42,7 +67,7 @@ export function ago(iso: string) {
       text = `${n} ${unit}${n === 1 ? '' : 's'} ago`
     }
   }
-  if (s >= 86400 * 30) return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  if (s >= 86400 * 30) return formatDate(iso)
   return text
 }
 
@@ -58,17 +83,17 @@ export const resultName: Record<string, string> = {
 export const resultColor: Record<string, string> = {
   passed: 'bg-green',
   failed: 'bg-red',
-  blocked: 'bg-[#C2570C]',
-  skipped: 'bg-[#9A9BA1]',
-  untested: 'bg-[#E2E1DA]',
+  blocked: 'bg-orange',
+  skipped: 'bg-skipped',
+  untested: 'bg-track',
 }
 
 export const resultPill: Record<string, string> = {
   passed: 'bg-green-soft text-green',
   failed: 'bg-red-soft text-red',
   blocked: 'bg-amber-soft text-amber',
-  skipped: 'bg-[#EEEDE8] text-ink-soft',
-  untested: 'bg-[#EEEDE8] text-ink-soft',
+  skipped: 'bg-accent text-ink-soft',
+  untested: 'bg-accent text-ink-soft',
 }
 
 /** The pass rule of a run or a run type, as one sentence. */

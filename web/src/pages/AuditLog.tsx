@@ -7,7 +7,7 @@ import type { Activity } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useDebounced } from '@/lib/helpers'
+import { formatDateTime, useDebounced } from '@/lib/helpers'
 
 /** The audit log of the install: who did what, newest first. For admins. */
 export function AuditLog() {
@@ -80,7 +80,7 @@ export function AuditLog() {
         <div className="overflow-x-auto rounded-xl border">
           <table aria-label="Audit log" className="w-full min-w-[640px] border-collapse text-[13px]">
             <thead>
-              <tr className="border-b bg-[#FAFAF8] text-left text-xs text-muted-foreground [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
+              <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                 <th className="w-44">Time</th>
                 <th className="w-44">Who</th>
                 <th className="w-24">Project</th>
@@ -89,9 +89,9 @@ export function AuditLog() {
             </thead>
             <tbody>
               {entries.map((a) => (
-                <tr key={a.id} className="border-b border-[#F0EFEA] align-top last:border-b-0 [&>td]:px-3 [&>td]:py-2">
+                <tr key={a.id} className="border-b border-line-soft align-top last:border-b-0 [&>td]:px-3 [&>td]:py-2">
                   <td className="whitespace-nowrap text-muted-foreground">
-                    <time dateTime={a.created_at}>{new Date(a.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+                    <time dateTime={a.created_at}>{formatDateTime(a.created_at)}</time>
                   </td>
                   <td>
                     {a.actor_kind === 'ai' ? (

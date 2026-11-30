@@ -189,8 +189,8 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
 
       <div className="flex flex-col gap-3 border-b px-6 py-4">
         <div className="flex flex-wrap items-center gap-2">
-          {run.type_name && <Pill className="bg-[#EEEDE8] text-ink-soft">{run.type_name}</Pill>}
-          {run.source === 'ci' && <Pill className="bg-[#EEEDE8] text-ink-soft">Playwright CI</Pill>}
+          {run.type_name && <Pill className="bg-accent text-ink-soft">{run.type_name}</Pill>}
+          {run.source === 'ci' && <Pill className="bg-accent text-ink-soft">Playwright CI</Pill>}
           <RunStatus run={run} />
           <h1 className="font-display text-xl font-semibold">{run.name}</h1>
         </div>
@@ -263,7 +263,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
                   type="button"
                   aria-current={i.id === item?.id}
                   onClick={() => pick(i)}
-                  className={cn('flex w-full items-start gap-2.5 border-b border-[#F0EFEA] px-4 py-2.5 text-left hover:bg-[#FAFAF8]', i.id === item?.id && 'bg-sidebar-accent hover:bg-sidebar-accent')}
+                  className={cn('flex w-full items-start gap-2.5 border-b border-line-soft px-4 py-2.5 text-left hover:bg-surface-soft', i.id === item?.id && 'bg-sidebar-accent hover:bg-sidebar-accent')}
                 >
                   <span className={cn('mt-1.5 size-2.5 shrink-0 rounded-sm', resultColor[i.status])} title={resultName[i.status]} />
                   <span className="flex min-w-0 flex-col">
@@ -334,7 +334,7 @@ const causeName: Record<string, string> = { product_bug: 'Product bug', test_iss
 const causePill: Record<string, string> = {
   product_bug: 'bg-red-soft text-red',
   test_issue: 'bg-amber-soft text-amber',
-  environment: 'bg-[#EEEDE8] text-ink-soft',
+  environment: 'bg-accent text-ink-soft',
   none: 'bg-blue-soft text-blue-dark',
 }
 
@@ -355,7 +355,7 @@ function PrintedCases({ run, projectKey }: { run: Run; projectKey: string }) {
         </thead>
         <tbody>
           {run.items.map((item) => (
-            <tr key={item.id} className="border-b border-[#E4E3DE] align-top [&>td]:py-1.5 [&>td]:pr-3">
+            <tr key={item.id} className="border-b border-border align-top [&>td]:py-1.5 [&>td]:pr-3">
               <td className="font-mono whitespace-nowrap">
                 {projectKey}-{item.case_number}
               </td>
@@ -430,7 +430,7 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
     <div className="flex flex-wrap items-start gap-4">
       <div className="flex min-w-0 flex-[2_1_420px] flex-col gap-4">
         {run.ai_summary && (
-          <div className="flex gap-2.5 rounded-xl border border-[#C7D3FB] bg-[#F7F9FF] px-4 py-3 text-sm text-blue-dark">
+          <div className="flex gap-2.5 rounded-xl border border-blue-line bg-blue-faint px-4 py-3 text-sm text-blue-dark">
             <Sparkles className="mt-0.5 size-4 shrink-0" aria-hidden />
             <p>
               <b className="font-semibold">AI summary.</b> {run.ai_summary}
@@ -597,7 +597,7 @@ function ItemPane(props: {
         <ol className="flex flex-col overflow-hidden rounded-xl border">
           {item.steps.length === 0 && <li className="px-4 py-5 text-sm text-muted-foreground">This case has no steps.</li>}
           {item.steps.map((st: RunStep, i) => (
-            <li key={i} className="grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-[#F0EFEA] px-3 py-3 last:border-b-0">
+            <li key={i} className="grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-line-soft px-3 py-3 last:border-b-0">
               <span className="pt-0.5 text-[13px] text-muted-foreground">{i + 1}</span>
               <div className="flex min-w-0 flex-col gap-1 text-sm">
                 {st.shared_title && (i === 0 || item.steps[i - 1].shared_title !== st.shared_title) && (
@@ -636,7 +636,7 @@ function ItemPane(props: {
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
               {result.attachments.map((f) => (
                 <li key={f.id} className="flex flex-col overflow-hidden rounded-lg border">
-                  <a href={`/api/attachments/${f.id}`} target="_blank" rel="noreferrer" className="flex h-28 items-center justify-center bg-[#FAFAF8] text-xs text-muted-foreground">
+                  <a href={`/api/attachments/${f.id}`} target="_blank" rel="noreferrer" className="flex h-28 items-center justify-center bg-surface-soft text-xs text-muted-foreground">
                     {f.content_type.startsWith('image/') ? (
                       <img src={`/api/attachments/${f.id}`} alt={f.name} loading="lazy" className="size-full object-cover" />
                     ) : f.content_type.startsWith('video/') ? (
@@ -683,7 +683,7 @@ function ItemPane(props: {
             <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Playwright tests</h3>
             <ul className="flex flex-col overflow-hidden rounded-xl border">
               {result.tests.map((t, i) => (
-                <li key={i} className="flex flex-col gap-1.5 border-b border-[#F0EFEA] px-3 py-2.5 last:border-b-0">
+                <li key={i} className="flex flex-col gap-1.5 border-b border-line-soft px-3 py-2.5 last:border-b-0">
                   <span className="flex flex-wrap items-center gap-2 text-[13px]">
                     <Pill className={t.status === 'flaky' ? 'bg-amber-soft text-amber' : resultPill[t.status]}>
                       {t.status === 'flaky' ? 'Flaky' : resultName[t.status]}
@@ -696,7 +696,7 @@ function ItemPane(props: {
                   <span className="font-mono text-xs text-muted-foreground">
                     {t.file}:{t.line}
                   </span>
-                  {t.error && <pre className="max-h-48 overflow-auto rounded-md bg-[#FAFAF8] p-2 font-mono text-xs whitespace-pre-wrap text-red">{t.error}</pre>}
+                  {t.error && <pre className="max-h-48 overflow-auto rounded-md bg-surface-soft p-2 font-mono text-xs whitespace-pre-wrap text-red">{t.error}</pre>}
                 </li>
               ))}
             </ul>

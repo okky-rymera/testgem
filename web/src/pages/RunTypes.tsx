@@ -40,7 +40,7 @@ export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnl
       <div className="overflow-x-auto rounded-xl border">
         <table className="w-full min-w-[560px] text-sm">
           <thead>
-            <tr className="border-b bg-[#FAFAF8] text-left text-xs text-muted-foreground [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
+            <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
               <th>Type</th>
               <th>Cases</th>
               <th>Passes when</th>
@@ -56,7 +56,7 @@ export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnl
               </tr>
             )}
             {types.data?.map((t) => (
-              <tr key={t.id} className="border-b border-[#F0EFEA] align-top last:border-b-0 [&>td]:px-4 [&>td]:py-3">
+              <tr key={t.id} className="border-b border-line-soft align-top last:border-b-0 [&>td]:px-4 [&>td]:py-3">
                 <td className="font-medium">{t.name}</td>
                 <td className="text-ink-soft">
                   {scopeText(t)}

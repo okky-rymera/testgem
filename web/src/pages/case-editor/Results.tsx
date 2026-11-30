@@ -29,7 +29,7 @@ export function Results(props: { projectKey: string; number: number }) {
       <div className="overflow-x-auto rounded-xl border">
         <table className="w-full min-w-[720px] border-collapse text-[13px]">
           <thead>
-            <tr className="border-b bg-[#FAFAF8] text-left text-xs text-muted-foreground [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
+            <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
               <th>Run</th>
               <th>Result</th>
               <th>Data rows</th>
@@ -41,7 +41,7 @@ export function Results(props: { projectKey: string; number: number }) {
           </thead>
           <tbody>
             {results.data.map((r) => (
-              <tr key={r.run} className="border-b border-[#F0EFEA] last:border-b-0 [&>td]:px-3 [&>td]:py-2.5">
+              <tr key={r.run} className="border-b border-line-soft last:border-b-0 [&>td]:px-3 [&>td]:py-2.5">
                 <td>
                   <Link to={`/p/${props.projectKey}/runs/${r.run}`} className="font-medium hover:underline">
                     <span className="font-mono text-xs text-muted-foreground">RUN-{r.run}</span> {r.run_name}

@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import { ago, passRate, ruleText } from '@/lib/helpers'
+import { ago, formatDay, passRate, ruleText } from '@/lib/helpers'
 
 const cols = 'grid grid-cols-[minmax(240px,1fr)_120px_120px_220px_130px_170px]'
 
@@ -93,7 +93,7 @@ export function Runs() {
       ) : (
         <div className="overflow-x-auto">
           <div className="min-w-[1000px]">
-            <div className={cn(cols, 'items-center border-b bg-[#FAFAF8] text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
+            <div className={cn(cols, 'items-center border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
               <span>Run</span>
               <span>Type</span>
               <span>Status</span>
@@ -105,7 +105,7 @@ export function Runs() {
               <Link
                 key={r.number}
                 to={`/p/${key}/runs/${r.number}`}
-                className={cn(cols, 'min-h-[60px] items-center border-b border-[#F0EFEA] text-[13px] hover:bg-[#FAFAF8] [&>span]:px-3 [&>span:first-child]:pl-5')}
+                className={cn(cols, 'min-h-[60px] items-center border-b border-line-soft text-[13px] hover:bg-surface-soft [&>span]:px-3 [&>span:first-child]:pl-5')}
               >
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate text-sm font-medium">{r.name}</span>
@@ -172,7 +172,7 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
   const byHand = picked === 'pick'
   const type: RunType | undefined = types.data?.find((t) => `t${t.id}` === picked)
   const repeatRun = past.data?.find((r) => String(r.number) === (repeat || String(past.data?.[0]?.number)))
-  const [today] = useState(() => new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))
+  const [today] = useState(() => formatDay(new Date()))
   const defaultName = type ? `${type.name} · ${today}` : byHand ? `Custom · ${today}` : repeatRun ? `${repeatRun.name} (again)` : ''
   const runName = name ?? defaultName
   const count = type ? type.case_count : byHand ? picked_.length : repeatRun ? (onlyFailed ? repeatRun.counts.failed + repeatRun.counts.blocked : repeatRun.counts.total) : 0
@@ -242,7 +242,7 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
                 {allCases.data?.cases
                   .filter((c) => find === '' || `${key}-${c.number} ${c.title} ${c.tags.join(' ')}`.toLowerCase().includes(find.toLowerCase()))
                   .map((c) => (
-                    <label key={c.number} className="flex items-center gap-2.5 border-b border-[#F0EFEA] px-3 py-2 text-sm last:border-b-0">
+                    <label key={c.number} className="flex items-center gap-2.5 border-b border-line-soft px-3 py-2 text-sm last:border-b-0">
                       <Checkbox checked={picked_.includes(c.number)} onCheckedChange={(on) => setPicked(on ? [...picked_, c.number] : picked_.filter((n) => n !== c.number))} />
                       <span className="font-mono text-xs text-muted-foreground">
                         {key}-{c.number}

@@ -18,7 +18,7 @@ export function Code(props: { projectKey: string; number: number }) {
         <p className="text-ink-soft">
           Give a test the tag of this case. The next report of the test makes the case automated, and testgem shows the code of the test here.
         </p>
-        <pre aria-label="Example of a test with the tag" className="overflow-x-auto rounded-[10px] bg-foreground px-4 py-3 font-mono text-[13px] leading-relaxed text-[#E6E6E2]">
+        <pre aria-label="Example of a test with the tag" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
           {`test('…', { tag: '${tag}' }, async ({ page }) => {\n  …\n})`}
         </pre>
       </div>
@@ -41,7 +41,7 @@ export function Code(props: { projectKey: string; number: number }) {
       </div>
       {c.code ? (
         <>
-          <pre aria-label="Code of the test" className="overflow-x-auto rounded-[10px] bg-foreground px-4 py-3 font-mono text-[13px] leading-relaxed text-[#E6E6E2]">
+          <pre aria-label="Code of the test" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
             {c.code}
           </pre>
           <p className="text-xs text-muted-foreground">

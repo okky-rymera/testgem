@@ -46,7 +46,7 @@ export function MembersPanel() {
         <div className="overflow-x-auto rounded-xl border">
           <table className="w-full min-w-[640px] text-sm">
             <thead>
-              <tr className="border-b bg-[#FAFAF8] text-left text-xs text-muted-foreground [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
+              <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
                 <th>Member</th>
                 <th>Role</th>
                 <th />
@@ -54,7 +54,7 @@ export function MembersPanel() {
             </thead>
             <tbody>
               {users.data?.map((u) => (
-                <tr key={u.id} className="border-b border-[#F0EFEA] last:border-b-0 [&>td]:px-4 [&>td]:py-2.5">
+                <tr key={u.id} className="border-b border-line-soft last:border-b-0 [&>td]:px-4 [&>td]:py-2.5">
                   <td>
                     <span className="flex items-center gap-3">
                       <Avatar name={u.name} />
@@ -62,7 +62,7 @@ export function MembersPanel() {
                         <span className="flex items-center gap-2 font-medium">
                           {u.name}
                           {u.id === me.id && <span className="text-xs font-normal text-muted-foreground">(you)</span>}
-                          {u.disabled && <Pill className="bg-[#EEEDE8] text-ink-soft">Disabled</Pill>}
+                          {u.disabled && <Pill className="bg-accent text-ink-soft">Disabled</Pill>}
                         </span>
                         <span className="text-[13px] text-muted-foreground">{u.email}</span>
                       </span>

@@ -29,7 +29,7 @@ export function Issues(props: { projectKey: string; number: number; readOnly: bo
             #{i.number}
           </a>
           <span className="min-w-0 flex-1 truncate">{i.title}</span>
-          <Pill className={i.state === 'open' ? 'bg-green-soft text-green' : 'bg-[#EEEDE8] text-ink-soft'}>{i.state === 'open' ? 'Open' : 'Closed'}</Pill>
+          <Pill className={i.state === 'open' ? 'bg-green-soft text-green' : 'bg-accent text-ink-soft'}>{i.state === 'open' ? 'Open' : 'Closed'}</Pill>
           {!props.readOnly && (
             <button type="button" aria-label={`Remove the link to issue ${i.number}`} className="text-muted-foreground hover:text-foreground" onClick={() => unlink.mutate(i.number)}>
               <X className="size-4" aria-hidden />

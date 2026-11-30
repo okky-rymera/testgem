@@ -41,10 +41,19 @@ type Session struct {
 	SetupNeeded   bool  `json:"setup_needed"`
 	User          *User `json:"user"`
 	GitHubEnabled bool  `json:"github_enabled"`
+	// Prefs are what the signed-in member chose in "Your settings". Null with no sign-in.
+	Prefs *Prefs `json:"prefs"`
 	// InstallName is the name that an admin gave the install, or empty.
 	InstallName string `json:"install_name"`
 	// MinPassword is the shortest password that the install allows.
 	MinPassword int `json:"min_password"`
+}
+
+// Prefs are the choices of one member for the screens.
+type Prefs struct {
+	// TimeZone is an IANA name such as "Asia/Makassar". Empty: the time zone of the browser.
+	TimeZone string `json:"time_zone"`
+	Theme    string `json:"theme"` // system | light | dark
 }
 
 // InstallSettings are the name of the install and its rules for sign-in.
@@ -373,6 +382,8 @@ type ProfileUpdate struct {
 	Name            *string `json:"name,omitempty"`
 	CurrentPassword string  `json:"current_password,omitempty"`
 	NewPassword     string  `json:"new_password,omitempty"`
+	TimeZone        *string `json:"time_zone,omitempty"` // empty text: the time zone of the browser
+	Theme           *string `json:"theme,omitempty"`
 }
 
 type CaseList struct {
@@ -879,6 +890,8 @@ type AIStatus struct {
 	Reason  string     `json:"reason"`
 	Since   *time.Time `json:"since"`
 	Waiting []string   `json:"waiting"` // the jobs that wait, oldest first
+	// Model is the model for most AI tasks. Empty when the AI is off.
+	Model string `json:"model"`
 }
 
 type TestResult struct {

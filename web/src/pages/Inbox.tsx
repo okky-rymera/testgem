@@ -146,9 +146,9 @@ export function InboxPage() {
             <li key={s.id} className="flex flex-col gap-3 rounded-xl border p-4 sm:p-5">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <Pill className="bg-blue-soft text-blue-dark">{kindName[s.kind]}</Pill>
-                {s.confidence !== null && <Pill className="bg-[#EEEDE8] text-ink-soft">{s.confidence}% sure</Pill>}
+                {s.confidence !== null && <Pill className="bg-accent text-ink-soft">{s.confidence}% sure</Pill>}
                 {s.status !== 'pending' && (
-                  <Pill className={s.status === 'rejected' || s.status === 'undone' ? 'bg-[#EEEDE8] text-ink-soft' : 'bg-green-soft text-green'}>{statusText[s.status]}</Pill>
+                  <Pill className={s.status === 'rejected' || s.status === 'undone' ? 'bg-accent text-ink-soft' : 'bg-green-soft text-green'}>{statusText[s.status]}</Pill>
                 )}
                 <span>
                   {s.source_url ? (
@@ -171,7 +171,7 @@ export function InboxPage() {
                 </p>
               )}
               {s.change.length > 0 && (
-                <div className="overflow-x-auto rounded-lg border bg-[#FAFAF8] py-2 text-[13px]">
+                <div className="overflow-x-auto rounded-lg border bg-surface-soft py-2 text-[13px]">
                   {s.change.map((line, i) => (
                     <div
                       key={i}
