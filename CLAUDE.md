@@ -30,9 +30,8 @@ These are in the design, are not in that list, and are not built:
 - **AI inbox:** "Edit first" for a proposal that updates a case.
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, the "/" AI command.
 - **Run types:** "how it starts" (a CI report finds its type by name only), "AI picks cases for what changed", "always include smoke", notifications.
-- **Admin:** General, Security (the design has only the names of these two tabs, no content).
 - **Rules:** "Accept and notify" keeps a notice in the AI inbox. It sends no email or chat message.
-- **Your settings:** notifications, time zone, language, appearance.
+- **Your settings:** notifications (they need email or chat), time zone, appearance. The language field is left out by an owner decision.
 
 ## Commands
 
@@ -191,6 +190,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - The help (`web/src/pages/Help.tsx`, `/help`) is written from what the app does today, not from the help text of the design (that text has other AI providers, a key in an environment variable and personal keys, which testgem does not have). It has a search over the titles, in place of the "Ask testgem help" box of the design (the chat is left out). When a behavior changes, change its help page in the same change.
 - Quarantine (`quarantine.go`): a lead or an admin puts a case in quarantine, or takes it out. The case still runs and shows its results, but it counts like a skipped case for the pass rule (`itemStatusRule` reads `run_items.quarantined`). A run item copies the state when the run starts. A change of the quarantine changes the items of open runs, and never a closed run. With "Put flaky cases in quarantine automatically" on (a project setting, off by default), testgem quarantines each flaky case when a run closes; this changes the next runs, not the run that just closed. Only a person takes a case out. The flaky rule itself stays fixed.
 - "CI pipelines" on the Automation page are the runs that CI reported, grouped by run type name and branch (`pipelines`), with the state of the last run of each. testgem does not start a pipeline and has no list of pipelines to connect; "add a pipeline" is to set up the reporter in it.
+- Admin › General and Admin › Security (`install.go`, the settings row `install`). General has the name of the install; it shows in the menu and in the browser tab. Security has the shortest password (8 to 64, default 10; for each new password, an old password keeps working), how many days a sign-in lasts (1 to 90, default 30; a shorter time also ends older sign-ins), "Sign out on all devices" for a member (the API tokens stay), and the API tokens of all members with a delete. `/api/session` gives the name and the password length to each visitor, also before the sign-in.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

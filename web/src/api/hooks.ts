@@ -43,6 +43,10 @@ import type {
   Project,
   ProjectCreate,
   ProjectUpdate,
+  SignedOut,
+  MemberToken,
+  InstallUpdate,
+  InstallSettings,
   Role,
   RowSuggestions,
   ProjectAccessUpdate,
@@ -87,6 +91,11 @@ export function useMe(): User {
   const project = useProject(key ?? '', key !== undefined)
   if (key === undefined) return me
   return { ...me, role: project.data?.my_role ?? 'viewer' }
+}
+
+/** The shortest password that the install allows. An admin sets it in Admin › Security. */
+export function usePasswordMin(): number {
+  return useSession().data?.min_password ?? 10
 }
 
 /** The role of the signed-in member for the install: for members, groups, new projects and the admin pages. */
@@ -599,6 +608,33 @@ export function useUpdateGitHub() {
 
 export const useActivity = () =>
   useQuery({ queryKey: ['activity'], queryFn: () => api<Activity[]>('GET', '/admin/activity') })
+
+export const useInstall = () => useQuery({ queryKey: ['install'], queryFn: () => api<InstallSettings>('GET', '/admin/install') })
+
+export const useAllTokens = () => useQuery({ queryKey: ['all-tokens'], queryFn: () => api<MemberToken[]>('GET', '/admin/tokens') })
+
+/** The settings of the install, the sign-ins of members and the tokens of all members. For an admin. */
+export function useInstallActions() {
+  const qc = useQueryClient()
+  return {
+    update: useMutation({
+      mutationFn: (in_: Partial<InstallUpdate>) => api<InstallSettings>('PATCH', '/admin/install', in_),
+      onSuccess: (data) => {
+        qc.setQueryData(['install'], data)
+        // The name and the password rule are in the session too.
+        qc.invalidateQueries({ queryKey: ['session'] })
+      },
+    }),
+    signOut: useMutation({ mutationFn: (id: number) => api<SignedOut>('POST', `/admin/users/${id}/sign-out`) }),
+    removeToken: useMutation({
+      mutationFn: (id: number) => api<void>('DELETE', `/admin/tokens/${id}`),
+      onSuccess: () => {
+        qc.invalidateQueries({ queryKey: ['all-tokens'] })
+        qc.invalidateQueries({ queryKey: ['tokens'] })
+      },
+    }),
+  }
+}
 
 /** The audit log, one page after the other. filter is the query text of the filters. */
 export const useAudit = (filter: string) =>

@@ -113,7 +113,7 @@ func (s *Server) startSession(ctx context.Context, w http.ResponseWriter, userID
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	hash := sha256.Sum256([]byte(token))
-	expires := time.Now().Add(sessionLife)
+	expires := time.Now().Add(s.sessionLife(ctx))
 	if _, err := s.pool.Exec(ctx,
 		`insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)`,
 		hash[:], userID, expires); err != nil {
@@ -135,7 +135,10 @@ func (s *Server) userCount(ctx context.Context) (int, error) {
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	out := api.Session{User: currentUser(r), GitHubEnabled: s.cfg.GitHubEnabled()}
+	out := api.Session{User: currentUser(r), GitHubEnabled: s.cfg.GitHubEnabled(), MinPassword: s.passwordMin(r.Context())}
+	if c, err := s.install(r.Context()); err == nil {
+		out.InstallName = c.Name
+	}
 	if out.User == nil {
 		n, err := s.userCount(r.Context())
 		if err != nil {
@@ -147,7 +150,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func validateAccount(name, email, password string, needPassword bool) error {
+func validateAccount(name, email, password string, needPassword bool, minPassword int) error {
 	if strings.TrimSpace(name) == "" {
 		return errField("name", "Enter a name.")
 	}
@@ -172,7 +175,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Name, in.Email = strings.TrimSpace(in.Name), strings.TrimSpace(in.Email)
-	if err := validateAccount(in.Name, in.Email, in.Password, true); err != nil {
+	if err := validateAccount(in.Name, in.Email, in.Password, true, s.passwordMin(r.Context())); err != nil {
 		respondErr(w, r, err)
 		return
 	}
@@ -436,8 +439,8 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		me.Name = name
 	}
 	if in.NewPassword != "" {
-		if len(in.NewPassword) < minPassword || len(in.NewPassword) > 72 {
-			writeFieldError(w, "new_password", fmt.Sprintf("Use %d to 72 characters.", minPassword))
+		if min := s.passwordMin(r.Context()); len(in.NewPassword) < min || len(in.NewPassword) > 72 {
+			writeFieldError(w, "new_password", fmt.Sprintf("Use %d to 72 characters.", min))
 			return
 		}
 		var hash *string
@@ -479,7 +482,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Name, in.Email = strings.TrimSpace(in.Name), strings.TrimSpace(in.Email)
-	if err := validateAccount(in.Name, in.Email, in.Password, true); err != nil {
+	if err := validateAccount(in.Name, in.Email, in.Password, true, s.passwordMin(r.Context())); err != nil {
 		respondErr(w, r, err)
 		return
 	}
@@ -528,8 +531,8 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var hash *string
 	if in.Password != nil {
-		if len(*in.Password) < minPassword || len(*in.Password) > 72 {
-			writeFieldError(w, "password", fmt.Sprintf("Use %d to 72 characters.", minPassword))
+		if min := s.passwordMin(r.Context()); len(*in.Password) < min || len(*in.Password) > 72 {
+			writeFieldError(w, "password", fmt.Sprintf("Use %d to 72 characters.", min))
 			return
 		}
 		h, err := bcrypt.GenerateFromPassword([]byte(*in.Password), bcrypt.DefaultCost)

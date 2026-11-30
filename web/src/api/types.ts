@@ -41,6 +41,45 @@ export interface Session {
   setup_needed: boolean;
   user: User | null;
   github_enabled: boolean;
+  /**
+   * InstallName is the name that an admin gave the install, or empty.
+   */
+  install_name: string;
+  /**
+   * MinPassword is the shortest password that the install allows.
+   */
+  min_password: number /* int */;
+}
+/**
+ * InstallSettings are the name of the install and its rules for sign-in.
+ */
+export interface InstallSettings {
+  name: string;
+  min_password: number /* int */;
+  session_days: number /* int */; // how long a sign-in lasts
+}
+export interface InstallUpdate {
+  name: string | null;
+  min_password: number /* int */ | null;
+  session_days: number /* int */ | null;
+}
+/**
+ * SignedOut says how many sign-ins of a member ended.
+ */
+export interface SignedOut {
+  sessions: number /* int */;
+}
+/**
+ * MemberToken is an API token in the list of all tokens, for an admin.
+ */
+export interface MemberToken {
+  id: number /* int64 */;
+  name: string;
+  hint: string;
+  last_used_at: string | null;
+  created_at: string;
+  member: UserRef;
+  member_disabled: boolean;
 }
 export interface SetupRequest {
   name: string;

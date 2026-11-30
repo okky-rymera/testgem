@@ -41,6 +41,39 @@ type Session struct {
 	SetupNeeded   bool  `json:"setup_needed"`
 	User          *User `json:"user"`
 	GitHubEnabled bool  `json:"github_enabled"`
+	// InstallName is the name that an admin gave the install, or empty.
+	InstallName string `json:"install_name"`
+	// MinPassword is the shortest password that the install allows.
+	MinPassword int `json:"min_password"`
+}
+
+// InstallSettings are the name of the install and its rules for sign-in.
+type InstallSettings struct {
+	Name        string `json:"name"`
+	MinPassword int    `json:"min_password"`
+	SessionDays int    `json:"session_days"` // how long a sign-in lasts
+}
+
+type InstallUpdate struct {
+	Name        *string `json:"name,omitempty"`
+	MinPassword *int    `json:"min_password,omitempty"`
+	SessionDays *int    `json:"session_days,omitempty"`
+}
+
+// SignedOut says how many sign-ins of a member ended.
+type SignedOut struct {
+	Sessions int `json:"sessions"`
+}
+
+// MemberToken is an API token in the list of all tokens, for an admin.
+type MemberToken struct {
+	ID             int64      `json:"id"`
+	Name           string     `json:"name"`
+	Hint           string     `json:"hint"`
+	LastUsedAt     *time.Time `json:"last_used_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	Member         UserRef    `json:"member"`
+	MemberDisabled bool       `json:"member_disabled"`
 }
 
 type SetupRequest struct {

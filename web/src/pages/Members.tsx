@@ -2,7 +2,7 @@ import { type FormEvent, useState } from 'react'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { useCreateUser, useMe, useUpdateUser, useUsers } from '@/api/hooks'
+import { useCreateUser, useMe, usePasswordMin, useUpdateUser, useUsers } from '@/api/hooks'
 import type { Role, User, UserUpdate } from '@/api/types'
 import { Avatar, Pill } from '@/components/case-bits'
 import { Field } from '@/components/Field'
@@ -110,6 +110,7 @@ export function MembersPanel() {
 }
 
 function AddMember({ onClose }: { onClose: () => void }) {
+  const passwordMin = usePasswordMin()
   const create = useCreateUser()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -159,7 +160,7 @@ function AddMember({ onClose }: { onClose: () => void }) {
               </SelectContent>
             </Select>
           </Field>
-          <Field id="mpass" label="First password" error={fieldError('password')} hint="Use 10 characters or more.">
+          <Field id="mpass" label="First password" error={fieldError('password')} hint={`Use ${passwordMin} characters or more.`}>
             <Input id="mpass" type="text" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
           </Field>
           {error && !error.field && <p className="text-[13px] text-red">{error.message}</p>}
@@ -178,6 +179,7 @@ function AddMember({ onClose }: { onClose: () => void }) {
 }
 
 function SetPassword({ user, onClose }: { user: User; onClose: () => void }) {
+  const passwordMin = usePasswordMin()
   const update = useUpdateUser()
   const [password, setPassword] = useState('')
 
@@ -202,7 +204,7 @@ function SetPassword({ user, onClose }: { user: User; onClose: () => void }) {
             <DialogTitle>Set a new password for {user.name}</DialogTitle>
             <DialogDescription>This signs {user.name} out on all devices.</DialogDescription>
           </DialogHeader>
-          <Field id="newpass" label="New password" error={update.error ? errorText(update.error) : undefined} hint="Use 10 characters or more.">
+          <Field id="newpass" label="New password" error={update.error ? errorText(update.error) : undefined} hint={`Use ${passwordMin} characters or more.`}>
             <Input id="newpass" type="text" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoFocus />
           </Field>
           <DialogFooter>

@@ -3,7 +3,7 @@ import { type FormEvent, useState } from 'react'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { useMe, useTokenActions, useTokens, useUpdateProfile } from '@/api/hooks'
+import { useMe, usePasswordMin, useTokenActions, useTokens, useUpdateProfile } from '@/api/hooks'
 import type { Token } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
@@ -13,6 +13,7 @@ import { ago, roleName } from '@/lib/helpers'
 
 function Profile() {
   const me = useMe()
+  const passwordMin = usePasswordMin()
   const update = useUpdateProfile()
   const [name, setName] = useState(me.name)
   const [current, setCurrent] = useState('')
@@ -49,7 +50,7 @@ function Profile() {
         <Field id="curpass" label="Current password" error={fieldError('current_password')}>
           <Input id="curpass" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
         </Field>
-        <Field id="newpass" label="New password" error={fieldError('new_password')} hint="Use 10 characters or more. Leave empty to keep your password.">
+        <Field id="newpass" label="New password" error={fieldError('new_password')} hint={`Use ${passwordMin} characters or more. Leave empty to keep your password.`}>
           <Input id="newpass" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
         </Field>
       </div>

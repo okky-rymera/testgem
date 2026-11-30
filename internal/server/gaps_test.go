@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
@@ -1239,5 +1240,114 @@ func TestPipelines(t *testing.T) {
 	}
 	if p[2].TypeName != "Smoke" || p[2].Branch != "main" || p[2].Runs7d != 2 || p[2].LastStatus != "closed" || p[2].RuleMet == nil || *p[2].RuleMet {
 		t.Errorf("Smoke on main: the last run failed: %+v", p[2])
+	}
+}
+
+// Admin › General and Security: the name of the install, the password and
+// sign-in rules, "sign out on all devices", and the list of all API tokens.
+func TestInstallSettings(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	var c api.InstallSettings
+	a.must(200, "GET", "/api/admin/install", nil, &c)
+	if c.Name != "" || c.MinPassword != 10 || c.SessionDays != 30 {
+		t.Fatalf("settings of a new install: %+v", c)
+	}
+	name, min, days := " Acme QA ", 14, 7
+	a.must(200, "PATCH", "/api/admin/install", api.InstallUpdate{Name: &name, MinPassword: &min, SessionDays: &days}, &c)
+	if c.Name != "Acme QA" || c.MinPassword != 14 || c.SessionDays != 7 {
+		t.Fatalf("after the change: %+v", c)
+	}
+	// One field at a time keeps the others.
+	other := "QA"
+	a.must(200, "PATCH", "/api/admin/install", api.InstallUpdate{Name: &other}, &c)
+	if c.Name != "QA" || c.MinPassword != 14 {
+		t.Fatalf("a change of the name must keep the other fields: %+v", c)
+	}
+	for _, bad := range []api.InstallUpdate{{MinPassword: ptr(7)}, {MinPassword: ptr(65)}, {SessionDays: ptr(0)}, {SessionDays: ptr(91)}, {Name: ptr(strings.Repeat("x", 61))}} {
+		a.must(422, "PATCH", "/api/admin/install", bad, nil)
+	}
+
+	// Each visitor gets the name and the password rule, also before the sign-in.
+	var session api.Session
+	newClient(t, a.base).must(200, "GET", "/api/session", nil, &session)
+	if session.InstallName != "QA" || session.MinPassword != 14 || session.User != nil {
+		t.Fatalf("session of a visitor: %+v", session)
+	}
+
+	// The password rule is for each new password. An old, shorter password still signs in.
+	a.must(422, "POST", "/api/users", api.UserCreate{Name: "Lena", Email: "lena@example.test", Role: api.RoleTester, Password: "13 characters"}, nil)
+	var lenaUser api.User
+	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Lena", Email: "lena@example.test", Role: api.RoleTester, Password: "14 characters."}, &lenaUser)
+	a.must(422, "PATCH", "/api/me", api.ProfileUpdate{CurrentPassword: "correct horse", NewPassword: "too short 123"}, nil)
+	short := "thirteen char"
+	a.must(422, "PATCH", fmt.Sprintf("/api/users/%d", lenaUser.ID), api.UserUpdate{Password: &short}, nil)
+	newClient(t, a.base).must(200, "POST", "/api/login", api.LoginRequest{Email: "maya@example.test", Password: "correct horse"}, nil)
+
+	// A sign-in lasts the days of the setting.
+	lena := newClient(t, a.base)
+	lena.must(200, "POST", "/api/login", api.LoginRequest{Email: "lena@example.test", Password: "14 characters."}, nil)
+	if n := a.count(t, `select count(*) from sessions where user_id = $1 and expires_at between now() + interval '6 days 23 hours' and now() + interval '7 days 1 hour'`, lenaUser.ID); n != 1 {
+		t.Fatal("the sign-in of Lena must end in 7 days")
+	}
+	// A shorter time also ends the older sign-ins (the admin signed in with 30 days).
+	one := 1
+	a.must(200, "PATCH", "/api/admin/install", api.InstallUpdate{SessionDays: &one}, nil)
+	if n := a.count(t, `select count(*) from sessions where expires_at > now() + interval '1 day 1 hour'`); n != 0 {
+		t.Fatalf("%d sign-ins last longer than the new time", n)
+	}
+
+	// Sign a member out on all devices.
+	phone := newClient(t, a.base)
+	phone.must(200, "POST", "/api/login", api.LoginRequest{Email: "lena@example.test", Password: "14 characters."}, nil)
+	var out api.SignedOut
+	lena.must(403, "POST", fmt.Sprintf("/api/admin/users/%d/sign-out", lenaUser.ID), nil, nil)
+	a.must(200, "POST", fmt.Sprintf("/api/admin/users/%d/sign-out", lenaUser.ID), nil, &out)
+	if out.Sessions != 2 {
+		t.Fatalf("Lena had 2 sign-ins: %+v", out)
+	}
+	lena.must(401, "GET", "/api/projects", nil, nil)
+	phone.must(401, "GET", "/api/projects", nil, nil)
+	a.must(404, "POST", "/api/admin/users/999/sign-out", nil, nil)
+
+	// The list of all API tokens, and the delete of the token of another member.
+	lena.must(200, "POST", "/api/login", api.LoginRequest{Email: "lena@example.test", Password: "14 characters."}, nil)
+	var tok api.Token
+	lena.must(201, "POST", "/api/tokens", api.TokenCreate{Name: "Lena CI"}, &tok)
+	a.must(201, "POST", "/api/tokens", api.TokenCreate{Name: "Admin CI"}, nil)
+	lena.must(403, "GET", "/api/admin/tokens", nil, nil)
+	var all []api.MemberToken
+	a.must(200, "GET", "/api/admin/tokens", nil, &all)
+	if len(all) != 2 || all[1].Name != "Lena CI" || all[1].Member.Name != "Lena" || all[1].Hint == "" {
+		t.Fatalf("all tokens: %+v", all)
+	}
+	raw, _ := json.Marshal(all)
+	if strings.Contains(string(raw), tok.Secret) {
+		t.Fatal("the list of all tokens holds a token itself")
+	}
+	a.must(204, "DELETE", fmt.Sprintf("/api/admin/tokens/%d", all[1].ID), nil, nil)
+	a.must(404, "DELETE", fmt.Sprintf("/api/admin/tokens/%d", all[1].ID), nil, nil)
+	req, _ := http.NewRequest("GET", a.base+"/api/projects", nil)
+	req.Header.Set("Authorization", "Bearer "+tok.Secret)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatalf("a deleted token still works: status %d", res.StatusCode)
+	}
+
+	var page api.AuditPage
+	a.must(200, "GET", "/api/admin/audit?project=none", nil, &page)
+	texts := []string{}
+	for _, e := range page.Entries {
+		texts = append(texts, e.Text)
+	}
+	for _, want := range []string{`Changed the name of the install to "QA"`, "Changed the shortest password to 14 characters", "Changed the time that a sign-in lasts to 1 days",
+		"Signed Lena out on all devices", `Deleted the API token "Lena CI" of Lena`} {
+		if !slices.Contains(texts, want) {
+			t.Errorf("the audit log has no entry %q: %v", want, texts)
+		}
 	}
 }

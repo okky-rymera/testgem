@@ -15,13 +15,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils'
 import { ago } from '@/lib/helpers'
 
+import { GeneralPanel, SecurityPanel } from './AdminInstall'
 import { AuditLog } from './AuditLog'
 import { MembersPanel } from './Members'
 
 const tabs = [
+  ['general', 'General'],
   ['ai', 'AI'],
   ['integrations', 'Integrations'],
   ['members', 'Members & roles'],
+  ['security', 'Security'],
   ['audit', 'Audit log'],
 ]
 
@@ -49,6 +52,8 @@ export function Admin() {
       {tab === 'integrations' && <IntegrationsPanel />}
       {tab === 'members' && <MembersPanel />}
       {tab === 'audit' && <AuditLog />}
+      {tab === 'general' && <GeneralPanel />}
+      {tab === 'security' && <SecurityPanel />}
     </>
   )
 }

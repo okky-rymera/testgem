@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Code2, FileText, Home, Inbox, LayoutGrid, LifeBuoy, ListChecks, LogOut, Play, Repeat2, Settings2, ShieldCheck } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect } from 'react'
 import { NavLink, useMatch, useNavigate } from 'react-router'
 
 import { api } from '@/api/client'
-import { useAIStatus, useMe, useProject } from '@/api/hooks'
+import { useAIStatus, useMe, useProject, useSession } from '@/api/hooks'
 import { cn } from '@/lib/utils'
 import { initials, roleName } from '@/lib/helpers'
 
@@ -15,7 +15,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const key = useMatch('/p/:key/*')?.params.key
-  const project = useProject(key ?? '')
+  const project = useProject(key ?? '', key !== undefined)
+  const installName = useSession().data?.install_name ?? ''
+  // The tab of the browser shows the name of the install.
+  useEffect(() => {
+    document.title = installName ? `${installName} · testgem` : 'testgem'
+  }, [installName])
 
   async function signOut() {
     await api('POST', '/logout')
@@ -29,7 +34,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav aria-label="Main" className="flex shrink-0 flex-col gap-1 px-3 py-4 md:sticky md:top-0 md:h-screen md:w-60 print:hidden">
         <div className="flex items-center gap-2.5 px-2 pb-3">
           <LogoMark className="size-[26px] rounded-[7px]" />
-          <span className="font-display text-base font-bold tracking-tight">testgem</span>
+          <span className="flex min-w-0 flex-col">
+            <span className="font-display text-base leading-tight font-bold tracking-tight">testgem</span>
+            {installName && <span className="truncate text-xs text-muted-foreground">{installName}</span>}
+          </span>
         </div>
 
         <Item to="/" end icon={<LayoutGrid />}>
@@ -65,7 +73,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {me.role === 'admin' && (
           <>
-            <Section>Workspace</Section>
+            <Section>{installName || 'Workspace'}</Section>
             <Item to="/admin" icon={<ShieldCheck />}>
               Admin
             </Item>

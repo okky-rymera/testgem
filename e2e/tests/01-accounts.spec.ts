@@ -252,3 +252,59 @@ test('the help opens from the menu, and a member finds a page with the search', 
   await page.goto('/help/not-a-page')
   await expect(page.getByText('This help page does not exist.')).toBeVisible()
 })
+
+test('an admin names the install and sets the sign-in rules, signs a member out, and deletes a token', async ({ page, browser }) => {
+  const api = await Api.admin()
+  await api.member('Sam Security', 'sam.sec@example.test', 'tester', 'tester pass 123')
+  const sam = await pageAs(browser, 'sam.sec@example.test', 'tester pass 123')
+  await sam.goto('/settings')
+  await sam.getByLabel('Token name').fill('Sam laptop')
+  await sam.getByRole('button', { name: 'New token' }).click()
+  await expect(sam.getByText(/^tgm_/).first()).toBeVisible()
+
+  // General: the name of the install shows in the menu and in the tab of the browser.
+  await page.goto('/admin/general')
+  await page.getByLabel('Name', { exact: true }).fill('Acme QA')
+  await page.getByRole('button', { name: 'Save name' }).click()
+  await expect(page.getByText('Saved the name')).toBeVisible()
+  await expect(mainMenu(page)).toContainText('Acme QA')
+  await expect(page).toHaveTitle('Acme QA · testgem')
+
+  // Security: a longer shortest password. The forms for a new password say it and follow it.
+  await page.getByRole('tab', { name: 'Security' }).click()
+  await page.getByLabel('Shortest password').fill('16')
+  await page.getByRole('button', { name: 'Save rules' }).click()
+  await expect(page.getByText('Saved the sign-in rules')).toBeVisible()
+  await page.getByRole('tab', { name: 'Members & roles' }).click()
+  await page.getByRole('button', { name: 'Add member' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Use 16 characters or more.')
+  await dialog.getByLabel('Name').fill('Too Short')
+  await dialog.getByLabel('Email').fill('short@example.test')
+  await dialog.getByLabel('First password').fill('only 15 chars..')
+  await dialog.getByRole('button', { name: 'Add member' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Use 16 characters or more.')
+  await page.keyboard.press('Escape')
+
+  // The token of the other member is in the list of all tokens. The admin deletes it.
+  await page.getByRole('tab', { name: 'Security' }).click()
+  const tokens = page.getByRole('table', { name: 'API tokens of all members' })
+  const row = tokens.getByRole('row', { name: /Sam laptop/ })
+  await expect(row).toContainText('Sam Security')
+  page.once('dialog', (d) => d.accept())
+  await row.getByRole('button', { name: 'Delete the token Sam laptop of Sam Security' }).click()
+  await expect(page.getByText('Deleted the token')).toBeVisible()
+  await expect(row).toBeHidden()
+
+  // Sign the member out on all devices: the next page of the member is the sign-in page.
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Sign Sam Security out on all devices' }).click()
+  await expect(page.getByText('Ended 1 sign-in of Sam Security')).toBeVisible()
+  await sam.goto('/settings')
+  await expect(sam).toHaveURL(/\/login$/)
+
+  // Back to the state that the other tests expect.
+  await api.call('PATCH', '/admin/install', { name: '', min_password: 10, session_days: 30 })
+  await sam.context().close()
+  await api.dispose()
+})

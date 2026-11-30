@@ -110,7 +110,7 @@ export function Login() {
               id="password"
               label="Password"
               error={fieldError('password')}
-              hint={setup ? 'Use 10 characters or more.' : undefined}
+              hint={setup ? `Use ${session?.min_password ?? 10} characters or more.` : undefined}
             >
               <Input
                 id="password"
