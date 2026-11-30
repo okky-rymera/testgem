@@ -203,6 +203,10 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 		returning id`,
 		caseID, version, c.Title, c.Preconditions, c.Priority, c.OwnerID, c.Tags,
 		m.AuthorKind, m.AuthorID, m.Source, m.Acceptance, m.AcceptedBy, m.Summary, m.Why, m.RestoredFrom, c.DataSetID).Scan(&vid)
+	if c.DataSetID != nil && isForeignKeyViolation(err) {
+		// A lead deleted the data set while this save worked.
+		return errField("data_set_id", "This data set does not exist any more. Choose another one, or use own rows.")
+	}
 	if err != nil {
 		return err
 	}

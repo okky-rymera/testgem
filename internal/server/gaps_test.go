@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/testgem/testgem/internal/ai"
 	"github.com/testgem/testgem/internal/api"
@@ -2373,4 +2374,76 @@ func TestAcceptWithEmptyBody(t *testing.T) {
 	}
 	// "null" is a plain accept too: the proposal is decided, so the answer is 409, not 400 or 422.
 	a.must(409, "POST", path, json.RawMessage("null"), nil)
+}
+
+// A data set delete and a case save that links the data set at the same
+// moment: the delete must see the link, or the case loses its test data.
+func TestDataSetDeleteWaitsForASave(t *testing.T) {
+	a, _ := driftApp(t) // case CHK-1
+	var set api.DataSet
+	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Cards",
+		Params: []api.Param{{Key: "card", Type: api.ParamText}}, Rows: []api.DataRow{{Values: map[string]string{"card": "Visa"}}}}, &set)
+
+	// A save works now and links the data set. Its transaction is not done yet.
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `update case_versions v set data_set_id = $1 from test_cases c
+		where c.current_version_id = v.id and c.number = 1`, set.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The delete starts while the save works, and the save ends after it.
+	done := make(chan int, 1)
+	go func() { done <- a.do("DELETE", fmt.Sprintf("/api/projects/CHK/data-sets/%d", set.ID), nil, nil) }()
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-done; st != 409 {
+		t.Fatalf("the delete of a data set that a case uses now: status %d", st)
+	}
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.DataSetID == nil || *c.DataSetID != set.ID || len(c.Rows) != 1 {
+		t.Fatalf("the case lost its data set: %+v", c.DataSetID)
+	}
+}
+
+// The other order: the delete ends first, while a save that links the data
+// set works. The save gets a message that a person can read, not a server error.
+func TestSaveAfterDataSetDelete(t *testing.T) {
+	a, _ := driftApp(t)
+	var set api.DataSet
+	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Cards",
+		Params: []api.Param{{Key: "card", Type: api.ParamText}}, Rows: []api.DataRow{{Values: map[string]string{"card": "Visa"}}}}, &set)
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `delete from data_sets where id = $1`, set.ID); err != nil {
+		t.Fatal(err)
+	}
+	content := c.CaseContent
+	content.DataSetID = &set.ID
+	var out struct {
+		Error string `json:"error"`
+		Field string `json:"field"`
+	}
+	done := make(chan int, 1)
+	go func() {
+		done <- a.do("PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: content}, &out)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-done; st != 422 || out.Field != "data_set_id" {
+		t.Fatalf("a save with a data set that was just deleted: status %d, %+v", st, out)
+	}
 }

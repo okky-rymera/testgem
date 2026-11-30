@@ -167,19 +167,30 @@ func (s *Server) saveDataSet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteDataSet(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	id, _ := pathInt(r, "id")
-	d, err := loadDataSet(r.Context(), s.pool, p.ID, id)
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		// The lock waits for a case save that links the data set now, and it
+		// stops a new link until the delete is done. So the check below sees
+		// each case that uses the data set.
+		if _, err := tx.Exec(ctx, `select 1 from data_sets where project_id = $1 and id = $2 for update`, p.ID, id); err != nil {
+			return err
+		}
+		d, err := loadDataSet(ctx, tx, p.ID, id)
+		if err != nil {
+			return errStatus(http.StatusNotFound, "No such data set.")
+		}
+		if d.UsedIn > 0 {
+			return errStatus(http.StatusConflict, fmt.Sprintf("%d %s this data set. Take it out of those cases first.", d.UsedIn, plural(d.UsedIn, "case uses", "cases use")))
+		}
+		if _, err := tx.Exec(ctx, `delete from data_sets where project_id = $1 and id = $2`, p.ID, id); err != nil {
+			return err
+		}
+		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf("Deleted the data set %q", d.Name))
+		return nil
+	})
 	if err != nil {
-		respondErr(w, r, errStatus(http.StatusNotFound, "No such data set."))
+		respondErr(w, r, err)
 		return
 	}
-	if d.UsedIn > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("%d %s this data set. Take it out of those cases first.", d.UsedIn, plural(d.UsedIn, "case uses", "cases use")))
-		return
-	}
-	if _, err := s.pool.Exec(r.Context(), `delete from data_sets where project_id = $1 and id = $2`, p.ID, id); err != nil {
-		fail(w, r, err)
-		return
-	}
-	logActivity(r.Context(), s.pool, &p.ID, &currentUser(r).ID, fmt.Sprintf("Deleted the data set %q", d.Name))
 	w.WriteHeader(http.StatusNoContent)
 }
