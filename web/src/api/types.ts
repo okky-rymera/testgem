@@ -453,6 +453,27 @@ export interface RowSuggestionDecide {
   status: string; // added | dismissed
 }
 /**
+ * StepSuggestions are the steps that the AI wrote for a case after a request.
+ */
+export interface StepSuggestions {
+  /**
+   * Waiting: the AI still works on a request for this case.
+   */
+  waiting: boolean;
+  items: StepSuggestion[];
+}
+export interface StepSuggestion {
+  id: number /* int64 */;
+  request: string; // what the member asked for
+  steps: SharedLine[];
+}
+/**
+ * StepRequest says what the new steps must do.
+ */
+export interface StepRequest {
+  text: string;
+}
+/**
  * CaseBulk makes one change to many cases. Each field that is set is one
  * change; the others stay.
  */

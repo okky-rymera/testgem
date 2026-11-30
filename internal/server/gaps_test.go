@@ -1772,3 +1772,76 @@ func TestAcceptanceCheck(t *testing.T) {
 		t.Fatalf("after a change of the issue the check must be old: %+v", got)
 	}
 }
+
+// The "/" command: a member asks the AI to write steps for a case.
+func TestAskAIForSteps(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay with a card",
+		Steps:  []api.Step{{Kind: api.StepInline, Action: "Pay with {card} and {cvc}.", Expected: "The order is confirmed."}},
+		Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "cvc", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"card": "Visa Gold 4242", "cvc": "7421"}}}}}, nil)
+	ask := api.StepRequest{Text: "the customer pays with an expired card"}
+
+	a.must(409, "POST", "/api/projects/CHK/cases/1/step-suggestions", ask, nil) // no AI key
+	a.setKey(t)
+	a.must(422, "POST", "/api/projects/CHK/cases/1/step-suggestions", api.StepRequest{Text: " ab "}, nil)
+	a.must(404, "POST", "/api/projects/CHK/cases/9/step-suggestions", ask, nil)
+	a.ai.sent = nil
+	a.must(202, "POST", "/api/projects/CHK/cases/1/step-suggestions", ask, nil)
+	var sug api.StepSuggestions
+	a.must(200, "GET", "/api/projects/CHK/cases/1/step-suggestions", nil, &sug)
+	if !sug.Waiting || len(sug.Items) != 0 {
+		t.Fatalf("before the AI answers: %+v", sug)
+	}
+	a.srv.WorkAll(t.Context())
+
+	// The model got the steps, the request and the names of the parameters. It got no data row.
+	sent := a.ai.sent[0]
+	if !strings.Contains(sent, "the customer pays with an expired card") || !strings.Contains(sent, "{card}, {cvc}") || !strings.Contains(sent, "1. Pay with {card} and {cvc}.") {
+		t.Fatalf("what went to the model: %s", sent)
+	}
+	if strings.Contains(sent, "Visa Gold 4242") || strings.Contains(sent, "7421") {
+		t.Fatalf("a value of a data row went to the model: %s", sent)
+	}
+	a.must(200, "GET", "/api/projects/CHK/cases/1/step-suggestions", nil, &sug)
+	want := []api.SharedLine{
+		{Action: "Enter an expired card and select Pay now.", Expected: "The page says that the card is expired."},
+		{Action: "Select another card.", Expected: "The order is confirmed."},
+	}
+	if sug.Waiting || len(sug.Items) != 1 || sug.Items[0].Request != ask.Text || !reflect.DeepEqual(sug.Items[0].Steps, want) {
+		t.Fatalf("suggestion: %+v", sug)
+	}
+	// A suggestion changes nothing in the case.
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Version != 1 || len(c.Steps) != 1 {
+		t.Fatalf("a suggestion changed the case: v%d, %d steps", c.Version, len(c.Steps))
+	}
+
+	// A viewer cannot ask or decide. A tester can.
+	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Vic", Email: "vic@example.test", Role: api.RoleViewer, Password: "viewer pass 1"}, nil)
+	vic := newClient(t, a.base)
+	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
+	vic.must(403, "POST", "/api/projects/CHK/cases/1/step-suggestions", ask, nil)
+	path := fmt.Sprintf("/api/projects/CHK/cases/1/step-suggestions/%d", sug.Items[0].ID)
+	vic.must(403, "POST", path, api.RowSuggestionDecide{Status: "added"}, nil)
+	lena := a.tester(t)
+	lena.must(200, "POST", path, api.RowSuggestionDecide{Status: "added"}, &sug)
+	if len(sug.Items) != 0 {
+		t.Fatalf("a decided suggestion still shows: %+v", sug.Items)
+	}
+	lena.must(404, "POST", path, api.RowSuggestionDecide{Status: "dismissed"}, nil)
+
+	// An answer with no steps makes no suggestion. The task shows as failed, with a reason.
+	a.must(202, "POST", "/api/projects/CHK/cases/1/step-suggestions", api.StepRequest{Text: "write nothing please"}, nil)
+	a.srv.WorkAll(t.Context())
+	a.must(200, "GET", "/api/projects/CHK/cases/1/step-suggestions", nil, &sug)
+	if sug.Waiting || len(sug.Items) != 0 {
+		t.Fatalf("an empty answer: %+v", sug)
+	}
+	if in := a.inbox(t, "CHK", ""); len(in.Failed) != 1 || !strings.Contains(in.Failed[0].Error, "The AI wrote no steps") {
+		t.Fatalf("the failed task: %+v", in.Failed)
+	}
+}

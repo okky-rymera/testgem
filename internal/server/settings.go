@@ -225,6 +225,7 @@ var jobNames = map[string]string{
 	"stale_case":     "story change check",
 	"suggest_rows":   "data rows",
 	"check_criteria": "acceptance check",
+	"write_steps":    "steps for a case",
 }
 
 // aiStatus is the state that every member can see. The waiting tasks are the

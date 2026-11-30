@@ -69,6 +69,7 @@ import type {
   SharedSummary,
   SharedUsage,
   SharedVersion,
+  StepSuggestions,
   SuggestionEdit,
   Token,
   User,
@@ -307,6 +308,30 @@ export const useCaseVersions = (key: string, number: number, enabled: boolean) =
     queryFn: () => api<Version[]>('GET', `/projects/${key}/cases/${number}/versions`),
     enabled,
   })
+
+/** The steps that the AI wrote for a case after a request. It asks again every few seconds while the AI works. */
+export const useStepSuggestions = (key: string, number: number | null) =>
+  useQuery({
+    queryKey: ['step-suggestions', key, number],
+    queryFn: () => api<StepSuggestions>('GET', `/projects/${key}/cases/${number}/step-suggestions`),
+    enabled: number !== null,
+    refetchInterval: (q) => (q.state.data?.waiting ? 3000 : false),
+  })
+
+export function useStepSuggestionActions(key: string, number: number) {
+  const qc = useQueryClient()
+  const base = `/projects/${key}/cases/${number}/step-suggestions`
+  return {
+    ask: useMutation({
+      mutationFn: (text: string) => api<Queued>('POST', base, { text }),
+      onSuccess: () => qc.invalidateQueries({ queryKey: ['step-suggestions', key, number] }),
+    }),
+    decide: useMutation({
+      mutationFn: ({ id, status }: { id: number; status: 'added' | 'dismissed' }) => api<StepSuggestions>('POST', `${base}/${id}`, { status }),
+      onSuccess: (data) => qc.setQueryData(['step-suggestions', key, number], data),
+    }),
+  }
+}
 
 /** The data rows that the AI suggests for a case. It asks again every few seconds while the AI works. */
 export const useRowSuggestions = (key: string, number: number | null) =>

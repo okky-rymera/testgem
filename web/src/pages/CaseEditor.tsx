@@ -542,7 +542,13 @@ function Editor(props: {
             )}
 
             <Block title="Steps">
-              <StepsEditor projectKey={key} steps={draft.steps} readOnly={readOnly} onChange={(steps) => set({ steps })} />
+              <StepsEditor
+                projectKey={key}
+                steps={draft.steps}
+                readOnly={readOnly}
+                onChange={(steps) => set({ steps })}
+                ask={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
+              />
               {unknown.length > 0 && !readOnly && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
                   The steps use {unknown.length === 1 ? 'a name' : 'names'} with no test data column:

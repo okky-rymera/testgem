@@ -429,6 +429,24 @@ type RowSuggestionDecide struct {
 	Status string `json:"status"` // added | dismissed
 }
 
+// StepSuggestions are the steps that the AI wrote for a case after a request.
+type StepSuggestions struct {
+	// Waiting: the AI still works on a request for this case.
+	Waiting bool             `json:"waiting"`
+	Items   []StepSuggestion `json:"items"`
+}
+
+type StepSuggestion struct {
+	ID      int64        `json:"id"`
+	Request string       `json:"request"` // what the member asked for
+	Steps   []SharedLine `json:"steps"`
+}
+
+// StepRequest says what the new steps must do.
+type StepRequest struct {
+	Text string `json:"text"`
+}
+
 // CaseBulk makes one change to many cases. Each field that is set is one
 // change; the others stay.
 type CaseBulk struct {

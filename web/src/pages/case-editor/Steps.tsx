@@ -1,11 +1,13 @@
-import { ArrowDown, ArrowUp, Repeat2, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowDown, ArrowUp, Repeat2, Sparkles, Trash2 } from 'lucide-react'
+import { type FormEvent, useState } from 'react'
 import { Link } from 'react-router'
+import { toast } from 'sonner'
 
-import { useSharedList } from '@/api/hooks'
+import { errorText } from '@/api/client'
+import { useAIStatus, useSharedList, useStepSuggestionActions, useStepSuggestions } from '@/api/hooks'
 import type { Step } from '@/api/types'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { emptyStep } from '@/lib/helpers'
 
@@ -30,9 +32,14 @@ export function StepsEditor(props: {
   steps: Step[]
   readOnly: boolean
   onChange: (steps: Step[]) => void
+  /** "Ask AI for steps" for a saved case. unsaved: the case has changes that the AI cannot see yet. */
+  ask?: { number: number; unsaved: boolean }
 }) {
   const { steps, onChange, readOnly } = props
   const [picking, setPicking] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const aiOn = useAIStatus().data?.state !== 'off'
+  const canAsk = !readOnly && props.ask !== undefined && aiOn
 
   const update = (i: number, patch: Partial<Step>) => onChange(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)))
   const move = (i: number, by: number) => {
@@ -85,6 +92,14 @@ export function StepsEditor(props: {
                     placeholder="What to do"
                     value={st.action}
                     disabled={readOnly}
+                    onKeyDown={(e) => {
+                      // "/" as the first character of an empty action asks the AI for steps.
+                      // A "/" inside a text is text, as in "{base_url}/login".
+                      if (canAsk && e.key === '/' && st.action === '' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                        e.preventDefault()
+                        setAsking(true)
+                      }
+                    }}
                     onChange={(e) => update(i, { action: e.target.value })}
                   />
                 </div>
@@ -124,11 +139,43 @@ export function StepsEditor(props: {
           <Button type="button" variant="outline" size="sm" onClick={() => setPicking(true)}>
             + Insert shared steps
           </Button>
+          {canAsk && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark"
+              onClick={() => setAsking(true)}
+            >
+              <Sparkles aria-hidden /> Ask AI for steps
+            </Button>
+          )}
           <span className="text-xs text-muted-foreground">
             Write <span className="font-mono">{'{name}'}</span> in a step to use a test data column.
+            {canAsk && (
+              <>
+                {' '}
+                Type <span className="font-mono">/</span> in an empty action to ask the AI.
+              </>
+            )}
           </span>
         </div>
       )}
+
+      {props.ask && !readOnly && (
+        <SuggestedSteps
+          projectKey={props.projectKey}
+          number={props.ask.number}
+          onAdd={(lines) =>
+            onChange([
+              // The new steps take the place of an empty last step.
+              ...steps.filter((s, i) => !(i === steps.length - 1 && s.kind === 'inline' && s.action.trim() === '' && s.expected.trim() === '')),
+              ...lines.map((l) => ({ ...emptyStep(), action: l.action, expected: l.expected })),
+            ])
+          }
+        />
+      )}
+      {asking && props.ask && <AskSteps projectKey={props.projectKey} number={props.ask.number} unsaved={props.ask.unsaved} onClose={() => setAsking(false)} />}
 
       {picking && (
         <SharedPicker
@@ -141,6 +188,108 @@ export function StepsEditor(props: {
         />
       )}
     </div>
+  )
+}
+
+/** The dialog of the "/" command: the member says what the new steps must do. */
+function AskSteps(props: { projectKey: string; number: number; unsaved: boolean; onClose: () => void }) {
+  const { ask } = useStepSuggestionActions(props.projectKey, props.number)
+  const [text, setText] = useState('')
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    e.stopPropagation() // this form is inside the form of the case
+    ask.mutate(text, {
+      onSuccess: (q) => {
+        toast.success(q.message)
+        props.onClose()
+      },
+    })
+  }
+  return (
+    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <DialogHeader>
+            <DialogTitle>Ask AI for steps</DialogTitle>
+            <DialogDescription>
+              Say what the new steps must do. The AI reads the saved case and the names of its parameters, not its test data rows. You add the steps to the case, or dismiss them.
+            </DialogDescription>
+          </DialogHeader>
+          <textarea
+            aria-label="What the steps must do"
+            rows={3}
+            autoFocus
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="For example: the customer pays with an expired card"
+            className="rounded-lg border border-input px-3 py-2 text-sm placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40"
+          />
+          {props.unsaved && <p className="text-[13px] text-amber">The case has changes that are not saved. The AI reads the saved case.</p>}
+          {ask.isError && (
+            <p role="alert" className="text-[13px] text-red">
+              {errorText(ask.error)}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={props.onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={text.trim().length < 5 || ask.isPending}>
+              Ask the AI
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** The steps that the AI wrote. They go into the case only when the person adds them, and saves the case. */
+function SuggestedSteps(props: { projectKey: string; number: number; onAdd: (lines: { action: string; expected: string }[]) => void }) {
+  const list = useStepSuggestions(props.projectKey, props.number)
+  const { decide } = useStepSuggestionActions(props.projectKey, props.number)
+  const items = list.data?.items ?? []
+  if (items.length === 0 && !list.data?.waiting) return null
+  return (
+    <section aria-label="Steps that the AI suggests" className="flex flex-col gap-2 rounded-xl border border-blue-line bg-blue-faint p-3">
+      <div className="flex flex-wrap items-center gap-2 text-[13px] text-blue-dark">
+        <Sparkles className="size-4" aria-hidden />
+        {list.data?.waiting ? <b className="font-semibold">The AI writes steps…</b> : <b className="font-semibold">The AI suggests these steps</b>}
+        {items.length > 0 && <span>Nothing is saved until you add the steps and save the case.</span>}
+      </div>
+      {items.map((g) => (
+        <div key={g.id} role="group" aria-label={`Steps for: ${g.request}`} className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-sm">
+          <span className="text-[13px] text-muted-foreground">You asked: {g.request}</span>
+          <ol className="flex list-decimal flex-col gap-1 pl-5">
+            {g.steps.map((l, i) => (
+              <li key={i}>
+                {l.action}
+                {l.expected && <span className="text-muted-foreground"> → {l.expected}</span>}
+              </li>
+            ))}
+          </ol>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: g.id, status: 'added' }, { onSuccess: () => props.onAdd(g.steps), onError: (err) => toast.error(errorText(err)) })}
+            >
+              Add {g.steps.length} {g.steps.length === 1 ? 'step' : 'steps'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: g.id, status: 'dismissed' }, { onError: (err) => toast.error(errorText(err)) })}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      ))}
+    </section>
   )
 }
 

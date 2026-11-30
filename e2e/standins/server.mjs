@@ -81,6 +81,13 @@ function aiAnswer(required, user) {
       steps: [{ action: 'Select Pay now and wait for the payment frame.', expected: 'The order is confirmed.', shared_number: null }],
     }
   if (has('body')) return { title: 'Order page shows the wrong currency', body: '## What happens\nWrong currency.' }
+  if (has('new_steps'))
+    return {
+      new_steps: [
+        { action: 'Enter an expired card and select Pay now.', expected: 'The page says that the card is expired.' },
+        { action: 'Select another card.', expected: 'The order is confirmed.' },
+      ],
+    }
   if (has('criteria'))
     return {
       criteria: [

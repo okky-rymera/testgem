@@ -429,6 +429,64 @@ test('"Fill with AI" suggests data rows, and a member adds one to the case', asy
   await expect(page.getByRole('region', { name: 'Rows that the AI suggests' })).toBeHidden()
 })
 
+test('"/" in an empty step asks the AI for steps, and a member adds them to the case', async ({ page }) => {
+  await api.project('AI Steps', 'AISTP')
+  await api.newCase('AISTP', 'Pay with a card', [['Open {base_url}/cart and select Checkout.', 'The payment page shows.']], {
+    params: [{ key: 'base_url', type: 'text', options: [] }],
+    rows: [{ row_key: '', values: { base_url: 'https://shop.example.test' } }],
+  })
+  await fakeAI.clear()
+
+  await page.goto('/p/AISTP/cases/1')
+  // A "/" inside a text is text: it does not open the dialog.
+  await page.getByLabel('Step 1 action').press('End')
+  await page.getByLabel('Step 1 action').pressSequentially('/x')
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Open {base_url}/cart and select Checkout./x')
+  await expect(page.getByRole('dialog', { name: 'Ask AI for steps' })).toBeHidden()
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+
+  // "/" as the first character of an empty action opens the dialog.
+  await page.getByRole('button', { name: '+ Add step' }).click()
+  await page.getByLabel('Step 2 action').press('/')
+  const dialog = page.getByRole('dialog', { name: 'Ask AI for steps' })
+  await expect(dialog).toBeVisible()
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('')
+  await expect(dialog.getByRole('button', { name: 'Ask the AI' })).toBeDisabled()
+  await dialog.getByLabel('What the steps must do').fill('the customer pays with an expired card')
+  await dialog.getByRole('button', { name: 'Ask the AI' }).click()
+  await expect(page.getByText('The AI writes the steps now.')).toBeVisible()
+
+  const suggested = page.getByRole('region', { name: 'Steps that the AI suggests' })
+  const group = suggested.getByRole('group', { name: 'Steps for: the customer pays with an expired card' })
+  await expect(group.getByRole('listitem')).toHaveCount(2, { timeout: 20_000 })
+  await expect(group).toContainText('Enter an expired card and select Pay now. → The page says that the card is expired.')
+  // The model got the request, the saved step and the name of the parameter. It got no value of a data row.
+  const [request] = await modelRequests('new_steps')
+  expect(request.user).toContain('the customer pays with an expired card')
+  expect(request.user).toContain('{base_url}')
+  expect(request.user).not.toContain('shop.example.test')
+
+  // The steps go into the case, in the place of the empty step. They are saved with the case.
+  await group.getByRole('button', { name: 'Add 2 steps' }).click()
+  await expect(suggested).toBeHidden()
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('Enter an expired card and select Pay now.')
+  await expect(page.getByLabel('Step 3 expected result')).toHaveValue('The order is confirmed.')
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+
+  // The button does the same as "/". A member can dismiss what the AI wrote.
+  await page.getByRole('button', { name: 'Ask AI for steps' }).click()
+  await dialog.getByLabel('What the steps must do').fill('the customer cancels the payment')
+  await dialog.getByRole('button', { name: 'Ask the AI' }).click()
+  const second = suggested.getByRole('group', { name: 'Steps for: the customer cancels the payment' })
+  await expect(second).toBeVisible({ timeout: 20_000 })
+  await second.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(suggested).toBeHidden()
+  await page.reload()
+  await expect(page.getByLabel('Step 3 action')).toHaveValue('Select another card.')
+  await expect(page.getByRole('region', { name: 'Steps that the AI suggests' })).toBeHidden()
+})
+
 test('the AI sorts the failures of a run that a tester closes by hand', async ({ page }) => {
   await api.project('AI Manual Run', 'AIN')
   await api.newCase('AIN', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
