@@ -624,6 +624,7 @@ func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, erro
 
 // afterRunClosed starts the AI work for a run that just closed.
 func (s *Server) afterRunClosed(ctx context.Context, projectID int64, runNumber int) {
+	s.autoQuarantine(ctx, projectID)
 	if !s.aiOn(ctx) {
 		return
 	}

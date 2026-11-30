@@ -7,7 +7,7 @@ import { errorText } from '@/api/client'
 import { canWrite, useBulkCases, useCaseCounts, useCases, useFolderActions, useFolders, useMe, useProject, useTags, useUsers } from '@/api/hooks'
 import type { CaseBulk, Folder } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
-import { Avatar, StatusPill, Tag } from '@/components/case-bits'
+import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { DraftDialog } from '@/components/DraftDialog'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
@@ -65,6 +65,7 @@ export function Cases() {
     const s = params.status
     delete params.status
     if (s === 'flaky') params.flaky = '1'
+    else if (s === 'quarantined') params.quarantined = '1'
     else if (s === 'draft') params.review_state = 'draft'
     else if (s === 'drifted') params.sync_state = 'drifted'
     else params.automation = s
@@ -204,13 +205,13 @@ export function Cases() {
               type="search"
               aria-label="Search cases"
               placeholder="Search, or try “priority:high automated:no”"
-              title="Filters in the search: priority:high, automated:no, status:draft, tag:smoke, owner:me, owner:none"
+              title="Filters in the search: priority:high, automated:no, status:draft, status:quarantined, tag:smoke, owner:me, owner:none"
               className="h-[34px] w-full sm:w-72"
               value={text}
               onChange={(e) => set('q', e.target.value)}
             />
             <Filter label="Status" value={search.get('status')} onChange={(v) => set('status', v)}
-              options={[['manual', 'Manual'], ['automated', 'Automated'], ['draft', 'AI draft'], ['drifted', 'Drifted'], ['flaky', 'Flaky']]} />
+              options={[['manual', 'Manual'], ['automated', 'Automated'], ['draft', 'AI draft'], ['drifted', 'Drifted'], ['flaky', 'Flaky'], ['quarantined', 'Quarantined']]} />
             <Filter label="Priority" value={search.get('priority')} onChange={(v) => set('priority', v)}
               options={[['high', 'High'], ['medium', 'Medium'], ['low', 'Low']]} />
             <Filter label="Owner" value={search.get('owner')} onChange={(v) => set('owner', v)}
@@ -331,8 +332,9 @@ export function Cases() {
                       {key}-{c.number}
                     </span>
                     <span className="truncate text-sm font-medium">{c.title}</span>
-                    <span>
+                    <span className="flex flex-wrap items-center gap-1">
                       <StatusPill c={c} />
+                      {c.quarantined && <Pill className="bg-[#F0EBFA] text-[#5B34B5]">Quarantined</Pill>}
                     </span>
                     <span className="text-ink-soft">{priorityName[c.priority]}</span>
                     <span className="flex min-w-0 items-center gap-1 overflow-hidden">

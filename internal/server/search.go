@@ -16,6 +16,7 @@ type caseSearch struct {
 	ReviewState string // draft
 	SyncState   string // drifted
 	Flaky       bool
+	Quarantined bool
 	Tags        []string
 	// Owner is "me", "none", or a part of the name of a member.
 	Owner string
@@ -80,6 +81,8 @@ func parseCaseSearch(text string) caseSearch {
 					out.SyncState = "drifted"
 				case "flaky":
 					out.Flaky = true
+				case "quarantined":
+					out.Quarantined = true
 				default:
 					used = false
 				}

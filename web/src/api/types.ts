@@ -97,6 +97,10 @@ export interface Project {
    */
   visibility: string;
   /**
+   * AutoQuarantine: testgem quarantines a case when it becomes flaky.
+   */
+  auto_quarantine: boolean;
+  /**
    * MyRole is the role of the member who asks, in this project.
    */
   my_role: Role;
@@ -185,6 +189,7 @@ export interface ProjectUpdate {
    * Environments replaces the list of environment names.
    */
   environments: string[] | null;
+  auto_quarantine: boolean | null;
 }
 /**
  * KeyCheck is the answer to "can I use this project key?".
@@ -300,6 +305,10 @@ export interface Case extends CaseContent {
   code_file: string;
   code_line: number /* int */ | null;
   archived: boolean;
+  /**
+   * Quarantined: the case does not count for the pass rule of a run.
+   */
+  quarantined: boolean;
   version: number /* int */;
   versions: number /* int */; // how many versions exist
   owner: UserRef | null;
@@ -321,6 +330,7 @@ export interface CaseSummary {
   step_count: number /* int */;
   row_count: number /* int */;
   updated_at: string;
+  quarantined: boolean;
   /**
    * LastRuns are the results of the case in its last 5 runs, oldest first.
    */
@@ -684,6 +694,10 @@ export interface RunItem {
   steps: RunStep[];
   params: Param[];
   /**
+   * Quarantined: the case does not count for the pass rule of this run.
+   */
+  quarantined: boolean;
+  /**
    * Defaults are the default values of the shared step parameters. A data
    * row value wins over a default.
    */
@@ -770,6 +784,43 @@ export interface Automation {
   manual: number /* int */;
   last_run: RunSummary | null; // the last run that CI reported
   unlinked: UnlinkedTest[]; // tests of that run with no case
+  /**
+   * Pipelines are the CI pipelines that report to the project.
+   */
+  pipelines: Pipeline[];
+  /**
+   * Flaky is how many cases are flaky now.
+   */
+  flaky: number /* int */;
+  /**
+   * AutoQuarantine: testgem quarantines a case when it becomes flaky.
+   */
+  auto_quarantine: boolean;
+  quarantined: QuarantinedCase[];
+}
+/**
+ * Pipeline is the CI runs with one run type name on one branch.
+ */
+export interface Pipeline {
+  type_name: string; // empty: reports with no run type
+  branch: string;
+  /**
+   * The last run of the pipeline.
+   */
+  last_run: number /* int */;
+  last_status: string; // open | closed
+  rule_met: boolean | null;
+  last_at: string;
+  runs_7d: number /* int */; // runs in the last 7 days
+}
+export interface QuarantinedCase {
+  number: number /* int */;
+  title: string;
+  since: string;
+  reason: string;
+}
+export interface QuarantineRequest {
+  on: boolean;
 }
 export interface UnlinkedTest {
   title: string;

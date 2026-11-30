@@ -576,6 +576,9 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	if q.Get("flaky") == "1" {
 		where = append(where, flakyCase)
 	}
+	if q.Get("quarantined") == "1" {
+		where = append(where, "c.quarantined_at is not null")
+	}
 	if v := q.Get("tag"); v != "" {
 		where = append(where, arg(v)+" = any(v.tags)")
 	}
@@ -600,6 +603,9 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	}
 	if find.Flaky {
 		where = append(where, flakyCase)
+	}
+	if find.Quarantined {
+		where = append(where, "c.quarantined_at is not null")
 	}
 	for _, t := range find.Tags {
 		where = append(where, arg(t)+" = any(v.tags)")
@@ -643,7 +649,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		       (select count(*) from case_version_steps s where s.version_id = v.id),
 		       case when v.data_set_id is null then (select count(*) from case_version_rows x where x.version_id = v.id)
 		            else (select jsonb_array_length(d.rows) from data_sets d where d.id = v.data_set_id) end,
-		       v.created_at,
+		       v.created_at, c.quarantined_at is not null,
 		       coalesce((select array_agg(st order by num) from (
 		           select x.number as num, `+itemStatus+` as st from run_items i join runs x on x.id = i.run_id
 		           where i.case_id = c.id order by x.number desc limit 5) last), '{}')`+from+` order by c.number limit `+arg(limit)+` offset `+arg(offset), args...)
@@ -656,7 +662,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		var ownerID *int64
 		var ownerName *string
 		err := row.Scan(&c.Number, &c.Title, &c.FolderID, &c.Priority, &c.Tags, &c.Automation, &c.ReviewState,
-			&c.SyncState, &ownerID, &ownerName, &c.StepCount, &c.RowCount, &c.UpdatedAt, &c.LastRuns)
+			&c.SyncState, &ownerID, &ownerName, &c.StepCount, &c.RowCount, &c.UpdatedAt, &c.Quarantined, &c.LastRuns)
 		if ownerID != nil {
 			c.Owner = &api.UserRef{ID: *ownerID, Name: *ownerName}
 		}
@@ -760,12 +766,12 @@ func (s *Server) readCase(ctx context.Context, p api.Project, number int, viewer
 	err := s.pool.QueryRow(ctx, `
 		select c.folder_id, c.automation, c.review_state, c.sync_state, c.code_file, c.code_line,
 		       c.archived_at is not null, v.id, v.version, v.created_at, u.name,
-		       (select count(*) from case_versions x where x.case_id = c.id)
+		       (select count(*) from case_versions x where x.case_id = c.id), c.quarantined_at is not null
 		from test_cases c join case_versions v on v.id = c.current_version_id
 		left join users u on u.id = v.owner_id
 		where c.project_id = $1 and c.number = $2`, p.ID, number).Scan(
 		&c.FolderID, &c.Automation, &c.ReviewState, &c.SyncState, &c.CodeFile, &c.CodeLine,
-		&c.Archived, &vid, &c.Version, &c.UpdatedAt, &ownerName, &c.Versions)
+		&c.Archived, &vid, &c.Version, &c.UpdatedAt, &ownerName, &c.Versions, &c.Quarantined)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, errStatus(http.StatusNotFound, "No such test case.")
 	}

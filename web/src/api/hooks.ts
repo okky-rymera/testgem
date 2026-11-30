@@ -541,6 +541,18 @@ export function useTokenActions() {
   }
 }
 
+/** Puts a case in quarantine, or takes it out. For a lead or an admin. */
+export function useQuarantine(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ number, on }: { number: number; on: boolean }) => api<Case>('PUT', `/projects/${key}/cases/${number}/quarantine`, { on }),
+    onSuccess: (c) => {
+      qc.setQueryData(['case', key, c.number], c)
+      for (const k of ['cases', 'automation', 'run', 'runs']) qc.invalidateQueries({ queryKey: [k, key] })
+    },
+  })
+}
+
 export const useAutomation = (key: string) =>
   useQuery({
     queryKey: ['automation', key],

@@ -1,12 +1,14 @@
 import { Link, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canManage, useAutomation, useMe, useProject, useSync } from '@/api/hooks'
+import { canManage, useAutomation, useMe, useProject, useQuarantine, useSync, useUpdateProject } from '@/api/hooks'
 import { PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
 import { RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { ago, passRate, resultName, resultPill } from '@/lib/helpers'
+import { toast } from 'sonner'
 
 export function AutomationPage() {
   const key = useParams().key!
@@ -14,6 +16,8 @@ export function AutomationPage() {
   const auto = useAutomation(key)
   const me = useMe()
   const sync = useSync(key)
+  const update = useUpdateProject(key)
+  const quarantine = useQuarantine(key)
   const a = auto.data
   const total = a ? a.automated + a.manual : 0
 
@@ -73,6 +77,119 @@ export function AutomationPage() {
                 {passRate(a.last_run.counts)}% passed · {a.last_run.counts.failed} failed · {ago(a.last_run.created_at)}
               </span>
             </Link>
+          </section>
+        )}
+
+        {a && a.pipelines.length > 0 && (
+          <section className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <h2 className="font-display text-xl font-semibold">CI pipelines</h2>
+              <p className="text-[13px] text-muted-foreground">
+                The pipelines that report to this project: one for each run type and branch. testgem does not start a pipeline. To add one, set up the reporter in that pipeline (see
+                below, or the{' '}
+                <Link to="/help/playwright" className="text-blue hover:underline">
+                  Playwright quickstart
+                </Link>
+                ).
+              </p>
+            </div>
+            <ul aria-label="CI pipelines" className="flex flex-col overflow-hidden rounded-xl border">
+              {a.pipelines.map((p) => {
+                const state = p.last_status === 'open' ? 'In progress' : p.rule_met ? 'Passing' : 'Failing'
+                return (
+                  <li key={`${p.type_name}@${p.branch}`} className="flex flex-wrap items-center gap-3 border-b border-[#F0EFEA] px-4 py-2.5 text-sm last:border-b-0">
+                    <span className={cn('size-2 shrink-0 rounded-full', p.last_status === 'open' ? 'bg-blue' : p.rule_met ? 'bg-green' : 'bg-red')} aria-hidden />
+                    <span className="font-medium">{p.type_name || 'No run type'}</span>
+                    {p.branch && <span className="font-mono text-xs text-muted-foreground">{p.branch}</span>}
+                    <span className="flex-1 text-right text-[13px] text-muted-foreground">
+                      {state} · last report {ago(p.last_at)} · {p.runs_7d} {p.runs_7d === 1 ? 'run' : 'runs'} in 7 days
+                    </span>
+                    <Link to={`/p/${key}/runs/${p.last_run}`} className="font-mono text-xs text-blue hover:underline">
+                      RUN-{p.last_run}
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        )}
+
+        {a && (
+          <section aria-labelledby="flaky-policy" className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <h2 id="flaky-policy" className="font-display text-xl font-semibold">
+                Flaky tests and quarantine
+              </h2>
+              <p className="text-[13px] text-muted-foreground">
+                A case is flaky when, in its last 10 runs, a Playwright test passed only after a retry, or the result changed between passed and failed 3 times or more. A case in
+                quarantine still runs and shows its results, but it does not count for the pass rule of a run.
+              </p>
+            </div>
+            <div className="flex flex-col divide-y rounded-xl border text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <span>Flaky cases now</span>
+                <Link to={`/p/${key}/cases?status=flaky`} className="font-semibold text-blue hover:underline">
+                  {a.flaky}
+                </Link>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span id="auto-quarantine">Put flaky cases in quarantine automatically</span>
+                  <span className="text-[13px] text-muted-foreground">
+                    When a run closes, testgem puts each flaky case in quarantine. A lead or an admin takes a case out again after the fix.
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={a.auto_quarantine}
+                  aria-labelledby="auto-quarantine"
+                  disabled={!canManage(me) || update.isPending}
+                  onClick={() =>
+                    update.mutate(
+                      { auto_quarantine: !a.auto_quarantine },
+                      { onSuccess: () => toast.success(a.auto_quarantine ? 'Automatic quarantine is off' : 'Automatic quarantine is on'), onError: (err) => toast.error(errorText(err)) },
+                    )
+                  }
+                  className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60', a.auto_quarantine ? 'bg-blue' : 'bg-[#C9C8C1]')}
+                >
+                  <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform', a.auto_quarantine && 'translate-x-5')} />
+                </button>
+              </div>
+              <div className="flex flex-col gap-2 px-4 py-3">
+                <span>
+                  In quarantine: <b className="font-semibold">{a.quarantined.length}</b>
+                </span>
+                {a.quarantined.length > 0 && (
+                  <ul aria-label="Cases in quarantine" className="flex flex-col gap-1.5">
+                    {a.quarantined.map((c) => (
+                      <li key={c.number} className="flex flex-wrap items-center gap-2 text-[13px]">
+                        <Link to={`/p/${key}/cases/${c.number}`} className="font-medium hover:underline">
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {key}-{c.number}
+                          </span>{' '}
+                          {c.title}
+                        </Link>
+                        <span className="flex-1 text-muted-foreground">
+                          {c.reason} · {ago(c.since)}
+                        </span>
+                        {canManage(me) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Take ${key}-${c.number} out of quarantine`}
+                            disabled={quarantine.isPending}
+                            onClick={() => quarantine.mutate({ number: c.number, on: false }, { onSuccess: () => toast.success(`${key}-${c.number} counts again`), onError: (err) => toast.error(errorText(err)) })}
+                          >
+                            Take out
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           </section>
         )}
 

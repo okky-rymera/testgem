@@ -134,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 				r.With(manage).Delete("/data-sets/{id}", s.deleteDataSet)
 				r.Get("/case-counts", s.caseCounts)
 				r.With(write).Post("/cases/{number}/duplicate", s.duplicateCase)
+				r.With(manage).Put("/cases/{number}/quarantine", s.putQuarantine)
 				r.With(manage).Delete("/shared-steps/{number}", s.deleteShared)
 				r.Get("/runs/{number}/results/{result}/history", s.resultHistory)
 				r.Get("/runs/{number}/trend", s.runTrend)

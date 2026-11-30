@@ -113,7 +113,7 @@ func TestPlaywrightSkipsADraftCase(t *testing.T) {
 	a.setKey(t)
 	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
 	a.must(202, "POST", "/api/projects/CHK/ai/draft", api.DraftRequest{Text: "Klarna must show for orders of $35 or more, and stay hidden below $35."}, nil)
-	a.srv.WorkAll(ctx) // the drafts CHK-1 and CHK-2
+	a.srv.WorkAll(ctx)                                                                                              // the drafts CHK-1 and CHK-2
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay"}}, nil) // CHK-3
 
 	report := func(key string) api.PlaywrightReceipt {

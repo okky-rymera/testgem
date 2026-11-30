@@ -223,6 +223,7 @@ CHK-128               (a case by its ID)`}</Block>
               <li>A skipped case does not count for or against the rule.</li>
               <li>A case with no result, and a blocked case, count as not passed.</li>
               <li>A failure with the cause "Environment" does not count against the rule.</li>
+              <li>A case in quarantine does not count for or against the rule.</li>
               <li>A run keeps the pass rule that it started with. A later change of the run type does not change old runs.</li>
               <li>An AI draft is not in a run until someone accepts it.</li>
             </ul>
@@ -335,6 +336,10 @@ J  K           next and previous case
               <li>One test can have tags for more than one case or row.</li>
               <li>A test with no tag shows on the Automation page as "a test with no case". The AI drafts a case for it when it has a key.</li>
               <li>A case is "flaky" when, in its last 10 runs, a test passed only after a retry, or the result changed between passed and failed 3 times or more.</li>
+              <li>
+                A lead or an admin can put a flaky case in quarantine (the "More actions" menu of the case, or the Automation page). The case still runs and shows its results, but it
+                does not count for the pass rule of a run. The Automation page can also do this automatically when a run closes.
+              </li>
             </ul>
           </>
         ),

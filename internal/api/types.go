@@ -99,6 +99,8 @@ type Project struct {
 	// Visibility says who can open the project: "all" (each member of the
 	// install) or "members" (the members of the project, and the admins).
 	Visibility string `json:"visibility"`
+	// AutoQuarantine: testgem quarantines a case when it becomes flaky.
+	AutoQuarantine bool `json:"auto_quarantine"`
 	// MyRole is the role of the member who asks, in this project.
 	MyRole Role `json:"my_role"`
 	// Card is for the list of projects only. It is null in other answers.
@@ -173,7 +175,8 @@ type ProjectUpdate struct {
 	StoryLabel *string `json:"story_label,omitempty"`
 	Archived   *bool   `json:"archived,omitempty"`
 	// Environments replaces the list of environment names.
-	Environments *[]string `json:"environments,omitempty"`
+	Environments   *[]string `json:"environments,omitempty"`
+	AutoQuarantine *bool     `json:"auto_quarantine,omitempty"`
 }
 
 // KeyCheck is the answer to "can I use this project key?".
@@ -287,15 +290,17 @@ type DataSetInput struct {
 }
 
 type Case struct {
-	Number      int       `json:"number"`
-	ProjectKey  string    `json:"project_key"`
-	FolderID    *int64    `json:"folder_id"`
-	Automation  string    `json:"automation"`   // manual | automated
-	ReviewState string    `json:"review_state"` // draft | accepted
-	SyncState   string    `json:"sync_state"`   // none | in_sync | drifted
-	CodeFile    string    `json:"code_file"`
-	CodeLine    *int      `json:"code_line"`
-	Archived    bool      `json:"archived"`
+	Number      int    `json:"number"`
+	ProjectKey  string `json:"project_key"`
+	FolderID    *int64 `json:"folder_id"`
+	Automation  string `json:"automation"`   // manual | automated
+	ReviewState string `json:"review_state"` // draft | accepted
+	SyncState   string `json:"sync_state"`   // none | in_sync | drifted
+	CodeFile    string `json:"code_file"`
+	CodeLine    *int   `json:"code_line"`
+	Archived    bool   `json:"archived"`
+	// Quarantined: the case does not count for the pass rule of a run.
+	Quarantined bool      `json:"quarantined"`
 	Version     int       `json:"version"`
 	Versions    int       `json:"versions"` // how many versions exist
 	Owner       *UserRef  `json:"owner"`
@@ -317,6 +322,7 @@ type CaseSummary struct {
 	StepCount   int       `json:"step_count"`
 	RowCount    int       `json:"row_count"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	Quarantined bool      `json:"quarantined"`
 	// LastRuns are the results of the case in its last 5 runs, oldest first.
 	LastRuns []string `json:"last_runs"`
 }
@@ -662,6 +668,8 @@ type RunItem struct {
 	Preconditions string    `json:"preconditions"`
 	Steps         []RunStep `json:"steps"`
 	Params        []Param   `json:"params"`
+	// Quarantined: the case does not count for the pass rule of this run.
+	Quarantined bool `json:"quarantined"`
 	// Defaults are the default values of the shared step parameters. A data
 	// row value wins over a default.
 	Defaults map[string]string `json:"defaults"`
@@ -749,6 +757,36 @@ type Automation struct {
 	Manual    int            `json:"manual"`
 	LastRun   *RunSummary    `json:"last_run"` // the last run that CI reported
 	Unlinked  []UnlinkedTest `json:"unlinked"` // tests of that run with no case
+	// Pipelines are the CI pipelines that report to the project.
+	Pipelines []Pipeline `json:"pipelines"`
+	// Flaky is how many cases are flaky now.
+	Flaky int `json:"flaky"`
+	// AutoQuarantine: testgem quarantines a case when it becomes flaky.
+	AutoQuarantine bool              `json:"auto_quarantine"`
+	Quarantined    []QuarantinedCase `json:"quarantined"`
+}
+
+// Pipeline is the CI runs with one run type name on one branch.
+type Pipeline struct {
+	TypeName string `json:"type_name"` // empty: reports with no run type
+	Branch   string `json:"branch"`
+	// The last run of the pipeline.
+	LastRun    int       `json:"last_run"`
+	LastStatus string    `json:"last_status"` // open | closed
+	RuleMet    *bool     `json:"rule_met"`
+	LastAt     time.Time `json:"last_at"`
+	Runs7d     int       `json:"runs_7d"` // runs in the last 7 days
+}
+
+type QuarantinedCase struct {
+	Number int       `json:"number"`
+	Title  string    `json:"title"`
+	Since  time.Time `json:"since"`
+	Reason string    `json:"reason"`
+}
+
+type QuarantineRequest struct {
+	On bool `json:"on"`
 }
 
 type UnlinkedTest struct {

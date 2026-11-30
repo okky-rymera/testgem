@@ -240,3 +240,74 @@ test('a revoked token stops to work, and the test run of the team still ends nor
   const runs = await api.call<T.RunSummary[]>('GET', '/projects/PW/runs?status=all')
   expect(runs).toHaveLength(1)
 })
+
+test('the Automation page lists the CI pipelines, and a flaky case goes into quarantine', async ({ page }) => {
+  await api.project('Quarantine', 'QUAR')
+  await api.newCase('QUAR', 'Stable case', [['Do it.', 'It works.']])
+  await api.newCase('QUAR', 'Flaky case', [['Do it.', 'It works sometimes.']])
+  const token = await api.token('quarantine')
+  const report = (flaky: 'passed' | 'failed') =>
+    sendReport('QUAR', token, [
+      { title: 'stable', tags: ['@QUAR-1'], status: 'passed' },
+      { title: 'flaky', tags: ['@QUAR-2'], status: flaky, error: flaky === 'failed' ? 'Timeout 5000ms exceeded.' : '' },
+    ])
+  // The result of case 2 changes 3 times: the case is flaky.
+  for (const status of ['failed', 'passed', 'failed', 'passed'] as const) await report(status)
+
+  await page.goto('/p/QUAR/automation')
+  const pipelines = page.getByRole('list', { name: 'CI pipelines' })
+  await expect(pipelines.getByRole('listitem')).toHaveCount(1)
+  await expect(pipelines.getByRole('listitem')).toContainText('No run type')
+  await expect(pipelines.getByRole('listitem')).toContainText('main')
+  await expect(pipelines.getByRole('listitem')).toContainText('Passing')
+  await expect(pipelines.getByRole('listitem')).toContainText('4 runs in 7 days')
+
+  const policy = page.getByRole('region', { name: 'Flaky tests and quarantine' })
+  await expect(policy).toContainText('Flaky cases now1')
+  await expect(policy).toContainText('In quarantine: 0')
+
+  // A run with the flaky failure does not meet its rule.
+  await report('failed')
+  await page.goto('/p/QUAR/runs/5')
+  await expect(page.getByText('The pass rule is not met.')).toBeVisible()
+
+  // A lead or an admin puts the case in quarantine, from the case.
+  await page.goto('/p/QUAR/cases/2')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Put in quarantine' }).click()
+  await expect(page.getByText('In quarantine: the case does not count for the pass rule')).toBeVisible()
+  await expect(page.getByText('Quarantined', { exact: true })).toBeVisible()
+  // The case list shows it, and has a filter for it.
+  await page.goto('/p/QUAR/cases')
+  await expect(page.getByRole('link', { name: /^QUAR-2/ })).toContainText('Quarantined')
+  await page.getByRole('combobox', { name: 'Status' }).click()
+  await page.getByRole('option', { name: 'Quarantined' }).click()
+  await expect(page.getByRole('link', { name: /^QUAR-2/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^QUAR-1/ })).toBeHidden()
+
+  // The next run still shows the failure, and meets its rule.
+  await report('failed')
+  await page.goto('/p/QUAR/runs/6')
+  await expect(page.getByText('The pass rule is met.')).toBeVisible()
+  await expect(page.getByText('1 case is in quarantine and does not count.')).toBeVisible()
+  await expect(page.getByText('1 failed', { exact: true })).toBeVisible()
+
+  // The Automation page lists the case, and takes it out again.
+  await page.goto('/p/QUAR/automation')
+  const inQuarantine = policy.getByRole('list', { name: 'Cases in quarantine' })
+  await expect(inQuarantine.getByRole('listitem')).toContainText('QUAR-2 Flaky case')
+  await inQuarantine.getByRole('button', { name: 'Take QUAR-2 out of quarantine' }).click()
+  await expect(page.getByText('QUAR-2 counts again')).toBeVisible()
+  await expect(policy).toContainText('In quarantine: 0')
+
+  // Automatic: with the switch on, the next run that closes puts the flaky case back.
+  const auto = policy.getByRole('switch', { name: 'Put flaky cases in quarantine automatically' })
+  await expect(auto).toHaveAttribute('aria-checked', 'false')
+  await auto.click()
+  await expect(auto).toHaveAttribute('aria-checked', 'true')
+  await report('passed')
+  await page.reload()
+  await expect(inQuarantine.getByRole('listitem')).toContainText('Flaky in its last 10 runs (automatic)')
+
+  for (const t of await api.call<{ id: number; name: string }[]>('GET', '/tokens')) if (t.name === 'quarantine') await api.call('DELETE', `/tokens/${t.id}`)
+})

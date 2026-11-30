@@ -1105,3 +1105,139 @@ func TestProjectBackup(t *testing.T) {
 		t.Fatalf("audit log: %+v", page.Entries)
 	}
 }
+
+// A quarantined case does not count for the pass rule. testgem can put a
+// flaky case in quarantine by itself.
+func TestQuarantine(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	for _, title := range []string{"Stable", "Flaky"} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title}}, nil)
+	}
+	lena := a.tester(t)
+
+	// round starts a run with the two cases, gives each a result and closes it.
+	round := func(second string) api.Run {
+		t.Helper()
+		var run api.Run
+		a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round"}, &run)
+		for i, status := range []string{"passed", second} {
+			a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, run.Items[i].Results[0].ID), api.ResultUpdate{Status: status}, nil)
+		}
+		a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/runs/%d/close", run.Number), nil, &run)
+		return run
+	}
+	met := func(run api.Run) bool { return run.RuleMet != nil && *run.RuleMet }
+
+	if run := round("failed"); met(run) || run.Items[1].Quarantined {
+		t.Fatalf("a failed case fails the run: %+v", run.RunSummary)
+	}
+
+	// Only a lead or an admin changes the quarantine.
+	lena.must(403, "PUT", "/api/projects/CHK/cases/2/quarantine", api.QuarantineRequest{On: true}, nil)
+	var c api.Case
+	a.must(200, "PUT", "/api/projects/CHK/cases/2/quarantine", api.QuarantineRequest{On: true}, &c)
+	if !c.Quarantined || c.Version != 1 {
+		t.Fatalf("case after the quarantine: quarantined %v, version %d", c.Quarantined, c.Version)
+	}
+	// The case still runs and still shows its failure. It does not count for the rule.
+	run := round("failed")
+	if !met(run) || !run.Items[1].Quarantined || run.Items[1].Status != "failed" || run.Counts.Failed != 1 {
+		t.Fatalf("a run with a quarantined failure: rule met %v, item %+v, counts %+v", met(run), run.Items[1].Quarantined, run.Counts)
+	}
+	if got := a.found("status:quarantined"); !reflect.DeepEqual(got, []int{2}) {
+		t.Errorf("search status:quarantined: %v", got)
+	}
+	var list api.CaseList
+	a.must(200, "GET", "/api/projects/CHK/cases?quarantined=1", nil, &list)
+	if list.Total != 1 || !list.Cases[0].Quarantined {
+		t.Errorf("filter quarantined=1: %+v", list)
+	}
+
+	// An open run follows the change of the quarantine. A closed run does not.
+	var open api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Open"}, &open)
+	a.must(200, "PUT", "/api/projects/CHK/cases/2/quarantine", api.QuarantineRequest{On: false}, nil)
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", open.Number), nil, &open)
+	if open.Items[1].Quarantined {
+		t.Error("the open run still has the case in quarantine")
+	}
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number), nil, &run)
+	if !run.Items[1].Quarantined || !met(run) {
+		t.Error("a closed run changed with the quarantine of the case")
+	}
+	for i := range open.Items {
+		a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", open.Number, open.Items[i].Results[0].ID), api.ResultUpdate{Status: "passed"}, nil)
+	}
+	a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/runs/%d/close", open.Number), nil, nil)
+
+	// Automatic: case 2 changed between failed and passed 3 times (failed, failed, passed, failed, passed), so it is flaky.
+	var auto api.Automation
+	a.must(200, "GET", "/api/projects/CHK/automation", nil, &auto)
+	if auto.AutoQuarantine || len(auto.Quarantined) != 0 {
+		t.Fatalf("before the switch: %+v", auto)
+	}
+	round("failed")
+	round("passed")
+	a.must(200, "GET", "/api/projects/CHK/automation", nil, &auto)
+	if auto.Flaky != 1 || len(auto.Quarantined) != 0 {
+		t.Fatalf("the case must be flaky, and with the switch off not in quarantine: flaky %d, %+v", auto.Flaky, auto.Quarantined)
+	}
+	yes := true
+	lena.must(403, "PATCH", "/api/projects/CHK", api.ProjectUpdate{AutoQuarantine: &yes}, nil)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{AutoQuarantine: &yes}, nil)
+	// The next run that closes puts the flaky case in quarantine. That run itself is judged before it.
+	if run := round("failed"); met(run) {
+		t.Fatal("the automatic quarantine must not change the run that just closed")
+	}
+	a.must(200, "GET", "/api/projects/CHK/automation", nil, &auto)
+	if !auto.AutoQuarantine || len(auto.Quarantined) != 1 || auto.Quarantined[0].Number != 2 || !strings.Contains(auto.Quarantined[0].Reason, "automatic") {
+		t.Fatalf("after the automatic quarantine: %+v", auto.Quarantined)
+	}
+	if run := round("failed"); !met(run) {
+		t.Fatal("the next run must pass: its only failure is in quarantine")
+	}
+	var page api.AuditPage
+	a.must(200, "GET", "/api/admin/audit?actor=ai&q=quarantine", nil, &page)
+	if len(page.Entries) != 1 || page.Entries[0].Text != "Put CHK-2 in quarantine: it is flaky" {
+		t.Fatalf("audit log: %+v", page.Entries)
+	}
+}
+
+// The CI pipelines of a project: the runs that CI reported, by run type and branch.
+func TestPipelines(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay"}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "By hand"}, nil) // not a CI run
+	send := func(key, runType, branch, status string) {
+		t.Helper()
+		if code, _ := a.report(t, "CHK", api.PlaywrightReport{RunKey: key, RunType: runType, Branch: branch, Shard: 1, ShardTotal: 1,
+			Tests: []api.PlaywrightTest{{Title: "pays", File: "pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: status}}}); code != 200 {
+			t.Fatalf("report %s: status %d", key, code)
+		}
+	}
+	send("gh-1", "Smoke", "main", "passed")
+	send("gh-2", "Smoke", "main", "failed")
+	send("gh-3", "Smoke", "feature/pay", "passed")
+	send("gh-4", "", "main", "passed")
+
+	var auto api.Automation
+	a.must(200, "GET", "/api/projects/CHK/automation", nil, &auto)
+	if len(auto.Pipelines) != 3 {
+		t.Fatalf("pipelines: %+v", auto.Pipelines)
+	}
+	// Newest first.
+	p := auto.Pipelines
+	if p[0].TypeName != "" || p[0].Branch != "main" || p[0].Runs7d != 1 {
+		t.Errorf("the pipeline with no run type: %+v", p[0])
+	}
+	if p[1].TypeName != "Smoke" || p[1].Branch != "feature/pay" || p[1].RuleMet == nil || !*p[1].RuleMet {
+		t.Errorf("Smoke on the feature branch: %+v", p[1])
+	}
+	if p[2].TypeName != "Smoke" || p[2].Branch != "main" || p[2].Runs7d != 2 || p[2].LastStatus != "closed" || p[2].RuleMet == nil || *p[2].RuleMet {
+		t.Errorf("Smoke on main: the last run failed: %+v", p[2])
+	}
+}

@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
 import {
+  canManage,
   canWrite,
   useCase,
   useCaseNeighbors,
@@ -15,6 +16,7 @@ import {
   useMe,
   useMoveCase,
   useProject,
+  useQuarantine,
   useSaveCase,
   useUsers,
 } from '@/api/hooks'
@@ -180,6 +182,7 @@ function Editor(props: {
   const save = useSaveCase(key, saved?.number ?? 0)
   const move = useMoveCase(key, saved?.number ?? 0)
   const duplicate = useDuplicateCase(key, saved?.number ?? 0)
+  const quarantine = useQuarantine(key)
   const neighbors = useCaseNeighbors(key, saved?.number ?? null)
   const results = useCaseResults(key, saved?.number ?? null)
   // The newest result of each data row. The results come newest first.
@@ -336,6 +339,21 @@ function Editor(props: {
               >
                 {saved.archived ? 'Take out of the archive' : 'Archive'}
               </DropdownMenuItem>
+              {canManage(me) && (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    quarantine.mutate(
+                      { number: saved.number, on: !saved.quarantined },
+                      {
+                        onSuccess: () => toast.success(saved.quarantined ? 'The case counts for the pass rule again' : 'In quarantine: the case does not count for the pass rule'),
+                        onError: (err) => toast.error(errorText(err)),
+                      },
+                    )
+                  }
+                >
+                  {saved.quarantined ? 'Take out of quarantine' : 'Put in quarantine'}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -374,6 +392,11 @@ function Editor(props: {
             <span className="rounded bg-[#F1F0EC] px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>
             {saved && <StatusPill c={saved} />}
             {saved?.archived && <Pill className="bg-[#EEEDE8] text-ink-soft">Archived</Pill>}
+            {saved?.quarantined && (
+              <span title="This case still runs, but it does not count for the pass rule of a run.">
+                <Pill className="bg-[#F0EBFA] text-[#5B34B5]">Quarantined</Pill>
+              </span>
+            )}
             {draft.rows.length > 0 && (
               <Pill className="bg-blue-soft text-blue-dark">
                 Data-driven · {draft.rows.length} {draft.rows.length === 1 ? 'row' : 'rows'}

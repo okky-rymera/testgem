@@ -233,12 +233,12 @@ const projectSelect = `
 	       (select count(*) from ai_suggestions g where g.project_id = p.id and (g.status = 'pending' or (g.notice and g.seen_at is null and g.status = 'auto_accepted'))),
 	       coalesce((select array_agg(a.key order by a.created_at) from project_key_aliases a where a.project_id = p.id), '{}'),
 	       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null),
-	       p.created_at, p.environments, p.visibility
+	       p.created_at, p.environments, p.visibility, p.auto_quarantine
 	from projects p`
 
 func scanProject(row pgx.Row) (api.Project, error) {
 	var p api.Project
-	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt, &p.Environments, &p.Visibility)
+	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt, &p.Environments, &p.Visibility, &p.AutoQuarantine)
 	return p, err
 }
 
@@ -510,6 +510,16 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 			if _, err := tx.Exec(ctx, `update projects set environments = $2 where id = $1`, p.ID, envs); err != nil {
 				return err
 			}
+		}
+		if in.AutoQuarantine != nil && *in.AutoQuarantine != p.AutoQuarantine {
+			if _, err := tx.Exec(ctx, `update projects set auto_quarantine = $2 where id = $1`, p.ID, *in.AutoQuarantine); err != nil {
+				return err
+			}
+			word := "Turned off"
+			if *in.AutoQuarantine {
+				word = "Turned on"
+			}
+			logActivity(ctx, tx, &p.ID, &currentUser(r).ID, word+" the automatic quarantine of flaky cases")
 		}
 		if in.StoryLabel != nil {
 			if _, err := tx.Exec(ctx, `update projects set story_label = $2 where id = $1`, p.ID, strings.TrimSpace(*in.StoryLabel)); err != nil {

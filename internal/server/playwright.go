@@ -400,11 +400,25 @@ func startCIRun(ctx context.Context, tx pgx.Tx, projectID, userID int64, in api.
 func (s *Server) getAutomation(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	ctx := r.Context()
-	out := api.Automation{Unlinked: []api.UnlinkedTest{}}
+	out := api.Automation{Unlinked: []api.UnlinkedTest{}, AutoQuarantine: p.AutoQuarantine}
 	if err := s.pool.QueryRow(ctx, `
 		select count(*) filter (where automation = 'automated'), count(*) filter (where automation = 'manual')
 		from test_cases where project_id = $1 and archived_at is null and review_state = 'accepted'`,
 		p.ID).Scan(&out.Automated, &out.Manual); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if err := s.pool.QueryRow(ctx, `select count(*) from test_cases c where c.project_id = $1 and c.archived_at is null and `+flakyCase,
+		p.ID).Scan(&out.Flaky); err != nil {
+		fail(w, r, err)
+		return
+	}
+	var err error
+	if out.Quarantined, err = s.quarantined(ctx, p.ID); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if out.Pipelines, err = s.pipelines(ctx, p.ID); err != nil {
 		fail(w, r, err)
 		return
 	}

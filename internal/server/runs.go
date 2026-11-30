@@ -187,13 +187,15 @@ const itemStatus = `(select case
 // itemStatusRule is itemStatus for the pass rule. A failure that has the label
 // "environment" is not a fault of the product or the test, so it does not
 // count against the run. It counts like a skipped row.
-const itemStatusRule = `(select case
+//
+// A quarantined case counts like a skipped case too: see quarantine.go.
+const itemStatusRule = `(case when i.quarantined then 'skipped' else (select case
 		when bool_or(rr.status = 'failed' and rr.failure_label is distinct from 'environment') then 'failed'
 		when bool_or(rr.status = 'blocked')  then 'blocked'
 		when bool_or(rr.status = 'untested') then 'untested'
 		when bool_or(rr.status = 'passed')   then 'passed'
 		else 'skipped' end
-	from run_results rr where rr.run_item_id = i.id)`
+	from run_results rr where rr.run_item_id = i.id) end)`
 
 const runSelect = `
 	select r.id, r.number, r.name, r.type_name, r.status, r.rule_met, r.pass_rule, r.pass_share, r.fail_on_high,
@@ -426,7 +428,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		select i.id, c.number, v.version, i.title, i.priority, i.automation, i.assignee_id, i.content, `+itemStatus+`
+		select i.id, c.number, v.version, i.title, i.priority, i.automation, i.assignee_id, i.content, `+itemStatus+`, i.quarantined
 		from run_items i join test_cases c on c.id = i.case_id join case_versions v on v.id = i.case_version_id
 		where i.run_id = $1 order by i.position`, id)
 	if err != nil {
@@ -438,7 +440,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		var it api.RunItem
 		var assignee *int64
 		var content runContent
-		err := row.Scan(&it.ID, &it.CaseNumber, &it.CaseVersion, &it.Title, &it.Priority, &it.Automation, &assignee, &content, &it.Status)
+		err := row.Scan(&it.ID, &it.CaseNumber, &it.CaseVersion, &it.Title, &it.Priority, &it.Automation, &assignee, &content, &it.Status, &it.Quarantined)
 		it.Assignee = userRef(names, assignee)
 		it.Preconditions, it.Steps, it.Params = content.Preconditions, content.Steps, content.Params
 		it.Defaults = content.Defaults
@@ -733,8 +735,8 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 	}
 	var itemID int64
 	err = tx.QueryRow(ctx, `
-		insert into run_items (run_id, case_id, case_version_id, position, title, priority, automation, content, assignee_id)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+		insert into run_items (run_id, case_id, case_version_id, position, title, priority, automation, content, assignee_id, quarantined)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select quarantined_at is not null from test_cases where id = $2)) returning id`,
 		runID, caseID, versionID, pos, content.Title, content.Priority, automation, snap, assignee).Scan(&itemID)
 	return itemID, content.Rows, err
 }

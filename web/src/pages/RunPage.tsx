@@ -214,6 +214,8 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
             </p>
             <p className="text-[13px] text-ink-soft">
               {run.type_name || 'This'} run passes when {ruleText(run)}. A skipped case does not count, and a failure with the label "Environment" does not count.
+              {run.items.some((i) => i.quarantined) &&
+                ` ${run.items.filter((i) => i.quarantined).length} ${run.items.filter((i) => i.quarantined).length === 1 ? 'case is' : 'cases are'} in quarantine and ${run.items.filter((i) => i.quarantined).length === 1 ? 'does' : 'do'} not count.`}
               {run.closed_at && ` Closed ${ago(run.closed_at)}.`}
             </p>
           </div>
@@ -273,6 +275,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
                       {i.results.length > 1 && ` · ${i.results.length} rows`}
                       {i.results.some((r) => r.source === 'playwright') && ' · Playwright'}
                       {i.results.some((r) => r.flaky) && ' · flaky'}
+                      {i.quarantined && ' · quarantined'}
                       {i.assignee && ` · ${i.assignee.name}`}
                     </span>
                   </span>
