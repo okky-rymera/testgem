@@ -2472,7 +2472,9 @@ func TestConvertWaitsForASharedSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan int, 1)
-	go func() { done <- a.do("POST", fmt.Sprintf("/api/projects/CHK/shared-steps/%d/inline", x.Number), nil, nil) }()
+	go func() {
+		done <- a.do("POST", fmt.Sprintf("/api/projects/CHK/shared-steps/%d/inline", x.Number), nil, nil)
+	}()
 	time.Sleep(300 * time.Millisecond)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -2484,5 +2486,37 @@ func TestConvertWaitsForASharedSave(t *testing.T) {
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
 	if len(c.Steps) != 1 || c.Steps[0].Action != "New line." {
 		t.Fatalf("the case must get the lines of the save: %+v", c.Steps)
+	}
+}
+
+// "Your settings" saves all fields or none: a field that is not valid also
+// stops the fields that are valid.
+func TestProfileSavesAllOrNothing(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	lena := a.tester(t)
+	prefs := func() api.Prefs {
+		t.Helper()
+		var s api.Session
+		lena.must(200, "GET", "/api/session", nil, &s)
+		return *s.Prefs
+	}
+	before := prefs()
+	lena.must(422, "PATCH", "/api/me", api.ProfileUpdate{Name: ptr("Lena B"), TimeZone: ptr("Europe/Berlin"), Theme: ptr("dark"),
+		CurrentPassword: "tester pass 1", NewPassword: "short"}, nil)
+	lena.must(422, "PATCH", "/api/me", api.ProfileUpdate{TimeZone: ptr("Europe/Berlin"), Theme: ptr("pink")}, nil)
+	if got := prefs(); got != before {
+		t.Fatalf("a refused save changed the settings: %+v, before %+v", got, before)
+	}
+	var users []api.User
+	a.must(200, "GET", "/api/users", nil, &users)
+	for _, u := range users {
+		if u.Name == "Lena B" {
+			t.Fatal("a refused save changed the name")
+		}
+	}
+	lena.must(200, "PATCH", "/api/me", api.ProfileUpdate{TimeZone: ptr("Europe/Berlin"), Theme: ptr("dark")}, nil)
+	if got := prefs(); got.TimeZone != "Europe/Berlin" || got.Theme != "dark" {
+		t.Fatalf("a valid save: %+v", got)
 	}
 }

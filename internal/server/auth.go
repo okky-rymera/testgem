@@ -434,42 +434,31 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+
+	// First check each field. A field that is not valid saves nothing, also
+	// not the fields that are valid.
+	var name, zone string
 	if in.Name != nil {
-		name := strings.TrimSpace(*in.Name)
-		if name == "" {
+		if name = strings.TrimSpace(*in.Name); name == "" {
 			writeFieldError(w, "name", "Enter a name.")
 			return
 		}
-		if _, err := s.pool.Exec(ctx, `update users set name = $2 where id = $1`, me.ID, name); err != nil {
-			fail(w, r, err)
-			return
-		}
-		me.Name = name
 	}
 	if in.TimeZone != nil {
-		zone := strings.TrimSpace(*in.TimeZone)
+		zone = strings.TrimSpace(*in.TimeZone)
 		// "Local" is the zone of the server: it is not a choice for a member.
 		if _, err := time.LoadLocation(zone); zone != "" && (err != nil || zone == "Local") {
 			writeFieldError(w, "time_zone", "Choose a time zone from the list.")
 			return
 		}
-		if _, err := s.pool.Exec(ctx, `update users set time_zone = $2 where id = $1`, me.ID, zone); err != nil {
-			fail(w, r, err)
-			return
-		}
 	}
-	if in.Theme != nil {
-		if !slices.Contains([]string{"system", "light", "dark"}, *in.Theme) {
-			writeFieldError(w, "theme", "Choose an appearance from the list.")
-			return
-		}
-		if _, err := s.pool.Exec(ctx, `update users set theme = $2 where id = $1`, me.ID, *in.Theme); err != nil {
-			fail(w, r, err)
-			return
-		}
+	if in.Theme != nil && !slices.Contains([]string{"system", "light", "dark"}, *in.Theme) {
+		writeFieldError(w, "theme", "Choose an appearance from the list.")
+		return
 	}
+	var next []byte
 	if in.NewPassword != "" {
-		if min := s.passwordMin(r.Context()); len(in.NewPassword) < min || len(in.NewPassword) > 72 {
+		if min := s.passwordMin(ctx); len(in.NewPassword) < min || len(in.NewPassword) > 72 {
 			writeFieldError(w, "new_password", fmt.Sprintf("Use %d to 72 characters.", min))
 			return
 		}
@@ -483,25 +472,52 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 			writeFieldError(w, "current_password", "The current password is not correct.")
 			return
 		}
-		next, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost)
-		if err != nil {
+		var err error
+		if next, err = bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost); err != nil {
 			fail(w, r, err)
 			return
 		}
-		// Sign out all other devices. This session stays.
-		var keep []byte
-		if c, err := r.Cookie(sessionCookie); err == nil {
-			sum := sha256.Sum256([]byte(c.Value))
-			keep = sum[:]
+	}
+
+	// Then save all the fields together.
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if in.Name != nil {
+			if _, err := tx.Exec(ctx, `update users set name = $2 where id = $1`, me.ID, name); err != nil {
+				return err
+			}
 		}
-		if _, err := s.pool.Exec(ctx, `update users set password_hash = $2 where id = $1`, me.ID, string(next)); err != nil {
-			fail(w, r, err)
-			return
+		if in.TimeZone != nil {
+			if _, err := tx.Exec(ctx, `update users set time_zone = $2 where id = $1`, me.ID, zone); err != nil {
+				return err
+			}
 		}
-		if _, err := s.pool.Exec(ctx, `delete from sessions where user_id = $1 and token_hash is distinct from $2`, me.ID, keep); err != nil {
-			fail(w, r, err)
-			return
+		if in.Theme != nil {
+			if _, err := tx.Exec(ctx, `update users set theme = $2 where id = $1`, me.ID, *in.Theme); err != nil {
+				return err
+			}
 		}
+		if next != nil {
+			// Sign out all other devices. This session stays.
+			var keep []byte
+			if c, err := r.Cookie(sessionCookie); err == nil {
+				sum := sha256.Sum256([]byte(c.Value))
+				keep = sum[:]
+			}
+			if _, err := tx.Exec(ctx, `update users set password_hash = $2 where id = $1`, me.ID, string(next)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `delete from sessions where user_id = $1 and token_hash is distinct from $2`, me.ID, keep); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if in.Name != nil {
+		me.Name = name
 	}
 	writeJSON(w, http.StatusOK, me)
 }
