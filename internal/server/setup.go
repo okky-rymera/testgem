@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/testgem/testgem/internal/api"
 )
 
@@ -39,6 +41,9 @@ func (s *Server) setupSteps(ctx context.Context, p api.Project) ([]api.SetupStep
 // sampleName is the name of the sample project. With its key, it says that a
 // project is the sample, so a second request gives the same project.
 const sampleName = "Sample project"
+
+// sampleLock is the number of the database lock that lets one sample request work at a time.
+const sampleLock = 7_401_001
 
 // createSample makes a project with sample data: cases, a shared step, test
 // data and runs with results. It makes each thing through the API of testgem,
@@ -77,7 +82,23 @@ func (s *Server) createSample(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 
-	// The key DEMO, or DEMO2 and so on when another project has it.
+	// One sample request at a time: a second request that comes while the
+	// first one works waits, and then gives the sample that the first made.
+	conn, err := s.pool.Acquire(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(r.Context(), `select pg_advisory_lock($1)`, sampleLock); err != nil {
+		fail(w, r, err)
+		return
+	}
+	defer func() {
+		_, _ = conn.Exec(context.WithoutCancel(r.Context()), `select pg_advisory_unlock($1)`, sampleLock)
+	}()
+
+	// The key DEMO, or DEMO2 and so on when another project has it, also as an old key.
 	key := ""
 	for i := 1; i <= 9 && key == ""; i++ {
 		k := "DEMO"
@@ -85,10 +106,17 @@ func (s *Server) createSample(w http.ResponseWriter, r *http.Request) {
 			k = fmt.Sprintf("DEMO%d", i)
 		}
 		var name string
-		err := s.pool.QueryRow(r.Context(), `select name from projects where key = $1`, k).Scan(&name)
+		err := s.pool.QueryRow(r.Context(), `
+			select p.name from projects p where p.key = $1
+			union all
+			select p.name from project_key_aliases a join projects p on p.id = a.project_id where a.key = $1
+			limit 1`, k).Scan(&name)
 		switch {
-		case err != nil: // no project has this key
+		case errors.Is(err, pgx.ErrNoRows): // no project has this key
 			key = k
+		case err != nil:
+			fail(w, r, err)
+			return
 		case name == sampleName:
 			var p api.Project
 			if err := call("GET", "/projects/"+k, nil, &p); err == nil {
@@ -102,9 +130,10 @@ func (s *Server) createSample(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := func() error {
+	var made api.Project
+	err = func() error {
 		base := "/projects/" + key
-		if err := call("POST", "/projects", api.ProjectCreate{Name: sampleName, Key: key}, nil); err != nil {
+		if err := call("POST", "/projects", api.ProjectCreate{Name: sampleName, Key: key}, &made); err != nil {
 			return err
 		}
 		var checkout, account api.Folder
@@ -225,9 +254,19 @@ func (s *Server) createSample(w http.ResponseWriter, r *http.Request) {
 		return run("Smoke · today", "Smoke", map[int]string{2: ""}, "", false)
 	}()
 	if err != nil {
-		// A sample that is half made is of no use: take it away again.
-		if _, delErr := s.pool.Exec(context.WithoutCancel(r.Context()), `delete from projects where key = $1 and name = $2`, key, sampleName); delErr != nil {
-			err = errors.Join(err, delErr)
+		// A sample that is half made is of no use: take it away again. Only the
+		// project that this request made, with all that it holds.
+		if made.ID != 0 {
+			var files []string
+			delErr := s.inTx(context.WithoutCancel(r.Context()), func(tx pgx.Tx) error {
+				var err error
+				files, err = purgeProject(context.WithoutCancel(r.Context()), tx, made.ID)
+				return err
+			})
+			if delErr != nil {
+				err = errors.Join(err, delErr)
+			}
+			s.removeFiles(files)
 		}
 		fail(w, r, err)
 		return

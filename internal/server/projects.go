@@ -599,26 +599,8 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 	var fileIDs []string
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), `
-			select a.id::text from run_attachments a join run_results rr on rr.id = a.result_id
-			join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id where x.project_id = $1`, p.ID)
-		if err != nil {
-			return err
-		}
-		if fileIDs, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
-			return err
-		}
-		// Steps of other projects' cases do not point here: a shared step is
-		// used only inside its project. Remove the cases first, because a
-		// case step blocks the removal of the shared step it uses.
-		// Runs go first: a run item blocks the removal of the case version it copied.
-		if _, err := tx.Exec(r.Context(), `delete from runs where project_id = $1`, p.ID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(r.Context(), `delete from test_cases where project_id = $1`, p.ID); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(r.Context(), `delete from projects where id = $1`, p.ID); err != nil {
+		var err error
+		if fileIDs, err = purgeProject(r.Context(), tx, p.ID); err != nil {
 			return err
 		}
 		// The entries of the project went away with it. This one stays, with no project.
@@ -631,6 +613,35 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 	s.removeFiles(fileIDs)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// purgeProject deletes a project with all its data. It gives the IDs of the
+// files of its results: the caller removes them after the commit.
+func purgeProject(ctx context.Context, tx pgx.Tx, projectID int64) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+		select a.id::text from run_attachments a join run_results rr on rr.id = a.result_id
+		join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id where x.project_id = $1`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	fileIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	// Steps of other projects' cases do not point here: a shared step is
+	// used only inside its project. Remove the cases first, because a
+	// case step blocks the removal of the shared step it uses.
+	// Runs go first: a run item blocks the removal of the case version it copied.
+	for _, sql := range []string{
+		`delete from runs where project_id = $1`,
+		`delete from test_cases where project_id = $1`,
+		`delete from projects where id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, sql, projectID); err != nil {
+			return nil, err
+		}
+	}
+	return fileIDs, nil
 }
 
 // ---- Folders ---------------------------------------------------------------

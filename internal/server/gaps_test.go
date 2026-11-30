@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/testgem/testgem/internal/ai"
@@ -2267,4 +2268,73 @@ func TestMemberPhoto(t *testing.T) {
 		t.Fatal("the photo must be gone")
 	}
 	a.must(404, "GET", u2.Photo, nil, nil)
+}
+
+// The sample project from the review: an old key counts as used, two requests
+// at the same time give one sample, and a sample that fails halfway goes away
+// with all that it made.
+func TestSampleProjectEdges(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+
+	// A project had the key DEMO before: the sample takes DEMO2, with no error.
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Shop", Key: "DEMO"}, nil)
+	a.must(200, "PATCH", "/api/projects/DEMO", api.ProjectUpdate{Key: ptr("SHOP")}, nil)
+	var p api.Project
+	a.must(201, "POST", "/api/sample-project", nil, &p)
+	if p.Key != "DEMO2" {
+		t.Fatalf("the sample next to an old key: %+v", p)
+	}
+	a.must(204, "DELETE", "/api/projects/DEMO2?confirm=Sample+project", nil, nil)
+
+	// The sample fails while it makes its runs. Cases, a shared step and test
+	// data exist already. They must all go away, and the next request makes a full sample.
+	if _, err := a.pool.Exec(ctx, `
+		create function no_runs() returns trigger language plpgsql as $$ begin raise exception 'no runs today'; end $$;
+		create trigger no_runs before insert on runs for each row execute function no_runs()`); err != nil {
+		t.Fatal(err)
+	}
+	a.must(500, "POST", "/api/sample-project", nil, nil)
+	if n := a.count(t, `select count(*) from projects where name = 'Sample project'`); n != 0 {
+		t.Fatalf("%d half-made samples stay", n)
+	}
+	if n := a.count(t, `select count(*) from test_cases c join projects p on p.id = c.project_id where p.name <> 'Shop'`); n != 0 {
+		t.Fatalf("%d cases of the half-made sample stay", n)
+	}
+	if _, err := a.pool.Exec(ctx, `drop trigger no_runs on runs; drop function no_runs()`); err != nil {
+		t.Fatal(err)
+	}
+	a.must(201, "POST", "/api/sample-project", nil, &p)
+	if p.Key != "DEMO2" || p.CaseCount != 6 {
+		t.Fatalf("the sample after a failed one: %+v", p)
+	}
+	a.must(204, "DELETE", "/api/projects/DEMO2?confirm=Sample+project", nil, nil)
+
+	// Two requests at the same time: one makes the sample, the other gives it.
+	// A short wait on each new project makes sure that the two requests overlap.
+	if _, err := a.pool.Exec(ctx, `
+		create function slow() returns trigger language plpgsql as $$ begin perform pg_sleep(0.3); return new; end $$;
+		create trigger slow before insert on projects for each row execute function slow()`); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	status := make([]int, 2)
+	keys := make([]string, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var out api.Project
+			status[i] = a.do("POST", "/api/sample-project", nil, &out)
+			keys[i] = out.Key
+		}()
+	}
+	wg.Wait()
+	slices.Sort(status)
+	if !slices.Equal(status, []int{200, 201}) || keys[0] != "DEMO2" || keys[1] != "DEMO2" {
+		t.Fatalf("two requests at once: status %v, keys %v", status, keys)
+	}
+	if n := a.count(t, `select count(*) from test_cases c join projects p on p.id = c.project_id where p.key = 'DEMO2'`); n != 6 {
+		t.Fatalf("the sample after two requests has %d cases", n)
+	}
 }
