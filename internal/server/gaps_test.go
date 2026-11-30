@@ -1421,11 +1421,25 @@ func TestSetupAndSample(t *testing.T) {
 	if got := steps(); !reflect.DeepEqual(got, map[string]bool{"project": true, "ai_key": false, "cases": false, "playwright": false, "repository": false, "team": false}) {
 		t.Fatalf("checklist of a new project: %v", got)
 	}
+	// Each step follows its own fact: one step at a time becomes done.
+	only := func(done ...string) {
+		t.Helper()
+		got := steps()
+		for id, isDone := range got {
+			if want := id == "project" || slices.Contains(done, id); isDone != want {
+				t.Fatalf("step %q: done = %v, want %v (all steps: %v)", id, isDone, want, got)
+			}
+		}
+	}
 	a.setKey(t)
+	only("ai_key")
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay"}}, nil)
+	only("ai_key", "cases")
 	a.mustReport(t, "CHK", "gh-1", api.PlaywrightTest{Title: "pays", File: "pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"})
+	only("ai_key", "cases", "playwright")
 	repo := "acme/shop"
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{RepoURL: &repo}, nil)
+	only("ai_key", "cases", "playwright", "repository")
 	lena := a.tester(t)
 	if got := steps(); !reflect.DeepEqual(got, map[string]bool{"project": true, "ai_key": true, "cases": true, "playwright": true, "repository": true, "team": true}) {
 		t.Fatalf("checklist when all is done: %v", got)
