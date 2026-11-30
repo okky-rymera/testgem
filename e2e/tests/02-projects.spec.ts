@@ -377,3 +377,52 @@ test('a project is for its members only, and a member has another role in the pr
   await otto.context().close()
   await api.dispose()
 })
+
+test('a new project shows a setup list, and the sample project shows the pages with content', async ({ page }) => {
+  const api = await Api.admin()
+  await api.project('Setup List', 'SETUP')
+
+  await page.goto('/p/SETUP')
+  const setup = page.getByRole('region', { name: 'Set up Setup List' })
+  // The project is made. In these tests the install has no AI key, and more than one member.
+  await expect(setup).toContainText('1 of 4 steps done')
+  await expect(setup.getByRole('progressbar', { name: 'Setup progress' })).toHaveAttribute('aria-valuenow', '1')
+  const steps = setup.getByRole('list', { name: 'Setup steps' })
+  await expect(steps.getByRole('listitem', { name: 'Create the project: done' })).toBeVisible()
+  await expect(steps.getByRole('listitem', { name: 'Add an AI key: to do' })).toContainText('Admin › AI')
+  await expect(steps.getByRole('listitem', { name: 'Connect Playwright: to do' })).toBeVisible()
+  await expect(steps.getByRole('listitem', { name: 'Set the GitHub repository: to do' })).toContainText('Optional')
+  await expect(steps.getByRole('listitem', { name: 'Add your team: done' })).toBeVisible()
+
+  // A step is done when testgem finds its result. Nobody ticks it.
+  await api.newCase('SETUP', 'A first case')
+  await page.reload()
+  await expect(setup).toContainText('2 of 4 steps done')
+  await expect(steps.getByRole('listitem', { name: 'Write or draft the first test cases: done' })).toBeVisible()
+
+  // A lead or an admin hides the list.
+  await setup.getByRole('button', { name: 'Hide setup' }).click()
+  await expect(setup).toBeHidden()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Latest run of each type' })).toBeVisible()
+  await expect(setup).toBeHidden()
+
+  // The sample project, from a project with no content.
+  await api.project('Setup Empty', 'SETE')
+  await page.goto('/p/SETE')
+  await expect(page.getByRole('region', { name: 'What shows here later' })).toContainText('After your first run, this page shows')
+  await page.getByRole('button', { name: 'Open the sample project' }).click()
+  await expect(page).toHaveURL(/\/p\/DEMO$/)
+  await expect(page.getByRole('heading', { name: 'Latest run of each type' })).toBeVisible()
+  // The newest run of each run type: an open Smoke run, and a Full run that met its rule.
+  await expect(page.getByRole('link', { name: /^Smoke In progress/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^Full Rule met/ })).toBeVisible()
+  await expect(page.getByRole('img', { name: /^Pass rate of the last 2 closed runs/ })).toBeVisible()
+  await mainMenu(page).getByRole('link', { name: /Test cases/ }).click()
+  await expect(page.getByRole('link', { name: /^DEMO-1 Pay with a saved card/ })).toBeVisible()
+  await expect(page.getByText('6 cases')).toBeVisible()
+
+  // The sample is a normal project: the admin deletes it.
+  await api.call('DELETE', '/projects/DEMO?confirm=Sample+project')
+  await api.dispose()
+})

@@ -18,6 +18,15 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	ctx := r.Context()
 	out := api.Overview{LatestByType: []api.RunSummary{}, Attention: []api.Attention{}, Trend: []api.TrendPoint{}}
+	var err error
+	if out.Setup, err = s.setupSteps(ctx, p); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if err := s.pool.QueryRow(ctx, `select setup_hidden from projects where id = $1`, p.ID).Scan(&out.SetupHidden); err != nil {
+		fail(w, r, err)
+		return
+	}
 
 	var automated int
 	if err := s.pool.QueryRow(ctx, `

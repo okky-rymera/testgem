@@ -1,8 +1,12 @@
-import { Link, useParams } from 'react-router'
+import { Check } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, useAIStatus, useMe, useOverview, useProject } from '@/api/hooks'
-import { Empty, PageBar } from '@/components/AppShell'
+import { toast } from 'sonner'
+
+import { canManage, canWrite, useAIStatus, useInstallRole, useMe, useOverview, useProject, useSampleProject, useUpdateProject } from '@/api/hooks'
+import type { SetupStep } from '@/api/types'
+import { PageBar } from '@/components/AppShell'
 import { ResultBar, RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
 import { ago, passRate } from '@/lib/helpers'
@@ -27,30 +31,26 @@ export function OverviewPage() {
         )}
       </PageBar>
       {overview.isError && <p className="p-6 text-sm text-red">{errorText(overview.error)}</p>}
+      {o && !o.setup_hidden && o.setup.some((st) => !st.optional && !st.done) && (
+        <Setup projectKey={key} name={p?.name ?? key} steps={o.setup} aiOff={ai.data?.state === 'off'} />
+      )}
       {o && o.cases === 0 && o.latest_by_type.length === 0 && o.attention.length === 0 ? (
-        <Empty title={`Set up ${p?.name ?? key}`}>
-          <p>This project has no test cases yet. There are three ways to start.</p>
-          <ul className="flex flex-col gap-2 text-left">
-            <li>
-              <Link className="font-medium text-blue hover:underline" to={`/p/${key}/automation`}>
-                Connect Playwright
-              </Link>
-              : the AI drafts a case for each test that reports.
-            </li>
-            <li>
-              <Link className="font-medium text-blue hover:underline" to={`/p/${key}/cases`}>
-                Draft cases with AI
-              </Link>
-              : paste a story, or name a GitHub issue.{ai.data?.state === 'off' && ' An admin must add an AI key first.'}
-            </li>
-            <li>
-              <Link className="font-medium text-blue hover:underline" to={`/p/${key}/cases/new`}>
-                Write a case
-              </Link>{' '}
-              yourself.
-            </li>
-          </ul>
-        </Empty>
+        <section aria-label="What shows here later" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pb-10 sm:px-9">
+          <h2 className="text-[15px] font-semibold text-ink-soft">After your first run, this page shows</h2>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+            {[
+              ['Latest runs', 'The newest run of each run type, with its pass rule.'],
+              ['Needs attention', 'Failures, flaky cases, issues with no case and AI proposals.'],
+              ['Trend', 'The pass rate of the last closed runs, and how many cases are automated.'],
+            ].map(([title, text]) => (
+              <div key={title} className="flex flex-col gap-2 rounded-xl border border-dashed p-4">
+                <span className="text-sm font-semibold">{title}</span>
+                <span className="text-[13px] text-muted-foreground">{text}</span>
+              </div>
+            ))}
+          </div>
+          <SampleLink />
+        </section>
       ) : (
         o && (
           <div className="flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
@@ -136,5 +136,163 @@ export function OverviewPage() {
         )
       )}
     </>
+  )
+}
+
+/** The setup checklist of a project. A step is done when testgem finds its result: nobody ticks it by hand. */
+function Setup(props: { projectKey: string; name: string; steps: SetupStep[]; aiOff: boolean }) {
+  const key = props.projectKey
+  const me = useMe()
+  const admin = useInstallRole() === 'admin'
+  const update = useUpdateProject(key)
+  const needed = props.steps.filter((st) => !st.optional)
+  const done = needed.filter((st) => st.done).length
+  const link = 'font-medium text-blue hover:underline'
+
+  const text: Record<string, { title: string; body: React.ReactNode }> = {
+    project: { title: 'Create the project', body: null },
+    ai_key: {
+      title: 'Add an AI key',
+      body: admin ? (
+        <>
+          Set an Anthropic API key in{' '}
+          <Link className={link} to="/admin/ai">
+            Admin › AI
+          </Link>
+          . Then the AI drafts cases, sorts failures by cause and proposes updates. Without a key, all other parts of testgem work.
+        </>
+      ) : (
+        'Ask an admin to set an AI key in Admin › AI. Without a key, all other parts of testgem work.'
+      ),
+    },
+    cases: {
+      title: 'Write or draft the first test cases',
+      body: (
+        <>
+          <Link className={link} to={`/p/${key}/cases/new`}>
+            Write a case
+          </Link>{' '}
+          yourself, or{' '}
+          <Link className={link} to={`/p/${key}/cases`}>
+            Draft cases with AI
+          </Link>
+          : paste a story, or name a GitHub issue.{props.aiOff && ' An admin must add an AI key first.'}
+        </>
+      ),
+    },
+    playwright: {
+      title: 'Connect Playwright',
+      body: (
+        <>
+          <Link className={link} to={`/p/${key}/automation`}>
+            Connect Playwright
+          </Link>
+          : a small reporter sends the results of your tests in CI. The AI drafts a case for each test that reports with no case. The{' '}
+          <Link className={link} to="/help/playwright">
+            help
+          </Link>{' '}
+          has the steps.
+        </>
+      ),
+    },
+    repository: {
+      title: 'Set the GitHub repository',
+      body: (
+        <>
+          Set the repository in the{' '}
+          <Link className={link} to={`/p/${key}/settings`}>
+            project settings
+          </Link>
+          . Then testgem links issues to cases and sees when the code of a test changes.
+        </>
+      ),
+    },
+    team: {
+      title: 'Add your team',
+      body: admin ? (
+        <>
+          Add testers, developers and readers in{' '}
+          <Link className={link} to="/admin/members">
+            Admin › Members
+          </Link>
+          . testgem sends no email: you give each member the first password.
+        </>
+      ) : (
+        'An admin adds the members of the install in Admin › Members.'
+      ),
+    },
+  }
+
+  return (
+    <section aria-labelledby="setup-h" className="mx-auto my-6 w-full max-w-3xl px-6 sm:px-9">
+      <div className="overflow-hidden rounded-[14px] border">
+        <div className="flex flex-col gap-3 border-b px-5 pt-5 pb-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h2 id="setup-h" className="text-lg font-semibold">
+              Set up {props.name}
+            </h2>
+            <span className="flex items-center gap-4 text-[13px] text-muted-foreground">
+              <span>
+                {done} of {needed.length} steps done
+              </span>
+              {canManage(me) && (
+                <button
+                  type="button"
+                  className="hover:text-foreground hover:underline"
+                  onClick={() => update.mutate({ setup_hidden: true }, { onSuccess: () => toast.success('The setup list is hidden') })}
+                >
+                  Hide setup
+                </button>
+              )}
+            </span>
+          </div>
+          <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={needed.length} aria-valuenow={done} className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-green" style={{ width: `${(done / needed.length) * 100}%` }} />
+          </div>
+        </div>
+        <ol aria-label="Setup steps">
+          {props.steps.map((st, i) => (
+            <li key={st.id} aria-label={`${text[st.id].title}: ${st.done ? 'done' : 'to do'}`} className="flex gap-3.5 border-b border-line-soft px-5 py-4 last:border-b-0">
+              {st.done ? (
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-green text-background">
+                  <Check className="size-3.5" strokeWidth={3} aria-hidden />
+                </span>
+              ) : (
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full border-[1.5px] border-line-strong text-xs font-semibold text-muted-foreground">{i + 1}</span>
+              )}
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className={st.done ? 'text-[15px] font-semibold text-muted-foreground' : 'text-[15px] font-semibold'}>{text[st.id].title}</span>
+                  {st.optional && <span className="rounded-full border px-2 py-px text-xs text-muted-foreground">Optional</span>}
+                </span>
+                {!st.done && text[st.id].body && <p className="text-[13px] leading-relaxed text-ink-soft">{text[st.id].body}</p>}
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  )
+}
+
+/** Opens the sample project: a project with cases and runs, to see the pages with content. */
+function SampleLink() {
+  const role = useInstallRole()
+  const sample = useSampleProject()
+  const navigate = useNavigate()
+  if (role !== 'admin' && role !== 'lead') return null
+  return (
+    <p className="text-[13px] text-muted-foreground">
+      Do you want to see this page with content?{' '}
+      <button
+        type="button"
+        className="font-medium text-blue hover:underline disabled:opacity-60"
+        disabled={sample.isPending}
+        onClick={() => sample.mutate(undefined, { onSuccess: (p) => navigate(`/p/${p.key}`), onError: (err) => toast.error(errorText(err)) })}
+      >
+        {sample.isPending ? 'Making the sample project…' : 'Open the sample project'}
+      </button>
+      . It is a project with 6 cases and 3 runs. You can delete it when you are done.
+    </p>
   )
 }

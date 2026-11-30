@@ -243,6 +243,7 @@ export interface ProjectUpdate {
    */
   environments: string[] | null;
   auto_quarantine: boolean | null;
+  setup_hidden: boolean | null;
 }
 /**
  * KeyCheck is the answer to "can I use this project key?".
@@ -1095,6 +1096,23 @@ export interface Overview {
   latest_by_type: RunSummary[]; // the newest run of each run type
   attention: Attention[];
   trend: TrendPoint[]; // the last 14 closed runs, oldest first
+  /**
+   * Setup is the setup checklist of the project.
+   */
+  setup: SetupStep[];
+  /**
+   * SetupHidden: a lead or an admin hid the checklist.
+   */
+  setup_hidden: boolean;
+}
+/**
+ * SetupStep is one step of the setup checklist: project, ai_key, cases,
+ * playwright, repository, team.
+ */
+export interface SetupStep {
+  id: string;
+  done: boolean;
+  optional: boolean;
 }
 export interface SharedVersion {
   version: number /* int */;

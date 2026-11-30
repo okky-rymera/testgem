@@ -25,7 +25,6 @@ The owner agreed to leave these out of version one: generated docs, the "Ask tes
 These are in the design, are not in that list, and are not built:
 
 - **Sign-in:** "forgot password" (testgem sends no email; an admin sets a password). The owner said on 2026-11-30: leave it out for now, maybe a Supabase account later.
-- **Welcome and getting started:** the setup checklist, the sample project. The empty overview page shows three ways to start in their place.
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
 - **Case editor:** the AI panel inside the case, the acceptance-criteria check on linked issues, the "/" AI command.
@@ -194,6 +193,8 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - "Your settings" has an appearance (as the device, light, dark) and a time zone, for one member (`users.theme`, `users.time_zone`; `/api/session` gives them as `prefs`). `usePrefs` in `hooks.ts` puts the class `dark` on the page and sets the time zone for the date helpers (`formatDate`, `formatDateTime`, `formatDay` in `helpers.ts`). Use these helpers for each date that a screen shows. An empty time zone is the time zone of the browser. The program holds the time zone names (`time/tzdata`).
 - Colours: a screen uses the colour names of `web/src/index.css` (for example `bg-surface-soft`, `border-line-soft`, `text-purple`, `bg-code`), not a fixed colour such as `bg-[#FAFAF8]`. A fixed colour does not change in the dark appearance. The dark panel of the sign-in page is the one exception: it is dark in both.
 - "Your settings" also says which model the install uses ("AI assistant"). `/api/ai/status` gives the model name to each member.
+- The overview of a project shows a setup list until its 4 needed steps are done, or until a lead or an admin hides it (`projects.setup_hidden`). The steps are: the project, an AI key, the first accepted case, a Playwright report; optional: the GitHub repository, a second member. A step is done when testgem finds its result (`setupSteps` in `setup.go`); nobody ticks a step. The design has "Link a Jira project" and "Invite your team" by email; testgem has the repository and "add your team" in their place.
+- "Open the sample project" (a lead or an admin of the install) makes the project "Sample project" with the key DEMO (DEMO2 and so on when the key is in use): 6 cases, a shared step, test data, two closed "Full" runs and one open "Smoke" run. `createSample` makes it through the API of testgem itself, as the member who asks, so the sample follows each rule of a real project. A second request gives the same project. It is a normal project; an admin deletes it.
 - The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.

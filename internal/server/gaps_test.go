@@ -1398,3 +1398,87 @@ func TestUserPrefs(t *testing.T) {
 		t.Fatalf("AI status with a key: %+v", st)
 	}
 }
+
+// The setup checklist of a project comes from facts, and the sample project
+// is a real project with cases and runs.
+func TestSetupAndSample(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	steps := func() map[string]bool {
+		t.Helper()
+		var o api.Overview
+		a.must(200, "GET", "/api/projects/CHK/overview", nil, &o)
+		out := map[string]bool{}
+		for _, st := range o.Setup {
+			out[st.ID] = st.Done
+		}
+		if len(o.Setup) != 6 || !o.Setup[4].Optional || o.Setup[2].Optional {
+			t.Fatalf("steps: %+v", o.Setup)
+		}
+		return out
+	}
+	if got := steps(); !reflect.DeepEqual(got, map[string]bool{"project": true, "ai_key": false, "cases": false, "playwright": false, "repository": false, "team": false}) {
+		t.Fatalf("checklist of a new project: %v", got)
+	}
+	a.setKey(t)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay"}}, nil)
+	a.mustReport(t, "CHK", "gh-1", api.PlaywrightTest{Title: "pays", File: "pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"})
+	repo := "acme/shop"
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{RepoURL: &repo}, nil)
+	lena := a.tester(t)
+	if got := steps(); !reflect.DeepEqual(got, map[string]bool{"project": true, "ai_key": true, "cases": true, "playwright": true, "repository": true, "team": true}) {
+		t.Fatalf("checklist when all is done: %v", got)
+	}
+	// A lead or an admin hides the checklist.
+	yes := true
+	lena.must(403, "PATCH", "/api/projects/CHK", api.ProjectUpdate{SetupHidden: &yes}, nil)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{SetupHidden: &yes}, nil)
+	var o api.Overview
+	a.must(200, "GET", "/api/projects/CHK/overview", nil, &o)
+	if !o.SetupHidden {
+		t.Fatal("the checklist is not hidden")
+	}
+
+	// The sample project. A tester cannot make a project, so not the sample either.
+	lena.must(403, "POST", "/api/sample-project", nil, nil)
+	var p api.Project
+	a.must(201, "POST", "/api/sample-project", nil, &p)
+	if p.Key != "DEMO" || p.Name != "Sample project" || p.CaseCount != 6 {
+		t.Fatalf("sample project: %+v", p)
+	}
+	var c api.Case
+	a.must(200, "GET", "/api/projects/DEMO/cases/1", nil, &c)
+	if len(c.Rows) != 3 || c.Steps[0].Shared == nil || c.Steps[0].Shared.Title != "Sign in as a returning customer" {
+		t.Fatalf("the first case of the sample: %d rows, steps %+v", len(c.Rows), c.Steps)
+	}
+	var runs []api.RunSummary
+	a.must(200, "GET", "/api/projects/DEMO/runs?status=all", nil, &runs)
+	if len(runs) != 3 || runs[0].Status != "open" || runs[0].Counts.Untested != 1 {
+		t.Fatalf("runs of the sample: %+v", runs)
+	}
+	week1, week2 := runs[2], runs[1]
+	if week1.RuleMet == nil || *week1.RuleMet || week1.Counts.Failed != 1 || week1.Counts.Skipped != 1 || week2.RuleMet == nil || !*week2.RuleMet {
+		t.Fatalf("the two closed runs: %+v / %+v", week1, week2)
+	}
+	a.must(200, "GET", "/api/projects/DEMO/overview", nil, &o)
+	if len(o.Trend) != 2 || o.Trend[1].PassRate != 100 {
+		t.Fatalf("trend of the sample: %+v", o.Trend)
+	}
+	// The sample makes no AI work: each failure has a cause already.
+	if n := a.count(t, `select count(*) from ai_jobs j join projects p on p.id = j.project_id where p.key = 'DEMO'`); n != 0 {
+		t.Fatalf("the sample made %d AI tasks", n)
+	}
+	// A second request gives the same project, and makes no second one.
+	a.must(200, "POST", "/api/sample-project", nil, &p)
+	if p.Key != "DEMO" || a.count(t, `select count(*) from projects`) != 2 {
+		t.Fatalf("second request: %+v", p)
+	}
+	// When another project has the key DEMO, the sample takes DEMO2.
+	a.must(204, "DELETE", "/api/projects/DEMO?confirm=Sample+project", nil, nil)
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "A real demo", Key: "DEMO"}, nil)
+	a.must(201, "POST", "/api/sample-project", nil, &p)
+	if p.Key != "DEMO2" {
+		t.Fatalf("the sample must take the next free key: %+v", p)
+	}
+}

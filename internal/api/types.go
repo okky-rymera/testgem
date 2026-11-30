@@ -219,6 +219,7 @@ type ProjectUpdate struct {
 	// Environments replaces the list of environment names.
 	Environments   *[]string `json:"environments,omitempty"`
 	AutoQuarantine *bool     `json:"auto_quarantine,omitempty"`
+	SetupHidden    *bool     `json:"setup_hidden,omitempty"`
 }
 
 // KeyCheck is the answer to "can I use this project key?".
@@ -1045,6 +1046,18 @@ type Overview struct {
 	LatestByType []RunSummary `json:"latest_by_type"` // the newest run of each run type
 	Attention    []Attention  `json:"attention"`
 	Trend        []TrendPoint `json:"trend"` // the last 14 closed runs, oldest first
+	// Setup is the setup checklist of the project.
+	Setup []SetupStep `json:"setup"`
+	// SetupHidden: a lead or an admin hid the checklist.
+	SetupHidden bool `json:"setup_hidden"`
+}
+
+// SetupStep is one step of the setup checklist: project, ai_key, cases,
+// playwright, repository, team.
+type SetupStep struct {
+	ID       string `json:"id"`
+	Done     bool   `json:"done"`
+	Optional bool   `json:"optional"`
 }
 
 type SharedVersion struct {

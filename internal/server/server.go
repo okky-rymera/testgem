@@ -114,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/key-check", s.keyCheck)
 			r.Get("/projects", s.listProjects)
 			r.With(manage).Post("/projects", s.createProject)
+			r.With(manage).Post("/sample-project", s.createSample)
 
 			r.Route("/projects/{key}", func(r chi.Router) {
 				r.Use(s.loadProject)

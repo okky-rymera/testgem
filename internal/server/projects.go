@@ -521,6 +521,11 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 			}
 			logActivity(ctx, tx, &p.ID, &currentUser(r).ID, word+" the automatic quarantine of flaky cases")
 		}
+		if in.SetupHidden != nil {
+			if _, err := tx.Exec(ctx, `update projects set setup_hidden = $2 where id = $1`, p.ID, *in.SetupHidden); err != nil {
+				return err
+			}
+		}
 		if in.StoryLabel != nil {
 			if _, err := tx.Exec(ctx, `update projects set story_label = $2 where id = $1`, p.ID, strings.TrimSpace(*in.StoryLabel)); err != nil {
 				return err

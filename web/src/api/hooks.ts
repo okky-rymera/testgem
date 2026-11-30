@@ -204,6 +204,15 @@ export function useCreateProject() {
   })
 }
 
+/** Makes the sample project, or gives the one that is there. For a lead or an admin of the install. */
+export function useSampleProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<Project>('POST', '/sample-project'),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
 /** Gives a project a star for the signed-in member, or takes it away. */
 export function useStarProject() {
   const qc = useQueryClient()
