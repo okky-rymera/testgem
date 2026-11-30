@@ -1,0 +1,534 @@
+import { useState } from 'react'
+import { Link, NavLink, useParams } from 'react-router'
+
+import { PageBar } from '@/components/AppShell'
+import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
+
+// The help of testgem. Each page says what the app does today. When a
+// behavior changes, change its page here in the same change.
+
+type Topic = { id: string; title: string; summary: string; body: React.ReactNode }
+
+function Code({ children }: { children: React.ReactNode }) {
+  return <code className="rounded bg-[#F1F0EC] px-1.5 py-0.5 font-mono text-[13px]">{children}</code>
+}
+
+function Block({ label, children }: { label: string; children: string }) {
+  return (
+    <pre aria-label={label} className="overflow-x-auto rounded-[10px] bg-foreground px-4 py-3 font-mono text-[13px] leading-relaxed text-[#E6E6E2]">
+      {children}
+    </pre>
+  )
+}
+
+function H({ children }: { children: React.ReactNode }) {
+  return <h2 className="mt-3 text-lg font-semibold">{children}</h2>
+}
+
+const sections: { title: string; topics: Topic[] }[] = [
+  {
+    title: 'Get started',
+    topics: [
+      {
+        id: 'what-is-testgem',
+        title: 'What testgem is',
+        summary: 'Test cases, runs and Playwright results in one place, with AI proposals that a person accepts.',
+        body: (
+          <>
+            <p>testgem is a test management program for one team on its own server. It holds:</p>
+            <ul>
+              <li>Test cases with steps, test data and a history of each version.</li>
+              <li>Shared steps that many cases use.</li>
+              <li>Manual runs with a pass rule, and a report when a run closes.</li>
+              <li>The results of your Playwright tests, linked to the cases.</li>
+              <li>Proposals of the AI: case drafts, failure causes and updates of cases. A person accepts each one, or a rule that an admin set accepts it.</li>
+            </ul>
+            <H>The first steps</H>
+            <ol>
+              <li>A lead or an admin makes a project on the Projects page.</li>
+              <li>Write a case, or let the AI draft cases from a text ("Draft cases with AI" on the case list).</li>
+              <li>Start a run on the Runs page, record the results, and close the run.</li>
+              <li>Connect Playwright: see "Playwright quickstart".</li>
+            </ol>
+          </>
+        ),
+      },
+      {
+        id: 'projects',
+        title: 'Projects, keys and groups',
+        summary: 'A project has a short key. The key is in each ID.',
+        body: (
+          <>
+            <p>
+              A project holds the cases and runs of one product or one code repository. Each project has a key of 2 to 6 characters, for example <Code>CHK</Code>. The key is in each
+              ID: the case <Code>CHK-12</Code>, the shared step <Code>CHK-S3</Code> and the Playwright tag <Code>@CHK-12</Code>.
+            </p>
+            <p>You can change the key in the project settings. The old IDs, addresses and tags keep working.</p>
+            <H>The list of projects</H>
+            <ul>
+              <li>A group puts related projects together. A lead or an admin drags a project card onto a group, or sets the group in the project settings.</li>
+              <li>The star on a card is yours only. The "Starred" tab shows the projects with your star.</li>
+              <li>"My projects" are the projects that you made, where you own a case, where you have a case in an open run, or where you are a member of the project.</li>
+              <li>
+                The word on a card comes from the last closed run: "Needs triage" when a failure has no cause yet, "Failing" when the pass rule is not met, and "Healthy" in the
+                other cases.
+              </li>
+            </ul>
+            <H>Archive, backup and delete</H>
+            <p>
+              "Archive" hides a project from the lists, and you can restore it. An admin can download a backup (one JSON file with each case, run and result, without secret values)
+              and can delete a project. A delete cannot be undone.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: 'members',
+        title: 'Members and roles',
+        summary: 'Four roles. A project can give a member another role, and can be for its members only.',
+        body: (
+          <>
+            <p>
+              There is no open sign-up. The first person makes the admin account. After that an admin adds each member in Admin › Members and sets the password. testgem sends no
+              email, so an admin also sets a new password when a member forgot it.
+            </p>
+            <H>The roles</H>
+            <ul>
+              <li>
+                <b>Viewer</b> reads. A viewer gets a mask in place of secret test data values.
+              </li>
+              <li>
+                <b>Tester</b> writes cases, runs runs, and decides case drafts and failure labels of the AI.
+              </li>
+              <li>
+                <b>Lead</b> also manages projects, run types and shared steps, and decides all AI proposals.
+              </li>
+              <li>
+                <b>Admin</b> also manages members, the AI key, GitHub, and can delete a project.
+              </li>
+            </ul>
+            <H>Members of one project</H>
+            <p>
+              In the project settings, a lead or an admin can give a member a role for that project only: lead, tester or viewer. It replaces the role of the install in that
+              project. A project can also be for "project members only": then other members do not see it. An admin always has access.
+            </p>
+            <p>
+              A member who is a lead in one project only can change its name, its run types and its members. The key, the repository, the group and the archive are for a lead or an
+              admin of the install.
+            </p>
+          </>
+        ),
+      },
+    ],
+  },
+  {
+    title: 'Test cases',
+    topics: [
+      {
+        id: 'cases',
+        title: 'Write and change cases',
+        summary: 'Each save is a version. Nothing is lost.',
+        body: (
+          <>
+            <p>A case has a title, preconditions, a priority, an owner, tags and steps. Each step has an action and an expected result.</p>
+            <ul>
+              <li>Each save makes a new version. The History tab shows what changed, and "Restore" adds a new version with the old content.</li>
+              <li>A save with no change makes no version.</li>
+              <li>When another member saved a newer version, testgem refuses your save and asks you to load the new version first.</li>
+              <li>The Code tab shows the Playwright test of the case. The Results tab shows the case in its last 50 runs.</li>
+              <li>The arrows at the top go to the previous and the next case of the same folder.</li>
+            </ul>
+            <H>The case list</H>
+            <p>The search box takes words and filters together:</p>
+            <Block label="Examples of searches">{`priority:high automated:no saved card
+status:draft          (also: manual, automated, drifted, flaky)
+tag:smoke owner:me    (also: owner:none, owner:"Maya Reyes")
+CHK-128               (a case by its ID)`}</Block>
+            <p>Select cases with the checkboxes to move them to a folder, set the priority or the owner, add or remove a tag, or archive them. A change of a field makes a version of each case.</p>
+          </>
+        ),
+      },
+      {
+        id: 'test-data',
+        title: 'Test data, secrets and data sets',
+        summary: 'A case runs one time for each data row.',
+        body: (
+          <>
+            <p>
+              Write <Code>{'{name}'}</Code> in a step, and add a parameter with that name. Each data row gives the parameter a value, and the case runs one time for each row. The
+              result of the case is its worst row.
+            </p>
+            <ul>
+              <li>A parameter is a text, a list (each row picks one option) or a secret.</li>
+              <li>A secret value shows as a mask to viewers and in the history, and it never goes to the AI model.</li>
+              <li>A secret that becomes a text or a list loses its values. Type them again.</li>
+              <li>"Import CSV" adds the lines of a file as rows. The first line holds the parameter names.</li>
+              <li>"Fill with AI" asks the AI for new rows. The AI gets the rows of that case without the secret values. You add a row, then save the case.</li>
+            </ul>
+            <H>Data sets</H>
+            <p>
+              "Make reusable" makes a data set from the test data of a case. Other cases can use the same data set. A change to a data set changes each case that uses it, and makes
+              no new version of a case. "Use own rows" gives a case its own copy again.
+            </p>
+            <p>A run can also take a data set for that run only: see "Start and do a run".</p>
+          </>
+        ),
+      },
+      {
+        id: 'shared-steps',
+        title: 'Shared steps',
+        summary: 'Steps that many cases use. Change them in one place.',
+        body: (
+          <>
+            <p>
+              A shared step is a list of steps with a title, for example "Sign in". A case holds a link to it, not a copy. So a change to a shared step changes each case that uses
+              it. An open run keeps the steps that it started with.
+            </p>
+            <ul>
+              <li>
+                A <Code>{'{name}'}</Code> in a shared step is a parameter. Each case fills it from its own test data. A value that a case leaves empty uses the default of the shared
+                step.
+              </li>
+              <li>"Compare" shows an old version next to the current one. "Restore" makes the old version the current one again.</li>
+              <li>"Duplicate" makes a copy that no case uses.</li>
+              <li>
+                "Convert back to steps" (a lead or an admin) writes the steps into each case that uses the shared step, as a new version of the case. Then the shared step goes away.
+              </li>
+            </ul>
+          </>
+        ),
+      },
+    ],
+  },
+  {
+    title: 'Runs',
+    topics: [
+      {
+        id: 'run-types',
+        title: 'Run types and pass rules',
+        summary: 'A run type says which cases run, and when the run counts as passed.',
+        body: (
+          <>
+            <p>Each project has run types, for example Smoke, Regression and Nightly. A lead changes them in the project settings. A run type has:</p>
+            <ul>
+              <li>The cases: all cases, the cases with a tag, or the cases of folders.</li>
+              <li>
+                The pass rule: every case passes, a share of the cases passes (for example 98%), or no case fails that passed in the last run of this type. A rule can also say that
+                no High-priority case may fail.
+              </li>
+            </ul>
+            <H>How testgem counts</H>
+            <ul>
+              <li>A skipped case does not count for or against the rule.</li>
+              <li>A case with no result, and a blocked case, count as not passed.</li>
+              <li>A failure with the cause "Environment" does not count against the rule.</li>
+              <li>A run keeps the pass rule that it started with. A later change of the run type does not change old runs.</li>
+              <li>An AI draft is not in a run until someone accepts it.</li>
+            </ul>
+          </>
+        ),
+      },
+      {
+        id: 'runs',
+        title: 'Start and do a run',
+        summary: 'A run copies each case when it starts.',
+        body: (
+          <>
+            <p>
+              "New run" starts a run from a run type, from cases that you pick, or from an earlier run (all its cases, or only the failed ones). You can give the cases to one tester,
+              or share them between testers in turn.
+            </p>
+            <ul>
+              <li>A run copies each case when it starts, with the shared steps written out. A later change of a case does not change an open run.</li>
+              <li>The environment comes from the list of the project (project settings), or you type another name.</li>
+              <li>
+                "Test data for this run" takes a data set for this run only. A case whose parameters are all in the data set runs with the rows of the data set. The cases do not
+                change.
+              </li>
+            </ul>
+            <H>Keys on the run page</H>
+            <Block label="Keyboard shortcuts of the run page">{`P  F  B  S     pass, fail, blocked, skip
+J  K           next and previous case
+[  ]           previous and next data row
+1 to 9         the step with that number passes, or has no mark again`}</Block>
+            <p>You can attach images, videos, text files and ZIP files to a result. A file that a browser can run, such as an HTML file, is refused.</p>
+          </>
+        ),
+      },
+      {
+        id: 'reports',
+        title: 'Close a run and read the report',
+        summary: 'The report says if the pass rule is met, and sorts the failures by cause.',
+        body: (
+          <>
+            <p>"Close run &amp; report" judges the run with its pass rule. The report shows:</p>
+            <ul>
+              <li>The failures, grouped by cause: Product bug, Test issue, Environment, or no cause yet. You set the cause in the panel of the case. The AI proposes causes when it has a key.</li>
+              <li>For Playwright runs: the results for each browser and the slowest tests.</li>
+              <li>The pass rate of the last runs of the same run type.</li>
+            </ul>
+            <p>
+              "Export PDF" opens the print window of your browser. Choose "Save as PDF" there. "Rerun failed" starts a new run with the failed and blocked cases. A tester can file a
+              bug on GitHub from a failed result, when the project has a repository.
+            </p>
+          </>
+        ),
+      },
+    ],
+  },
+  {
+    title: 'Automation',
+    topics: [
+      {
+        id: 'playwright',
+        title: 'Playwright quickstart',
+        summary: 'A small reporter sends the results of your tests to testgem.',
+        body: (
+          <>
+            <p>
+              The reporter is the package <Code>@testgem/playwright</Code>, in the folder <Code>reporter/</Code> of the testgem repository. It is not on npm yet: install it from that
+              folder.
+            </p>
+            <ol>
+              <li>Add the reporter to your Playwright config, with the key of your project:</li>
+            </ol>
+            <Block label="Playwright config">{`reporter: [
+  ['list'],
+  ['@testgem/playwright', { project: 'CHK' }],
+],`}</Block>
+            <ol start={2}>
+              <li>
+                Make an API token in "Your settings". Set <Code>TESTGEM_URL</Code> (the address of this server) and <Code>TESTGEM_TOKEN</Code> in the secrets of your CI.
+              </li>
+              <li>Run the tests in CI. The Automation page shows the results.</li>
+            </ol>
+            <ul>
+              <li>
+                The reporter sends results only when the <Code>CI</Code> variable is set. Set <Code>sendLocal: true</Code> to send from your machine.
+              </li>
+              <li>
+                Set <Code>TESTGEM_RUN_TYPE=nightly</Code> to use the pass rule of the run type "Nightly".
+              </li>
+              <li>The shards of one CI run go into one run of testgem. The run closes by itself when all shards reported.</li>
+              <li>A job that runs again replaces the old results of the same tests.</li>
+              <li>The reporter never changes the exit code of your test run.</li>
+              <li>An API token acts as its member. The member must be able to open the project.</li>
+            </ul>
+          </>
+        ),
+      },
+      {
+        id: 'linking',
+        title: 'Link tests to cases',
+        summary: 'A tag on the test names its case.',
+        body: (
+          <>
+            <p>Give a test the tag of its case. The next report makes the case "Automated".</p>
+            <Block label="A test with the tag of a case">{`test('pays with a saved card', { tag: '@CHK-128' }, async ({ page }) => {
+  // …
+})`}</Block>
+            <ul>
+              <li>
+                <Code>@CHK-128:2</Code> reports for data row 2 of the case. <Code>@CHK-128</Code> reports for each row.
+              </li>
+              <li>One test can have tags for more than one case or row.</li>
+              <li>A test with no tag shows on the Automation page as "a test with no case". The AI drafts a case for it when it has a key.</li>
+              <li>A case is "flaky" when, in its last 10 runs, a test passed only after a retry, or the result changed between passed and failed 3 times or more.</li>
+            </ul>
+          </>
+        ),
+      },
+      {
+        id: 'github',
+        title: 'GitHub: issues, code and drift',
+        summary: 'testgem reads your repository. It does not write to it.',
+        body: (
+          <>
+            <p>An admin sets a personal access token in Admin › Integrations. A lead sets the repository of a project in the project settings. Then testgem:</p>
+            <ul>
+              <li>Links GitHub issues to a case, and shows their title and state.</li>
+              <li>Drafts cases for the open issues with the story label of the project that have no case.</li>
+              <li>Reads the code of each test with a case. When the code changes and the case does not, the case is "Drifted", and the AI proposes an update of the case.</li>
+              <li>Files a bug as a GitHub issue from a failed result.</li>
+            </ul>
+            <p>The sync runs every 15 minutes. "Sync now" on the Automation page runs it at once. testgem does not start CI runs and does not open pull requests.</p>
+          </>
+        ),
+      },
+    ],
+  },
+  {
+    title: 'AI',
+    topics: [
+      {
+        id: 'ai-key',
+        title: 'The AI key, the models and the limit',
+        summary: 'An admin gives testgem an Anthropic API key. Without a key, the AI is off.',
+        body: (
+          <>
+            <p>
+              testgem uses the Claude API of Anthropic. An admin sets the key in <Link to="/admin/ai">Admin › AI</Link>. testgem tests the key, stores it encrypted, and never shows
+              it again. Your Anthropic account pays for the use.
+            </p>
+            <ul>
+              <li>The admin chooses the model, and can choose another model for failure triage, which runs often.</li>
+              <li>A monthly limit in US dollars pauses the AI when it is reached. The other parts of testgem keep working.</li>
+              <li>When the provider refuses the key, the AI pauses and the work waits. It runs after an admin fixes the key.</li>
+              <li>When the provider is busy, testgem tries again by itself.</li>
+            </ul>
+          </>
+        ),
+      },
+      {
+        id: 'ai-data',
+        title: 'What goes to the model',
+        summary: 'The text of the task. Never a secret test data value.',
+        body: (
+          <>
+            <ul>
+              <li>The text that the task is about: the steps of a case, the text of a GitHub issue, the code of a Playwright test, the error text of a failed test, and the note of the tester.</li>
+              <li>Before a text goes to the model, testgem replaces each value of a secret test data parameter of the project with "[secret]". This cannot be turned off.</li>
+              <li>Test data rows go to the model in two places only, and never with a secret value: "Fill with AI" gets the rows of its one case, and a bug draft gets the values of one row.</li>
+              <li>
+                Screenshots go to the model only when an admin turned on "Send screenshots to the model" in Admin › AI. It is off on a new install. testgem cannot find a secret
+                inside a picture. Videos and other files are never sent.
+              </li>
+            </ul>
+            <p>A secret that is not a secret parameter in testgem, for example a password that only the test code holds, is not known to testgem and is not removed.</p>
+          </>
+        ),
+      },
+      {
+        id: 'ai-inbox',
+        title: 'The AI inbox and the rules',
+        summary: 'Each AI change waits for a person, or a rule accepts it. Each accept can be undone.',
+        body: (
+          <>
+            <p>The AI inbox of a project lists the proposals of the AI: case drafts, failure causes, updates of cases, and shared steps for steps that repeat.</p>
+            <ul>
+              <li>A draft of the AI is a real case, but runs skip it until someone accepts it.</li>
+              <li>A tester decides case drafts and failure causes. A lead or an admin decides the other kinds.</li>
+              <li>
+                An admin sets a rule for each kind in Admin › AI: ask a person, accept and keep a notice in the inbox, or accept and only log. "The test is gone" always waits for a
+                person.
+              </li>
+              <li>A change that a rule accepted can be undone for 7 days. A tester cannot undo a change to a case.</li>
+              <li>A proposal that a person rejected does not come back at the next sync.</li>
+            </ul>
+          </>
+        ),
+      },
+    ],
+  },
+  {
+    title: 'Reference',
+    topics: [
+      {
+        id: 'api',
+        title: 'API tokens and the API',
+        summary: 'A token acts as its member.',
+        body: (
+          <>
+            <p>
+              Each member makes API tokens in <Link to="/settings">Your settings</Link>. testgem shows a token one time only. A request with the header{' '}
+              <Code>Authorization: Bearer tgm_…</Code> acts as that member, with the role of that member in each project.
+            </p>
+            <p>
+              The screens use the same API, below <Code>/api</Code>. The Playwright reporter posts to <Code>POST /api/projects/KEY/playwright</Code>. The API refuses JSON with a field
+              that it does not know.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: 'audit',
+        title: 'The audit log',
+        summary: 'Who changed what, for admins.',
+        body: (
+          <>
+            <p>
+              <Link to="/admin/audit">Admin › Audit log</Link> lists what members and the AI changed: members, API tokens, the AI key and rules, GitHub, projects and their members,
+              runs that closed, and each AI change that was accepted, rejected or undone. You can filter it and download it as a CSV file.
+            </p>
+            <p>A password is never in the log. The entries of a project go away when the project is deleted; one entry "Deleted the project" stays.</p>
+          </>
+        ),
+      },
+    ],
+  },
+]
+
+const all = sections.flatMap((s) => s.topics.map((t) => ({ ...t, section: s.title })))
+
+export function Help() {
+  const { topic: id = all[0].id } = useParams()
+  const [find, setFind] = useState('')
+  const at = all.findIndex((t) => t.id === id)
+  const topic = all[at]
+  const words = find.trim().toLowerCase()
+  const shown = (t: Topic) => words === '' || `${t.title} ${t.summary}`.toLowerCase().includes(words)
+
+  return (
+    <>
+      <PageBar crumbs={['testgem', <b key="c1" className="font-semibold">Help</b>]}>
+        <Input type="search" aria-label="Search the help" placeholder="Search the help" className="h-[34px] w-full sm:w-72" value={find} onChange={(e) => setFind(e.target.value)} />
+      </PageBar>
+      <div className="flex min-h-0 flex-1 flex-wrap">
+        <nav aria-label="Help topics" className="flex flex-[0_1_230px] flex-col gap-4 border-r px-3.5 py-5 text-sm">
+          {sections.map((s) => {
+            const topics = s.topics.filter(shown)
+            if (topics.length === 0) return null
+            return (
+              <div key={s.title} className="flex flex-col gap-0.5">
+                <span className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{s.title}</span>
+                {topics.map((t) => (
+                  <NavLink
+                    key={t.id}
+                    to={`/help/${t.id}`}
+                    className={cn('rounded-[7px] px-2.5 py-1.5', t.id === topic?.id ? 'bg-sidebar-accent font-semibold text-foreground' : 'text-ink-soft hover:bg-accent/60')}
+                  >
+                    {t.title}
+                  </NavLink>
+                ))}
+              </div>
+            )
+          })}
+          {words !== '' && !all.some(shown) && <p className="px-2.5 text-[13px] text-muted-foreground">No help page matches.</p>}
+        </nav>
+
+        {topic ? (
+          <article className="flex max-w-3xl min-w-0 flex-[3_1_480px] flex-col gap-4 px-6 py-8 text-[15px] leading-relaxed sm:px-12 [&_li]:mt-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
+            <span className="text-[13px] text-muted-foreground">{topic.section}</span>
+            <h1 className="font-display text-3xl font-semibold tracking-tight">{topic.title}</h1>
+            <p className="text-base text-ink-soft">{topic.summary}</p>
+            {topic.body}
+            <div className="mt-6 flex flex-wrap justify-between gap-3 border-t pt-5 text-sm">
+              {at > 0 ? (
+                <Link to={`/help/${all[at - 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 hover:border-[#C9C8C1]">
+                  <span className="text-xs text-muted-foreground">Previous</span>
+                  <span className="font-semibold">{all[at - 1].title}</span>
+                </Link>
+              ) : (
+                <span className="flex-[1_1_200px]" />
+              )}
+              {at < all.length - 1 && (
+                <Link to={`/help/${all[at + 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 text-right hover:border-[#C9C8C1]">
+                  <span className="text-xs text-muted-foreground">Next</span>
+                  <span className="font-semibold">{all[at + 1].title}</span>
+                </Link>
+              )}
+            </div>
+          </article>
+        ) : (
+          <div className="flex flex-col gap-3 p-8 text-sm">
+            <p>This help page does not exist.</p>
+            <Link to="/help" className="text-blue hover:underline">
+              Open the first help page
+            </Link>
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

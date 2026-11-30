@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/", s.getProject)
 				r.With(manage).Patch("/", s.updateProject)
 				r.With(requireRole(api.RoleAdmin)).Delete("/", s.deleteProject)
+				r.With(requireRole(api.RoleAdmin)).Get("/backup", s.backupProject)
 
 				r.Get("/access", s.getProjectAccess)
 				r.With(manage).Put("/access", s.putProjectAccess)

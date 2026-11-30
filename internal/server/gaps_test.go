@@ -5,6 +5,7 @@ package server_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -973,4 +974,134 @@ func captions(images []ai.Image) []string {
 		out = append(out, img.Caption)
 	}
 	return out
+}
+
+// The backup of a project: one JSON file for an admin, with no secret value.
+func TestProjectBackup(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	var folder api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase}, &folder)
+	var shared api.SharedStep
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Sign in",
+		Steps: []api.SharedLine{{Action: "Sign in with {password}."}}, Params: []api.SharedParam{{Key: "password", Type: api.ParamSecret, Default: "hunter22"}}}}, &shared)
+	one := shared.Number
+	content := api.CaseContent{Title: "Pay",
+		Steps:  []api.Step{{Kind: api.StepShared, SharedNumber: &one}, {Kind: api.StepInline, Action: "Pay with {card} and {cvc}."}},
+		Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "cvc", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"card": "Visa", "cvc": "7421"}}}}
+	var c api.Case
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: &folder.ID, CaseContent: content}, &c)
+	next := c.CaseContent
+	next.Title = "Pay with a card"
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 1, CaseContent: next}, nil)
+	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Cards",
+		Params: []api.Param{{Key: "pin", Type: api.ParamSecret}}, Rows: []api.DataRow{{Values: map[string]string{"pin": "9034"}}}}, nil)
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round", Environment: "staging"}, &run)
+	res := run.Items[0].Results[0].ID
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", res), api.ResultUpdate{Status: "failed", Actual: "The page stayed empty."}, nil)
+	a.upload(t, "CHK", 1, res, "shot.png", pngBytes)
+	// Another project must not be in the file.
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Storefront", Key: "STO"}, nil)
+	a.must(201, "POST", "/api/projects/STO/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "A case of another project"}}, nil)
+
+	lena := a.tester(t)
+	lena.must(403, "GET", "/api/projects/CHK/backup", nil, nil)
+
+	resp, err := a.http.Get(a.base + "/api/projects/CHK/backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Disposition"), `filename="testgem-CHK-backup.json"`) {
+		t.Fatalf("backup: status %d, %s", resp.StatusCode, resp.Header.Get("Content-Disposition"))
+	}
+	text := string(raw)
+	for _, secret := range []string{"7421", "hunter22", "9034"} {
+		if strings.Contains(text, secret) {
+			t.Errorf("the backup holds the secret value %s", secret)
+		}
+	}
+	if strings.Contains(text, "A case of another project") {
+		t.Error("the backup holds a case of another project")
+	}
+	var file struct {
+		Format  string `json:"format"`
+		Project struct {
+			Key string `json:"key"`
+		} `json:"project"`
+		Folders []struct {
+			Name, Kind string
+		} `json:"folders"`
+		Cases []struct {
+			Number   int
+			FolderID *int64 `json:"folder_id"`
+			Versions []struct {
+				Version int
+				Author  string
+				Content api.CaseContent
+			}
+		} `json:"cases"`
+		Shared []struct {
+			Number   int
+			Versions []struct{ Content api.SharedContent }
+		} `json:"shared_steps"`
+		DataSets []api.DataSet `json:"data_sets"`
+		RunTypes []api.RunType `json:"run_types"`
+		Runs     []struct {
+			Number      int
+			Environment string
+			Items       []struct {
+				CaseNumber int `json:"case_number"`
+				Steps      []api.RunStep
+				Results    []struct {
+					Status    string
+					Actual    string
+					RowValues map[string]string `json:"row_values"`
+					Files     []struct{ Name string }
+				}
+			}
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatalf("the backup is not JSON: %v", err)
+	}
+	if file.Format != "testgem-backup-1" || file.Project.Key != "CHK" || len(file.Folders) != 1 || file.Folders[0].Kind != "case" {
+		t.Fatalf("head of the backup: %+v %+v", file.Project, file.Folders)
+	}
+	if len(file.Cases) != 1 || len(file.Cases[0].Versions) != 2 || file.Cases[0].FolderID == nil {
+		t.Fatalf("cases: %+v", file.Cases)
+	}
+	v1, v2 := file.Cases[0].Versions[0], file.Cases[0].Versions[1]
+	if v1.Content.Title != "Pay" || v2.Content.Title != "Pay with a card" || v2.Author != "Maya Reyes" || len(v2.Content.Steps) != 2 ||
+		v2.Content.Rows[0].Values["card"] != "Visa" || v2.Content.Rows[0].Values["cvc"] != "•••" {
+		t.Fatalf("versions of the case: %+v / %+v", v1.Content, v2.Content)
+	}
+	if len(file.Shared) != 1 || file.Shared[0].Versions[0].Content.Title != "Sign in" || file.Shared[0].Versions[0].Content.Params[0].Default == "" {
+		t.Fatalf("shared steps: %+v", file.Shared)
+	}
+	if len(file.DataSets) != 1 || file.DataSets[0].Name != "Cards" || len(file.RunTypes) != 3 {
+		t.Fatalf("data sets and run types: %+v, %d run types", file.DataSets, len(file.RunTypes))
+	}
+	if len(file.Runs) != 1 || file.Runs[0].Environment != "staging" || len(file.Runs[0].Items) != 1 {
+		t.Fatalf("runs: %+v", file.Runs)
+	}
+	item := file.Runs[0].Items[0]
+	if item.CaseNumber != 1 || len(item.Steps) != 2 || item.Steps[0].SharedTitle != "Sign in" || len(item.Results) != 1 {
+		t.Fatalf("run item: %+v", item)
+	}
+	got := item.Results[0]
+	if got.Status != "failed" || got.Actual != "The page stayed empty." || got.RowValues["card"] != "Visa" || got.RowValues["cvc"] != "•••" ||
+		len(got.Files) != 1 || got.Files[0].Name != "shot.png" {
+		t.Fatalf("result: %+v", got)
+	}
+	// The download is in the audit log.
+	var page api.AuditPage
+	a.must(200, "GET", "/api/admin/audit?q=backup", nil, &page)
+	if len(page.Entries) != 1 {
+		t.Fatalf("audit log: %+v", page.Entries)
+	}
 }

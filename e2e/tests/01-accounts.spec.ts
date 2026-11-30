@@ -226,3 +226,29 @@ test('an admin reads the audit log, filters it and downloads it', async ({ page,
   for (const t of await api.call<{ id: number; name: string }[]>('GET', '/tokens')) if (t.name === 'audit-token') await api.call('DELETE', `/tokens/${t.id}`)
   await api.dispose()
 })
+
+test('the help opens from the menu, and a member finds a page with the search', async ({ page }) => {
+  await page.goto('/')
+  await mainMenu(page).getByRole('link', { name: 'Help' }).click()
+  await expect(page).toHaveURL(/\/help$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'What testgem is' })).toBeVisible()
+
+  const topics = page.getByRole('navigation', { name: 'Help topics' })
+  await page.getByLabel('Search the help').fill('secret')
+  await expect(topics.getByRole('link')).toHaveText(['Test data, secrets and data sets', 'What goes to the model'])
+  await topics.getByRole('link', { name: 'What goes to the model' }).click()
+  await expect(page).toHaveURL(/\/help\/ai-data$/)
+  await expect(page.getByRole('article')).toContainText('testgem cannot find a secret inside a picture.')
+
+  // The pages are in one order, with links to the page before and after.
+  await page.getByLabel('Search the help').fill('')
+  await page.getByRole('article').getByRole('link', { name: /^Next/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'The AI inbox and the rules' })).toBeVisible()
+  await page.getByRole('article').getByRole('link', { name: /^Previous/ }).click()
+  await expect(page).toHaveURL(/\/help\/ai-data$/)
+  await page.getByLabel('Search the help').fill('no such words here')
+  await expect(page.getByText('No help page matches.')).toBeVisible()
+
+  await page.goto('/help/not-a-page')
+  await expect(page.getByText('This help page does not exist.')).toBeVisible()
+})

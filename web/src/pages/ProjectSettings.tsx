@@ -141,6 +141,15 @@ function Settings({ project }: { project: Project }) {
                 </Button>
               </Danger>
               {me.role === 'admin' && (
+                <Danger title="Download a backup" text="One JSON file with each case, shared step, data set, run and result of the project. Secret values are not in it.">
+                  <Button asChild variant="outline">
+                    <a href={`/api/projects/${project.key}/backup`} download>
+                      Download backup
+                    </a>
+                  </Button>
+                </Danger>
+              )}
+              {me.role === 'admin' && (
                 <Danger title="Delete project" text="Deletes all test cases and shared steps, with their history. This can't be undone.">
                   <Button variant="destructive" onClick={() => setDeleting(true)}>
                     Delete project
@@ -381,6 +390,9 @@ function DeleteDialog(props: { project: Project; onClose: () => void; onDeleted:
               want it out of the way? Archive it instead.
             </DialogDescription>
           </DialogHeader>
+          <a href={`/api/projects/${project.key}/backup`} download className="self-start text-[13px] text-blue hover:underline">
+            Download a backup first (JSON with each case, run and result)
+          </a>
           <Field id="confirm" label={`To confirm, type the project name "${project.name}"`} error={del.error ? errorText(del.error) : undefined}>
             <Input id="confirm" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" autoFocus />
           </Field>

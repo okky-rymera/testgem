@@ -182,6 +182,17 @@ test('an admin deletes a project after typing its name', async ({ page }) => {
   await page.goto('/p/DEL/settings')
   await page.getByRole('button', { name: 'Delete project' }).click()
   const dialog = page.getByRole('dialog', { name: 'Delete Delete Me?' })
+  // The dialog offers a backup of the project first: one JSON file.
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('link', { name: /Download a backup first/ }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('testgem-DEL-backup.json')
+  let text = ''
+  for await (const chunk of await file.createReadStream()) text += chunk
+  const backup = JSON.parse(text)
+  expect(backup.format).toBe('testgem-backup-1')
+  expect(backup.project.name).toBe('Delete Me')
+  expect(backup.cases).toEqual([])
   await dialog.getByRole('textbox').fill('Delete')
   await expect(dialog.getByRole('button', { name: 'Delete project' })).toBeDisabled()
   await dialog.getByRole('textbox').fill('Delete Me')

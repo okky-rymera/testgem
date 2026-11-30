@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Code2, FileText, Home, Inbox, LayoutGrid, ListChecks, LogOut, Play, Repeat2, Settings2, ShieldCheck } from 'lucide-react'
+import { Code2, FileText, Home, Inbox, LayoutGrid, LifeBuoy, ListChecks, LogOut, Play, Repeat2, Settings2, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { NavLink, useMatch, useNavigate } from 'react-router'
 
@@ -74,6 +74,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className="flex-1" />
 
+        <Item to="/help" icon={<LifeBuoy />}>
+          Help
+        </Item>
         <div className="flex items-center gap-2.5 rounded-lg px-2.5 py-2">
           <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#D9E2FF] text-xs font-bold text-blue-dark">
             {initials(me.name)}
