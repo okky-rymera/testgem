@@ -21,6 +21,8 @@ import type {
   CaseCounts,
   CaseCreate,
   CaseList,
+  CaseBulk,
+  CaseBulkResult,
   CaseMove,
   CaseSave,
   Folder,
@@ -235,6 +237,19 @@ export function useMoveCase(key: string, number: number) {
   return useMutation({
     mutationFn: (in_: Partial<CaseMove>) => api<Case>('PATCH', `/projects/${key}/cases/${number}`, in_),
     onSuccess: changed,
+  })
+}
+
+/** One change to many cases of the case list. */
+export function useBulkCases(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: Partial<CaseBulk>) => api<CaseBulkResult>('POST', `/projects/${key}/cases/bulk`, in_),
+    onSuccess: () => {
+      for (const k of ['cases', 'case', 'case-versions', 'case-counts', 'folders', 'tags', 'project'])
+        qc.invalidateQueries({ queryKey: [k, key] })
+      qc.invalidateQueries({ queryKey: ['projects'] })
+    },
   })
 }
 

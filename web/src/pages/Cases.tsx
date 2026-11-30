@@ -1,20 +1,22 @@
 import { ChevronRight, Folder as FolderIcon, ListChecks, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { Link, useParams, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, useCaseCounts, useCases, useFolderActions, useFolders, useMe, useProject, useTags } from '@/api/hooks'
-import type { Folder } from '@/api/types'
+import { canWrite, useBulkCases, useCaseCounts, useCases, useFolderActions, useFolders, useMe, useProject, useTags, useUsers } from '@/api/hooks'
+import type { CaseBulk, Folder } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Avatar, StatusPill, Tag } from '@/components/case-bits'
 import { DraftDialog } from '@/components/DraftDialog'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { priorityName, resultColor, resultName, useDebounced } from '@/lib/helpers'
+import { folderPath, priorityName, resultColor, resultName, useDebounced } from '@/lib/helpers'
 
 
 const PAGE = 50
@@ -33,6 +35,10 @@ export function Cases() {
   const [search, setSearch] = useSearchParams()
   const [dialog, setDialog] = useState<FolderDialog>(null)
   const [drafting, setDrafting] = useState(false)
+  const users = useUsers()
+  const bulk = useBulkCases(key)
+  const [picked, setPicked] = useState<{ view: string; numbers: number[] }>({ view: '', numbers: [] })
+  const [addingTag, setAddingTag] = useState(false)
 
   const folder = search.get('folder') ?? ''
   const text = search.get('q') ?? ''
@@ -52,7 +58,7 @@ export function Cases() {
   const params: Record<string, string> = { limit: String(PAGE), offset: String((page - 1) * PAGE) }
   const q = useDebounced(text)
   if (q) params.q = q
-  for (const name of ['folder', 'priority', 'tag', 'status'])
+  for (const name of ['folder', 'priority', 'tag', 'status', 'owner'])
     if (search.get(name)) params[name] = search.get(name)!
   // "status" is one filter on the screen, and three separate fields on the server.
   if (params.status) {
@@ -69,7 +75,26 @@ export function Cases() {
   const current = list.find((f) => String(f.id) === folder)
   const heading = folder === 'none' ? 'No folder' : (current?.name ?? 'All test cases')
   const total = cases.data?.total ?? 0
-  const filtered = Boolean(text || search.get('priority') || search.get('tag') || search.get('status'))
+  const filtered = Boolean(text || search.get('priority') || search.get('tag') || search.get('status') || search.get('owner'))
+
+  // The selection is for one view of the list. Another folder, filter or page starts with no selection.
+  const view = search.toString()
+  const shown = (cases.data?.cases ?? []).map((c) => c.number)
+  const selected = picked.view === view ? picked.numbers.filter((n) => shown.includes(n)) : []
+  const select = (numbers: number[]) => setPicked({ view, numbers })
+  const pickedTags = [...new Set((cases.data?.cases ?? []).filter((c) => selected.includes(c.number)).flatMap((c) => c.tags))].sort()
+  const editable = canWrite(me)
+  const change = (what: Partial<CaseBulk>, done: string) =>
+    bulk.mutateAsync({ numbers: selected, ...what }).then(
+      () => {
+        toast.success(`${done} ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}`)
+        select([])
+      },
+      (err) => {
+        toast.error(errorText(err))
+        throw err
+      },
+    )
 
   return (
     <>
@@ -178,8 +203,9 @@ export function Cases() {
             <Input
               type="search"
               aria-label="Search cases"
-              placeholder="Search by title or ID"
-              className="h-[34px] w-full sm:w-64"
+              placeholder="Search, or try “priority:high automated:no”"
+              title="Filters in the search: priority:high, automated:no, status:draft, tag:smoke, owner:me, owner:none"
+              className="h-[34px] w-full sm:w-72"
               value={text}
               onChange={(e) => set('q', e.target.value)}
             />
@@ -187,10 +213,66 @@ export function Cases() {
               options={[['manual', 'Manual'], ['automated', 'Automated'], ['draft', 'AI draft'], ['drifted', 'Drifted'], ['flaky', 'Flaky']]} />
             <Filter label="Priority" value={search.get('priority')} onChange={(v) => set('priority', v)}
               options={[['high', 'High'], ['medium', 'Medium'], ['low', 'Low']]} />
+            <Filter label="Owner" value={search.get('owner')} onChange={(v) => set('owner', v)}
+              options={[...(users.data ?? []).filter((u) => !u.disabled || search.get('owner') === String(u.id)).map((u) => [String(u.id), u.name]), ['none', 'No owner']]} />
             <Filter label="Tag" value={search.get('tag')} onChange={(v) => set('tag', v)} options={(tags.data ?? []).map((t) => [t, t])} />
           </div>
 
           {cases.isError && <p className="p-5 text-sm text-red">{errorText(cases.error)}</p>}
+
+          {selected.length > 0 && (
+            <div role="toolbar" aria-label="Actions for the selected cases" className="flex flex-wrap items-center gap-2 border-b bg-blue-soft px-5 py-2.5 text-[13px]">
+              <span className="mr-1 font-semibold">{selected.length} selected</span>
+              <BulkMenu label="Move to folder">
+                {list.map((f) => (
+                  <DropdownMenuItem key={f.id} onSelect={() => change({ folder_id: f.id }, 'Moved')}>
+                    {folderPath(list, f.id)}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuItem onSelect={() => change({ no_folder: true }, 'Moved')}>No folder</DropdownMenuItem>
+              </BulkMenu>
+              <BulkMenu label="Set priority">
+                {Object.entries(priorityName).map(([value, name]) => (
+                  <DropdownMenuItem key={value} onSelect={() => change({ priority: value }, 'Changed')}>
+                    {name}
+                  </DropdownMenuItem>
+                ))}
+              </BulkMenu>
+              <BulkMenu label="Set owner">
+                {(users.data ?? []).filter((u) => !u.disabled).map((u) => (
+                  <DropdownMenuItem key={u.id} onSelect={() => change({ owner_id: u.id }, 'Changed')}>
+                    {u.name}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuItem onSelect={() => change({ no_owner: true }, 'Changed')}>No owner</DropdownMenuItem>
+              </BulkMenu>
+              <Button variant="outline" size="sm" onClick={() => setAddingTag(true)}>
+                Add tag
+              </Button>
+              {pickedTags.length > 0 && (
+                <BulkMenu label="Remove tag">
+                  {pickedTags.map((t) => (
+                    <DropdownMenuItem key={t} onSelect={() => change({ remove_tags: [t] }, 'Changed')}>
+                      {t}
+                    </DropdownMenuItem>
+                  ))}
+                </BulkMenu>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (confirm(`Archive ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}? Runs do not take an archived case. You can restore it from the case.`))
+                    change({ archived: true }, 'Archived')
+                }}
+              >
+                Archive
+              </Button>
+              <Button variant="ghost" size="sm" className="ml-auto" onClick={() => select([])}>
+                Clear selection
+              </Button>
+            </div>
+          )}
 
           {cases.isSuccess && total === 0 ? (
             <Empty icon={<ListChecks aria-hidden />} title={filtered ? 'No cases match' : 'No test cases here yet'}>
@@ -210,7 +292,17 @@ export function Cases() {
           ) : (
             <div className="overflow-x-auto">
               <div className="min-w-[920px]">
-                <div className={cn(cols, 'items-center border-b bg-[#FAFAF8] text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
+                <div className="flex items-center border-b bg-[#FAFAF8]">
+                  {editable && (
+                    <span className="flex w-11 shrink-0 justify-end">
+                      <Checkbox
+                        aria-label="Select all cases"
+                        checked={selected.length > 0 && selected.length === shown.length ? true : selected.length > 0 ? 'indeterminate' : false}
+                        onCheckedChange={(on) => select(on === true ? shown : [])}
+                      />
+                    </span>
+                  )}
+                <div className={cn(cols, 'flex-1 items-center text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5', !editable && '[&>span:first-child]:pl-5')}>
                   <span>ID</span>
                   <span>Title</span>
                   <span>Status</span>
@@ -219,11 +311,21 @@ export function Cases() {
                   <span>Last 5 runs</span>
                   <span>Owner</span>
                 </div>
+                </div>
                 {cases.data?.cases.map((c) => (
+                  <div key={c.number} className={cn('flex items-center border-b border-[#F0EFEA] hover:bg-[#FAFAF8]', selected.includes(c.number) && 'bg-blue-soft/60')}>
+                  {editable && (
+                    <span className="flex w-11 shrink-0 justify-end">
+                      <Checkbox
+                        aria-label={`Select ${key}-${c.number}`}
+                        checked={selected.includes(c.number)}
+                        onCheckedChange={(on) => select(on === true ? [...selected, c.number] : selected.filter((n) => n !== c.number))}
+                      />
+                    </span>
+                  )}
                   <Link
-                    key={c.number}
                     to={`/p/${key}/cases/${c.number}`}
-                    className={cn(cols, 'min-h-[52px] items-center border-b border-[#F0EFEA] text-[13px] hover:bg-[#FAFAF8] [&>span]:px-3 [&>span:first-child]:pl-5')}
+                    className={cn(cols, 'min-h-[52px] flex-1 items-center text-[13px] [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}
                   >
                     <span className="font-mono text-xs text-muted-foreground">
                       {key}-{c.number}
@@ -263,6 +365,7 @@ export function Cases() {
                       )}
                     </span>
                   </Link>
+                  </div>
                 ))}
               </div>
             </div>
@@ -285,6 +388,15 @@ export function Cases() {
       </div>
 
       {drafting && <DraftDialog projectKey={key} folderId={current?.id ?? null} onClose={() => setDrafting(false)} />}
+      {addingTag && (
+        <NameDialog
+          title={`Add a tag to ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}`}
+          label="Tag"
+          action="Add tag"
+          onClose={() => setAddingTag(false)}
+          onSubmit={(tag) => change({ add_tags: [tag] }, 'Changed')}
+        />
+      )}
       {dialog?.mode === 'new' && (
         <NameDialog
           title="New folder"
@@ -361,6 +473,22 @@ function FolderTree(props: {
         <FolderTree {...props} parent={f.id} depth={props.depth + 1} />
       </div>
     ))
+}
+
+/** A button of the bulk action bar that opens a list of choices. */
+function BulkMenu(props: { label: string; children: React.ReactNode }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm">
+          {props.label}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
+        {props.children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 function Filter(props: { label: string; value: string | null; options: string[][]; onChange: (v: string) => void }) {

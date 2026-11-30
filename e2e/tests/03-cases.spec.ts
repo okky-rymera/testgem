@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 
-import { Api, mainMenu, pageAs } from './lib'
+import { Api, mainMenu, pageAs, type T } from './lib'
 
 // Test cases: the editor, versions, test data, folders, search and filters.
 // Each test makes its own project, so the tests do not depend on each other.
@@ -377,6 +377,16 @@ test('the search and the filters choose which cases show', async ({ page }) => {
   await expect(caseRow(page, 'FIND-2')).toBeHidden()
   await page.getByLabel('Search cases').fill('no such words')
   await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
+  // Filters in the search text, together with words.
+  await page.getByLabel('Search cases').fill('priority:low automated:no pay')
+  await expect(caseRow(page, 'FIND-2')).toBeVisible()
+  await expect(caseRow(page, 'FIND-1')).toBeHidden()
+  await page.getByLabel('Search cases').fill('tag:smoke owner:none')
+  await expect(caseRow(page, 'FIND-1')).toBeVisible()
+  await expect(caseRow(page, 'FIND-3')).toBeVisible()
+  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  await page.getByLabel('Search cases').fill('owner:me')
+  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
   await page.getByLabel('Search cases').fill('')
 
   await page.getByRole('combobox', { name: 'Priority' }).click()
@@ -406,6 +416,90 @@ test('the search and the filters choose which cases show', async ({ page }) => {
   await page.getByRole('combobox', { name: 'Status' }).click()
   await page.getByRole('option', { name: 'Automated' }).click()
   await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
+})
+
+test('a member changes many cases at one time from the case list', async ({ page }) => {
+  await api.project('Bulk Work', 'BULK')
+  await api.newCase('BULK', 'Pay with a saved card', [], { tags: ['smoke'] })
+  await api.newCase('BULK', 'Pay with a gift card', [], { tags: ['smoke'] })
+  await api.newCase('BULK', 'Refund an order')
+  await api.call('POST', '/projects/BULK/folders', { name: 'Payment', parent_id: null, kind: 'case' })
+
+  await page.goto('/p/BULK/cases')
+  const bar = page.getByRole('toolbar', { name: 'Actions for the selected cases' })
+  await expect(bar).toBeHidden()
+  await page.getByRole('checkbox', { name: 'Select BULK-1' }).click()
+  await page.getByRole('checkbox', { name: 'Select BULK-2' }).click()
+  await expect(bar).toContainText('2 selected')
+
+  // Priority: the two cases change, the third does not.
+  await bar.getByRole('button', { name: 'Set priority' }).click()
+  await page.getByRole('menuitem', { name: 'High' }).click()
+  await expect(page.getByText('Changed 2 cases')).toBeVisible()
+  await expect(caseRow(page, 'BULK-1')).toContainText('High')
+  await expect(caseRow(page, 'BULK-2')).toContainText('High')
+  await expect(caseRow(page, 'BULK-3')).toContainText('Medium')
+  // The selection is empty after a change.
+  await expect(bar).toBeHidden()
+
+  // Owner and tags, for all cases of the page.
+  await page.getByRole('checkbox', { name: 'Select all cases' }).click()
+  await expect(bar).toContainText('3 selected')
+  await bar.getByRole('button', { name: 'Set owner' }).click()
+  await page.getByRole('menuitem', { name: 'Maya Admin' }).click()
+  await expect(caseRow(page, 'BULK-3')).toContainText('Maya Admin')
+  await page.getByRole('checkbox', { name: 'Select all cases' }).click()
+  await bar.getByRole('button', { name: 'Add tag' }).click()
+  await page.getByRole('dialog').getByLabel('Tag').fill('Regression')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add tag' }).click()
+  await expect(caseRow(page, 'BULK-3')).toContainText('regression')
+  await page.getByRole('checkbox', { name: 'Select BULK-1' }).click()
+  await bar.getByRole('button', { name: 'Remove tag' }).click()
+  await page.getByRole('menuitem', { name: 'smoke' }).click()
+  await expect(caseRow(page, 'BULK-1')).not.toContainText('smoke')
+  await expect(caseRow(page, 'BULK-2')).toContainText('smoke')
+
+  // The change is a version of the case, with the member as its author.
+  const one = await api.call<T.Case>('GET', '/projects/BULK/cases/1')
+  expect(one.version).toBe(5)
+
+  // Move to a folder.
+  await page.getByRole('checkbox', { name: 'Select BULK-1' }).click()
+  await page.getByRole('checkbox', { name: 'Select BULK-3' }).click()
+  await bar.getByRole('button', { name: 'Move to folder' }).click()
+  await page.getByRole('menuitem', { name: 'Payment' }).click()
+  await expect(page.getByText('Moved 2 cases')).toBeVisible()
+  const folders = page.getByRole('complementary', { name: 'Folders' })
+  await folders.getByRole('button', { name: 'Payment', exact: true }).click()
+  await expect(page.getByText('2 cases', { exact: true })).toBeVisible()
+  await expect(caseRow(page, 'BULK-2')).toBeHidden()
+
+  // Archive: the cases leave the list.
+  await page.getByRole('checkbox', { name: 'Select all cases' }).click()
+  page.once('dialog', (d) => d.accept())
+  await bar.getByRole('button', { name: 'Archive' }).click()
+  await expect(page.getByText('Archived 2 cases')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No test cases here yet' })).toBeVisible()
+
+  // The owner filter.
+  await folders.getByRole('button', { name: 'All test cases' }).click()
+  await page.getByRole('combobox', { name: 'Owner' }).click()
+  await page.getByRole('option', { name: 'No owner' }).click()
+  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
+  await page.getByRole('combobox', { name: 'Owner' }).click()
+  await page.getByRole('option', { name: 'Maya Admin' }).click()
+  await expect(caseRow(page, 'BULK-2')).toBeVisible()
+})
+
+test('a viewer has no checkboxes in the case list', async ({ browser }) => {
+  await api.project('Bulk View', 'BVIEW')
+  await api.newCase('BVIEW', 'Pay with a saved card')
+  await api.member('Vera Bulk', 'vera.bulk@example.test', 'viewer', 'viewer pass 123')
+  const page = await pageAs(browser, 'vera.bulk@example.test', 'viewer pass 123')
+  await page.goto('/p/BVIEW/cases')
+  await expect(caseRow(page, 'BVIEW-1')).toBeVisible()
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await page.context().close()
 })
 
 test('a long case list shows 50 cases for each page', async ({ page }) => {

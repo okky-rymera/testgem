@@ -539,10 +539,41 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("tag"); v != "" {
 		where = append(where, arg(v)+" = any(v.tags)")
 	}
-	if v, err := strconv.ParseInt(q.Get("owner"), 10, 64); err == nil {
+	if q.Get("owner") == "none" {
+		where = append(where, "v.owner_id is null")
+	} else if v, err := strconv.ParseInt(q.Get("owner"), 10, 64); err == nil {
 		where = append(where, "v.owner_id = "+arg(v))
 	}
-	if text := strings.TrimSpace(q.Get("q")); text != "" {
+	// The search box can hold filters ("priority:high automated:no") and text.
+	find := parseCaseSearch(q.Get("q"))
+	if find.Priority != "" {
+		where = append(where, "v.priority = "+arg(find.Priority))
+	}
+	if find.Automation != "" {
+		where = append(where, "c.automation = "+arg(find.Automation))
+	}
+	if find.ReviewState != "" {
+		where = append(where, "c.review_state = "+arg(find.ReviewState))
+	}
+	if find.SyncState != "" {
+		where = append(where, "c.sync_state = "+arg(find.SyncState))
+	}
+	if find.Flaky {
+		where = append(where, flakyCase)
+	}
+	for _, t := range find.Tags {
+		where = append(where, arg(t)+" = any(v.tags)")
+	}
+	switch find.Owner {
+	case "":
+	case "me":
+		where = append(where, "v.owner_id = "+arg(currentUser(r).ID))
+	case "none":
+		where = append(where, "v.owner_id is null")
+	default:
+		where = append(where, "u.name ilike "+arg("%"+likeEscape(find.Owner)+"%"))
+	}
+	if text := find.Text; text != "" {
 		// "CHK-128" or "128" finds the case with that number.
 		num := strings.TrimPrefix(strings.ToUpper(text), p.Key+"-")
 		if n, err := strconv.Atoi(num); err == nil {
@@ -862,32 +893,7 @@ func (s *Server) moveCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
-		id, _, _, err := lockCase(ctx, tx, p.ID, number)
-		if err != nil {
-			return err
-		}
-		if in.NoFolder || in.FolderID != nil {
-			if err := folderInProject(ctx, tx, p.ID, api.FolderCase, in.FolderID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `update test_cases set folder_id = $2 where id = $1`, id, in.FolderID); err != nil {
-				return err
-			}
-		}
-		if in.Archived != nil {
-			if !*in.Archived {
-				if err := acceptRestoredDraft(ctx, tx, p.ID, id, number, currentUser(r).ID); err != nil {
-					return err
-				}
-			}
-			if _, err := tx.Exec(ctx, `
-				update test_cases set archived_at = case when $2 then coalesce(archived_at, now()) else null end
-				where id = $1`, id, *in.Archived); err != nil {
-				return err
-			}
-		}
-		return nil
+		return moveCaseTx(r.Context(), tx, p.ID, number, in, currentUser(r).ID)
 	})
 	if err != nil {
 		respondErr(w, r, err)
@@ -899,6 +905,132 @@ func (s *Server) moveCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, c)
+}
+
+// moveCaseTx changes the folder or the archive state of one case.
+func moveCaseTx(ctx context.Context, tx pgx.Tx, projectID int64, number int, in api.CaseMove, user int64) error {
+	id, _, _, err := lockCase(ctx, tx, projectID, number)
+	if err != nil {
+		return err
+	}
+	if in.NoFolder || in.FolderID != nil {
+		if err := folderInProject(ctx, tx, projectID, api.FolderCase, in.FolderID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update test_cases set folder_id = $2 where id = $1`, id, in.FolderID); err != nil {
+			return err
+		}
+	}
+	if in.Archived != nil {
+		if !*in.Archived {
+			if err := acceptRestoredDraft(ctx, tx, projectID, id, number, user); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			update test_cases set archived_at = case when $2 then coalesce(archived_at, now()) else null end
+			where id = $1`, id, *in.Archived); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// bulkCases makes one change to many cases of the case list. All cases change
+// or none. A change to a field of the case (priority, owner, tags) makes a new
+// version of each case that it changes, as a save in the editor does.
+func (s *Server) bulkCases(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	var in api.CaseBulk
+	if !readJSON(w, r, &in) {
+		return
+	}
+	numbers := slices.Clone(in.Numbers)
+	slices.Sort(numbers) // one lock order for all requests: no deadlock
+	numbers = slices.Compact(numbers)
+	if len(numbers) == 0 {
+		respondErr(w, r, errField("numbers", "Select one case or more."))
+		return
+	}
+	if len(numbers) > 200 {
+		respondErr(w, r, errField("numbers", "Select 200 cases or less."))
+		return
+	}
+	move := api.CaseMove{FolderID: in.FolderID, NoFolder: in.NoFolder, Archived: in.Archived}
+	moves := move.NoFolder || move.FolderID != nil || move.Archived != nil
+	edits := in.Priority != "" || in.OwnerID != nil || in.NoOwner || len(in.AddTags) > 0 || len(in.RemoveTags) > 0
+	if !moves && !edits {
+		respondErr(w, r, errStatus(http.StatusBadRequest, "Choose what to change."))
+		return
+	}
+	nameOf, _, err := s.userNames(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	remove := []string{}
+	for _, t := range in.RemoveTags {
+		remove = append(remove, strings.ToLower(strings.TrimSpace(t)))
+	}
+	user := currentUser(r).ID
+	out := api.CaseBulkResult{}
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		for _, number := range numbers {
+			if moves {
+				if err := moveCaseTx(ctx, tx, p.ID, number, move, user); err != nil {
+					return err
+				}
+			}
+			if !edits {
+				continue
+			}
+			id, version, vid, err := lockCase(ctx, tx, p.ID, number)
+			if err != nil {
+				return err
+			}
+			old, err := loadContent(ctx, tx, vid)
+			if err != nil {
+				return err
+			}
+			cur, err := loadContent(ctx, tx, vid)
+			if err != nil {
+				return err
+			}
+			if in.Priority != "" {
+				cur.Priority = in.Priority
+			}
+			if in.NoOwner {
+				cur.OwnerID = nil
+			} else if in.OwnerID != nil {
+				cur.OwnerID = in.OwnerID
+			}
+			cur.Tags = slices.DeleteFunc(cur.Tags, func(t string) bool { return slices.Contains(remove, t) })
+			cur.Tags = append(cur.Tags, in.AddTags...)
+			sharedIDs, err := cleanContent(ctx, tx, p.ID, &cur)
+			if err != nil {
+				return err
+			}
+			changes := diffContent(p.Key, old, cur, nameOf)
+			if len(changes) == 0 {
+				continue // this case has the values already: no empty version
+			}
+			if err := insertVersion(ctx, tx, id, version+1, cur, sharedIDs, userEdit(user, summarize(changes))); err != nil {
+				return err
+			}
+			if err := supersede(ctx, tx, p.ID, number, 0); err != nil {
+				return err
+			}
+			out.Versions++
+		}
+		return nil
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	out.Cases = len(numbers)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // acceptRestoredDraft makes a normal case of an AI draft that a person takes

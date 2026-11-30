@@ -341,3 +341,28 @@ func TestMasks(t *testing.T) {
 		t.Errorf("shared step defaults: %+v", params)
 	}
 }
+
+func TestParseCaseSearch(t *testing.T) {
+	for text, want := range map[string]caseSearch{
+		"":                              {},
+		"saved card":                    {Text: "saved card"},
+		"priority:high automated:no":    {Priority: "high", Automation: "manual"},
+		"Priority:HIGH pay":             {Priority: "high", Text: "pay"},
+		"automated:yes":                 {Automation: "automated"},
+		"status:draft":                  {ReviewState: "draft"},
+		"status:drifted is:flaky":       {SyncState: "drifted", Flaky: true},
+		"tag:smoke tag:Payment":         {Tags: []string{"smoke", "payment"}},
+		`owner:"Maya Reyes" card`:       {Owner: "Maya Reyes", Text: "card"},
+		"owner:ME":                      {Owner: "me"},
+		"owner:none":                    {Owner: "none"},
+		"priority:urgent":               {Text: "priority:urgent"},
+		"note: priority: high":          {Text: "note: priority: high"},
+		"color:red":                     {Text: "color:red"},
+		`"saved card"`:                  {Text: "saved card"},
+		"pay  priority:low   with card": {Priority: "low", Text: "pay with card"},
+	} {
+		if got := parseCaseSearch(text); !reflect.DeepEqual(got, want) {
+			t.Errorf("parseCaseSearch(%q) = %+v, want %+v", text, got, want)
+		}
+	}
+}

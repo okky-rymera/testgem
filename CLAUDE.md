@@ -24,12 +24,11 @@ The owner agreed to leave these out of version one: generated docs, the "Ask tes
 
 These are in the design, are not in that list, and are not built:
 
-- **Sign-in:** "forgot password" (testgem sends no email; an admin sets a password).
+- **Sign-in:** "forgot password" (testgem sends no email; an admin sets a password). The owner said on 2026-11-30: leave it out for now, maybe a Supabase account later.
 - **Welcome and getting started:** the setup checklist, the sample project. The empty overview page shows three ways to start in their place.
 - **Projects:** starred and "my projects" tabs, drag to a group, health and pass rate on the cards, sort.
 - **Overview:** the weekly AI summary, "manual cases ready to automate".
 - **AI inbox:** "Edit first" for a proposal that updates a case.
-- **Case list:** bulk select and bulk actions, the search language (`priority:high`), an owner filter.
 - **Case editor:** the Code and Results tabs, the AI panel inside the case, the acceptance-criteria check on linked issues, AI suggestions for data rows, CSV import of data rows, reusable data sets, the "/" AI command, previous and next case, rename or retype a parameter.
 - **Shared steps:** folders in the screens, convert back to steps, duplicate, compare or restore a version, two approvals.
 - **Runs list:** a filter for the environment.
@@ -156,7 +155,15 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - A rejected "make a shared step" proposal stays rejected while it has the same steps in the same places of the same cases. A proposal that waits for the same steps with other places is out of date, and the next sync replaces it. Two groups with the same first step have the same title and each keeps its own proposal.
 - The state of the AI (ok, delayed, paused) is the settings row `ai_state`, apart from the row `ai` with the key. A result of a model call changes the state only when the key that the call used is still the stored key (`setAIState`).
 
+## Decisions from 2026-11-30 (owner confirmed): build the design gaps
+
+- The owner asked for all items of "Not built (compared with the design)" that are not in the agreed "leave out" list. The work is on the branch `feat/design-gaps`, one screen area for each commit. An item leaves the list above when it is built.
+- testgem still sends no email. "Forgot password" stays out. A notification that needs email or chat is not built as a substitute.
+
 ## Decisions made in the build (the owner has not reviewed these)
+
+- The case list has bulk actions for the selected cases of one page: move to a folder, set the priority, set the owner, add a tag, remove a tag, archive. The design shows the checkboxes, but no actions. One request changes all the cases or none (`bulkCases` in `cases.go`, 200 cases at most). A change of priority, owner or tags makes a version of each case that it changes, with the member as the author. A viewer gets no checkboxes.
+- The search box of the case list reads filters from the text (`parseCaseSearch` in `search.go`): `priority:high`, `automated:yes|no`, `status:manual|automated|draft|drifted|flaky` (also `is:`), `tag:smoke`, `owner:me`, `owner:none`, `owner:"part of a name"`. A word that is not a valid filter stays search text.
 
 - A shared step belongs to one project. The design shows one shared step used by two projects.
 - testgem sends no email. An admin sets each password by hand.

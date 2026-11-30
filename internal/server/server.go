@@ -127,6 +127,7 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Put("/runs/{number}/results/{result}/issue", s.putResultIssue)
 				r.Get("/cases", s.listCases)
 				r.With(write).Post("/cases", s.createCase)
+				r.With(write).Post("/cases/bulk", s.bulkCases)
 				r.Get("/cases/{number}", s.getCase)
 				r.With(write).Put("/cases/{number}", s.saveCase)
 				r.With(write).Patch("/cases/{number}", s.moveCase)

@@ -419,7 +419,12 @@ func TestCaseVersions(t *testing.T) {
 	if history[1].Summary != "Changed title and test data" {
 		t.Fatalf("summary of version 2: %q", history[1].Summary)
 	}
-	raw, _ := json.Marshal(history)
+	// Only the texts of the history: a time stamp can hold "123" by chance.
+	texts := []any{}
+	for _, v := range history {
+		texts = append(texts, v.Summary, v.Why, v.Changes)
+	}
+	raw, _ := json.Marshal(texts)
 	for _, secret := range []string{"123", "456", "9999"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("the history shows the secret value %s: %s", secret, raw)

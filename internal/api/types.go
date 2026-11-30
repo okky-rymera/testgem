@@ -278,6 +278,27 @@ type CaseMove struct {
 	Archived *bool  `json:"archived,omitempty"`
 }
 
+// CaseBulk makes one change to many cases. Each field that is set is one
+// change; the others stay.
+type CaseBulk struct {
+	Numbers    []int    `json:"numbers"`
+	FolderID   *int64   `json:"folder_id,omitempty"`
+	NoFolder   bool     `json:"no_folder,omitempty"`
+	Archived   *bool    `json:"archived,omitempty"`
+	Priority   string   `json:"priority,omitempty"`
+	OwnerID    *int64   `json:"owner_id,omitempty"`
+	NoOwner    bool     `json:"no_owner,omitempty"`
+	AddTags    []string `json:"add_tags,omitempty"`
+	RemoveTags []string `json:"remove_tags,omitempty"`
+}
+
+type CaseBulkResult struct {
+	// Cases is how many cases the request named.
+	Cases int `json:"cases"`
+	// Versions is how many of them got a new version.
+	Versions int `json:"versions"`
+}
+
 type FieldChange struct {
 	Field string `json:"field"`
 	Old   string `json:"old"`

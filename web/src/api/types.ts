@@ -259,6 +259,31 @@ export interface CaseMove {
   no_folder: boolean | null;
   archived: boolean | null;
 }
+/**
+ * CaseBulk makes one change to many cases. Each field that is set is one
+ * change; the others stay.
+ */
+export interface CaseBulk {
+  numbers: number /* int */[];
+  folder_id: number /* int64 */ | null;
+  no_folder: boolean | null;
+  archived: boolean | null;
+  priority: string | null;
+  owner_id: number /* int64 */ | null;
+  no_owner: boolean | null;
+  add_tags: string[] | null;
+  remove_tags: string[] | null;
+}
+export interface CaseBulkResult {
+  /**
+   * Cases is how many cases the request named.
+   */
+  cases: number /* int */;
+  /**
+   * Versions is how many of them got a new version.
+   */
+  versions: number /* int */;
+}
 export interface FieldChange {
   field: string;
   old: string;
