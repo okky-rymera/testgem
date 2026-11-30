@@ -295,6 +295,10 @@ type fakeGitHub struct {
 	issues  map[int]map[string]any
 	files   map[string]string
 	created []map[string]any
+	// head is the newest commit. changed are the files of a compare.
+	head     string
+	changed  []string
+	compared []string // each "base...head" that testgem asked for
 }
 
 func (g *fakeGitHub) handler() http.Handler {
@@ -316,6 +320,28 @@ func (g *fakeGitHub) handler() http.Handler {
 		if auth(w, r) {
 			write(w, map[string]any{"full_name": "acme/shop"})
 		}
+	})
+	mux.HandleFunc("GET /repos/acme/shop/commits/{ref}", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.head == "" {
+			w.WriteHeader(404)
+		} else if auth(w, r) {
+			write(w, map[string]any{"sha": g.head})
+		}
+	})
+	mux.HandleFunc("GET /repos/acme/shop/compare/{basehead}", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if !auth(w, r) {
+			return
+		}
+		g.compared = append(g.compared, r.PathValue("basehead"))
+		files := []map[string]any{}
+		for _, f := range g.changed {
+			files = append(files, map[string]any{"filename": f, "status": "modified"})
+		}
+		write(w, map[string]any{"files": files})
 	})
 	mux.HandleFunc("GET /repos/acme/shop/issues/{n}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()

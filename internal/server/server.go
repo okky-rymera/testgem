@@ -170,6 +170,8 @@ func (s *Server) Handler() http.Handler {
 				r.With(manage).Post("/run-types", s.createRunType)
 				r.With(manage).Put("/run-types/{id}", s.updateRunType)
 				r.With(manage).Delete("/run-types/{id}", s.deleteRunType)
+				r.Get("/run-types/{id}/pick", s.getPick)
+				r.With(write).Post("/run-types/{id}/pick", s.postPick)
 
 				r.Get("/runs", s.listRuns)
 				r.With(write).Post("/runs", s.createRun)

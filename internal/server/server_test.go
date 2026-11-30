@@ -104,6 +104,25 @@ func (f *fakeAI) Complete(_ context.Context, key string, req ai.Request) (ai.Res
 			"steps": []map[string]any{{"action": "Select Pay now and wait for the payment frame.", "expected": "The order is confirmed.", "shared_number": nil}}}
 	case has("body"):
 		out = map[string]any{"title": "Order page shows the wrong currency", "body": "## What happens\nWrong currency."}
+	case has("picks"):
+		// A case is picked when its line has the name of a changed file ("src/cart.ts" gives "cart").
+		picks := []map[string]any{}
+		words := map[string]string{}
+		for _, m := range regexp.MustCompile(`(?m)^- (\S*?([a-z]+)\.[a-z.]+) \(`).FindAllStringSubmatch(req.User, -1) {
+			words[m[2]] = m[1]
+		}
+		for _, m := range regexp.MustCompile(`(?m)^(\d+) \| (.*)$`).FindAllStringSubmatch(req.User, -1) {
+			n, _ := strconv.Atoi(m[1])
+			for word, file := range words {
+				if strings.Contains(strings.ToLower(m[2]), word) {
+					picks = append(picks, map[string]any{"number": n, "why": file + " changed."})
+					picks = append(picks, map[string]any{"number": n, "why": "The same case a second time."})
+					break
+				}
+			}
+		}
+		picks = append(picks, map[string]any{"number": 9999, "why": "A case that is not in the request."})
+		out = map[string]any{"picks": picks}
 	case has("ratings"):
 		ratings := []map[string]any{}
 		for _, m := range regexp.MustCompile(`(?m)^Case (\d+): (.*)$`).FindAllStringSubmatch(req.User, -1) {

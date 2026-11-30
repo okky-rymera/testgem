@@ -504,6 +504,76 @@ test('a tester files a bug on GitHub from a failed result', async ({ page }) => 
   await expect(report.getByRole('link', { name: '#12' })).toBeVisible()
 })
 
+test('the AI picks the cases of a run for what changed in the repository, and a person changes the list', async ({ page }) => {
+  await api.project('GitHub Picks', 'GHP', { repo_url: 'acme/shop' })
+  await api.newCase('GHP', 'Add a product to the cart', [['Select Add to cart.', 'The cart has one product.']])
+  await api.newCase('GHP', 'Search for a product', [['Search for "mug".', 'The mug shows.']])
+  await api.newCase('GHP', 'Sign in', [['Sign in.', 'The account page shows.']], { tags: ['smoke'] })
+  await fakeGitHub.commit('aaa111')
+
+  // A lead makes a run type where the AI picks the cases.
+  await page.goto('/p/GHP/settings')
+  await page.getByRole('button', { name: 'Add run type' }).click()
+  const form = page.getByRole('dialog', { name: 'Add run type' })
+  await form.getByLabel('Name').fill('Changed')
+  await form.getByLabel('Which cases').click()
+  await page.getByRole('option', { name: 'The AI picks the cases for what changed' }).click()
+  await expect(form.getByText('The person can change the list before the run starts.')).toBeVisible()
+  await form.getByLabel('Always include the cases with these tags (optional)').fill('smoke')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('row', { name: /^Changed/ })).toContainText('The AI picks the cases for what changed, and always the cases tagged smoke')
+
+  // The first run of the type: nothing to compare with, so the list has all cases.
+  await page.goto('/p/GHP/runs')
+  await page.getByRole('button', { name: 'Start a run' }).click()
+  let dialog = page.getByRole('dialog', { name: 'New run' })
+  await dialog.getByRole('radio', { name: /^Changed/ }).click()
+  await expect(dialog.getByRole('button', { name: 'Start run' })).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Ask the AI to pick the cases' }).click()
+  let list = dialog.getByRole('list', { name: 'Cases that the AI picked' })
+  await expect(list.getByRole('listitem')).toHaveCount(3, { timeout: 20_000 })
+  await expect(dialog.getByText('This is the first run of this type')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Start run' }).click()
+  await expect(page).toHaveURL(/\/p\/GHP\/runs\/1$/)
+
+  // A commit changes the cart page. The AI picks the cart case, and "smoke" comes with it.
+  await fakeGitHub.commit('bbb222', ['src/pages/cart.tsx'])
+  await fakeAI.clear()
+  await page.goto('/p/GHP/runs')
+  await page.getByRole('button', { name: 'New run' }).click()
+  dialog = page.getByRole('dialog', { name: 'New run' })
+  await dialog.getByRole('radio', { name: /^Changed/ }).click()
+  await dialog.getByRole('button', { name: 'Ask the AI again' }).click()
+  list = dialog.getByRole('list', { name: 'Cases that the AI picked' })
+  await expect(dialog.getByText('1 file changed since RUN-1.')).toBeVisible({ timeout: 20_000 })
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(list.getByRole('listitem').nth(0)).toContainText('Add a product to the cart')
+  await expect(list.getByRole('listitem').nth(0)).toContainText('src/pages/cart.tsx changed.')
+  await expect(list.getByRole('listitem').nth(1)).toContainText('Always in a run of this type: it has the tag "smoke".')
+  // The model got the file and the titles of the cases, not their steps.
+  const sent = (await fakeAI.requests()).at(-1)!
+  expect(sent.user).toContain('- src/pages/cart.tsx (modified)')
+  expect(sent.user).toContain('2 | Search for a product')
+  expect(sent.user).not.toContain('Select Add to cart.')
+
+  // The person takes "Sign in" out and adds "Search for a product".
+  await list.getByRole('checkbox', { name: /Sign in/ }).click()
+  await dialog.getByLabel('Add another case').fill('search')
+  await dialog.getByRole('button', { name: 'Add Search for a product' }).click()
+  await expect(list.getByRole('listitem').nth(2)).toContainText('You added this case.')
+  await expect(dialog.getByText('2 cases', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Start run' }).click()
+  await expect(page).toHaveURL(/\/p\/GHP\/runs\/2$/)
+
+  // The run page says why each case is in the run.
+  await expect(page.getByText('Why in this run: src/pages/cart.tsx changed.')).toBeVisible()
+  const run = await api.call<T.Run>('GET', '/projects/GHP/runs/2')
+  expect(run.items.map((i) => [i.case_number, i.pick_reason])).toEqual([
+    [1, 'src/pages/cart.tsx changed.'],
+    [2, 'A person added this case to the run.'],
+  ])
+})
+
 test('an admin disconnects GitHub', async ({ page }) => {
   await page.goto('/admin/integrations')
   page.once('dialog', (d) => d.accept())

@@ -16,6 +16,7 @@ import { folderPath, ruleText } from '@/lib/helpers'
 function scopeText(t: RunType) {
   if (t.scope_kind === 'tags') return `Tagged ${t.scope_tags.join(' or ')}`
   if (t.scope_kind === 'folders') return `In ${t.scope_folder_ids.length} ${t.scope_folder_ids.length === 1 ? 'folder' : 'folders'}`
+  if (t.scope_kind === 'ai') return 'The AI picks the cases for what changed'
   return 'All test cases'
 }
 
@@ -64,7 +65,7 @@ export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnl
                   <span className="block text-xs text-muted-foreground">
                     {startNames[t.started_by] ?? t.started_by}
                     {t.branch && ` on ${t.branch}`} ·{' '}
-                    {t.case_count} {t.case_count === 1 ? 'case' : 'cases'} today
+                    {t.scope_kind === 'ai' ? 'the cases differ for each run' : `${t.case_count} ${t.case_count === 1 ? 'case' : 'cases'} today`}
                   </span>
                 </td>
                 <td className="text-ink-soft first-letter:uppercase">{ruleText(t)}</td>
@@ -106,6 +107,9 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
   const [branch, setBranch] = useState(type?.branch ?? '')
   const [always, setAlways] = useState(type?.always_tags.join(', ') ?? '')
 
+  // The AI picks the cases only for a run that a person starts.
+  const start = scope === 'ai' ? 'person' : startedBy
+
   const error = save.error instanceof ApiError ? save.error : null
   const fieldError = (f: string) => (error?.field === f ? error.message : undefined)
 
@@ -121,8 +125,8 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
         pass_rule: rule,
         pass_share: Number(share) || 0,
         fail_on_high: high,
-        started_by: startedBy,
-        branch: startedBy === 'person' ? '' : branch,
+        started_by: start,
+        branch: start === 'person' ? '' : branch,
         always_tags: scope === 'all' ? [] : always.split(',').map((t) => t.trim()).filter(Boolean),
       },
       {
@@ -155,7 +159,7 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
             <legend className="mb-1.5 text-[13px] font-medium">How it starts</legend>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="tstart" label="Started by">
-                <Select value={startedBy} onValueChange={setStartedBy}>
+                <Select value={start} onValueChange={setStartedBy} disabled={scope === 'ai'}>
                   <SelectTrigger id="tstart" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
@@ -168,14 +172,14 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
                   </SelectContent>
                 </Select>
               </Field>
-              {startedBy !== 'person' && (
+              {start !== 'person' && (
                 <Field id="tbranch" label="Branch (optional)" error={fieldError('branch')}>
                   <Input id="tbranch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" />
                 </Field>
               )}
             </div>
             <p className="text-[13px] text-muted-foreground">
-              {startedBy === 'person' ? (
+              {start === 'person' ? (
                 'A member starts a run of this type with "New run".'
               ) : (
                 <>
@@ -195,9 +199,18 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
                 <SelectItem value="all">All test cases</SelectItem>
                 <SelectItem value="tags">Cases with these tags…</SelectItem>
                 <SelectItem value="folders">Cases in these folders…</SelectItem>
+                {start === 'person' && <SelectItem value="ai">The AI picks the cases for what changed</SelectItem>}
               </SelectContent>
             </Select>
           </Field>
+          {fieldError('scope_kind') && <p className="text-[13px] text-red">{fieldError('scope_kind')}</p>}
+          {scope === 'ai' && (
+            <p className="rounded-lg bg-muted px-3 py-2 text-[13px] text-ink-soft">
+              In "New run", the AI reads which files changed in the GitHub repository since the last run of this type. It proposes the cases for these changes, with a reason
+              for each. The person can change the list before the run starts. This needs an AI key, the GitHub token and the repository of the project. It is for a run that a
+              person starts: your CI decides what your CI runs.
+            </p>
+          )}
           {scope === 'tags' && (
             <Field id="ttags" label="Tags" error={fieldError('scope_tags')} hint="Put a comma between the tags. A case with one of them is in the run.">
               <Input id="ttags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="smoke, regression" />
@@ -221,7 +234,15 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
           )}
 
           {scope !== 'all' && (
-            <Field id="talways" label="Always include the cases with these tags (optional)" hint="A case with one of these tags is in each run of this type, also when it is not one of the cases above. Put a comma between the tags.">
+            <Field
+              id="talways"
+              label="Always include the cases with these tags (optional)"
+              hint={
+                scope === 'ai'
+                  ? 'A case with one of these tags is in each pick of the AI, also when no file for it changed. Put a comma between the tags.'
+                  : 'A case with one of these tags is in each run of this type, also when it is not one of the cases above. Put a comma between the tags.'
+              }
+            >
               <Input id="talways" value={always} onChange={(e) => setAlways(e.target.value)} placeholder="smoke" />
             </Field>
           )}

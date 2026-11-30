@@ -20,6 +20,7 @@ import type {
   GitHubSettings,
   GitHubSettingsUpdate,
   Inbox,
+  PickState,
   Queued,
   SyncReport,
   TestResult,
@@ -607,6 +608,24 @@ export function useTokenActions() {
     create: useMutation({ mutationFn: (name: string) => api<Token>('POST', '/tokens', { name }), onSuccess: done }),
     remove: useMutation({ mutationFn: (id: number) => api<void>('DELETE', `/tokens/${id}`), onSuccess: done }),
   }
+}
+
+/** The cases that the AI picked for a run type, for what changed in the repository. It asks again every few seconds while the AI works. */
+export const useCasePick = (key: string, typeId: number | undefined) =>
+  useQuery({
+    queryKey: ['case-pick', key, typeId],
+    queryFn: () => api<PickState>('GET', `/projects/${key}/run-types/${typeId}/pick`),
+    enabled: typeId !== undefined,
+    refetchInterval: (q) => (q.state.data?.waiting ? 2000 : false),
+  })
+
+/** Asks the AI to pick the cases of a run type again. */
+export function useAskCasePick(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (typeId: number) => api<Queued>('POST', `/projects/${key}/run-types/${typeId}/pick`),
+    onSuccess: (_, typeId) => qc.invalidateQueries({ queryKey: ['case-pick', key, typeId] }),
+  })
 }
 
 /** The rating of the manual cases by the AI: which are ready to automate. It asks again every few seconds while the AI works. */

@@ -186,3 +186,42 @@ func (c *Client) File(ctx context.Context, repo, path string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
 	return string(raw), err
 }
+
+// Head gives the ID of the newest commit of a branch. An empty branch means
+// the default branch of the repository.
+func (c *Client) Head(ctx context.Context, repo, branch string) (string, error) {
+	ref := "HEAD"
+	if branch != "" {
+		ref = url.PathEscape(branch)
+	}
+	var out struct {
+		SHA string `json:"sha"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/commits/"+ref, nil, &out); err != nil {
+		return "", err
+	}
+	if out.SHA == "" {
+		return "", fmt.Errorf("GitHub gave no commit for %q", ref)
+	}
+	return out.SHA, nil
+}
+
+// ChangedFile is one file that differs between two commits.
+type ChangedFile struct {
+	Path   string `json:"filename"`
+	Status string `json:"status"` // added | modified | removed | renamed
+}
+
+// Compare gives the files that changed from the commit base to the commit
+// head. GitHub gives 300 files at most in one answer; testgem reads that one
+// answer and no more.
+func (c *Client) Compare(ctx context.Context, repo, base, head string) ([]ChangedFile, error) {
+	var out struct {
+		Files []ChangedFile `json:"files"`
+	}
+	path := "/repos/" + repo + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head) + "?per_page=300"
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Files, nil
+}

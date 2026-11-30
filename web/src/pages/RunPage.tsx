@@ -166,7 +166,8 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
             disabled={again.isPending}
             onClick={() =>
               again.mutate(
-                { name: `${run.name} (failed again)`, run_type_id: null, environment: run.environment, build: run.build, case_numbers: [], repeat_run: run.number, repeat_only_failed: true, data_set_id: null, assignee_id: null, split_between: [] },
+                { name: `${run.name} (failed again)`, run_type_id: null, environment: run.environment, build: run.build, case_numbers: [], repeat_run: run.number, repeat_only_failed: true, data_set_id: null,
+          pick_id: null, assignee_id: null, split_between: [] },
                 { onSuccess: (r) => navigate(`/p/${key}/runs/${r.number}`), onError: (err) => toast.error(errorText(err)) },
               )
             }
@@ -567,6 +568,11 @@ function ItemPane(props: {
           <h2 className="font-display text-xl font-semibold">{item.title}</h2>
         </div>
 
+        {item.pick_reason && (
+          <p className="text-[13px] text-ink-soft">
+            <b className="font-semibold">Why in this run:</b> {item.pick_reason}
+          </p>
+        )}
         {item.preconditions && (
           <p className="rounded-lg bg-muted px-3 py-2 text-[13px] text-ink-soft">
             <b className="font-semibold">Precondition:</b> {item.preconditions}

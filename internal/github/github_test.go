@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -242,5 +243,50 @@ func TestFile(t *testing.T) {
 	answer = `{"encoding":"base64","content":"%%%"}`
 	if _, err := c.File(ctx, "acme/shop", "bad.ts"); err == nil {
 		t.Fatal("damaged base64 must give an error")
+	}
+}
+
+func TestHead(t *testing.T) {
+	paths := []string{}
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath())
+		if strings.HasSuffix(r.URL.Path, "/gone") {
+			w.WriteHeader(404)
+			return
+		}
+		io.WriteString(w, `{"sha":"9c41e07aa1","commit":{"message":"Fix the cart"}}`)
+	})
+	// No branch: the default branch of the repository.
+	if sha, err := c.Head(ctx, "acme/shop", ""); err != nil || sha != "9c41e07aa1" {
+		t.Fatalf("head of the default branch: %q, %v", sha, err)
+	}
+	// A branch name with a slash is one part of the address.
+	if _, err := c.Head(ctx, "acme/shop", "feature/pay"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/repos/acme/shop/commits/HEAD", "/repos/acme/shop/commits/feature%2Fpay"}; fmt.Sprint(paths) != fmt.Sprint(want) {
+		t.Errorf("paths: %v, want %v", paths, want)
+	}
+	if _, err := c.Head(ctx, "acme/shop", "gone"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a branch that is not there: %v", err)
+	}
+}
+
+func TestCompare(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/shop/compare/aaa111...bbb222" || r.URL.Query().Get("per_page") != "300" {
+			t.Errorf("request: %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		io.WriteString(w, `{"status":"ahead","files":[
+			{"filename":"src/cart/total.ts","status":"modified","additions":4},
+			{"filename":"src/pay/old.ts","status":"removed"}]}`)
+	})
+	files, err := c.Compare(ctx, "acme/shop", "aaa111", "bbb222")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ChangedFile{{Path: "src/cart/total.ts", Status: "modified"}, {Path: "src/pay/old.ts", Status: "removed"}}
+	if fmt.Sprint(files) != fmt.Sprint(want) {
+		t.Errorf("files: %v, want %v", files, want)
 	}
 }

@@ -635,7 +635,7 @@ export interface SharedUsage {
 export interface RunType {
   id: number /* int64 */;
   name: string;
-  scope_kind: string; // all | tags | folders
+  scope_kind: string; // all | tags | folders | ai (the AI picks the cases for what changed)
   scope_tags: string[];
   scope_folder_ids: number /* int64 */[];
   pass_rule: string; // all_pass | min_share | no_new_failures
@@ -729,6 +729,11 @@ export interface RunCreate {
    * all in the data set runs with the rows of the data set.
    */
   data_set_id: number /* int64 */ | null;
+  /**
+   * PickID is the pick of the AI that CaseNumbers come from. The run keeps
+   * the commit of the pick and the reason for each case.
+   */
+  pick_id: number /* int64 */ | null;
   repeat_only_failed: boolean;
   assignee_id: number /* int64 */ | null;
   /**
@@ -790,6 +795,10 @@ export interface RunItem {
    * Quarantined: the case does not count for the pass rule of this run.
    */
   quarantined: boolean;
+  /**
+   * PickReason says why the case is in the run, when the AI picked the cases. Empty for other runs.
+   */
+  pick_reason: string;
   /**
    * Defaults are the default values of the shared step parameters. A data
    * row value wins over a default.
@@ -890,6 +899,43 @@ export interface Automation {
    */
   auto_quarantine: boolean;
   quarantined: QuarantinedCase[];
+}
+/**
+ * PickState is what "New run" shows for a run type that lets the AI pick its cases.
+ */
+export interface PickState {
+  /**
+   * Waiting: the AI works on a pick now.
+   */
+  waiting: boolean;
+  /**
+   * Error says why the last request gave no pick. Empty when it gave one.
+   */
+  error: string;
+  /**
+   * Pick is the newest pick of the run type, or null.
+   */
+  pick: CasePick | null;
+}
+/**
+ * CasePick is the cases that the AI picked for what changed in the repository.
+ */
+export interface CasePick {
+  id: number /* int64 */;
+  base_sha: string; // empty: no earlier run to compare with
+  head_sha: string;
+  files: number /* int */; // how many files changed
+  /**
+   * Note says why the list is as it is, for example "3 files changed since RUN-12."
+   */
+  note: string;
+  cases: PickedCase[];
+  created_at: string;
+}
+export interface PickedCase {
+  number: number /* int */;
+  title: string;
+  why: string;
 }
 /**
  * AutomationRating is the rating of the manual cases by the AI.

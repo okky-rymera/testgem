@@ -81,6 +81,16 @@ function aiAnswer(required, user) {
       steps: [{ action: 'Select Pay now and wait for the payment frame.', expected: 'The order is confirmed.', shared_number: null }],
     }
   if (has('body')) return { title: 'Order page shows the wrong currency', body: '## What happens\nWrong currency.' }
+  if (has('picks')) {
+    // A case is picked when its line has the name of a changed file ("src/cart.ts" gives "cart").
+    const files = [...user.matchAll(/^- (\S*?([a-z]+)\.[a-z.]+) \(/gm)].map((m) => ({ path: m[1], word: m[2] }))
+    const picks = []
+    for (const m of user.matchAll(/^(\d+) \| (.*)$/gm)) {
+      const file = files.find((f) => m[2].toLowerCase().includes(f.word))
+      if (file) picks.push({ number: Number(m[1]), why: `${file.path} changed.` })
+    }
+    return { picks }
+  }
   if (has('ratings')) {
     // A case with "look" in its title needs a person. The others are ready.
     const ratings = [...user.matchAll(/^Case (\d+): (.*)$/gm)].map((m) => ({
@@ -175,6 +185,8 @@ const gh = {
   issues: {}, // number -> issue, with the extra field "label"
   files: {}, // path -> text
   created: [], // the issues that testgem filed
+  head: '', // the newest commit
+  changed: [], // the paths of the files that a compare gives
 }
 
 const ghServer = http.createServer(async (req, res) => {
@@ -183,7 +195,7 @@ const ghServer = http.createServer(async (req, res) => {
   const body = await readBody(req)
 
   if (path === '/__control') {
-    if (body.reset) Object.assign(gh, { issues: {}, files: {}, created: [] })
+    if (body.reset) Object.assign(gh, { issues: {}, files: {}, created: [], head: '', changed: [] })
     for (const issue of body.issues || [])
       gh.issues[issue.number] = {
         state: 'open',
@@ -194,6 +206,7 @@ const ghServer = http.createServer(async (req, res) => {
         ...issue,
       }
     Object.assign(gh.files, body.files || {})
+    if (body.commit) Object.assign(gh, { head: body.commit.sha, changed: body.commit.changed })
     return send(res, 200, { ok: true })
   }
   if (path === '/__created') return send(res, 200, gh.created)
@@ -215,6 +228,9 @@ const ghServer = http.createServer(async (req, res) => {
     const found = gh.issues[issue[1]]
     return found ? send(res, 200, found) : send(res, 404, { message: 'Not Found' })
   }
+  if (req.method === 'GET' && path.startsWith(`${REPO}/commits/`)) return gh.head ? send(res, 200, { sha: gh.head }) : send(res, 404, { message: 'Not Found' })
+  if (req.method === 'GET' && path.startsWith(`${REPO}/compare/`))
+    return send(res, 200, { files: gh.changed.map((filename) => ({ filename, status: 'modified' })) })
   if (req.method === 'GET' && path.startsWith(`${REPO}/contents/`)) {
     const text = gh.files[path.slice(`${REPO}/contents/`.length)]
     if (text === undefined) return send(res, 404, { message: 'Not Found' })

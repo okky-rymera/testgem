@@ -228,6 +228,7 @@ var jobNames = map[string]string{
 	"write_steps":     "steps for a case",
 	"week_summary":    "weekly summary",
 	"rate_automation": "automation rating",
+	"pick_cases":      "case pick for a run",
 }
 
 // aiStatus is the state that every member can see. The waiting tasks are the

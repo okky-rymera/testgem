@@ -2002,3 +2002,145 @@ func TestAutomationRating(t *testing.T) {
 		t.Fatalf("after the second rating: %+v", r)
 	}
 }
+
+// "AI picks cases for what changed": a run type whose cases the AI chooses
+// from the files that changed in the repository since its last run.
+func TestAIPicksCases(t *testing.T) {
+	a, gh := driftApp(t) // CHK-1 "Pay with a saved card"
+	mk := func(title string, tags ...string) {
+		t.Helper()
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, Tags: tags,
+			Steps:  []api.Step{{Kind: api.StepInline, Action: "Do the thing with {cvc}.", Expected: "It works."}},
+			Params: []api.Param{{Key: "cvc", Type: api.ParamSecret}},
+			Rows:   []api.DataRow{{Values: map[string]string{"cvc": "7421"}}}}}, nil)
+	}
+	mk("Add a product to the cart")  // CHK-2
+	mk("Search for a product")       // CHK-3
+	mk("Sign in", "smoke")           // CHK-4: always in a run of the type
+	mk("Remove a product from cart") // CHK-5
+
+	// The AI picks only for a run that a person starts.
+	a.must(422, "POST", "/api/projects/CHK/run-types", api.RunTypeInput{Name: "PR", ScopeKind: "ai", PassRule: "all_pass", StartedBy: "ci_pr"}, nil)
+	var typ, other api.RunType
+	a.must(200, "POST", "/api/projects/CHK/run-types", api.RunTypeInput{Name: "Changed", ScopeKind: "ai", PassRule: "all_pass", AlwaysTags: []string{"smoke"}}, &typ)
+	a.must(200, "POST", "/api/projects/CHK/run-types", api.RunTypeInput{Name: "Everything", ScopeKind: "all", PassRule: "all_pass"}, &other)
+	path := fmt.Sprintf("/api/projects/CHK/run-types/%d/pick", typ.ID)
+	state := func() api.PickState {
+		t.Helper()
+		var out api.PickState
+		a.must(200, "GET", path, nil, &out)
+		return out
+	}
+	numbers := func(p *api.CasePick) []int {
+		out := []int{}
+		for _, c := range p.Cases {
+			out = append(out, c.Number)
+		}
+		return out
+	}
+	a.must(409, "POST", fmt.Sprintf("/api/projects/CHK/run-types/%d/pick", other.ID), nil, nil) // not a type for the AI
+	// A run of the type with no list of cases has nothing to run.
+	a.must(422, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "No pick", RunTypeID: &typ.ID}, nil)
+	if s := state(); s.Waiting || s.Pick != nil || s.Error != "" {
+		t.Fatalf("before a pick: %+v", s)
+	}
+
+	// GitHub has no commit to give: the request fails, and the member reads why.
+	a.must(202, "POST", path, nil, nil)
+	a.srv.WorkAll(t.Context())
+	if s := state(); s.Waiting || s.Pick != nil || !strings.Contains(s.Error, "newest commit") {
+		t.Fatalf("a pick that failed: %+v", s)
+	}
+
+	// The first run of the type: no commit to compare with, so all cases and no model call.
+	gh.mu.Lock()
+	gh.head = "aaa111"
+	gh.mu.Unlock()
+	calls := a.ai.calls
+	lena := a.tester(t)
+	lena.must(202, "POST", path, nil, nil) // a tester can start a run, so a tester can ask
+	a.must(202, "POST", path, nil, nil)    // one task for two requests
+	if !state().Waiting {
+		t.Fatal("the pick must show as running")
+	}
+	a.srv.WorkAll(t.Context())
+	first := state()
+	if first.Waiting || first.Error != "" || first.Pick == nil || !slices.Equal(numbers(first.Pick), []int{1, 2, 3, 4, 5}) ||
+		first.Pick.BaseSHA != "" || first.Pick.HeadSHA != "aaa111" || a.ai.calls != calls ||
+		a.count(t, `select count(*) from case_picks`) != 1 {
+		t.Fatalf("the first pick: %+v, model calls %d", first.Pick, a.ai.calls-calls)
+	}
+
+	// The run keeps the commit of the pick and the reason for each case.
+	// The person took CHK-1 and CHK-2 from the list.
+	var run api.Run
+	a.must(422, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Wrong type", RunTypeID: &other.ID, CaseNumbers: []int{1}, PickID: &first.Pick.ID}, nil)
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "First", RunTypeID: &typ.ID, CaseNumbers: []int{1, 2}, PickID: &first.Pick.ID}, &run)
+	if len(run.Items) != 2 || !strings.Contains(run.Items[0].PickReason, "first run") {
+		t.Fatalf("the items of the first run: %+v", run.Items)
+	}
+	if a.count(t, `select count(*) from runs where number = $1 and commit_sha = 'aaa111'`, run.Number) != 1 {
+		t.Fatal("the run must keep the commit of the pick")
+	}
+
+	// No new commit: only the cases that the type always includes, and no model call.
+	a.must(202, "POST", path, nil, nil)
+	a.srv.WorkAll(t.Context())
+	same := state()
+	if !slices.Equal(numbers(same.Pick), []int{4}) || !strings.Contains(same.Pick.Note, "no new commit") ||
+		!strings.Contains(same.Pick.Cases[0].Why, `"smoke"`) || a.ai.calls != calls {
+		t.Fatalf("a pick with no new commit: %+v", same.Pick)
+	}
+
+	// A new commit changed the cart: the AI picks the two cart cases, and "smoke" comes with them.
+	gh.mu.Lock()
+	gh.head, gh.changed = "bbb222", []string{"src/pages/cart.tsx", "README.md"}
+	gh.mu.Unlock()
+	a.must(202, "POST", path, nil, nil)
+	a.srv.WorkAll(t.Context())
+	pick := state().Pick
+	if a.ai.calls != calls+1 || !slices.Equal(gh.compared, []string{"aaa111...bbb222"}) {
+		t.Fatalf("model calls %d, compares %v", a.ai.calls-calls, gh.compared)
+	}
+	// The fake AI also gives each case two times and a case that does not exist: testgem drops them.
+	if !slices.Equal(numbers(pick), []int{2, 5, 4}) || pick.Files != 2 || pick.BaseSHA != "aaa111" || pick.HeadSHA != "bbb222" ||
+		pick.Cases[0].Why != "src/pages/cart.tsx changed." || pick.Cases[0].Title != "Add a product to the cart" ||
+		!strings.Contains(pick.Note, "2 files changed since RUN-") {
+		t.Fatalf("the pick for a change: %+v", pick)
+	}
+	// The model got the files and the cases: no step, and no data row.
+	sent := a.ai.sent[len(a.ai.sent)-1]
+	if !strings.Contains(sent, "- src/pages/cart.tsx (modified)") || !strings.Contains(sent, "2 | Add a product to the cart") ||
+		!strings.Contains(sent, "tests/checkout.spec.ts") || strings.Contains(sent, "Do the thing") || strings.Contains(sent, "7421") {
+		t.Fatalf("what went to the model: %s", sent)
+	}
+
+	// A case that is archived after the pick leaves the list.
+	a.must(200, "PATCH", "/api/projects/CHK/cases/5", api.CaseMove{Archived: ptr(true)}, nil)
+	if got := numbers(state().Pick); !slices.Equal(got, []int{2, 4}) {
+		t.Fatalf("the list after an archive: %v", got)
+	}
+	// The person adds CHK-3 by hand. The run says which case the AI picked and which not.
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Second", RunTypeID: &typ.ID, CaseNumbers: []int{2, 3, 4}, PickID: &pick.ID}, &run)
+	why := map[int]string{}
+	for _, it := range run.Items {
+		why[it.CaseNumber] = it.PickReason
+	}
+	if why[2] != "src/pages/cart.tsx changed." || !strings.Contains(why[3], "A person added") || !strings.Contains(why[4], "smoke") {
+		t.Fatalf("the reasons in the run: %v", why)
+	}
+	// A run with no pick has no reasons.
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "By hand", RunTypeID: &typ.ID, CaseNumbers: []int{2}}, &run)
+	if run.Items[0].PickReason != "" {
+		t.Fatalf("a run with no pick: %q", run.Items[0].PickReason)
+	}
+
+	// A viewer reads the pick and cannot ask for one.
+	vera, _ := a.member(t, "Vera", api.RoleViewer)
+	vera.must(200, "GET", path, nil, nil)
+	vera.must(403, "POST", path, nil, nil)
+
+	// No GitHub token: testgem says so at once.
+	a.must(200, "PATCH", "/api/admin/github", api.GitHubSettingsUpdate{Token: ptr("")}, nil)
+	a.must(409, "POST", path, nil, nil)
+}

@@ -610,7 +610,7 @@ type SharedUsage struct {
 type RunType struct {
 	ID             int64    `json:"id"`
 	Name           string   `json:"name"`
-	ScopeKind      string   `json:"scope_kind"` // all | tags | folders
+	ScopeKind      string   `json:"scope_kind"` // all | tags | folders | ai (the AI picks the cases for what changed)
 	ScopeTags      []string `json:"scope_tags"`
 	ScopeFolderIDs []int64  `json:"scope_folder_ids"`
 	PassRule       string   `json:"pass_rule"` // all_pass | min_share | no_new_failures
@@ -687,7 +687,10 @@ type RunCreate struct {
 	RepeatRun *int `json:"repeat_run"`
 	// DataSetID is a data set for this run only. A case whose parameters are
 	// all in the data set runs with the rows of the data set.
-	DataSetID        *int64 `json:"data_set_id"`
+	DataSetID *int64 `json:"data_set_id"`
+	// PickID is the pick of the AI that CaseNumbers come from. The run keeps
+	// the commit of the pick and the reason for each case.
+	PickID           *int64 `json:"pick_id"`
 	RepeatOnlyFailed bool   `json:"repeat_only_failed"`
 	AssigneeID       *int64 `json:"assignee_id"`
 	// SplitBetween shares the cases between these members, in turn. It wins over AssigneeID.
@@ -743,6 +746,8 @@ type RunItem struct {
 	Params        []Param   `json:"params"`
 	// Quarantined: the case does not count for the pass rule of this run.
 	Quarantined bool `json:"quarantined"`
+	// PickReason says why the case is in the run, when the AI picked the cases. Empty for other runs.
+	PickReason string `json:"pick_reason"`
 	// Defaults are the default values of the shared step parameters. A data
 	// row value wins over a default.
 	Defaults map[string]string `json:"defaults"`
@@ -837,6 +842,34 @@ type Automation struct {
 	// AutoQuarantine: testgem quarantines a case when it becomes flaky.
 	AutoQuarantine bool              `json:"auto_quarantine"`
 	Quarantined    []QuarantinedCase `json:"quarantined"`
+}
+
+// PickState is what "New run" shows for a run type that lets the AI pick its cases.
+type PickState struct {
+	// Waiting: the AI works on a pick now.
+	Waiting bool `json:"waiting"`
+	// Error says why the last request gave no pick. Empty when it gave one.
+	Error string `json:"error"`
+	// Pick is the newest pick of the run type, or null.
+	Pick *CasePick `json:"pick"`
+}
+
+// CasePick is the cases that the AI picked for what changed in the repository.
+type CasePick struct {
+	ID      int64  `json:"id"`
+	BaseSHA string `json:"base_sha"` // empty: no earlier run to compare with
+	HeadSHA string `json:"head_sha"`
+	Files   int    `json:"files"` // how many files changed
+	// Note says why the list is as it is, for example "3 files changed since RUN-12."
+	Note      string       `json:"note"`
+	Cases     []PickedCase `json:"cases"`
+	CreatedAt time.Time    `json:"created_at"`
+}
+
+type PickedCase struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Why    string `json:"why"`
 }
 
 // AutomationRating is the rating of the manual cases by the AI.

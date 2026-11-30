@@ -163,6 +163,8 @@ export const fakeGitHub = {
   reset: () => post(`${githubStandIn}/__control`, { reset: true }),
   issues: (...issues: FakeIssue[]) => post(`${githubStandIn}/__control`, { issues }),
   files: (files: Record<string, string>) => post(`${githubStandIn}/__control`, { files }),
+  /** The newest commit of the repository, and the files that changed up to it. */
+  commit: (sha: string, changed: string[] = []) => post(`${githubStandIn}/__control`, { commit: { sha, changed } }),
   /** The issues that testgem filed. */
   created: async (): Promise<{ title: string; body: string; labels?: string[] }[]> => (await fetch(`${githubStandIn}/__created`)).json(),
 }

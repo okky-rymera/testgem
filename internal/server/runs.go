@@ -67,6 +67,9 @@ func (s *Server) listRunTypes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range out {
+		if out[i].ScopeKind == "ai" {
+			continue // the AI picks the cases for each run: there is no count for today
+		}
 		args := []any{p.ID}
 		where := scopeWhere(out[i].ScopeKind, out[i].ScopeTags, out[i].ScopeFolderIDs, out[i].AlwaysTags, &args)
 		if err := s.pool.QueryRow(r.Context(), `
@@ -84,7 +87,7 @@ func cleanRunType(in *api.RunTypeInput) error {
 	if in.Name == "" {
 		return errField("name", "Enter a name.")
 	}
-	if !slices.Contains([]string{"all", "tags", "folders"}, in.ScopeKind) {
+	if !slices.Contains([]string{"all", "tags", "folders", "ai"}, in.ScopeKind) {
 		return errField("scope_kind", "Choose which cases the run gets.")
 	}
 	tags := []string{}
@@ -111,6 +114,10 @@ func cleanRunType(in *api.RunTypeInput) error {
 	}
 	if !slices.Contains([]string{"person", "ci_schedule", "ci_pr", "ci_deploy"}, in.StartedBy) {
 		return errField("started_by", "Choose how a run of this type starts.")
+	}
+	if in.ScopeKind == "ai" && in.StartedBy != "person" {
+		// CI decides which tests CI runs. The AI picks for a run that a person starts.
+		return errField("scope_kind", "The AI can pick the cases only for a run that a person starts.")
 	}
 	in.Branch = strings.TrimSpace(in.Branch)
 	if in.StartedBy == "person" {
@@ -366,6 +373,9 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		case len(in.CaseNumbers) > 0:
 			args = append(args, in.CaseNumbers)
 			where = `c.archived_at is null and c.review_state = 'accepted' and c.number = any($2::int[])`
+		case scopeKind == "ai":
+			// The AI picks the cases of this run type, in "New run". A request with no cases has no pick.
+			return errField("case_numbers", "This run type lets the AI pick its cases. Ask the AI in \"New run\", or pick the cases by hand.")
 		default:
 			where = scopeWhere(scopeKind, scopeTags, scopeFolders, alwaysTags, &args)
 		}
@@ -421,7 +431,13 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 					itemID, i, row.RowKey, row.Values)
 			}
 		}
-		return tx.SendBatch(ctx, batch).Close()
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return err
+		}
+		if in.PickID != nil {
+			return usePick(ctx, tx, p.ID, runID, in.RunTypeID, *in.PickID)
+		}
+		return nil
 	})
 	if err != nil {
 		respondErr(w, r, err)
@@ -458,7 +474,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		select i.id, c.number, v.version, i.title, i.priority, i.automation, i.assignee_id, i.content, `+itemStatus+`, i.quarantined
+		select i.id, c.number, v.version, i.title, i.priority, i.automation, i.assignee_id, i.content, `+itemStatus+`, i.quarantined, i.pick_reason
 		from run_items i join test_cases c on c.id = i.case_id join case_versions v on v.id = i.case_version_id
 		where i.run_id = $1 order by i.position`, id)
 	if err != nil {
@@ -470,7 +486,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		var it api.RunItem
 		var assignee *int64
 		var content runContent
-		err := row.Scan(&it.ID, &it.CaseNumber, &it.CaseVersion, &it.Title, &it.Priority, &it.Automation, &assignee, &content, &it.Status, &it.Quarantined)
+		err := row.Scan(&it.ID, &it.CaseNumber, &it.CaseVersion, &it.Title, &it.Priority, &it.Automation, &assignee, &content, &it.Status, &it.Quarantined, &it.PickReason)
 		it.Assignee = userRef(names, assignee)
 		it.Preconditions, it.Steps, it.Params = content.Preconditions, content.Steps, content.Params
 		it.Defaults = content.Defaults

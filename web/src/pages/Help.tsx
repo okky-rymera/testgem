@@ -214,6 +214,13 @@ CHK-128               (a case by its ID)`}</Block>
             <ul>
               <li>The cases: all cases, the cases with a tag, or the cases of folders. A run type can also always include the cases with a tag, for example "smoke".</li>
               <li>
+                Or "The AI picks the cases for what changed", for a run that a person starts. In "New run" you ask the AI. It reads which files changed in the GitHub repository
+                since the last run of this type, and it proposes the cases for these changes, with a reason for each. You can take a case out or add one before the run starts.
+                The run page shows the reason of each case. The first run of such a type takes all cases, because there is no earlier commit to compare with. This needs an AI
+                key, the GitHub token and the repository of the project. The AI gets the names of the changed files and the titles, tags, folders and test files of the cases. It
+                gets no steps and no test data.
+              </li>
+              <li>
                 How it starts: a person, or your CI. testgem does not start CI. A Playwright report gets a run type when it names the type, or when it names no type and comes
                 from the branch of a run type that CI starts.
               </li>

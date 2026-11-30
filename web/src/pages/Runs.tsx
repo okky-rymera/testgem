@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canWrite, useCases, useCreateRun, useDataSets, useMe, useProject, useRuns, useRunTypes, useUsers } from '@/api/hooks'
+import { canWrite, useAskCasePick, useCasePick, useCases, useCreateRun, useDataSets, useMe, useProject, useRuns, useRunTypes, useUsers } from '@/api/hooks'
 import type { RunType } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import { ago, formatDay, passRate, ruleText } from '@/lib/helpers'
+import { ago, formatDateTime, formatDay, passRate, ruleText } from '@/lib/helpers'
 
 const cols = 'grid grid-cols-[minmax(240px,1fr)_120px_120px_220px_130px_170px]'
 
@@ -172,10 +172,28 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
   const byHand = picked === 'pick'
   const type: RunType | undefined = types.data?.find((t) => `t${t.id}` === picked)
   const repeatRun = past.data?.find((r) => String(r.number) === (repeat || String(past.data?.[0]?.number)))
+  // A run type where the AI picks the cases. The person can take a case out, or add one.
+  const byAI = type?.scope_kind === 'ai'
+  const pickState = useCasePick(key, byAI ? type.id : undefined)
+  const askPick = useAskCasePick(key)
+  const pick = byAI ? (pickState.data?.pick ?? null) : null
+  const [aiChoice, setAIChoice] = useState<{ pick: number; numbers: number[] } | null>(null)
+  const [addFind, setAddFind] = useState('')
+  const aiNumbers = !pick ? [] : aiChoice?.pick === pick.id ? aiChoice.numbers : pick.cases.map((c) => c.number)
+  const setAINumbers = (numbers: number[]) => pick && setAIChoice({ pick: pick.id, numbers })
+  const pickedNumbers = new Set(pick?.cases.map((c) => c.number))
+  const added = (allCases.data?.cases ?? []).filter((c) => !pickedNumbers.has(c.number) && aiNumbers.includes(c.number))
+  const toAdd =
+    addFind.trim() === ''
+      ? []
+      : (allCases.data?.cases ?? [])
+          .filter((c) => !pickedNumbers.has(c.number) && !aiNumbers.includes(c.number))
+          .filter((c) => `${key}-${c.number} ${c.title} ${c.tags.join(' ')}`.toLowerCase().includes(addFind.trim().toLowerCase()))
+          .slice(0, 6)
   const [today] = useState(() => formatDay(new Date()))
   const defaultName = type ? `${type.name} · ${today}` : byHand ? `Custom · ${today}` : repeatRun ? `${repeatRun.name} (again)` : ''
   const runName = name ?? defaultName
-  const count = type ? type.case_count : byHand ? picked_.length : repeatRun ? (onlyFailed ? repeatRun.counts.failed + repeatRun.counts.blocked : repeatRun.counts.total) : 0
+  const count = byAI ? aiNumbers.length : type ? type.case_count : byHand ? picked_.length : repeatRun ? (onlyFailed ? repeatRun.counts.failed + repeatRun.counts.blocked : repeatRun.counts.total) : 0
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -185,7 +203,8 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
         run_type_id: type?.id ?? null,
         environment,
         build,
-        case_numbers: byHand ? picked_ : [],
+        case_numbers: byHand ? picked_ : byAI ? aiNumbers : [],
+        pick_id: byAI && pick ? pick.id : null,
         repeat_run: type || byHand ? null : (repeatRun?.number ?? null),
         repeat_only_failed: !type && !byHand && onlyFailed,
         data_set_id: dataSet === 'none' ? null : Number(dataSet),
@@ -213,7 +232,7 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
           <div role="radiogroup" aria-label="Run type" className="grid gap-2 sm:grid-cols-2">
             {types.data?.map((t) => (
               <Choice key={t.id} checked={picked === `t${t.id}`} onPick={() => setChoice(`t${t.id}`)} title={t.name}>
-                {t.case_count} {t.case_count === 1 ? 'case' : 'cases'} today
+                {t.scope_kind === 'ai' ? 'The AI picks the cases for what changed' : `${t.case_count} ${t.case_count === 1 ? 'case' : 'cases'} today`}
               </Choice>
             ))}
             <Choice checked={byHand} onPick={() => setChoice('pick')} title="Choose the cases">
@@ -231,8 +250,97 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
               {type.scope_kind === 'tags' && <>Every case tagged {type.scope_tags.join(' or ')}. </>}
               {type.scope_kind === 'folders' && <>Every case in the folders of this run type. </>}
               {type.scope_kind === 'all' && <>Every test case of the project. </>}
+              {type.scope_kind === 'ai' && <>The AI proposes the cases for the files that changed in the repository since the last run of this type. You decide the list. </>}
               Pass rule: {ruleText(type)}.
             </p>
+          )}
+
+          {byAI && type && (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="button" variant="outline" size="sm" disabled={askPick.isPending || pickState.data?.waiting} onClick={() => askPick.mutate(type.id)}>
+                  {pick ? 'Ask the AI again' : 'Ask the AI to pick the cases'}
+                </Button>
+                {pickState.data?.waiting && (
+                  <span role="status" className="text-[13px] text-muted-foreground">
+                    The AI reads what changed in the repository…
+                  </span>
+                )}
+                {pick && !pickState.data?.waiting && <span className="text-[13px] text-muted-foreground">Picked {formatDateTime(pick.created_at)}</span>}
+              </div>
+              {askPick.error && (
+                <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
+                  {errorText(askPick.error)}
+                </p>
+              )}
+              {pickState.data?.error && !askPick.error && (
+                <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
+                  The last request gave no cases: {pickState.data.error}
+                </p>
+              )}
+              {pick && (
+                <>
+                  <p className="text-[13px] text-ink-soft">{pick.note}</p>
+                  <ul aria-label="Cases that the AI picked" className="flex max-h-64 flex-col overflow-y-auto rounded-lg border">
+                    {pick.cases.map((c) => (
+                      <li key={c.number} className="border-b border-line-soft last:border-b-0">
+                        <label className="flex items-start gap-2.5 px-3 py-2 text-sm">
+                          <Checkbox
+                            className="mt-0.5"
+                            checked={aiNumbers.includes(c.number)}
+                            onCheckedChange={(on) => setAINumbers(on ? [...aiNumbers, c.number] : aiNumbers.filter((n) => n !== c.number))}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {key}-{c.number}
+                            </span>{' '}
+                            {c.title}
+                            <span className="block text-[13px] text-muted-foreground">{c.why}</span>
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                    {added.map((c) => (
+                      <li key={c.number} className="border-b border-line-soft last:border-b-0">
+                        <label className="flex items-start gap-2.5 px-3 py-2 text-sm">
+                          <Checkbox className="mt-0.5" checked onCheckedChange={() => setAINumbers(aiNumbers.filter((n) => n !== c.number))} />
+                          <span className="min-w-0 flex-1">
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {key}-{c.number}
+                            </span>{' '}
+                            {c.title}
+                            <span className="block text-[13px] text-muted-foreground">You added this case.</span>
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                    {pick.cases.length === 0 && added.length === 0 && <li className="px-3 py-4 text-[13px] text-muted-foreground">The AI picked no case. You can add cases below.</li>}
+                  </ul>
+                  <Input type="search" aria-label="Add another case" placeholder="Add another case: search by title or ID" className="h-9" value={addFind} onChange={(e) => setAddFind(e.target.value)} />
+                  {toAdd.length > 0 && (
+                    <div className="flex flex-col rounded-lg border">
+                      {toAdd.map((c) => (
+                        <button
+                          key={c.number}
+                          type="button"
+                          className="flex items-center gap-2.5 border-b border-line-soft px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted"
+                          onClick={() => {
+                            setAINumbers([...aiNumbers, c.number])
+                            setAddFind('')
+                          }}
+                        >
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {key}-{c.number}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">Add {c.title}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {!pick && !pickState.data?.waiting && <p className="text-[13px] text-muted-foreground">Ask the AI first. The run starts with the cases that you leave in its list.</p>}
+            </div>
           )}
 
           {byHand && (

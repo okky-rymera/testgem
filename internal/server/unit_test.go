@@ -549,3 +549,16 @@ func TestPickShots(t *testing.T) {
 		t.Errorf("the limits do not protect the request: %d bytes after base64", most)
 	}
 }
+
+func TestMergePicks(t *testing.T) {
+	cases := []pickCase{{Number: 1, Tags: []string{"smoke"}}, {Number: 2}, {Number: 3, Tags: []string{"smoke", "slow"}}}
+	got := mergePicks(cases, []casePick{{Number: 3, Why: "  x  "}, {Number: 7, Why: "no such case"}, {Number: 3, Why: "again"}, {Number: 2, Why: strings.Repeat("a", 400)}},
+		[]string{"slow", "smoke"})
+	if len(got) != 3 || got[0] != (casePick{3, "x"}) || got[1].Number != 2 || len(got[1].Why) > 303 || got[2].Number != 1 ||
+		!strings.Contains(got[2].Why, `"smoke"`) {
+		t.Fatalf("%+v", got)
+	}
+	if got := mergePicks(cases, nil, nil); len(got) != 0 {
+		t.Fatalf("no picks and no tags: %+v", got)
+	}
+}
