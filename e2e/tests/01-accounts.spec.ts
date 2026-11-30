@@ -394,11 +394,19 @@ test('a member chooses the dark appearance and a time zone in "Your settings"', 
   await expect(page.getByText('Saved the time zone')).toBeVisible()
   await page.goto('/admin/audit')
   const east = await time.innerText()
+  // The time of a version in the case history uses the time zone too.
+  const versionTime = page.getByRole('tabpanel').getByRole('time').first()
+  await page.goto('/p/DARK/cases/1')
+  await page.getByRole('tab', { name: /^History/ }).click()
+  const eastVersion = await versionTime.getAttribute('title')
   await page.goto('/settings')
   await zone.selectOption('Pacific/Pago_Pago') // 11 hours before UTC
   await expect(page.getByText('Saved the time zone')).toBeVisible()
   await page.goto('/admin/audit')
   await expect(time).not.toHaveText(east)
+  await page.goto('/p/DARK/cases/1')
+  await page.getByRole('tab', { name: /^History/ }).click()
+  await expect(versionTime).not.toHaveAttribute('title', eastVersion!)
   // Back to the time zone of the device.
   await page.goto('/settings')
   await zone.selectOption('')

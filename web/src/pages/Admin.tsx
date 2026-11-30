@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { ago } from '@/lib/helpers'
+import { ago, formatDateTime } from '@/lib/helpers'
 
 import { GeneralPanel, SecurityPanel } from './AdminInstall'
 import { AuditLog } from './AuditLog'
@@ -112,7 +112,7 @@ function AIForm({ s }: { s: AISettings }) {
       <div className="flex min-w-0 flex-[2_1_520px] flex-col gap-5">
         {paused && (
           <div role="alert" className="flex flex-col gap-2 rounded-xl border border-amber/40 bg-amber-soft p-4">
-            <p className="text-sm font-semibold text-amber">AI is paused{st.since && ` since ${new Date(st.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}</p>
+            <p className="text-sm font-semibold text-amber">AI is paused{st.since && ` since ${formatDateTime(st.since)}`}</p>
             <p className="font-mono text-xs text-amber">{st.reason}</p>
             <p className="text-[13px] text-ink-soft">
               A retry does not help until the key works again. Fix the limit at your provider, or paste a different key below, then test it. Runs, results and the Playwright reporter still work.

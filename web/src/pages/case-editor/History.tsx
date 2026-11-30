@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { ago, daysLeft } from '@/lib/helpers'
+import { ago, daysLeft, formatDateTime } from '@/lib/helpers'
 
 const sourceName: Record<string, string> = {
   edit: 'Edit',
@@ -100,7 +100,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
                     {v.current && <Pill className="bg-green-soft text-green">Current</Pill>}
                   </span>
                   <span className="text-[13px] text-muted-foreground">
-                    {who(v)} · <time dateTime={v.created_at} title={new Date(v.created_at).toLocaleString()}>{ago(v.created_at)}</time>
+                    {who(v)} · <time dateTime={v.created_at} title={formatDateTime(v.created_at)}>{ago(v.created_at)}</time>
                   </span>
                 </span>
                 <span className="rounded bg-muted px-2 py-0.5 text-xs text-ink-soft">{sourceName[v.source] ?? v.source}</span>
