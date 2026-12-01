@@ -1,0 +1,744 @@
+package server_test
+
+// Tests of the MCP server (/mcp): an AI tool that connects with an API token
+// and calls the routes of the API as tools.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/testgem/testgem/internal/api"
+	"github.com/testgem/testgem/internal/config"
+	"github.com/testgem/testgem/internal/server"
+)
+
+// bearer adds the API token to each request of the MCP client.
+type bearer struct{ token string }
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// newToken makes an API token for the member of the client.
+func (c *client) newToken() string {
+	c.t.Helper()
+	var tok api.Token
+	c.must(201, "POST", "/api/tokens", api.TokenCreate{Name: "AI tool"}, &tok)
+	return tok.Secret
+}
+
+// mcpClient is a connection to the MCP server with one API token.
+type mcpClient struct {
+	t  *testing.T
+	cs *mcp.ClientSession
+}
+
+func connectMCP(t *testing.T, base, token string) *mcpClient {
+	t.Helper()
+	tr := &mcp.StreamableClientTransport{Endpoint: base + "/mcp", HTTPClient: &http.Client{Transport: bearer{token}}}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(context.Background(), tr, nil)
+	if err != nil {
+		t.Fatalf("connect to /mcp: %v", err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return &mcpClient{t: t, cs: cs}
+}
+
+// call calls a tool. It gives the text of the answer and if it is an error.
+func (m *mcpClient) call(name string, args map[string]any) (string, bool) {
+	m.t.Helper()
+	res, err := m.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		m.t.Fatalf("%s: %v", name, err)
+	}
+	var text strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text.WriteString(tc.Text)
+		}
+	}
+	return text.String(), res.IsError
+}
+
+// must calls a tool, fails the test on an error, and decodes the answer.
+func (m *mcpClient) must(name string, args map[string]any, out any) string {
+	m.t.Helper()
+	text, isErr := m.call(name, args)
+	if isErr {
+		m.t.Fatalf("%s %v: error: %s", name, args, text)
+	}
+	if out != nil {
+		if err := json.Unmarshal([]byte(text), out); err != nil {
+			m.t.Fatalf("%s: decode: %v: %s", name, err, text)
+		}
+	}
+	return text
+}
+
+// mustFail calls a tool and fails the test when the answer is not an error
+// that contains want.
+func (m *mcpClient) mustFail(name string, args map[string]any, want string) {
+	m.t.Helper()
+	text, isErr := m.call(name, args)
+	if !isErr || !strings.Contains(text, want) {
+		m.t.Fatalf("%s %v: got error=%v %q, want an error with %q", name, args, isErr, text, want)
+	}
+}
+
+func TestMCPNeedsAnAPIToken(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	initialize := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	host := ""
+	post := func(auth string) int {
+		req, _ := http.NewRequest("POST", a.base+"/mcp", bytes.NewReader(initialize))
+		if host != "" {
+			req.Host = host
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if got := post(""); got != 401 {
+		t.Errorf("no token: status %d, want 401", got)
+	}
+	if got := post("Bearer tgm_not-a-token"); got != 401 {
+		t.Errorf("a wrong token: status %d, want 401", got)
+	}
+	// The session cookie of a browser does not sign in: the client of the app has it.
+	if got := a.do("POST", "/mcp", json.RawMessage(initialize), nil); got != 401 {
+		t.Errorf("the session cookie only: status %d, want 401", got)
+	}
+	if got := post("Bearer " + a.newToken()); got != 200 {
+		t.Errorf("a valid token: status %d, want 200", got)
+	}
+	// A web server on the same machine forwards the requests to 127.0.0.1
+	// with the public host name.
+	host = "testgem.example.com"
+	if got := post("Bearer " + a.newToken()); got != 200 {
+		t.Errorf("a request that a web server forwards: status %d, want 200", got)
+	}
+
+	m := connectMCP(t, a.base, a.newToken())
+	list, err := m.cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, _ := server.MCPRoutes()
+	if len(list.Tools) != len(tools) {
+		t.Fatalf("the server lists %d tools, want %d", len(list.Tools), len(tools))
+	}
+	for _, tool := range list.Tools {
+		if tool.Description == "" {
+			t.Errorf("the tool %s has no description", tool.Name)
+		}
+	}
+}
+
+// Each route of the API is a tool or is in the list of routes that are not
+// offered. So a route that someone adds later must be put in one of them.
+func TestMCPCoversEachRoute(t *testing.T) {
+	tools, notOffered := server.MCPRoutes()
+	for route, name := range tools {
+		if _, ok := notOffered[route]; ok {
+			t.Errorf("%s is the tool %s and is in the list of routes that are not offered", route, name)
+		}
+	}
+	routes := server.New(config.Config{}, nil, nil, nil, nil).Handler().(chi.Routes)
+	seen := map[string]bool{}
+	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if !strings.HasPrefix(route, "/api/") {
+			return nil
+		}
+		key := method + " " + strings.TrimSuffix(route, "/")
+		seen[key] = true
+		_, isTool := tools[key]
+		_, skipped := notOffered[key]
+		if !isTool && !skipped {
+			t.Errorf("the route %s is not a tool of the MCP server: add it to mcpTools, or to mcpNotOffered with the reason", key)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) < 100 {
+		t.Fatalf("the walk found only %d routes: the walk of the router is broken", len(seen))
+	}
+	for route, name := range tools {
+		if !seen[route] {
+			t.Errorf("the tool %s calls %s, which is not a route of the API", name, route)
+		}
+	}
+	for route := range notOffered {
+		if !seen[route] {
+			t.Errorf("mcpNotOffered has %s, which is not a route of the API", route)
+		}
+	}
+}
+
+// A tool does what its route does, as the member of the token.
+func TestMCPToolsUseTheAPI(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	m := connectMCP(t, a.base, a.newToken())
+
+	var projects []api.Project
+	m.must("list_projects", nil, &projects)
+	if len(projects) != 1 || projects[0].Key != "CHK" {
+		t.Fatalf("list_projects: got %+v, want CHK", projects)
+	}
+
+	var c api.Case
+	m.must("create_case", map[string]any{"project": "CHK", "body": map[string]any{
+		"title": "Refund an order", "priority": "high",
+		"steps": []map[string]any{{"kind": "inline", "action": "Open the order.", "expected": "The order shows."}},
+	}}, &c)
+	if c.Number != 1 || c.Version != 1 {
+		t.Fatalf("create_case: got case %d version %d, want case 1 version 1", c.Number, c.Version)
+	}
+	var fromAPI api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &fromAPI)
+	if fromAPI.Title != "Refund an order" {
+		t.Fatalf("the API gives the title %q, want the title that the tool sent", fromAPI.Title)
+	}
+
+	// A save makes a version, and a save from an old version is refused, as in the API.
+	m.must("get_case", map[string]any{"project": "CHK", "number": 1}, &c)
+	c.Title = "Refund a paid order"
+	m.must("save_case", map[string]any{"project": "chk", "number": "1", "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, &c)
+	if c.Version != 2 || c.Title != "Refund a paid order" {
+		t.Fatalf("save_case: got version %d %q, want version 2 with the new title", c.Version, c.Title)
+	}
+	m.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: 1, CaseContent: c.CaseContent}}, "status 409")
+
+	// The query values of a route are inputs of the tool.
+	var list api.CaseList
+	m.must("list_cases", map[string]any{"project": "CHK", "q": "priority:low"}, &list)
+	if list.Total != 0 {
+		t.Fatalf("list_cases priority:low: got %d cases, want 0", list.Total)
+	}
+	m.must("list_cases", map[string]any{"project": "CHK", "q": "refund", "limit": 1}, &list)
+	if list.Total != 1 || len(list.Cases) != 1 {
+		t.Fatalf("list_cases refund: got %+v, want the one case", list)
+	}
+
+	// The messages of the API come back, so that the AI can correct its call.
+	m.mustFail("create_case", map[string]any{"project": "CHK", "body": map[string]any{"title": ""}}, "status 422")
+	m.mustFail("get_case", map[string]any{"project": "CHK", "number": 1, "colour": "red"}, `no input "colour"`)
+	m.mustFail("get_case", map[string]any{"project": "CHK"}, `"number" is needed`)
+	m.mustFail("get_case", map[string]any{"project": "NOPE", "number": 1}, "status 404")
+}
+
+func TestMCPKeepsTheRoles(t *testing.T) {
+	a := closedProject(t) // CHK is for its members only
+	outsider, _ := a.member(t, "Olga", api.RoleLead)
+	viewer, viewerID := a.member(t, "Vic", api.RoleViewer)
+	a.must(200, "PUT", "/api/projects/CHK/access", api.ProjectAccessUpdate{Visibility: "members",
+		Members: []api.ProjectMemberSet{{UserID: viewerID, Role: api.RoleViewer}}}, nil)
+
+	// A member who cannot open the project gets "no such project", as in the API.
+	o := connectMCP(t, a.base, outsider.newToken())
+	o.mustFail("get_case", map[string]any{"project": "CHK", "number": 1}, "status 404")
+	var projects []api.Project
+	o.must("list_projects", nil, &projects)
+	if len(projects) != 0 {
+		t.Fatalf("list_projects for a member who cannot open CHK: got %+v, want none", projects)
+	}
+
+	// A viewer reads, but cannot write.
+	v := connectMCP(t, a.base, viewer.newToken())
+	var c api.Case
+	v.must("get_case", map[string]any{"project": "CHK", "number": 1}, &c)
+	c.Title = "Changed by a viewer"
+	v.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, "status 403")
+}
+
+// Over MCP, secret test data values are hidden also from a tester, because
+// the answers go to an outside AI model.
+func TestMCPHidesSecretValues(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay with a card",
+		Preconditions: "The card PIN is 9731.",
+		Steps:         []api.Step{{Kind: api.StepInline, Action: "Enter {pin}.", Expected: "The payment is done."}},
+		Params:        []api.Param{{Key: "pin", Type: api.ParamSecret}, {Key: "card", Type: api.ParamText}},
+		Rows:          []api.DataRow{{Values: map[string]string{"pin": "9731", "card": "Visa"}}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Logins",
+		Params: []api.Param{{Key: "password", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"password": "hunter2-long"}}}}, nil)
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round"}, &run)
+	runPath := fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number)
+	a.must(200, "GET", runPath, nil, &run)
+	result := run.Items[0].Results[0].ID
+	a.must(200, "PUT", fmt.Sprintf("%s/results/%d", runPath, result), api.ResultUpdate{Status: "failed", Actual: "PIN 9731 was refused."}, nil)
+
+	tester, _ := a.member(t, "Tess", api.RoleTester)
+	// In the app, a tester sees the real value.
+	var c api.Case
+	tester.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Rows[0].Values["pin"] != "9731" {
+		t.Fatalf("the app gives the tester the pin %q, want the real value", c.Rows[0].Values["pin"])
+	}
+
+	m := connectMCP(t, a.base, tester.newToken())
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"get_case", map[string]any{"project": "CHK", "number": 1}},
+		{"get_run", map[string]any{"project": "CHK", "number": run.Number}},
+		{"list_data_sets", map[string]any{"project": "CHK"}},
+		{"get_case_results", map[string]any{"project": "CHK", "number": 1}},
+		{"get_result_history", map[string]any{"project": "CHK", "number": run.Number, "result": result}},
+	} {
+		text := m.must(call.tool, call.args, nil)
+		if strings.Contains(text, "9731") || strings.Contains(text, "hunter2-long") {
+			t.Errorf("%s gives a secret value over MCP: %s", call.tool, text)
+		}
+	}
+
+	m.must("get_case", map[string]any{"project": "CHK", "number": 1}, &c)
+	if c.Rows[0].Values["pin"] != "•••" || c.Rows[0].Values["card"] != "Visa" {
+		t.Fatalf("get_case over MCP: got the values %v, want the mask for the pin only", c.Rows[0].Values)
+	}
+	if c.Preconditions != "The card PIN is [secret]." {
+		t.Fatalf("get_case over MCP: got the preconditions %q, want the secret value replaced", c.Preconditions)
+	}
+
+	// A text that comes back unchanged with "[secret]" keeps the stored text.
+	c.Tags = []string{"payments"}
+	m.must("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, &c)
+	var stored api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &stored)
+	if stored.Preconditions != "The card PIN is 9731." || stored.Tags[0] != "payments" {
+		t.Fatalf("after a save with the unchanged preconditions: got %q %v, want the stored text and the new tag", stored.Preconditions, stored.Tags)
+	}
+	// A changed text with "[secret]" is refused: it would put the placeholder in place of the real text.
+	c.Preconditions = "The card PIN is [secret]!"
+	m.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, `"[secret]"`)
+	// Also in an escaped form, in each other write.
+	raw := json.RawMessage(`{"project":"CHK","body":{"title":"Sign in as \u005bsecret]","steps":[{"kind":"inline","action":"Go."}]}}`)
+	res, err := m.cs.CallTool(ctx, &mcp.CallToolParams{Name: "create_case", Arguments: raw})
+	if err != nil || !res.IsError {
+		t.Fatalf("create_case with an escaped [secret]: got %+v, %v; want a refusal", res, err)
+	}
+	// A save with the mask keeps the real value.
+	c.Preconditions = "The card is valid."
+	c.Title = "Pay with a saved card"
+	m.must("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Title != "Pay with a saved card" || c.Rows[0].Values["pin"] != "9731" {
+		t.Fatalf("after a save over MCP: got %q with the pin %q, want the new title and the real pin", c.Title, c.Rows[0].Values["pin"])
+	}
+}
+
+// The tools of the AI of testgem queue a task. The proposals come to the AI
+// inbox, and a tool decides them.
+func TestMCPUsesTheAIOfTestgem(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.setKey(t)
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	m := connectMCP(t, a.base, a.newToken())
+
+	m.must("ask_ai_to_draft_cases", map[string]any{"project": "CHK", "body": map[string]any{"text": "Klarna shows for orders of $35 or more."}}, nil)
+	a.srv.WorkAll(ctx)
+	var in api.Inbox
+	m.must("list_ai_inbox", map[string]any{"project": "CHK"}, &in)
+	if len(in.Items) != 2 {
+		t.Fatalf("list_ai_inbox: got %d proposals, want the 2 drafts", len(in.Items))
+	}
+	// An accept with no body is a plain accept, as in the API.
+	m.must("decide_ai_proposal", map[string]any{"project": "CHK", "id": in.Items[0].ID, "action": "accept"}, nil)
+	m.must("decide_ai_proposal", map[string]any{"project": "CHK", "id": in.Items[1].ID, "action": "reject"}, nil)
+	m.mustFail("decide_ai_proposal", map[string]any{"project": "CHK", "id": in.Items[1].ID, "action": "accept"}, "status 409")
+	var list api.CaseList
+	a.must(200, "GET", "/api/projects/CHK/cases?review_state=accepted", nil, &list)
+	if list.Total != 1 {
+		t.Fatalf("after the accept over MCP: %d accepted cases, want 1", list.Total)
+	}
+}
+
+// A save over MCP sends the mask back. The real value stays, also for a data
+// set and for the default of a shared step. A mask with no stored value to
+// keep is refused, so that no value is lost with no word.
+func TestMCPSaveKeepsSecretValues(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	var ds api.DataSet
+	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Logins",
+		Params: []api.Param{{Key: "password", Type: api.ParamSecret}, {Key: "user", Type: api.ParamText}},
+		Rows:   []api.DataRow{{Values: map[string]string{"password": "hunter2-long", "user": "ana"}}}}, &ds)
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Sign in",
+		Steps:  []api.SharedLine{{Action: "Sign in with {token}."}},
+		Params: []api.SharedParam{{Key: "token", Type: api.ParamSecret, Default: "tok-998877"}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Steps:  []api.Step{{Kind: api.StepInline, Action: "Enter {pin}."}},
+		Params: []api.Param{{Key: "pin", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"pin": "9731"}}}}}, nil)
+	tester, _ := a.member(t, "Tess", api.RoleTester)
+	m := connectMCP(t, a.base, tester.newToken())
+	dsID := map[string]any{"project": "CHK", "id": ds.ID}
+	with := func(args map[string]any, body any) map[string]any {
+		out := map[string]any{"body": body}
+		for k, v := range args {
+			out[k] = v
+		}
+		return out
+	}
+	readSet := func() api.DataSet {
+		var sets []api.DataSet
+		a.must(200, "GET", "/api/projects/CHK/data-sets", nil, &sets)
+		return sets[0]
+	}
+
+	// A data set, saved with the mask.
+	var sets []api.DataSet
+	m.must("list_data_sets", map[string]any{"project": "CHK"}, &sets)
+	in := api.DataSetInput{Name: "Logins and users", Params: sets[0].Params, Rows: sets[0].Rows}
+	m.must("save_data_set", with(dsID, in), nil)
+	if got := readSet(); got.Name != "Logins and users" || got.Rows[0].Values["password"] != "hunter2-long" {
+		t.Fatalf("after save_data_set with the mask: got %q with the password %q, want the real password", got.Name, got.Rows[0].Values["password"])
+	}
+
+	// A new name of a secret parameter, or a new row, has no value to keep.
+	renamed := api.DataSetInput{Name: in.Name, Params: []api.Param{{Key: "pass", Type: api.ParamSecret}, {Key: "user", Type: api.ParamText}},
+		Rows: []api.DataRow{{RowKey: in.Rows[0].RowKey, Values: map[string]string{"pass": "•••", "user": "ana"}}}}
+	m.mustFail("save_data_set", with(dsID, renamed), "no stored value to keep")
+	newRow := api.DataSetInput{Name: in.Name, Params: in.Params, Rows: append(in.Rows, api.DataRow{Values: map[string]string{"password": "•••", "user": "bo"}})}
+	m.mustFail("save_data_set", with(dsID, newRow), "no stored value to keep")
+	if got := readSet(); got.Rows[0].Values["password"] != "hunter2-long" || len(got.Rows) != 1 {
+		t.Fatalf("after the refused saves: got %+v, want the data set as it was", got.Rows)
+	}
+	m.mustFail("create_data_set", map[string]any{"project": "CHK", "body": in}, "no stored value to keep")
+
+	// A secret that becomes a text loses its value: the mask never turns into the real value.
+	retyped := api.DataSetInput{Name: in.Name, Params: []api.Param{{Key: "password", Type: api.ParamText}, {Key: "user", Type: api.ParamText}}, Rows: in.Rows}
+	text := m.must("save_data_set", with(dsID, retyped), nil)
+	if strings.Contains(text, "hunter2-long") || readSet().Rows[0].Values["password"] != "" {
+		t.Fatalf("a secret that became a text: got %s and %v, want no value", text, readSet().Rows[0].Values)
+	}
+
+	// The default of a secret parameter of a shared step.
+	var sh api.SharedStep
+	m.must("get_shared_step", map[string]any{"project": "CHK", "number": 1}, &sh)
+	if sh.Params[0].Default != "•••" {
+		t.Fatalf("get_shared_step over MCP: got the default %q, want the mask", sh.Params[0].Default)
+	}
+	sh.Title = "Sign in with a token"
+	m.must("save_shared_step", map[string]any{"project": "CHK", "number": 1, "body": api.SharedSave{BaseVersion: sh.Version, SharedContent: sh.SharedContent}}, &sh)
+	a.must(200, "GET", "/api/projects/CHK/shared-steps/1", nil, &sh)
+	if sh.Title != "Sign in with a token" || sh.Params[0].Default != "tok-998877" {
+		t.Fatalf("after save_shared_step with the mask: got %q with the default %q, want the real default", sh.Title, sh.Params[0].Default)
+	}
+	sh.Params[0].Key, sh.Params[0].Default = "key", "•••"
+	m.mustFail("save_shared_step", map[string]any{"project": "CHK", "number": 1, "body": api.SharedSave{BaseVersion: sh.Version, SharedContent: sh.SharedContent}}, "no stored value to keep")
+
+	// A case: a new name of a secret parameter, and a copy as a new case.
+	var c api.Case
+	m.must("get_case", map[string]any{"project": "CHK", "number": 1}, &c)
+	content := c.CaseContent
+	content.Params = []api.Param{{Key: "code", Type: api.ParamSecret}}
+	content.Rows = []api.DataRow{{RowKey: c.Rows[0].RowKey, Values: map[string]string{"code": "•••"}}}
+	m.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: content}}, "no stored value to keep")
+	m.mustFail("create_case", map[string]any{"project": "CHK", "body": api.CaseCreate{CaseContent: c.CaseContent}}, "no stored value to keep")
+}
+
+// Each tool reaches its route with inputs of the right shape. The answer can
+// be a refusal (no such thing, not allowed, no AI key), but never a crash, a
+// body that the route cannot read, or an address that is not a route.
+func TestMCPEachToolReachesItsRoute(t *testing.T) {
+	a := closedProject(t)
+	m := connectMCP(t, a.base, a.newToken())
+	list, err := m.cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill := map[string]any{"project": "CHK", "number": 1, "id": 1, "result": 1, "item": 1, "version": 1, "issue": 1, "action": "reject"}
+	for _, tool := range list.Tools {
+		schema, _ := json.Marshal(tool.InputSchema)
+		var sc struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+				// The fields of the body.
+				Properties map[string]struct {
+					Type any `json:"type"`
+				} `json:"properties"`
+			} `json:"properties"`
+			Required []string `json:"required"`
+		}
+		if err := json.Unmarshal(schema, &sc); err != nil {
+			t.Fatalf("%s: %v", tool.Name, err)
+		}
+		args := map[string]any{}
+		for name, p := range sc.Properties {
+			if name != "body" && p.Description == "" {
+				t.Errorf("%s: the input %q has no description", tool.Name, name)
+			}
+		}
+		// The body has each field of the schema, with an empty value. A field
+		// that the route does not know makes the route refuse the body.
+		if body, ok := sc.Properties["body"]; ok {
+			fields := map[string]any{}
+			for name, f := range body.Properties {
+				types, _ := f.Type.([]any)
+				if typ, ok := f.Type.(string); ok {
+					types = []any{typ}
+				}
+				var v any
+				switch {
+				case slices.Contains(types, "null"):
+				case slices.Contains(types, "string"):
+					v = ""
+				case slices.Contains(types, "integer"):
+					v = 0
+				case slices.Contains(types, "boolean"):
+					v = false
+				case slices.Contains(types, "array"):
+					v = []any{}
+				default:
+					v = map[string]any{}
+				}
+				fields[name] = v
+			}
+			args["body"] = fields
+		}
+		for _, name := range sc.Required {
+			if name == "body" {
+				continue
+			}
+			v, ok := fill[name]
+			if !ok {
+				t.Errorf("%s: the test has no value for the input %q", tool.Name, name)
+			}
+			args[name] = v
+		}
+		text, isErr := m.call(tool.Name, args)
+		for _, bad := range []string{"status 500", "The request data is not valid", "No such API address", "is needed", "has no input"} {
+			if isErr && strings.Contains(text, bad) {
+				t.Errorf("%s %v: %s", tool.Name, args, text)
+			}
+		}
+	}
+}
+
+// A common secret value ("admin", "2026") is hidden in free text only. Dates,
+// roles and row keys stay, and a case with such a word in its title can still
+// be saved.
+func TestMCPCommonSecretValues(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Sign in as admin",
+		Tags:   []string{"admin"},
+		Steps:  []api.Step{{Kind: api.StepInline, Action: "Open the admin page.", Expected: "It shows."}},
+		Params: []api.Param{{Key: "password", Type: api.ParamSecret}, {Key: "pin", Type: api.ParamSecret}, {Key: "user", Type: api.ParamText}},
+		Rows:   []api.DataRow{{Values: map[string]string{"password": "admin", "pin": "2026", "user": "admin"}}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Open the admin page",
+		Steps: []api.SharedLine{{Action: "Go to /admin."}}}}, nil)
+	var ds api.DataSet
+	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "admin logins",
+		Params: []api.Param{{Key: "who", Type: api.ParamText}}, Rows: []api.DataRow{{Values: map[string]string{"who": "admin"}}}}, &ds)
+	m := connectMCP(t, a.base, a.newToken())
+
+	var p api.Project
+	m.must("get_project", map[string]any{"project": "CHK"}, &p)
+	if p.MyRole != api.RoleAdmin {
+		t.Fatalf("get_project: got the role %q, want admin", p.MyRole)
+	}
+	var fromAPI, c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &fromAPI)
+	m.must("get_case", map[string]any{"project": "CHK", "number": 1}, &c)
+	if !c.UpdatedAt.Equal(fromAPI.UpdatedAt) || c.Rows[0].RowKey != fromAPI.Rows[0].RowKey {
+		t.Fatalf("get_case: got the date %v and row key %q, want %v and %q", c.UpdatedAt, c.Rows[0].RowKey, fromAPI.UpdatedAt, fromAPI.Rows[0].RowKey)
+	}
+	if c.Title != "Sign in as [secret]" {
+		t.Fatalf("get_case: got the title %q, want the secret word hidden", c.Title)
+	}
+
+	// A change to one step: the other texts come back with "[secret]" and keep the stored text.
+	c.Steps[0].Expected = "The main page shows."
+	m.must("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &fromAPI)
+	if fromAPI.Title != "Sign in as admin" || fromAPI.Tags[0] != "admin" || fromAPI.Steps[0].Action != "Open the admin page." ||
+		fromAPI.Steps[0].Expected != "The main page shows." || fromAPI.Rows[0].Values["user"] != "admin" || fromAPI.Rows[0].Values["pin"] != "2026" {
+		t.Fatalf("after save_case: got %+v, want the stored texts and the new step", fromAPI.CaseContent)
+	}
+
+	var sh api.SharedStep
+	m.must("get_shared_step", map[string]any{"project": "CHK", "number": 1}, &sh)
+	sh.Steps[0].Expected = "The page shows."
+	m.must("save_shared_step", map[string]any{"project": "CHK", "number": 1, "body": api.SharedSave{BaseVersion: sh.Version, SharedContent: sh.SharedContent}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/shared-steps/1", nil, &sh)
+	if sh.Title != "Open the admin page" || sh.Steps[0].Expected != "The page shows." {
+		t.Fatalf("after save_shared_step: got %q %+v", sh.Title, sh.Steps)
+	}
+
+	var sets []api.DataSet
+	m.must("list_data_sets", map[string]any{"project": "CHK"}, &sets)
+	m.must("save_data_set", map[string]any{"project": "CHK", "id": ds.ID, "body": api.DataSetInput{Name: sets[0].Name, Params: sets[0].Params, Rows: sets[0].Rows}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/data-sets", nil, &sets)
+	if sets[0].Name != "admin logins" || sets[0].Rows[0].Values["who"] != "admin" {
+		t.Fatalf("after save_data_set: got %q %v", sets[0].Name, sets[0].Rows[0].Values)
+	}
+}
+
+// Three edge cases of the secret word, found in the code review:
+//   - a case that uses a shared step with a secret word in its text can be
+//     saved and copied (the server ignores the content of a shared step);
+//   - two tags that both show as "[secret]" keep their own values, and a
+//     change that makes them unclear is refused;
+//   - a test data column with a common name ("email", "status") is scrubbed.
+func TestMCPSecretWordEdgeCases(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Open the admin page",
+		Steps: []api.SharedLine{{Action: "Go to /admin."}}}}, nil)
+	one := 1
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Sign in",
+		Tags: []string{"admin", "root"},
+		Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &one},
+			{Kind: api.StepInline, Action: "Sign in.", Expected: "It works."}},
+		Params: []api.Param{{Key: "password", Type: api.ParamSecret}, {Key: "email", Type: api.ParamText}, {Key: "status", Type: api.ParamText}},
+		Rows: []api.DataRow{{Values: map[string]string{"password": "admin", "email": "admin@shop.test", "status": "admin"}},
+			{Values: map[string]string{"password": "root", "email": "root@shop.test", "status": "new"}}}}}, nil)
+	m := connectMCP(t, a.base, a.newToken())
+
+	// A test data column with a common name is scrubbed, in the case and in a run.
+	var c api.Case
+	text := m.must("get_case", map[string]any{"project": "CHK", "number": 1}, &c)
+	if strings.Contains(text, "admin@shop.test") || c.Rows[0].Values["email"] != "[secret]@shop.test" || c.Rows[0].Values["status"] != "[secret]" {
+		t.Fatalf("get_case: got the values %v, want the secret values hidden", c.Rows[0].Values)
+	}
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Check", CaseNumbers: []int{1}}, &run)
+	text = m.must("get_run", map[string]any{"project": "CHK", "number": run.Number}, nil)
+	if strings.Contains(text, "admin@shop.test") || strings.Contains(text, "root@shop.test") {
+		t.Fatalf("get_run gives a secret value in a test data column: %s", text)
+	}
+
+	// The case uses a shared step with "admin" in its title. A save with one
+	// change, and a copy as a new case, are not refused.
+	if c.Steps[0].Shared == nil || c.Steps[0].Shared.Title != "Open the [secret] page" {
+		t.Fatalf("get_case: got the shared step %+v, want its title with the secret word hidden", c.Steps[0].Shared)
+	}
+	c.Steps[1].Expected = "The main page shows."
+	m.must("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, &c)
+	var copied api.CaseContent
+	copied.Title, copied.Steps = "Sign in again", c.Steps
+	m.must("create_case", map[string]any{"project": "CHK", "body": api.CaseCreate{CaseContent: copied}}, nil)
+
+	// Two tags that show as "[secret]" keep their own values.
+	var fromAPI api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &fromAPI)
+	if !slices.Equal(fromAPI.Tags, []string{"admin", "root"}) || fromAPI.Steps[1].Expected != "The main page shows." ||
+		fromAPI.Rows[0].Values["email"] != "admin@shop.test" || fromAPI.Rows[0].Values["status"] != "admin" {
+		t.Fatalf("after save_case: got the tags %v, the steps %+v and the rows %v; want the stored values", fromAPI.Tags, fromAPI.Steps, fromAPI.Rows)
+	}
+	if !slices.Equal(c.Tags, []string{"[secret]", "[secret]"}) {
+		t.Fatalf("save_case answer: got the tags %v, want both hidden", c.Tags)
+	}
+	// One of the two removed: testgem cannot know which one, so it refuses.
+	c.Tags = []string{"[secret]"}
+	m.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, "keep both")
+	// Both removed is clear.
+	c.Tags = []string{"login"}
+	m.must("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &fromAPI)
+	if !slices.Equal(fromAPI.Tags, []string{"login"}) {
+		t.Fatalf("after save_case: got the tags %v, want [login]", fromAPI.Tags)
+	}
+}
+
+// The answer of a save hides a secret value as "•••", as the read does. So
+// the AI can send the answer back.
+func TestMCPSaveAnswersHideSecrets(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	m := connectMCP(t, a.base, a.newToken())
+
+	var sh api.SharedStep
+	m.must("create_shared_step", map[string]any{"project": "CHK", "body": api.SharedCreate{SharedContent: api.SharedContent{Title: "Sign in",
+		Steps:  []api.SharedLine{{Action: "Sign in with {token}."}},
+		Params: []api.SharedParam{{Key: "token", Type: api.ParamSecret, Default: "tok-998877"}}}}}, &sh)
+	for i := range 2 {
+		if sh.Params[0].Default != "•••" {
+			t.Fatalf("answer %d of a shared step: got the default %q, want the mask", i+1, sh.Params[0].Default)
+		}
+		sh.Title += "!"
+		m.must("save_shared_step", map[string]any{"project": "CHK", "number": sh.Number, "body": api.SharedSave{BaseVersion: sh.Version, SharedContent: sh.SharedContent}}, &sh)
+	}
+	m.must("duplicate_shared_step", map[string]any{"project": "CHK", "number": sh.Number}, &sh)
+	if sh.Params[0].Default != "•••" {
+		t.Fatalf("duplicate_shared_step: got the default %q, want the mask", sh.Params[0].Default)
+	}
+
+	var ds api.DataSet
+	m.must("create_data_set", map[string]any{"project": "CHK", "body": api.DataSetInput{Name: "Logins",
+		Params: []api.Param{{Key: "password", Type: api.ParamSecret}}, Rows: []api.DataRow{{Values: map[string]string{"password": "hunter2-long"}}}}}, &ds)
+	for i := range 2 {
+		if ds.Rows[0].Values["password"] != "•••" {
+			t.Fatalf("answer %d of a data set: got %q, want the mask", i+1, ds.Rows[0].Values["password"])
+		}
+		m.must("save_data_set", map[string]any{"project": "CHK", "id": ds.ID, "body": api.DataSetInput{Name: ds.Name + "!", Params: ds.Params, Rows: ds.Rows}}, &ds)
+	}
+	var sets []api.DataSet
+	a.must(200, "GET", "/api/projects/CHK/data-sets", nil, &sets)
+	if sets[0].Rows[0].Values["password"] != "hunter2-long" {
+		t.Fatalf("after the saves: got the password %q, want the real one", sets[0].Rows[0].Values["password"])
+	}
+}
+
+// One tool call writes the time of use of the token one time, and a number
+// input takes 12.0 but not 1.5.
+func TestMCPInputsAndTokenUse(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Pay."}}}}, nil)
+	m := connectMCP(t, a.base, a.newToken())
+
+	for _, sql := range []string{
+		`create table token_writes (n int not null)`,
+		`insert into token_writes values (0)`,
+		`create function count_token_write() returns trigger language plpgsql as $$ begin update token_writes set n = n + 1; return new; end $$`,
+		`create trigger count_token_write after update on api_tokens for each row execute function count_token_write()`,
+	} {
+		if _, err := a.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.must("get_case", map[string]any{"project": "CHK", "number": 1.0}, nil)
+	if n := a.count(t, `select n from token_writes`); n != 1 {
+		t.Fatalf("one tool call wrote the time of use of the token %d times, want 1", n)
+	}
+	m.mustFail("get_case", map[string]any{"project": "CHK", "number": 1.5}, "must be a whole number")
+	m.mustFail("get_case", map[string]any{"project": "CHK", "number": "one"}, "must be a whole number")
+}

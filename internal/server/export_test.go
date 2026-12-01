@@ -7,3 +7,13 @@ func SetMaxPickCases(n int) (restore func()) {
 	maxPickCases = n
 	return func() { maxPickCases = old }
 }
+
+// MCPRoutes gives the route ("METHOD /api/route") of each tool of the MCP
+// server, and the routes that are not tools.
+func MCPRoutes() (tools map[string]string, notOffered map[string]string) {
+	tools = map[string]string{}
+	for _, t := range mcpTools {
+		tools[t.method+" /api"+t.path] = t.name
+	}
+	return tools, mcpNotOffered
+}

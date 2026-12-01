@@ -14,13 +14,14 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
+- A real MCP client such as Claude Code. The tests use the client of the official Go SDK (`modelcontextprotocol/go-sdk`) against the real server.
 - The Claude API. No key was available. The request shape comes from `anthropic-sdk-go/v2`. This also covers the image blocks of "Send screenshots to the model".
 - The GitHub API. No token was available.
 - "Continue with GitHub" sign-in. It needs a GitHub OAuth app.
 
 ## Not built (compared with the design, screen by screen)
 
-The owner agreed to leave these out of version one: generated docs, the "Ask testgem" chat, Slack and Teams, Jira, import from other tools, traceability export, billing, the MCP server, Google and company single sign-on, magic links, CI starts, pull requests (so also "test fix" proposals, "automate manual cases" and `npx testgem link`).
+The owner agreed to leave these out of version one: generated docs, the "Ask testgem" chat, Slack and Teams, Jira, import from other tools, traceability export, billing, Google and company single sign-on, magic links, CI starts, pull requests (so also "test fix" proposals, "automate manual cases" and `npx testgem link`).
 
 These are in the design, are not in that list, and are not built:
 
@@ -75,6 +76,7 @@ Never run `sudo` here. PostgreSQL runs in Docker for this reason; do not start t
 - `internal/server` is the HTTP API (chi + pgx, hand-written SQL, no ORM). One file for each area: `auth.go`, `tokens.go`, `projects.go`, `cases.go`, `case_views.go`, `search.go`, `datasets.go`, `shared.go`, `runs.go`, `playwright.go`, `settings.go`, `jobs.go`, `inbox.go`, `sync.go`, `overview.go`. Routes and role guards are in `server.go`.
 - A request signs in with the session cookie (browser) or with `Authorization: Bearer tgm_…` (API token, acts as its member).
 - Access to a project is decided in one place: `loadProject` (`projects.go`, with `access.go`). It gives 404 to a member who cannot open the project, and it puts the member in the request with the role for that project. So `requireRole` and `currentUser(r).Role` inside `/api/projects/{key}` are the project role. `installRole(r)` is the role of the install. A route that is not below `/api/projects/{key}` and shows project data must check the access itself (`canOpen`, `canOpenProject`, `roleIn`): the list of projects, the two `/attachments/{id}` routes, the key check, the AI status. `TestClosedProjectHidesEachRoute` walks the router and tries each project route as a non-member.
+- `mcp.go` is the MCP server at `/mcp` (official Go SDK, stateless, JSON answers). It takes an API token only, never the session cookie. Each tool (`mcp_tools.go`) runs one API route inside the server with the same token (`runTool`), so the roles, `loadProject`, the input checks and the activity log are the ones of the route. A route that is not a tool must be in `mcpNotOffered` with the reason: `TestMCPCoversEachRoute` walks the router. A new API route needs a tool or an entry there.
 - `internal/ai` is the only code that calls the model. It has the `Provider` interface and the Anthropic one (official Go SDK, structured JSON output). Tests use a fake provider. `internal/github` is a small GitHub client (issues, file contents). `internal/secret` encrypts stored secrets.
 - AI work is a queue in the table `ai_jobs`. One worker (`Server.RunWorker` in `jobs.go`) takes jobs in order. A key error pauses all AI work and the jobs wait; an overload makes the job try again later. Tests call `Server.WorkAll` in place of the worker.
 - Each AI result is a row in `ai_suggestions` (`inbox.go`). `addSuggestion` applies the auto-accept rule. `decide` is the one path for accept, reject and undo, for people and for rules. The payload type (`case`, `label`, `update`, `deleted`, `shared`) says what an accept does; `ruleKind` maps it to a rule.
@@ -125,7 +127,7 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 ## More decisions (owner confirmed on 2026-11-28)
 
 - The AI key is set by an admin in the app and stored encrypted (owner decision, 2026-11-28). GitHub access is a personal access token (owner chose this over a GitHub App).
-- Left out of version one: generated docs pages, the "Ask testgem" chat panel, Slack and Teams messages, Jira, import from other tools, traceability export, billing, the MCP server.
+- Left out of version one: generated docs pages, the "Ask testgem" chat panel, Slack and Teams messages, Jira, import from other tools, traceability export, billing. (The MCP server was also on this list. The owner asked for it on 2026-12-01.)
 - Sign-in: email with password, plus "Continue with GitHub". No Google, no company single sign-on, no magic link. There is no open sign-up: the first person makes the admin account, then an admin adds members.
 - testgem does not start CI runs and does not open pull requests. So there is no "test fix" proposal kind.
 - Build order: base, then manual runs, then Playwright results, then AI, then GitHub.
@@ -156,6 +158,15 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - Language: English only. "Your settings" gets no language field, because a field with one choice does nothing.
 - "Manual cases ready to automate": build the rating alone. The AI says which manual cases are easy to automate, with a reason. testgem writes no test code and opens no pull request.
 - "AI picks cases for what changed": build it for runs that a person starts. The AI reads which files changed in the GitHub repository since the last run of that type, and proposes the cases with a reason for each. The person can change the list before the run starts. CI decides what CI runs, so this is not for CI runs.
+
+## Decisions from 2026-12-01 (owner confirmed): the MCP server
+
+- testgem is an MCP server, so that an outside AI tool (for example Claude Code) can analyze, find duplicates, improve and write cases. It reuses the API: each tool is one API route, with the same behavior. testgem has no duplicate finder of its own; the outside AI reads the cases and decides.
+- Test work only: projects, groups, folders, cases, shared steps, data sets, run types, runs, the AI inbox, and the tasks of the AI of testgem. Not offered: admin work (members, the AI key, the GitHub token, security, the audit log, API tokens, members of a project, backup, delete of a project), sign-in, personal settings, files, and the Playwright report.
+- Secret values are always hidden over MCP, also for a tester or a lead token (`hideSecrets`): the mask "•••" in place of a secret test data value, as for a viewer (also in the answer of a save: `writeShared`, `writeDataSet`), and "[secret]" for a secret value in the free text of the answer (`scrubJSON`). IDs, keys, dates, roles, states, commit hashes and links stay as they are (`plainField`), so that a value such as "2026" does not change the dates. A test data value is always free text, also in a column with a name such as "email" or "status" (`namedByUser`). A save with the mask keeps the real value.
+- save_case, save_shared_step and save_data_set put the stored text back where a text came back unchanged with "[secret]" (`mcpUnscrub`; steps match by place, rows by row key). A changed or new text with "[secret]" is refused, and so is each other write that holds "[secret]" (also in an escaped form). Two values of a list (tags, options) that show the same text get their stored values in their order when all of them came back; when only some came back, the save is refused (`unscrubList`). The content of a shared step inside a case (`steps[].shared`) is removed from each input before the check, because the server ignores it (`dropSharedContent`).
+- A mask "•••" with no stored value to keep is refused, for each member and for the MCP server (`keepSecrets`, `keepSharedSecrets`): a new row, a new parameter, a parameter with a new name, a new case, data set or shared step. Before, such a save emptied the value with no word. A shared step now keeps its secret default when the mask comes back. (Built with the MCP server; the owner has not reviewed this rule.)
+- The AI tool can type a new secret value, but it never reads one.
 
 ## Decisions made in the build (the owner has not reviewed these)
 

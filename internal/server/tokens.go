@@ -21,6 +21,14 @@ const tokenPrefix = "tgm_"
 func (s *Server) tokenUser(ctx context.Context, token string) (*api.User, error) {
 	hash := sha256.Sum256([]byte(token))
 	var u api.User
+	if fromMCP(ctx) != nil {
+		// A tool of the MCP server: /mcp checked this token and wrote the time
+		// of use for this request already. Read it only.
+		err := s.pool.QueryRow(ctx, `
+			select u.id, u.email, u.name, u.role from api_tokens t join users u on u.id = t.user_id
+			where t.token_hash = $1 and u.disabled_at is null`, hash[:]).Scan(&u.ID, &u.Email, &u.Name, &u.Role)
+		return &u, err
+	}
 	err := s.pool.QueryRow(ctx, `
 		update api_tokens t set last_used_at = now()
 		from users u where t.token_hash = $1 and u.id = t.user_id and u.disabled_at is null

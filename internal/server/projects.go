@@ -272,6 +272,9 @@ func (s *Server) loadProject(next http.Handler) http.Handler {
 			return
 		}
 		p.MyRole = role
+		if c := fromMCP(r.Context()); c != nil {
+			c.projectID = p.ID // the MCP server takes the secret values of this project out of the answer
+		}
 		r = withProjectRole(r, role)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), projectKey, p)))
 	})

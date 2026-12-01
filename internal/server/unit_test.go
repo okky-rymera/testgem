@@ -4,7 +4,9 @@ package server
 // test files of this folder test the server through its API.
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -564,5 +566,202 @@ func TestMergePicks(t *testing.T) {
 	// The model can only choose a case that it got: CHK-3 is past the limit.
 	if got := onlyShown([]casePick{{Number: 3, Why: "a guess"}, {Number: 2, Why: "x"}}, cases[:2]); len(got) != 1 || got[0].Number != 2 {
 		t.Fatalf("only the shown cases: %+v", got)
+	}
+}
+
+func TestKeepSecrets(t *testing.T) {
+	old := api.CaseContent{
+		Params: []api.Param{{Key: "pin", Type: api.ParamSecret}, {Key: "card", Type: api.ParamText}},
+		Rows:   []api.DataRow{{RowKey: "a", Values: map[string]string{"pin": "0420", "card": "Visa"}}},
+	}
+	// The mask comes back: the stored value takes its place. A typed value stays.
+	cur := api.CaseContent{Params: old.Params, Rows: []api.DataRow{
+		{RowKey: "a", Values: map[string]string{"pin": secretMask, "card": "Amex"}},
+	}}
+	if err := keepSecrets(&cur, old); err != nil || cur.Rows[0].Values["pin"] != "0420" {
+		t.Fatalf("mask on a stored value: got %v, %v; want the stored pin", cur.Rows[0].Values, err)
+	}
+	cur.Rows[0].Values["pin"] = "1111"
+	if err := keepSecrets(&cur, old); err != nil || cur.Rows[0].Values["pin"] != "1111" {
+		t.Fatalf("a typed value: got %v, %v; want the typed pin", cur.Rows[0].Values, err)
+	}
+	// No stored value to keep: a new row, a new name, a parameter that was a text.
+	for name, c := range map[string]api.CaseContent{
+		"new row":  {Params: old.Params, Rows: []api.DataRow{{RowKey: "", Values: map[string]string{"pin": secretMask}}}},
+		"new name": {Params: []api.Param{{Key: "code", Type: api.ParamSecret}}, Rows: []api.DataRow{{RowKey: "a", Values: map[string]string{"code": secretMask}}}},
+		"was text": {Params: []api.Param{{Key: "card", Type: api.ParamSecret}}, Rows: []api.DataRow{{RowKey: "a", Values: map[string]string{"card": secretMask}}}},
+	} {
+		if err := keepSecrets(&c, old); err == nil {
+			t.Errorf("%s: the mask with no stored value is not refused", name)
+		}
+	}
+	// A case that uses a data set keeps the rows of the data set; its own rows do not count.
+	ds := int64(1)
+	c := api.CaseContent{DataSetID: &ds, Params: old.Params, Rows: []api.DataRow{{Values: map[string]string{"pin": secretMask}}}}
+	if err := keepSecrets(&c, api.CaseContent{}); err != nil {
+		t.Fatalf("a case with a data set: %v", err)
+	}
+}
+
+func TestKeepSharedSecrets(t *testing.T) {
+	old := []api.SharedParam{{Key: "token", Type: api.ParamSecret, Default: "tok-1"}, {Key: "user", Type: api.ParamText, Default: "ana"}}
+	cur := []api.SharedParam{{Key: "token", Type: api.ParamSecret, Default: secretMask}, {Key: "user", Type: api.ParamText, Default: "bo"}}
+	if err := keepSharedSecrets(cur, old); err != nil || cur[0].Default != "tok-1" || cur[1].Default != "bo" {
+		t.Fatalf("got %+v, %v; want the stored token and the typed user", cur, err)
+	}
+	for name, p := range map[string]api.SharedParam{
+		"new name": {Key: "key", Type: api.ParamSecret, Default: secretMask},
+		"was text": {Key: "user", Type: api.ParamSecret, Default: secretMask},
+	} {
+		if err := keepSharedSecrets([]api.SharedParam{p}, old); err == nil {
+			t.Errorf("%s: the mask with no stored value is not refused", name)
+		}
+	}
+}
+
+// A tool whose input schema cannot be made gives an error, not a crash of the
+// MCP server. The real tools all have a schema.
+func TestToolSchemas(t *testing.T) {
+	if mcpSchemaErr != nil {
+		t.Fatalf("the tools of the MCP server: %v", mcpSchemaErr)
+	}
+	if _, err := toolSchemas([]mcpTool{{name: "broken", method: "POST", path: "/x", body: make(chan int)}}); err == nil {
+		t.Fatal("a body type with no schema gives no error")
+	}
+}
+
+// scrubJSON hides the secret values in free text. Plain fields (IDs, keys,
+// dates, commits, links) stay. A map with keys that a person chose (the
+// values of a data row) is free text, also for a key such as "email".
+func TestScrubJSON(t *testing.T) {
+	in := `{"id":"admin-1","title":"Sign in as admin","head_sha":"9fcafe12","repo_url":"https://github.com/cafe/shop",` +
+		`"updated_at":"2026-12-01T10:00:00Z","note":"2026-12-01T10:00:00Z","n":12.50,` +
+		`"rows":[{"row_key":"admin","values":{"email":"admin@shop.test","status":"admin","id":"admin"}}],` +
+		`"defaults":{"key":"cafe"},"step_marks":{"1":"passed"},"tags":["admin","<b>"]}`
+	got, err := scrubJSON([]byte(in), []string{"admin", "cafe", "2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"defaults":{"key":"[secret]"},"head_sha":"9fcafe12","id":"admin-1","n":12.50,"note":"2026-12-01T10:00:00Z",` +
+		`"repo_url":"https://github.com/cafe/shop","rows":[{"row_key":"admin","values":{"email":"[secret]@shop.test","id":"[secret]","status":"[secret]"}}],` +
+		`"step_marks":{"1":"passed"},"tags":["[secret]","<b>"],"title":"Sign in as [secret]","updated_at":"2026-12-01T10:00:00Z"}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if _, err := scrubJSON([]byte("not json"), nil); err == nil {
+		t.Fatal("a text that is not JSON gives no error")
+	}
+}
+
+func TestPlainField(t *testing.T) {
+	for field, want := range map[string]bool{
+		"id": true, "row_key": true, "case_id": true, "created_at": true, "head_sha": true, "issue_url": true,
+		"title": false, "action": false, "notes": false, "": false, "identity": false,
+	} {
+		if got := plainField(field); got != want {
+			t.Errorf("plainField(%q) = %v, want %v", field, got, want)
+		}
+	}
+}
+
+func TestHasSecretWord(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"title":"Sign in"}`:                         false,
+		`{"title":"Sign in as [secret]"}`:             true,
+		`{"title":"Sign in as \u005bsecret]"}`:        true, // the escaped form
+		`{"tags":["a",["[secret]"]]}`:                 true,
+		`{"values":{"[secret]":"x"}}`:                 true, // in a key
+		`{"n":12,"ok":true,"none":null}`:              false,
+		`not json [secret]`:                           true,
+		`{"title":"[Secret] is not the secret word"}`: false,
+	} {
+		if got := hasSecretWord([]byte(body)); got != want {
+			t.Errorf("hasSecretWord(%s) = %v, want %v", body, got, want)
+		}
+	}
+}
+
+func TestWholeNumber(t *testing.T) {
+	for in, want := range map[string]int64{`12`: 12, `12.0`: 12, `"12"`: 12, `" 7 "`: 7, `-3`: -3} {
+		if got, ok := wholeNumber(json.RawMessage(in)); !ok || got != want {
+			t.Errorf("wholeNumber(%s) = %d, %v; want %d", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{`12.5`, `"12.5"`, `"twelve"`, `true`, `null`, `1e300`, `{}`} {
+		if _, ok := wholeNumber(json.RawMessage(in)); ok {
+			t.Errorf("wholeNumber(%s) is accepted, want a refusal", in)
+		}
+	}
+}
+
+func TestArgText(t *testing.T) {
+	for in, want := range map[string]string{`"CHK"`: "CHK", `12`: "12", ` true `: "true", `"a/b"`: "a/b"} {
+		if got := argText(json.RawMessage(in)); got != want {
+			t.Errorf("argText(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDropSharedContent(t *testing.T) {
+	in := `{"title":"T","n":12.50,"steps":[{"kind":"shared","shared_number":1,"shared":{"title":"Open the [secret] page"}},` +
+		`{"kind":"inline","action":"<a>"}],"rows":[{"values":{"shared":"keep"}}]}`
+	got := string(dropSharedContent(json.RawMessage(in)))
+	want := `{"n":12.50,"rows":[{"values":{"shared":"keep"}}],"steps":[{"kind":"shared","shared_number":1},{"action":"<a>","kind":"inline"}],"title":"T"}`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	// No shared content, or no valid JSON: the body stays byte for byte.
+	for _, body := range []string{`{"title":"T",  "steps":[]}`, `not json`} {
+		if got := string(dropSharedContent(json.RawMessage(body))); got != body {
+			t.Errorf("dropSharedContent(%s) = %s, want no change", body, got)
+		}
+	}
+}
+
+func TestUnscrub(t *testing.T) {
+	secrets := []string{"admin"}
+	if got := unscrub("Sign in as [secret]", "Sign in as admin", secrets); got != "Sign in as admin" {
+		t.Errorf("an unchanged text: got %q", got)
+	}
+	if got := unscrub("Sign in as [secret]!", "Sign in as admin", secrets); got != "Sign in as [secret]!" {
+		t.Errorf("a changed text: got %q, want it as it came", got)
+	}
+	if got := unscrub("Sign in", "Sign in as admin", secrets); got != "Sign in" {
+		t.Errorf("a text with no secret word: got %q", got)
+	}
+}
+
+func TestUnscrubList(t *testing.T) {
+	secrets := []string{"admin", "root"}
+	old := []string{"admin", "smoke", "root"}
+	for name, c := range map[string]struct{ in, want []string }{
+		"all came back":       {[]string{"[secret]", "smoke", "[secret]"}, []string{"admin", "smoke", "root"}},
+		"in another order":    {[]string{"smoke", "[secret]", "[secret]", "new"}, []string{"smoke", "admin", "root", "new"}},
+		"one of two is gone":  {[]string{"[secret]", "smoke"}, []string{"[secret]", "smoke"}},
+		"both are gone":       {[]string{"smoke"}, []string{"smoke"}},
+		"one more than there": {[]string{"[secret]", "[secret]", "[secret]"}, []string{"[secret]", "[secret]", "[secret]"}},
+	} {
+		in := slices.Clone(c.in)
+		unscrubList(in, old, secrets)
+		if !slices.Equal(in, c.want) {
+			t.Errorf("%s: got %v, want %v", name, in, c.want)
+		}
+	}
+	// One stored value: each copy that came back gets it.
+	in := []string{"x-[secret]", "x-[secret]"}
+	unscrubList(in, []string{"x-admin"}, secrets)
+	if !slices.Equal(in, []string{"x-admin", "x-admin"}) {
+		t.Errorf("one stored value: got %v", in)
+	}
+}
+
+func TestIsTime(t *testing.T) {
+	for s, want := range map[string]bool{
+		"2026-12-01T10:00:00Z": true, "2026-12-01T10:00:00.123456+07:00": true,
+		"2026-12-01": false, "2026": false, "Sign in at 2026-12-01T10:00:00Z": false, "": false,
+	} {
+		if got := isTime(s); got != want {
+			t.Errorf("isTime(%q) = %v, want %v", s, got, want)
+		}
 	}
 }

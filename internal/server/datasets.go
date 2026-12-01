@@ -30,6 +30,15 @@ func loadDataSet(ctx context.Context, q querier, projectID, id int64) (api.DataS
 	return d, err
 }
 
+// writeDataSet writes a data set as the answer of a change. A viewer and the
+// MCP server get the mask for the secret values, as from listDataSets.
+func writeDataSet(w http.ResponseWriter, r *http.Request, status int, d api.DataSet) {
+	if hideSecrets(r.Context(), currentUser(r).Role) {
+		maskDataSet(&d)
+	}
+	writeJSON(w, status, d)
+}
+
 func maskDataSet(d *api.DataSet) {
 	c := api.CaseContent{Params: d.Params, Rows: d.Rows}
 	maskSecrets(&c)
@@ -50,7 +59,7 @@ func (s *Server) listDataSets(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	if currentUser(r).Role == api.RoleViewer {
+	if hideSecrets(r.Context(), currentUser(r).Role) {
 		for i := range out {
 			maskDataSet(&out[i])
 		}
@@ -97,6 +106,10 @@ func (s *Server) createDataSet(w http.ResponseWriter, r *http.Request) {
 	var id int64
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
+		// A new data set has no stored value to keep.
+		if err := keepSecrets(&api.CaseContent{Params: in.Params, Rows: in.Rows}, api.CaseContent{}); err != nil {
+			return err
+		}
 		if err := cleanDataSet(ctx, tx, p.ID, &in); err != nil {
 			return err
 		}
@@ -117,7 +130,7 @@ func (s *Server) createDataSet(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, d)
+	writeDataSet(w, r, http.StatusCreated, d)
 }
 
 func (s *Server) saveDataSet(w http.ResponseWriter, r *http.Request) {
@@ -130,16 +143,25 @@ func (s *Server) saveDataSet(w http.ResponseWriter, r *http.Request) {
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		var old api.CaseContent
-		err := tx.QueryRow(ctx, `select params, rows from data_sets where project_id = $1 and id = $2 for update`, p.ID, id).Scan(&old.Params, &old.Rows)
+		var oldName string
+		err := tx.QueryRow(ctx, `select name, params, rows from data_sets where project_id = $1 and id = $2 for update`, p.ID, id).Scan(&oldName, &old.Params, &old.Rows)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errStatus(http.StatusNotFound, "No such data set.")
 		}
 		if err != nil {
 			return err
 		}
+		if err := s.mcpUnscrub(ctx, p.ID, &in, func(secrets []string) {
+			in.Name = unscrub(in.Name, oldName, secrets)
+			unscrubCase(&api.CaseContent{Params: in.Params, Rows: in.Rows}, old, secrets)
+		}); err != nil {
+			return err
+		}
 		// The same rules for secret values as in a case.
 		cur := api.CaseContent{Params: in.Params, Rows: in.Rows}
-		keepSecrets(&cur, old)
+		if err := keepSecrets(&cur, old); err != nil {
+			return err
+		}
 		dropRetypedSecrets(&cur, old)
 		in.Params, in.Rows = cur.Params, cur.Rows
 		if err := cleanDataSet(ctx, tx, p.ID, &in); err != nil {
@@ -161,7 +183,7 @@ func (s *Server) saveDataSet(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, d)
+	writeDataSet(w, r, http.StatusOK, d)
 }
 
 func (s *Server) deleteDataSet(w http.ResponseWriter, r *http.Request) {

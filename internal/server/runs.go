@@ -493,7 +493,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		if it.Defaults == nil {
 			it.Defaults = map[string]string{}
 		}
-		if currentUser(r).Role == api.RoleViewer {
+		if hideSecrets(r.Context(), currentUser(r).Role) {
 			for _, k := range content.SecretDefaults {
 				it.Defaults[k] = secretMask
 			}
@@ -536,7 +536,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		fail(w, r, err)
 		return
 	}
-	viewer := currentUser(r).Role == api.RoleViewer
+	viewer := hideSecrets(r.Context(), currentUser(r).Role)
 	var itemID int64
 	var res api.RunResult
 	var by *int64

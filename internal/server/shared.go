@@ -135,10 +135,19 @@ func (s *Server) getShared(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	if currentUser(r).Role == api.RoleViewer {
+	if hideSecrets(r.Context(), currentUser(r).Role) {
 		maskSharedParams(x.Params)
 	}
 	writeJSON(w, http.StatusOK, x)
+}
+
+// writeShared writes a shared step as the answer of a change. A viewer and the
+// MCP server get the mask for a secret default, as from getShared.
+func writeShared(w http.ResponseWriter, r *http.Request, status int, x api.SharedStep) {
+	if hideSecrets(r.Context(), currentUser(r).Role) {
+		maskSharedParams(x.Params)
+	}
+	writeJSON(w, status, x)
 }
 
 func (s *Server) createShared(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +161,9 @@ func (s *Server) createShared(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		if err := folderInProject(ctx, tx, p.ID, api.FolderShared, in.FolderID); err != nil {
 			return err
+		}
+		if err := keepSharedSecrets(in.Params, nil); err != nil {
+			return err // a new shared step has no stored value to keep
 		}
 		if err := cleanShared(ctx, tx, &in.SharedContent); err != nil {
 			return err
@@ -177,7 +189,7 @@ func (s *Server) createShared(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, x)
+	writeShared(w, r, http.StatusCreated, x)
 }
 
 // saveShared makes a new version. Each case that uses the shared step shows
@@ -211,14 +223,21 @@ func (s *Server) saveShared(w http.ResponseWriter, r *http.Request) {
 			return errStatus(http.StatusConflict, fmt.Sprintf(
 				"This shared step has a newer version (v%d). Reload it, then make your change again.", version))
 		}
-		if err := cleanShared(ctx, tx, &in.SharedContent); err != nil {
-			return err
-		}
 		var old api.SharedContent
 		if err := json.Unmarshal(oldSteps, &old.Steps); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(oldParams, &old.Params); err != nil {
+			return err
+		}
+		if err := s.mcpUnscrub(ctx, p.ID, &in.SharedContent, func(secrets []string) { unscrubShared(&in.SharedContent, old, oldTitle, secrets) }); err != nil {
+			return err
+		}
+		// A viewer and the MCP server get the mask for a secret default.
+		if err := keepSharedSecrets(in.Params, old.Params); err != nil {
+			return err
+		}
+		if err := cleanShared(ctx, tx, &in.SharedContent); err != nil {
 			return err
 		}
 		parts := []string{}
@@ -251,7 +270,7 @@ func (s *Server) saveShared(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, x)
+	writeShared(w, r, http.StatusOK, x)
 }
 
 func (s *Server) sharedUsage(w http.ResponseWriter, r *http.Request) {

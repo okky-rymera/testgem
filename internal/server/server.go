@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -31,6 +32,13 @@ type Server struct {
 	box      *secret.Box
 	provider ai.Provider
 	wakeCh   chan struct{} // tells the AI worker that there is new work
+
+	// The MCP server (mcp.go) and the router that its tools call. Both are
+	// made at the first request to /mcp.
+	mcpOnce sync.Once
+	mcp     http.Handler
+	apiOnce sync.Once
+	api     http.Handler
 }
 
 func New(cfg config.Config, pool *pgxpool.Pool, web fs.FS, box *secret.Box, provider ai.Provider) *Server {
@@ -58,6 +66,12 @@ func (s *Server) Handler() http.Handler {
 	// Refuses state-changing requests that come from another site. This is the
 	// protection against cross-site request forgery for the session cookie.
 	csrf := http.NewCrossOriginProtection()
+
+	// The MCP server for AI tools. It takes an API token only, never the
+	// session cookie, so it needs no protection against cross-site requests.
+	r.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mcpHandler().ServeHTTP(w, r)
+	}))
 
 	r.Route("/api", func(r chi.Router) {
 		r.Use(csrf.Handler)

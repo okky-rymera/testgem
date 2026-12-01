@@ -814,7 +814,7 @@ func (s *Server) readCase(ctx context.Context, p api.Project, number int, viewer
 	if err := attachShared(ctx, s.pool, p.ID, c.Steps); err != nil {
 		return c, err
 	}
-	if viewer.Role == api.RoleViewer {
+	if hideSecrets(ctx, viewer.Role) {
 		maskSecrets(&c.CaseContent)
 		for _, st := range c.Steps {
 			if st.Shared != nil {
@@ -845,6 +845,9 @@ func (s *Server) createCase(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		if err := folderInProject(ctx, tx, p.ID, api.FolderCase, in.FolderID); err != nil {
 			return err
+		}
+		if err := keepSecrets(&in.CaseContent, api.CaseContent{}); err != nil {
+			return err // a new case has no stored value to keep
 		}
 		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent)
 		if err != nil {
@@ -891,9 +894,19 @@ func lockCase(ctx context.Context, tx pgx.Tx, projectID int64, number int) (id i
 	return
 }
 
-// keepSecrets puts the stored secret values back where the screen sent the
-// mask. A viewer never gets the real values, so the mask can come back.
-func keepSecrets(c *api.CaseContent, old api.CaseContent) {
+// keepSecrets puts the stored secret values back where the mask came back. A
+// viewer and the MCP server never get the real values, so the mask can come
+// back. A mask with no stored value to keep is refused: the row is new, or the
+// parameter is new or has a new name. Without this, the save would empty the
+// value with no word, and a data set has no versions to get it back.
+func keepSecrets(c *api.CaseContent, old api.CaseContent) error {
+	if c.DataSetID != nil {
+		return nil // the save keeps the rows of the data set, not these
+	}
+	wasSecret := map[string]bool{}
+	for _, p := range old.Params {
+		wasSecret[p.Key] = p.Type == api.ParamSecret
+	}
 	oldRows := map[string]api.DataRow{}
 	for _, row := range old.Rows {
 		oldRows[row.RowKey] = row
@@ -902,12 +915,38 @@ func keepSecrets(c *api.CaseContent, old api.CaseContent) {
 		if p.Type != api.ParamSecret {
 			continue
 		}
-		for _, row := range c.Rows {
-			if row.Values[p.Key] == secretMask {
-				row.Values[p.Key] = oldRows[row.RowKey].Values[p.Key]
+		for i, row := range c.Rows {
+			if row.Values[p.Key] != secretMask {
+				continue
 			}
+			prev, ok := oldRows[row.RowKey]
+			if !ok || row.RowKey == "" || !wasSecret[p.Key] || prev.Values[p.Key] == "" {
+				return errField("rows", fmt.Sprintf(
+					"Row %d has %q for the secret parameter %q, but there is no stored value to keep: the row or the parameter is new, or the parameter has a new name. Type the value, or leave it empty.",
+					i+1, secretMask, p.Key))
+			}
+			row.Values[p.Key] = prev.Values[p.Key]
 		}
 	}
+	return nil
+}
+
+// keepSharedSecrets is keepSecrets for the defaults of the parameters of a
+// shared step.
+func keepSharedSecrets(params []api.SharedParam, old []api.SharedParam) error {
+	for i, p := range params {
+		if p.Type != api.ParamSecret || p.Default != secretMask {
+			continue
+		}
+		j := slices.IndexFunc(old, func(o api.SharedParam) bool { return o.Key == p.Key })
+		if j < 0 || old[j].Type != api.ParamSecret || old[j].Default == "" {
+			return errField("params", fmt.Sprintf(
+				"The secret parameter %q has the default %q, but there is no stored value to keep: the parameter is new or has a new name. Type the value, or leave it empty.",
+				p.Key, secretMask))
+		}
+		params[i].Default = old[j].Default
+	}
+	return nil
 }
 
 // dropRetypedSecrets empties the values of a parameter that was a secret and is
@@ -962,7 +1001,12 @@ func (s *Server) saveCase(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		keepSecrets(&in.CaseContent, old)
+		if err := s.mcpUnscrub(ctx, p.ID, &in.CaseContent, func(secrets []string) { unscrubCase(&in.CaseContent, old, secrets) }); err != nil {
+			return err
+		}
+		if err := keepSecrets(&in.CaseContent, old); err != nil {
+			return err
+		}
 		dropRetypedSecrets(&in.CaseContent, old)
 		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent)
 		if err != nil {

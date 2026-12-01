@@ -467,6 +467,51 @@ J  K           next and previous case
         ),
       },
       {
+        id: 'mcp',
+        title: 'Connect an AI tool (MCP)',
+        summary: 'Claude Code and other AI tools can read and change your tests.',
+        body: (
+          <>
+            <p>
+              testgem is an MCP server (Model Context Protocol) at <Code>{window.location.origin}/mcp</Code>. An AI tool that connects there can analyze your cases, find
+              duplicates, improve cases, write new cases, start runs and save results. It uses the same API as the screens.
+            </p>
+            <p>
+              Make an API token in <Link to="/settings">Your settings</Link>, and give it to the AI tool in the header <Code>Authorization: Bearer tgm_…</Code>. For Claude Code:
+            </p>
+            <Block label="Add testgem to Claude Code">{`claude mcp add --transport http testgem ${window.location.origin}/mcp \\
+  --header "Authorization: Bearer tgm_…"`}</Block>
+            <p>For a tool that reads a JSON file of MCP servers:</p>
+            <Block label="MCP server settings">{`{
+  "mcpServers": {
+    "testgem": {
+      "type": "http",
+      "url": "${window.location.origin}/mcp",
+      "headers": { "Authorization": "Bearer tgm_…" }
+    }
+  }
+}`}</Block>
+            <ul>
+              <li>The AI tool acts as the member of the token, with the role of that member in each project. A viewer token can only read. Each change is in the history of the case and in the audit log, by that member.</li>
+              <li>
+                The AI tool gets the work on tests: projects, folders, cases, shared steps, test data, run types, runs, the AI inbox, and the tasks of the AI of testgem. It does not get
+                admin work (members, the AI key, the GitHub token, security, the audit log, API tokens), file uploads, or the delete of a project.
+              </li>
+              <li>
+                The AI tool never gets a secret test data value, also with a tester or lead token. A secret value in a data row shows as "•••", and a save keeps the real value. A secret
+                value in other text, for example a title, a step, a note or test code, shows as "[secret]". Dates, IDs and roles stay as they are. When the AI tool saves a case, a
+                shared step or a data set, a text that it sends back unchanged keeps its stored text. testgem refuses a changed or new text that contains "[secret]". When two tags or two list options show the same text with "[secret]", the AI tool must keep both or remove both.
+              </li>
+              <li>
+                testgem refuses "•••" where it has no stored value to keep: in a new row, for a new parameter, or for a parameter with a new name. The AI tool can type a new
+                secret value there, but it never reads one.
+              </li>
+              <li>A sign-in in the browser does not work for <Code>/mcp</Code>. Only an API token works.</li>
+            </ul>
+          </>
+        ),
+      },
+      {
         id: 'audit',
         title: 'The audit log',
         summary: 'Who changed what, for admins.',

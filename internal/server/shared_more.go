@@ -46,7 +46,7 @@ func (s *Server) moveShared(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, x)
+	writeShared(w, r, http.StatusOK, x)
 }
 
 // sharedVersionContent reads the content of one version of a shared step.
@@ -72,7 +72,7 @@ func (s *Server) getSharedVersion(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	if currentUser(r).Role == api.RoleViewer {
+	if hideSecrets(r.Context(), currentUser(r).Role) {
 		maskSharedParams(c.Params)
 	}
 	writeJSON(w, http.StatusOK, c)
@@ -116,7 +116,7 @@ func (s *Server) restoreShared(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, x)
+	writeShared(w, r, http.StatusOK, x)
 }
 
 // duplicateShared makes a copy of a shared step as a new one, with version 1.
@@ -159,7 +159,7 @@ func (s *Server) duplicateShared(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, x)
+	writeShared(w, r, http.StatusCreated, x)
 }
 
 // writeOut gives the lines of a shared step as steps of a case. A parameter

@@ -1,0 +1,332 @@
+package server
+
+// The tools of the MCP server (mcp.go). Each tool is one route of server.go.
+// A route that is not a tool must be in mcpNotOffered with the reason. A test
+// walks the router and fails for a route that is in neither list.
+
+import (
+	"net/http"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+const mcpInstructions = `testgem is a test management app. These tools act as the member who owns the API token, with the role of that member.
+
+IDs:
+- A project has a short key, for example CHK. Each tool of a project takes the key as "project".
+- Cases are KEY-n (CHK-12) and shared steps are KEY-Sn (CHK-S3). The tools take the number n.
+
+Cases:
+- get_case gives the full case with its version. save_case replaces the full content and needs "base_version": the version that get_case gave. testgem refuses the save when the case has a newer version.
+- Each save makes a new version. A save with no change makes no version. restore_case_version adds a version with old content.
+- A step has "kind": "inline" (with "action" and "expected") or "shared" (with "shared_number", a shared step).
+- Parameters ("params") have a "key" and a "type": text, list (with "options") or secret. A step uses a parameter as {key}. Each data row ("rows") has "values" (parameter key to value) and a "row_key": keep the row_key of a row that exists. The case runs one time for each row.
+- To archive a case (for example a duplicate), use move_case with "archived": true.
+
+Secret values:
+- testgem hides each secret test data value from you. A secret value in a data row shows as "•••". Send "•••" back unchanged: the save keeps the real value.
+- A secret value in other text shows as "[secret]". When you save a case, a shared step or a data set, a text that you send back unchanged keeps its stored text. testgem refuses a changed or new text that contains "[secret]", and each other write that contains it.
+
+Analysis:
+- To find duplicate or weak cases, read the cases with list_cases (pages of up to 200: use "limit" and "offset"), then get_case for the cases that you want to compare.
+- get_case_results, get_case_code, get_automation and get_overview give results, test code and health.
+
+The AI of testgem:
+- testgem has its own AI. Tools whose name starts with "ask_ai" put a task in its queue. The result comes later: read it with the matching list tool.
+- Proposals of that AI wait in the AI inbox: list_ai_inbox, then decide_ai_proposal.
+
+Roles: a viewer can only read. A tester can change cases, shared steps and runs. A lead or an admin can also change projects, folders, run types and quarantine. A tool that the role does not allow gives an error.`
+
+// caseListQuery are the query values of the case list. The names are the ones
+// that listCases reads.
+var caseListQuery = []mcpQuery{
+	{name: "q", desc: `Search text. It also takes filters: priority:high, automated:yes|no, status:manual|automated|draft|drifted|flaky, tag:smoke, owner:me, owner:none, owner:"part of a name".`},
+	{name: "folder", desc: `A folder ID (the folder and its folders), or "none" for cases with no folder.`},
+	{name: "priority", desc: "Only cases with this priority.", enum: []string{"high", "medium", "low"}},
+	{name: "automation", desc: "Only manual or only automated cases.", enum: []string{"manual", "automated"}},
+	{name: "review_state", desc: "Only AI drafts or only accepted cases.", enum: []string{"draft", "accepted"}},
+	{name: "sync_state", desc: "Only automated cases whose test code is in sync or changed (drifted), or cases with no test code (none).", enum: []string{"none", "in_sync", "drifted"}},
+	{name: "tag", desc: "Only cases with this tag."},
+	{name: "owner", desc: `A member ID, or "none" for cases with no owner.`},
+	{name: "flaky", desc: `"1": only flaky cases.`, enum: []string{"1"}},
+	{name: "quarantined", desc: `"1": only cases in quarantine.`, enum: []string{"1"}},
+	{name: "ready", desc: `"1": only manual cases that the AI rated as ready to automate.`, enum: []string{"1"}},
+	{name: "archived", desc: `"1": the archived cases in place of the others.`, enum: []string{"1"}},
+	{name: "limit", desc: "How many cases (1 to 200, default 50)."},
+	{name: "offset", desc: "How many cases to skip, for the next page."},
+}
+
+const (
+	mGet    = http.MethodGet
+	mPost   = http.MethodPost
+	mPut    = http.MethodPut
+	mPatch  = http.MethodPatch
+	mDelete = http.MethodDelete
+)
+
+var mcpTools = []mcpTool{
+	// ---- install -----------------------------------------------------------
+	{name: "list_members", method: mGet, path: "/users",
+		desc: "List the members of the install: ID, name, email and role. Use an ID as the owner of a case or the assignee of a run item."},
+	{name: "get_ai_status", method: mGet, path: "/ai/status",
+		desc: "Tell if the AI of testgem is on, delayed or paused, and which model it uses."},
+	{name: "list_project_groups", method: mGet, path: "/groups",
+		desc: "List the groups of projects."},
+	{name: "create_project_group", method: mPost, path: "/groups", body: api.GroupInput{},
+		desc: "Make a group of projects. Lead or admin."},
+	{name: "update_project_group", method: mPatch, path: "/groups/{id}", body: api.GroupInput{},
+		desc: "Change the name or color of a group of projects. Lead or admin."},
+	{name: "delete_project_group", method: mDelete, path: "/groups/{id}",
+		desc: "Delete a group of projects. Its projects stay, with no group. Lead or admin."},
+	{name: "check_project_key", method: mGet, path: "/key-check",
+		desc: "Tell if a project key is free, and propose keys for a project name.",
+		query: []mcpQuery{
+			{name: "key", desc: "The key to check."},
+			{name: "name", desc: "A project name, to get proposed keys."},
+			{name: "project", desc: "The key of the project that you change, so that its own key counts as free."},
+		}},
+	{name: "list_projects", method: mGet, path: "/projects",
+		desc: "List the projects that you can open, with their key, counts and health."},
+	{name: "create_project", method: mPost, path: "/projects", body: api.ProjectCreate{},
+		desc: "Make a project. The key has 2 to 6 letters or digits. Lead or admin."},
+
+	// ---- project -----------------------------------------------------------
+	{name: "get_project", method: mGet, path: "/projects/{key}",
+		desc: "Get a project: name, key, repository, story label, environments and settings."},
+	{name: "update_project", method: mPatch, path: "/projects/{key}", body: api.ProjectUpdate{},
+		desc: "Change a project. Send only the fields to change. Lead or admin; the key, repository, group and archive need a lead or admin of the install."},
+	{name: "get_overview", method: mGet, path: "/projects/{key}/overview",
+		desc: "Get the overview of a project: counts, recent runs, pass rates, the weekly summary and the setup steps."},
+	{name: "write_week_summary", method: mPost, path: "/projects/{key}/summary",
+		desc: "Ask the AI of testgem for a new weekly summary of the project. Lead or admin."},
+	{name: "get_automation", method: mGet, path: "/projects/{key}/automation",
+		desc: "Get the Automation page: Playwright results, flaky cases, tests with no case, drifted cases and CI pipelines."},
+	{name: "get_automation_rating", method: mGet, path: "/projects/{key}/automation/rating",
+		desc: "Get the state of the \"ready to automate\" rating of the manual cases."},
+	{name: "rate_automation", method: mPost, path: "/projects/{key}/automation/rating",
+		desc: "Ask the AI of testgem to rate which manual cases are ready to automate (ready or not ready, with a reason). Lead or admin."},
+	{name: "sync_with_github", method: mPost, path: "/projects/{key}/sync",
+		desc: "Compare the project with its GitHub repository now: linked issues, story issues, test code and repeated steps. Lead or admin."},
+
+	// ---- folders and tags --------------------------------------------------
+	{name: "list_folders", method: mGet, path: "/projects/{key}/folders",
+		desc:  "List the folders of the cases, or of the shared steps.",
+		query: []mcpQuery{{name: "kind", desc: "Folders of cases (default) or of shared steps.", enum: []string{"case", "shared"}}}},
+	{name: "create_folder", method: mPost, path: "/projects/{key}/folders", body: api.FolderInput{},
+		desc: "Make a folder. kind is \"case\" or \"shared\". parent_id makes it a folder in a folder. Tester, lead or admin."},
+	{name: "update_folder", method: mPatch, path: "/projects/{key}/folders/{id}", body: api.FolderInput{},
+		desc: "Rename or move a folder. Tester, lead or admin."},
+	{name: "delete_folder", method: mDelete, path: "/projects/{key}/folders/{id}",
+		desc: "Delete a folder and the folders in it. Their cases and shared steps stay, with no folder. Tester, lead or admin."},
+	{name: "list_tags", method: mGet, path: "/projects/{key}/tags",
+		desc: "List the tags that the cases of the project use."},
+
+	// ---- cases -------------------------------------------------------------
+	{name: "list_cases", method: mGet, path: "/projects/{key}/cases", query: caseListQuery,
+		desc: "List the cases of a project, one page at a time, with the total. Each case has its number, title, priority, tags, folder, owner and states. Use get_case for the steps."},
+	{name: "get_case_counts", method: mGet, path: "/projects/{key}/case-counts",
+		desc: "Count the cases of a project for each folder and state."},
+	{name: "get_case", method: mGet, path: "/projects/{key}/cases/{number}",
+		desc: "Get a case: its version, title, preconditions, priority, owner, tags, steps (shared steps written in), parameters and data rows."},
+	{name: "create_case", method: mPost, path: "/projects/{key}/cases", body: api.CaseCreate{},
+		bodyDesc: "The new case. title and steps are needed. priority is high, medium or low.",
+		desc:     "Make a new case. Tester, lead or admin."},
+	{name: "save_case", method: mPut, unscrubs: true, path: "/projects/{key}/cases/{number}", body: api.CaseSave{},
+		bodyDesc: "The full content of the case, as get_case gives it, with your changes. base_version is the version that get_case gave.",
+		desc:     "Save a case: this replaces its content and makes a new version. Send all fields; a field that you leave out becomes empty. Tester, lead or admin."},
+	{name: "move_case", method: mPatch, path: "/projects/{key}/cases/{number}", body: api.CaseMove{},
+		desc: "Move a case to a folder (folder_id, or no_folder), or archive it (archived true) or take it out of the archive (archived false). Tester, lead or admin."},
+	{name: "bulk_change_cases", method: mPost, path: "/projects/{key}/cases/bulk", body: api.CaseBulk{},
+		desc: "Change up to 200 cases in one step: folder, archive, priority, owner, add tags, remove tags. All cases change or none. Tester, lead or admin."},
+	{name: "duplicate_case", method: mPost, path: "/projects/{key}/cases/{number}/duplicate",
+		desc: "Make a copy of a case as a new case. Tester, lead or admin."},
+	{name: "list_case_versions", method: mGet, path: "/projects/{key}/cases/{number}/versions",
+		desc: "List the versions of a case: who made each one, when, and what changed."},
+	{name: "restore_case_version", method: mPost, path: "/projects/{key}/cases/{number}/restore", body: api.RestoreRequest{},
+		desc: "Add a new version of a case with the content of an old version. Tester, lead or admin."},
+	{name: "undo_ai_version", method: mPost, path: "/projects/{key}/cases/{number}/versions/{version}/undo",
+		desc: "Undo a change that the AI of testgem made to a case (in 7 days, while it is the newest version). Lead or admin."},
+	{name: "get_case_neighbors", method: mGet, path: "/projects/{key}/cases/{number}/neighbors",
+		desc: "Get the previous and next case in the folder of a case."},
+	{name: "get_case_code", method: mGet, path: "/projects/{key}/cases/{number}/code",
+		desc: "Get the Playwright test code of an automated case, as the last sync stored it, with a link to the file on GitHub."},
+	{name: "get_case_results", method: mGet, path: "/projects/{key}/cases/{number}/results",
+		desc: "Get the results of a case in its last 50 runs, and the last result of each data row."},
+	{name: "set_case_quarantine", method: mPut, path: "/projects/{key}/cases/{number}/quarantine", body: api.QuarantineRequest{},
+		desc: "Put a case in quarantine (on true) or take it out (on false). A case in quarantine runs, but it does not count for the pass rule. Lead or admin."},
+	{name: "list_case_issues", method: mGet, path: "/projects/{key}/cases/{number}/issues",
+		desc: "List the GitHub issues linked to a case, with the result of the last acceptance check."},
+	{name: "link_case_issue", method: mPost, path: "/projects/{key}/cases/{number}/issues", body: api.IssueLinkRequest{},
+		bodyDesc: `issue is "#12" or the address of the issue.`,
+		desc:     "Link a GitHub issue to a case. Tester, lead or admin."},
+	{name: "unlink_case_issue", method: mDelete, path: "/projects/{key}/cases/{number}/issues/{issue}",
+		query: []mcpQuery{{name: "repo", desc: "owner/name of the repository of the link, when the case has the same issue number in two repositories."}},
+		desc:  "Remove the link between a case and a GitHub issue. Tester, lead or admin."},
+	{name: "check_acceptance_criteria", method: mPost, path: "/projects/{key}/cases/{number}/issues/{issue}/check",
+		query: []mcpQuery{{name: "repo", desc: "owner/name of the repository of the link, when the case has the same issue number in two repositories."}},
+		desc:  "Ask the AI of testgem which step of the case covers each acceptance criterion of a linked issue. Read the result with list_case_issues. Tester, lead or admin."},
+
+	// ---- the AI of testgem, for one case -----------------------------------
+	{name: "ask_ai_for_steps", method: mPost, path: "/projects/{key}/cases/{number}/step-suggestions", body: api.StepRequest{},
+		bodyDesc: "text says what the new steps must do.",
+		desc:     "Ask the AI of testgem to write new steps for a case. Read them with list_step_suggestions. Tester, lead or admin."},
+	{name: "list_step_suggestions", method: mGet, path: "/projects/{key}/cases/{number}/step-suggestions",
+		desc: "List the steps that the AI of testgem wrote for a case. A suggestion changes nothing: add the steps with save_case."},
+	{name: "decide_step_suggestion", method: mPost, path: "/projects/{key}/cases/{number}/step-suggestions/{id}", body: api.RowSuggestionDecide{},
+		bodyDesc: `status is "added" or "dismissed".`,
+		desc:     "Mark a step suggestion as added or dismissed. This does not change the case. Tester, lead or admin."},
+	{name: "ask_ai_for_rows", method: mPost, path: "/projects/{key}/cases/{number}/row-suggestions",
+		desc: "Ask the AI of testgem for up to 5 new data rows for a case. Read them with list_row_suggestions. Tester, lead or admin."},
+	{name: "list_row_suggestions", method: mGet, path: "/projects/{key}/cases/{number}/row-suggestions",
+		desc: "List the data rows that the AI of testgem proposed for a case. A suggestion changes nothing: add the rows with save_case."},
+	{name: "decide_row_suggestion", method: mPost, path: "/projects/{key}/cases/{number}/row-suggestions/{id}", body: api.RowSuggestionDecide{},
+		bodyDesc: `status is "added" or "dismissed".`,
+		desc:     "Mark a row suggestion as added or dismissed. This does not change the case. Tester, lead or admin."},
+	{name: "ask_ai_to_draft_cases", method: mPost, path: "/projects/{key}/ai/draft", body: api.DraftRequest{},
+		bodyDesc: `Give text (a story or requirement), or issue ("#12" or the address of a GitHub issue). folder_id is optional.`,
+		desc:     "Ask the AI of testgem to draft cases from a text or a GitHub issue. The drafts come to the AI inbox. Tester, lead or admin."},
+
+	// ---- the AI inbox ------------------------------------------------------
+	{name: "list_ai_inbox", method: mGet, path: "/projects/{key}/inbox",
+		desc: "List the proposals of the AI of testgem that wait for a decision, and the notices of auto-accepted changes.",
+		query: []mcpQuery{
+			{name: "show", desc: `"done": the proposals that were decided in the last 7 days, in place of the waiting ones.`, enum: []string{"done"}},
+			{name: "case", desc: "A case number: only the waiting proposals for that case."},
+		}},
+	{name: "decide_ai_proposal", method: mPost, path: "/projects/{key}/inbox/{id}/{action}", body: api.SuggestionEdit{}, bodyOptional: true,
+		bodyDesc: "Only for accept of a proposal that updates a case: the title, preconditions and steps to use in place of the proposal. Leave it out for a plain accept.",
+		desc:     "Accept, reject or undo a proposal of the AI of testgem. A tester decides case drafts and failure labels; a lead or admin decides the others."},
+	{name: "mark_ai_notice_seen", method: mPost, path: "/projects/{key}/inbox-seen/{id}",
+		desc: "Mark a notice of an auto-accepted change as seen. Tester, lead or admin."},
+
+	// ---- shared steps ------------------------------------------------------
+	{name: "list_shared_steps", method: mGet, path: "/projects/{key}/shared-steps",
+		desc: "List the shared steps of a project, with how many cases use each one."},
+	{name: "get_shared_step", method: mGet, path: "/projects/{key}/shared-steps/{number}",
+		desc: "Get a shared step: its version, title, lines and parameters."},
+	{name: "create_shared_step", method: mPost, path: "/projects/{key}/shared-steps", body: api.SharedCreate{},
+		desc: "Make a shared step: lines that many cases can use as one step. Tester, lead or admin."},
+	{name: "save_shared_step", method: mPut, unscrubs: true, path: "/projects/{key}/shared-steps/{number}", body: api.SharedSave{},
+		bodyDesc: "The full content, as get_shared_step gives it, with your changes. base_version is the version that get_shared_step gave.",
+		desc:     "Save a shared step. This changes each case that uses it. Tester, lead or admin."},
+	{name: "move_shared_step", method: mPatch, path: "/projects/{key}/shared-steps/{number}", body: api.SharedMove{},
+		desc: "Move a shared step to a folder (folder_id, or no_folder). Tester, lead or admin."},
+	{name: "duplicate_shared_step", method: mPost, path: "/projects/{key}/shared-steps/{number}/duplicate",
+		desc: "Make a copy of a shared step. Tester, lead or admin."},
+	{name: "get_shared_step_usage", method: mGet, path: "/projects/{key}/shared-steps/{number}/usage",
+		desc: "List the cases that use a shared step."},
+	{name: "list_shared_step_versions", method: mGet, path: "/projects/{key}/shared-steps/{number}/versions",
+		desc: "List the versions of a shared step."},
+	{name: "get_shared_step_version", method: mGet, path: "/projects/{key}/shared-steps/{number}/versions/{version}",
+		desc: "Get the content of an old version of a shared step."},
+	{name: "restore_shared_step_version", method: mPost, path: "/projects/{key}/shared-steps/{number}/restore", body: api.RestoreRequest{},
+		desc: "Add a new version of a shared step with the content of an old version. Tester, lead or admin."},
+	{name: "convert_shared_step_to_steps", method: mPost, path: "/projects/{key}/shared-steps/{number}/inline",
+		desc: "Write the lines of a shared step into each case that uses it, then archive the shared step. Lead or admin."},
+	{name: "delete_shared_step", method: mDelete, path: "/projects/{key}/shared-steps/{number}",
+		desc: "Delete a shared step that no case uses (testgem refuses it while a case uses it). Lead or admin."},
+
+	// ---- test data ---------------------------------------------------------
+	{name: "list_data_sets", method: mGet, path: "/projects/{key}/data-sets",
+		desc: "List the data sets of a project: test data (parameters and rows) with a name, that many cases can use."},
+	{name: "create_data_set", method: mPost, path: "/projects/{key}/data-sets", body: api.DataSetInput{},
+		desc: "Make a data set. Tester, lead or admin."},
+	{name: "save_data_set", method: mPut, unscrubs: true, path: "/projects/{key}/data-sets/{id}", body: api.DataSetInput{},
+		desc: "Save a data set. This changes each case that uses it. Send \"•••\" for a secret value to keep it. Tester, lead or admin."},
+	{name: "delete_data_set", method: mDelete, path: "/projects/{key}/data-sets/{id}",
+		desc: "Delete a data set that no case uses. Lead or admin."},
+
+	// ---- run types ---------------------------------------------------------
+	{name: "list_run_types", method: mGet, path: "/projects/{key}/run-types",
+		desc: "List the run types of a project: which cases a run gets and its pass rule."},
+	{name: "create_run_type", method: mPost, path: "/projects/{key}/run-types", body: api.RunTypeInput{},
+		bodyDesc: "scope_kind: all, tags, folders or ai. pass_rule: all_pass, min_share (with pass_share) or no_new_failures. started_by: person, ci_schedule, ci_pr or ci_deploy.",
+		desc:     "Make a run type. Lead or admin."},
+	{name: "update_run_type", method: mPut, path: "/projects/{key}/run-types/{id}", body: api.RunTypeInput{},
+		bodyDesc: "The full run type. scope_kind: all, tags, folders or ai. pass_rule: all_pass, min_share (with pass_share) or no_new_failures. started_by: person, ci_schedule, ci_pr or ci_deploy.",
+		desc:     "Change a run type. Lead or admin."},
+	{name: "delete_run_type", method: mDelete, path: "/projects/{key}/run-types/{id}",
+		desc: "Delete a run type. Its runs stay. Lead or admin."},
+	{name: "ask_ai_to_pick_cases", method: mPost, path: "/projects/{key}/run-types/{id}/pick",
+		desc: "For a run type with scope \"ai\": ask the AI of testgem to pick the cases for the files that changed in GitHub since the last run. Read the pick with get_case_pick. Tester, lead or admin."},
+	{name: "get_case_pick", method: mGet, path: "/projects/{key}/run-types/{id}/pick",
+		desc: "Get the last pick of cases of the AI of testgem for a run type, with a reason for each case."},
+
+	// ---- runs --------------------------------------------------------------
+	{name: "list_runs", method: mGet, path: "/projects/{key}/runs",
+		desc:  "List the runs of a project (the newest 200).",
+		query: []mcpQuery{{name: "status", desc: "Only open or only closed runs.", enum: []string{"open", "closed"}}}},
+	{name: "create_run", method: mPost, path: "/projects/{key}/runs", body: api.RunCreate{},
+		bodyDesc: "name is needed. Give run_type_id for the cases of a run type, or case_numbers for a list of cases, or repeat_run.",
+		desc:     "Start a manual run. Tester, lead or admin."},
+	{name: "get_run", method: mGet, path: "/projects/{key}/runs/{number}",
+		desc: "Get a run: its cases (items) with their steps, and the result of each data row, with the IDs that the result tools need."},
+	{name: "save_result", method: mPut, path: "/projects/{key}/runs/{number}/results/{result}", body: api.ResultUpdate{},
+		bodyDesc: `status: untested, passed, failed, blocked or skipped. actual: what happened. step_marks: step number to "passed" or "failed".`,
+		desc:     "Save the result of one data row of a case in an open run. Tester, lead or admin."},
+	{name: "assign_run_item", method: mPut, path: "/projects/{key}/runs/{number}/items/{item}/assignee", body: api.AssignRequest{},
+		desc: "Give a case of a run to a member (assignee_id), or to nobody (null). Tester, lead or admin."},
+	{name: "close_run", method: mPost, path: "/projects/{key}/runs/{number}/close",
+		desc: "Close a run. testgem judges it with its pass rule and makes the report. Tester, lead or admin."},
+	{name: "reopen_run", method: mPost, path: "/projects/{key}/runs/{number}/reopen",
+		desc: "Open a closed run again. Tester, lead or admin."},
+	{name: "get_run_trend", method: mGet, path: "/projects/{key}/runs/{number}/trend",
+		desc: "Get the pass rate of the last 14 closed runs of the same run type, up to this run."},
+	{name: "get_result_history", method: mGet, path: "/projects/{key}/runs/{number}/results/{result}/history",
+		desc: "Get the earlier results of the same case and data row."},
+	{name: "set_failure_label", method: mPut, path: "/projects/{key}/runs/{number}/results/{result}/label", body: api.LabelRequest{},
+		bodyDesc: `label: product_bug, test_issue, environment, or "" to remove it.`,
+		desc:     "Set the cause of a failed result. Tester, lead or admin."},
+	{name: "link_result_issue", method: mPut, path: "/projects/{key}/runs/{number}/results/{result}/issue", body: api.IssueLinkRequest{},
+		bodyDesc: `issue is "#12" or the address of the issue, or "" to remove the link.`,
+		desc:     "Link a GitHub issue to a failed result. Tester, lead or admin."},
+	{name: "draft_bug", method: mPost, path: "/projects/{key}/runs/{number}/results/{result}/bug-draft",
+		desc: "Get a draft of a GitHub bug for a failed result (title and text). It files nothing. Tester, lead or admin."},
+	{name: "file_bug", method: mPost, path: "/projects/{key}/runs/{number}/results/{result}/bug", body: api.BugDraft{},
+		desc: "File a bug in the GitHub repository of the project for a failed result, and link it to the result. Tester, lead or admin."},
+}
+
+// mcpNotOffered are the routes of server.go that are not tools, with the
+// reason. The key is "METHOD /api/route".
+var mcpNotOffered = map[string]string{
+	"GET /api/session":                    "sign-in",
+	"POST /api/setup":                     "sign-in",
+	"POST /api/login":                     "sign-in",
+	"POST /api/logout":                    "sign-in",
+	"GET /api/auth/github/start":          "sign-in",
+	"GET /api/auth/github/callback":       "sign-in",
+	"PATCH /api/me":                       "personal settings",
+	"PUT /api/me/photo":                   "file upload",
+	"DELETE /api/me/photo":                "personal settings",
+	"GET /api/users/{id}/photo":           "picture download",
+	"POST /api/users":                     "admin work: members",
+	"PATCH /api/users/{id}":               "admin work: members",
+	"GET /api/attachments/{id}":           "file download",
+	"DELETE /api/attachments/{id}":        "files",
+	"GET /api/tokens":                     "API tokens",
+	"POST /api/tokens":                    "API tokens",
+	"DELETE /api/tokens/{id}":             "API tokens",
+	"GET /api/admin/ai":                   "admin work: the Claude key",
+	"PATCH /api/admin/ai":                 "admin work: the Claude key",
+	"POST /api/admin/ai/test":             "admin work: the Claude key",
+	"POST /api/admin/ai/jobs/{id}/retry":  "admin work",
+	"GET /api/admin/github":               "admin work: the GitHub token",
+	"PATCH /api/admin/github":             "admin work: the GitHub token",
+	"GET /api/admin/activity":             "admin work: the audit log",
+	"GET /api/admin/install":              "admin work: security",
+	"PATCH /api/admin/install":            "admin work: security",
+	"GET /api/admin/tokens":               "admin work: API tokens",
+	"DELETE /api/admin/tokens/{id}":       "admin work: API tokens",
+	"POST /api/admin/users/{id}/sign-out": "admin work: security",
+	"GET /api/admin/audit":                "admin work: the audit log",
+	"GET /api/admin/audit.csv":            "admin work: the audit log",
+	"POST /api/sample-project":            "setup of the install",
+	"DELETE /api/projects/{key}":          "admin work: delete a project",
+	"GET /api/projects/{key}/backup":      "admin work: backup",
+	"GET /api/projects/{key}/access":      "admin work: members of a project",
+	"PUT /api/projects/{key}/access":      "admin work: members of a project",
+	"PUT /api/projects/{key}/star":        "personal settings",
+	"DELETE /api/projects/{key}/star":     "personal settings",
+	"POST /api/projects/{key}/playwright": "the Playwright reporter sends it",
+	"POST /api/projects/{key}/runs/{number}/results/{result}/attachments": "file upload",
+}

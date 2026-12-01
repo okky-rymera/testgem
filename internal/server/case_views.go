@@ -74,7 +74,7 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.URL = githubFileURL(p.RepoURL, out.File, out.Line)
-	if currentUser(r).Role == api.RoleViewer && out.Code != "" {
+	if hideSecrets(r.Context(), currentUser(r).Role) && out.Code != "" {
 		// A viewer never gets a secret test data value, also not inside the code.
 		secrets, err := s.secretValues(r.Context(), p.ID)
 		if err != nil {
