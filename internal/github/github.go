@@ -170,21 +170,67 @@ func (c *Client) CreateIssue(ctx context.Context, repo, title, body string, labe
 	return i, err
 }
 
-// File gives the text of a file on the default branch.
-func (c *Client) File(ctx context.Context, repo, path string) (string, error) {
-	var f struct {
-		Content  string `json:"content"`
-		Encoding string `json:"encoding"`
-	}
+// File gives the text of a file at a ref (a branch or a commit). An empty ref
+// means the default branch.
+func (c *Client) File(ctx context.Context, repo, path, ref string) (string, error) {
+	var f blob
 	escaped := (&url.URL{Path: strings.TrimLeft(path, "/")}).EscapedPath()
+	if ref != "" {
+		escaped += "?ref=" + url.QueryEscape(ref)
+	}
 	if err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/contents/"+escaped, nil, &f); err != nil {
 		return "", err
 	}
-	if f.Encoding != "base64" {
-		return "", fmt.Errorf("GitHub gave the file %s in a form that testgem cannot read", path)
+	return f.text(path)
+}
+
+type blob struct {
+	Content  string `json:"content"`
+	Encoding string `json:"encoding"`
+}
+
+func (b blob) text(name string) (string, error) {
+	if b.Encoding != "base64" {
+		return "", fmt.Errorf("GitHub gave the file %s in a form that testgem cannot read", name)
 	}
-	raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
+	raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(b.Content, "\n", ""))
 	return string(raw), err
+}
+
+// TreeEntry is one file of a commit.
+type TreeEntry struct {
+	Path string `json:"path"`
+	Type string `json:"type"` // blob | tree | commit
+	SHA  string `json:"sha"`  // the hash of the content: the same content has the same hash
+	Size int    `json:"size"`
+}
+
+// Tree gives the files of a commit, with the folders and the folders of the
+// folders. GitHub gives a part of the list only for a very large
+// repository; then truncated is true.
+func (c *Client) Tree(ctx context.Context, repo, commit string) (files []TreeEntry, truncated bool, err error) {
+	var out struct {
+		Tree      []TreeEntry `json:"tree"`
+		Truncated bool        `json:"truncated"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/git/trees/"+url.PathEscape(commit)+"?recursive=1", nil, &out); err != nil {
+		return nil, false, err
+	}
+	for _, e := range out.Tree {
+		if e.Type == "blob" {
+			files = append(files, e)
+		}
+	}
+	return files, out.Truncated, nil
+}
+
+// Blob gives the text of a file by the hash of its content (TreeEntry.SHA).
+func (c *Client) Blob(ctx context.Context, repo, sha string) (string, error) {
+	var b blob
+	if err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/git/blobs/"+url.PathEscape(sha), nil, &b); err != nil {
+		return "", err
+	}
+	return b.text(sha)
 }
 
 // Head gives the ID of the newest commit of a branch. An empty branch means

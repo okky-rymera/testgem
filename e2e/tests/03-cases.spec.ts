@@ -529,10 +529,11 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await expect(page.getByLabel('Title')).toHaveValue('Third case')
   await expect(nav.getByRole('button', { name: 'Next case: none' })).toBeDisabled()
 
-  // A manual case: the Code tab says how a test gets linked.
-  await page.getByRole('tab', { name: 'Code' }).click()
-  await expect(page.getByText('No Playwright test reports for this case.')).toBeVisible()
-  await expect(page.getByLabel('Example of a test with the tag')).toContainText("tag: '@TABS-3'")
+  // A manual case: the Automation tab says how a test gets linked.
+  await page.getByRole('tab', { name: 'Automation' }).click()
+  await expect(page.getByText('No automated test is linked to this case.')).toBeVisible()
+  await expect(page.getByLabel('Example of a Playwright test with the tag')).toContainText("tag: '@TABS-3'")
+  await expect(page.getByLabel('Example of a Gherkin scenario with the tag')).toContainText('@TABS-3')
   // A case that no run has.
   await page.getByRole('tab', { name: 'Results' }).click()
   await expect(page.getByText('No run has this case yet.')).toBeVisible()

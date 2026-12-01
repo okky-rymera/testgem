@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -302,7 +303,20 @@ type fakeGitHub struct {
 	lostBase bool     // a compare answers "not found"
 	// webIssues are the issues of a second repository, acme/web.
 	webIssues map[int]map[string]any
+	// branches are the files of other branches than the default branch.
+	branches map[string]map[string]string
+	// blobReads counts the reads of file contents by their hash.
+	blobReads int
+	// truncated: the list of files is a part only.
+	truncated bool
+	// noCommits: the repository has no commit to give (each ref is "not found").
+	noCommits bool
+	// treeReads counts the reads of the list of files.
+	treeReads int
 }
+
+// blobSHA is the content hash that the fake gives a file.
+func blobSHA(text string) string { return fmt.Sprintf("b%x", sha256.Sum256([]byte(text)))[:17] }
 
 func (g *fakeGitHub) handler() http.Handler {
 	mux := http.NewServeMux()
@@ -327,11 +341,61 @@ func (g *fakeGitHub) handler() http.Handler {
 	mux.HandleFunc("GET /repos/acme/shop/commits/{ref}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		if g.head == "" {
+		ref := r.PathValue("ref")
+		switch {
+		case !auth(w, r):
+		case g.noCommits:
 			w.WriteHeader(404)
-		} else if auth(w, r) {
+		case ref != "HEAD" && g.branches[ref] != nil:
+			write(w, map[string]any{"sha": "branch:" + ref})
+		case ref != "HEAD" && ref != g.head:
+			w.WriteHeader(404)
+		case g.head == "":
+			// No head set: the default branch has the commit "main".
+			write(w, map[string]any{"sha": "main"})
+		default:
 			write(w, map[string]any{"sha": g.head})
 		}
+	})
+	// The list of files of a commit. A commit "branch:<name>" has the files
+	// of that branch; each other commit has the files of the default branch.
+	mux.HandleFunc("GET /repos/acme/shop/git/trees/{commit}", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if !auth(w, r) {
+			return
+		}
+		g.treeReads++
+		files := g.files
+		if b, ok := strings.CutPrefix(r.PathValue("commit"), "branch:"); ok {
+			files = g.branches[b]
+		}
+		tree := []map[string]any{}
+		for p, text := range files {
+			tree = append(tree, map[string]any{"path": p, "type": "blob", "sha": blobSHA(text), "size": len(text)})
+		}
+		write(w, map[string]any{"tree": tree, "truncated": g.truncated})
+	})
+	mux.HandleFunc("GET /repos/acme/shop/git/blobs/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if !auth(w, r) {
+			return
+		}
+		all := []map[string]string{g.files}
+		for _, b := range g.branches {
+			all = append(all, b)
+		}
+		for _, files := range all {
+			for _, text := range files {
+				if blobSHA(text) == r.PathValue("sha") {
+					g.blobReads++
+					write(w, map[string]any{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(text))})
+					return
+				}
+			}
+		}
+		w.WriteHeader(404)
 	})
 	mux.HandleFunc("GET /repos/acme/shop/compare/{basehead}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
@@ -531,21 +595,38 @@ func TestGitHub(t *testing.T) {
 	gh.files["tests/checkout.spec.ts"] = specV1
 	gh.mu.Unlock()
 
-	// The issue text and the test code change.
+	// The issue text and the test code change. The test gets a step name that
+	// is not the step of the case: the code does not follow the case.
 	gh.mu.Lock()
 	gh.issues[12]["body"] = "The default saved card is pre-selected. An expired card cannot be used."
-	gh.files["tests/checkout.spec.ts"] = strings.Replace(specV1, ".click()", ".click()\n  await page.frameLocator('#pay').getByText('Ready').waitFor()", 1)
+	gh.files["tests/checkout.spec.ts"] = strings.Replace(specV1, "  await page.getByRole('button', { name: 'Pay now' }).click()",
+		"  await test.step('Select Pay now and wait for the payment frame', async () => {\n    await page.getByRole('button', { name: 'Pay now' }).click()\n  })", 1)
 	gh.mu.Unlock()
 	a.must(200, "POST", "/api/projects/CHK/sync", nil, &rep)
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
-	if c.SyncState != "drifted" {
-		t.Fatalf("the code changed: CHK-1 is %q, want drifted. Sync said: %v", c.SyncState, rep.Messages)
+	if c.SyncState != "drifted" || !slices.ContainsFunc(rep.Messages, func(m string) bool { return strings.Contains(m, "does not follow the steps") }) {
+		t.Fatalf("the code does not follow the steps: CHK-1 is %q, want drifted. Sync said: %v", c.SyncState, rep.Messages)
 	}
+	var code api.CaseCode
+	a.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
+	if code.Compare != "differs" || len(code.Rows) != 1 || code.Rows[0].Same || code.Rows[0].Code.Action != "Select Pay now and wait for the payment frame" {
+		t.Fatalf("the Automation tab: %+v", code)
+	}
+	// The sync asks the AI about the story only. A code change makes no model
+	// call by itself.
+	calls := a.ai.calls
+	a.srv.WorkAll(ctx)
+	if a.ai.calls != calls+1 {
+		t.Fatalf("the sync must ask the AI one time (the story), got %d calls", a.ai.calls-calls)
+	}
+	// A person asks for "Update from the code".
+	a.must(202, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil)
+	a.must(409, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil) // one waits already
 	a.srv.WorkAll(ctx)
 
-	// Story change: the rule is "ask", so it waits. Code drift: the rule is
-	// "accept and notify", so the first one that ran is accepted. The other
-	// one was written for version 1 and cannot be accepted on top.
+	// Story change: the rule is "ask", so it waits. Update from the code: the
+	// rule is "accept and notify", so it is accepted. The story proposal was
+	// written for version 1 and cannot be accepted on top.
 	in = a.inbox(t, "CHK", "")
 	done := a.inbox(t, "CHK", "done")
 	var auto *api.Suggestion
@@ -555,27 +636,29 @@ func TestGitHub(t *testing.T) {
 		}
 	}
 	if auto == nil || auto.Kind != "drift" {
-		t.Fatalf("the code drift proposal must be accepted automatically: waiting %+v", in.Items)
+		t.Fatalf("the update from the code must be accepted automatically: waiting %+v", in.Items)
 	}
 	var history []api.Version
 	a.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &history)
 	if len(history) != 2 || history[0].AuthorKind != "ai" || history[0].Source != "code_drift" || history[0].Acceptance != "auto_accepted" || history[0].UndoUntil == nil {
 		t.Fatalf("history after the automatic accept: %+v", history[0])
 	}
+	// The new steps follow the code: the case is in sync with no sync.
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
 	if c.SyncState != "in_sync" || !strings.Contains(c.Steps[0].Action, "payment frame") {
-		t.Fatalf("case after the drift update: %s / %+v", c.SyncState, c.Steps)
+		t.Fatalf("case after the update from the code: %s / %+v", c.SyncState, c.Steps)
 	}
-	// The rule for code drift is "Accept and notify". The change is done,
-	// and a notice stays in the waiting list until someone marks it as seen.
+	a.must(409, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil) // it follows the code now
+	// The rule is "Accept and notify". The change is done, and a notice stays
+	// in the waiting list until someone marks it as seen.
 	notice := slices.IndexFunc(in.Items, func(x api.Suggestion) bool { return x.Notice })
 	if len(in.Items) != 2 || notice < 0 || in.Items[notice].Kind != "drift" || in.Items[notice].Status != "auto_accepted" {
-		t.Fatalf("the notice of the automatic drift update: %+v", in.Items)
+		t.Fatalf("the notice of the automatic update: %+v", in.Items)
 	}
 	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox-seen/%d", in.Items[notice].ID), nil, nil)
 	in = a.inbox(t, "CHK", "")
-	// The story proposal was written for version 1. The drift update made
-	// version 2, so testgem dropped that proposal and asked the AI again.
+	// The story proposal was written for version 1. The update made version
+	// 2, so testgem dropped that proposal and asked the AI again.
 	if len(in.Items) != 1 || in.Items[0].Kind != "stale" {
 		t.Fatalf("the story change must wait in the inbox: %+v", in.Items)
 	}
@@ -591,6 +674,7 @@ func TestGitHub(t *testing.T) {
 	a.must(409, "POST", "/api/projects/CHK/cases/1/versions/1/undo", nil, nil) // version 1 is not an AI change
 	a.must(200, "POST", "/api/projects/CHK/cases/1/versions/2/undo", nil, &c)
 	_ = auto
+	// The old steps do not follow the code: the case is "drifted" again.
 	if c.Version != 3 || c.Steps[0].Action != "Select Pay now." || c.SyncState != "drifted" {
 		t.Fatalf("after undo: version %d, %q, %s", c.Version, c.Steps[0].Action, c.SyncState)
 	}

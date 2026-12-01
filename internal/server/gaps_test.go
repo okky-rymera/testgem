@@ -1633,8 +1633,9 @@ func TestEditFirst(t *testing.T) {
 	content.Rows = []api.DataRow{{Values: map[string]string{"cvc": "7421"}}}
 	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: content}, &c)
 
-	gh.set("tests/checkout.spec.ts", strings.Replace(specV1, ".click()", ".click()\n  await page.getByText('Ready').waitFor()", 1))
+	gh.set("tests/checkout.spec.ts", specSteps)
 	a.sync(t)
+	a.codeUpdate(t)
 	in := a.inbox(t, "CHK", "")
 	if len(in.Items) != 1 || in.Items[0].Type != "update" || in.Items[0].Editable == nil {
 		t.Fatalf("the proposal must wait, with text to edit: %+v", in.Items)
@@ -1663,9 +1664,11 @@ func TestEditFirst(t *testing.T) {
 	if len(c.Rows) != 1 || c.Rows[0].Values["cvc"] != "7421" {
 		t.Fatalf("the test data of the case changed: %+v", c.Rows)
 	}
-	// The accept does what a normal accept does: the case is in sync again, and the history says who did what.
-	if c.SyncState != "in_sync" {
-		t.Fatalf("after the accept the case must be in sync: %s", c.SyncState)
+	// The accept does what a normal accept does: the steps are compared with
+	// the code again, and the history says who did what. The person wrote 2
+	// steps, and the code has 1 step name: the code does not follow the case.
+	if c.SyncState != "drifted" {
+		t.Fatalf("after the accept of 2 steps for 1 step name the case must be drifted: %s", c.SyncState)
 	}
 	var versions []api.Version
 	a.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &versions)
@@ -2180,11 +2183,17 @@ func TestAIPicksCases(t *testing.T) {
 	}
 
 	// GitHub has no commit to give: the request fails, and the member reads why.
+	gh.mu.Lock()
+	gh.noCommits = true
+	gh.mu.Unlock()
 	a.must(202, "POST", path, nil, nil)
 	a.srv.WorkAll(t.Context())
 	if s := state(); s.Waiting || s.Pick != nil || !strings.Contains(s.Error, "newest commit") {
 		t.Fatalf("a pick that failed: %+v", s)
 	}
+	gh.mu.Lock()
+	gh.noCommits = false
+	gh.mu.Unlock()
 
 	// The first run of the type: no commit to compare with, so all cases and no model call.
 	gh.mu.Lock()
@@ -2531,8 +2540,9 @@ func TestSampleProjectEdges(t *testing.T) {
 func TestAcceptWithEmptyBody(t *testing.T) {
 	a, gh := driftApp(t)
 	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{Rules: map[string]api.AIRule{"drift": {Mode: "ask"}}}, nil)
-	gh.set("tests/checkout.spec.ts", strings.Replace(specV1, ".click()", ".click()\n  await page.getByText('Ready').waitFor()", 1))
+	gh.set("tests/checkout.spec.ts", specSteps)
 	a.sync(t)
+	a.codeUpdate(t)
 	in := a.inbox(t, "CHK", "")
 	if len(in.Items) != 1 || in.Items[0].Type != "update" {
 		t.Fatalf("one update must wait: %+v", in.Items)

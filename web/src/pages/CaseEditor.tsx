@@ -382,11 +382,9 @@ function Editor(props: {
         {saved?.sync_state === 'drifted' && (
           <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-[13px] text-amber">
             <span className="flex-1">
-              <b className="font-semibold">The Playwright test of this case changed, and the case did not.</b> The AI checks if the steps must change. Its proposal comes to the AI inbox.
+              <b className="font-semibold">The automated test of this case does not follow its steps, or testgem cannot find the test.</b> The Automation tab shows the
+              steps of the code next to the steps of the case.
             </span>
-            <Button asChild size="sm" variant="outline">
-              <Link to={`/p/${key}/inbox`}>Open the AI inbox</Link>
-            </Button>
           </div>
         )}
 
@@ -518,7 +516,7 @@ function Editor(props: {
         <Tabs defaultValue="steps">
           <TabsList>
             <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
-            {saved && <TabsTrigger value="code">Code</TabsTrigger>}
+            {saved && <TabsTrigger value="code">Automation</TabsTrigger>}
             {saved && <TabsTrigger value="results">Results{results.data && results.data.length > 0 ? ` · ${results.data.length}` : ''}</TabsTrigger>}
             {saved && <TabsTrigger value="history">History · {saved.versions}</TabsTrigger>}
           </TabsList>
@@ -594,7 +592,7 @@ function Editor(props: {
 
           {saved && (
             <TabsContent value="code" className="pt-4">
-              <Code projectKey={key} number={saved.number} />
+              <Code projectKey={key} number={saved.number} dirty={dirty} />
             </TabsContent>
           )}
           {saved && (

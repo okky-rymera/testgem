@@ -28,17 +28,26 @@ func hashOf(s string) string {
 
 var testStartRe = regexp.MustCompile(`^\s*(test|it|describe)(\.[a-zA-Z.]+)?\s*\(`)
 
-// testCode gives the code of the test that starts at the line (1-based). The
-// test ends before the next test at the same or a lower indent.
+// testCode gives the code of the test that starts at the line (1-based): from
+// that line to the line that closes the call. Code that testgem cannot read
+// to its end stops before the next test at the same or a lower indent.
 func testCode(file string, line int) string {
 	lines := strings.Split(file, "\n")
 	if line < 1 || line > len(lines) {
 		return ""
 	}
 	start := line - 1
+	if off := lineOffset(file, line); off >= 0 {
+		if open := strings.IndexByte(lines[start], '('); open >= 0 {
+			if end := skipCode(file, off+open+1, ')'); end <= len(file) && end > 0 && file[end-1] == ')' {
+				last := start + strings.Count(file[off:end], "\n")
+				return strings.TrimRight(strings.Join(lines[start:last+1], "\n"), "\n ")
+			}
+		}
+	}
 	indent := len(lines[start]) - len(strings.TrimLeft(lines[start], " \t"))
 	end := start + 1
-	for ; end < len(lines) && end-start < 150; end++ {
+	for ; end < len(lines) && end-start < 400; end++ {
 		l := lines[end]
 		in := len(l) - len(strings.TrimLeft(l, " \t"))
 		if strings.TrimSpace(l) != "" && in <= indent && testStartRe.MatchString(l) {
@@ -65,19 +74,17 @@ func findTest(file string, tags []string, title string, line int) (int, bool) {
 	}
 	for i, l := range lines {
 		for _, tag := range tags {
-			if at := strings.Index(l, tag); at >= 0 {
-				rest := l[at+len(tag):]
-				if rest == "" || rest[0] < '0' || rest[0] > '9' { // @CHK-1 is not @CHK-12
-					if n, ok := startAbove(i); ok {
-						return n, true
-					}
+			if hasTag(l, tag) {
+				if n, ok := startAbove(i); ok {
+					return firstTestIn(file, n), true
 				}
 			}
 		}
 	}
 	if title != "" {
 		for i, l := range lines {
-			if testStartRe.MatchString(l) && (strings.Contains(l, "'"+title+"'") || strings.Contains(l, `"`+title+`"`) || strings.Contains(l, "`"+title+"`")) {
+			// The title is on the line of "test(" or on the next line.
+			if testStartRe.MatchString(l) && testTitle(file, i+1) == title {
 				return i + 1, true
 			}
 		}
@@ -87,6 +94,46 @@ func findTest(file string, tags []string, title string, line int) (int, bool) {
 		return line, true
 	}
 	return 0, false
+}
+
+var (
+	groupStartRe = regexp.MustCompile(`^\s*(describe|test\.describe)(\.[a-zA-Z.]+)?\s*\(`)
+	// hookRe: calls of the test object that are not a test.
+	hookRe = regexp.MustCompile(`^\s*test\.(beforeEach|afterEach|beforeAll|afterAll|use|step|extend|setTimeout|describe)\b`)
+)
+
+// firstTestIn gives the line of the first test inside the group (describe)
+// that starts at the line, or the line itself when it is a test. A tag on a
+// group is a tag of its tests; testgem links the case to the first one, as a
+// Playwright report does.
+func firstTestIn(file string, line int) int {
+	lines := strings.Split(file, "\n")
+	if line < 1 || line > len(lines) || !groupStartRe.MatchString(lines[line-1]) {
+		return line
+	}
+	end := line - 1 + strings.Count(testCode(file, line), "\n")
+	for j := line; j <= end && j < len(lines); j++ {
+		if testStartRe.MatchString(lines[j]) && !groupStartRe.MatchString(lines[j]) && !hookRe.MatchString(lines[j]) {
+			return j + 1
+		}
+	}
+	return line
+}
+
+// hasTag says if the text holds the tag (for example @CHK-1). @CHK-1 is not
+// in "@CHK-12", but it is in "@CHK-1:2" (a tag for data row 2).
+func hasTag(text, tag string) bool {
+	for from := 0; ; {
+		at := strings.Index(text[from:], tag)
+		if at < 0 {
+			return false
+		}
+		rest := text[from+at+len(tag):]
+		if rest == "" || rest[0] < '0' || rest[0] > '9' {
+			return true
+		}
+		from += at + len(tag)
+	}
 }
 
 // lastTitle gives the name of the test itself from "file › group › name".
@@ -255,225 +302,17 @@ func (s *Server) syncProject(ctx context.Context, projectID int64) ([]string, er
 		}
 	}
 
-	// 3. The code of the automated cases.
-	rows, err = s.pool.Query(ctx, `
-		select id, number, code_file, coalesce(code_line, 0), code_hash, code_text, code_title,
-		       (select v.version from case_versions v where v.id = test_cases.current_version_id)
-		from test_cases
-		where project_id = $1 and automation = 'automated' and review_state = 'accepted' and archived_at is null and code_file <> ''
-		order by number`, projectID)
+	// 3. The code of the tests.
+	codeMsgs, nCode, err := s.syncCode(ctx, projectID, gh, repo, key, oldKeys)
 	if err != nil {
 		return nil, err
 	}
-	type auto struct {
-		ID                int64
-		Number            int
-		File              string
-		Line              int
-		Hash, Text, Title string
-		Version           int // the current version of the case
-	}
-	cases, err := pgx.CollectRows(rows, pgx.RowToStructByPos[auto])
-	if err != nil {
-		return nil, err
-	}
-	files := map[string]string{}
-	missing := map[string]bool{}
-	for _, c := range cases {
-		if _, ok := files[c.File]; ok || missing[c.File] {
-			continue
-		}
-		text, err := gh.File(ctx, repo, c.File)
-		switch {
-		case errors.Is(err, github.ErrNotFound):
-			missing[c.File] = true
-		case err != nil:
-			// Not "gone": GitHub did not answer. Skip this file in this sync.
-			msgs = append(msgs, fmt.Sprintf("testgem cannot read %s: %v", c.File, err))
-			files[c.File] = ""
-		default:
-			files[c.File] = text
-		}
-	}
-	// When no test file at all is in the repository, the cause is the setup
-	// (a wrong repository, or wrong paths), not that every test was removed.
-	found := 0
-	for _, text := range files {
-		if text != "" {
-			found++
-		}
-	}
-	everFound := false // a case that was compared with its code before
-	for _, c := range cases {
-		everFound = everFound || c.Hash != ""
-	}
-	setupFault := found == 0 && len(missing) > 0 && !everFound
-	if setupFault {
-		var one string
-		for f := range missing {
-			one = f
-			break
-		}
-		msgs = append(msgs, fmt.Sprintf("testgem found none of the %d test files in %s (for example %s). Check that this is the repository with the Playwright tests, and that the reporter is version 0.2 or newer: it sends paths from the top folder of the repository.", len(missing), repo, one))
-	}
-
-	// gone proposes to make the case manual. It gives true when a proposal
-	// waits in the inbox after the call.
-	gone := func(c auto, why string) (bool, error) {
-		busy, err := s.hasOpenWork(ctx, projectID, "-", "-", "", `payload->>'type' = 'deleted' and (payload->>'case_number')::int = $5`, c.Number)
-		if err != nil || busy {
-			return busy, err
-		}
-		// A person rejected this proposal for this file (the test moved, or
-		// the next report links it again). It stays rejected until a newer
-		// Playwright result says that the test is there again.
-		var rejected bool
-		if err := s.pool.QueryRow(ctx, `
-			select exists(select 1 from ai_suggestions g where g.project_id = $1 and g.status = 'rejected' and g.decided_by is not null
-			              and g.payload->>'type' = 'deleted' and (g.payload->>'case_number')::int = $2 and g.payload->>'file' = $3
-			              and not exists (select 1 from run_results rr join run_items i on i.id = rr.run_item_id
-			                              where i.case_id = $4 and rr.source = 'playwright' and rr.executed_at > g.decided_at))`,
-			projectID, c.Number, c.File, c.ID).Scan(&rejected); err != nil || rejected {
-			return false, err
-		}
-		if _, err := s.pool.Exec(ctx, `update test_cases set sync_state = 'drifted' where id = $1`, c.ID); err != nil {
-			return false, err
-		}
-		title := fmt.Sprintf("The test of %s-%d is not in the code any more", key, c.Number)
-		return true, s.addSuggestion(ctx, projectID, "drift", title, why, c.File, "", "", nil, sugPayload{Type: "deleted", CaseNumber: c.Number, File: c.File})
-	}
-	drifted, driftedOff, removed := 0, 0, 0
-	for _, c := range cases {
-		if missing[c.File] {
-			if !setupFault {
-				waits, err := gone(c, "The file "+c.File+" is not in the repository.")
-				if err != nil {
-					return nil, err
-				}
-				if waits {
-					removed++
-				}
-			}
-			continue
-		}
-		text := files[c.File]
-		if text == "" {
-			continue
-		}
-		// Find the test by its tag or title. The stored line can be old.
-		tags := []string{fmt.Sprintf("@%s-%d", key, c.Number)}
-		for _, k := range oldKeys {
-			tags = append(tags, fmt.Sprintf("@%s-%d", k, c.Number))
-		}
-		line, ok := findTest(text, tags, c.Title, c.Line)
-		if !ok {
-			waits, err := gone(c, fmt.Sprintf("testgem cannot find a test with the tag %s or the title \"%s\" in %s.", tags[0], c.Title, c.File))
-			if err != nil {
-				return nil, err
-			}
-			if waits {
-				removed++
-			}
-			continue
-		}
-		if line != c.Line {
-			if _, err := s.pool.Exec(ctx, `update test_cases set code_line = $2 where id = $1`, c.ID, line); err != nil {
-				return nil, err
-			}
-		}
-		// The test is in the code. A "the test is gone" proposal that waits
-		// is out of date. testgem drops it (no decided_by), so it is not a
-		// reject by a person and it can come again.
-		if _, err := s.pool.Exec(ctx, `
-			update ai_suggestions set status = 'rejected', decided_at = now(),
-				why = why || ' (Dropped: testgem found the test in the code again.)'
-			where project_id = $1 and status = 'pending' and payload->>'type' = 'deleted' and (payload->>'case_number')::int = $2`,
-			projectID, c.Number); err != nil {
-			return nil, err
-		}
-		code := testCode(text, line)
-		h := hashOf(code)
-		switch {
-		case c.Hash == "":
-			// First look at this test. It is the base for later comparisons.
-			if _, err := s.pool.Exec(ctx, `update test_cases set code_hash = $2, code_text = $3, sync_state = 'in_sync' where id = $1`, c.ID, h, code); err != nil {
-				return nil, err
-			}
-		case c.Hash != h:
-			if _, err := s.pool.Exec(ctx, `update test_cases set sync_state = 'drifted' where id = $1 and sync_state <> 'drifted'`, c.ID); err != nil {
-				return nil, err
-			}
-			if !aiOn {
-				driftedOff++
-				continue
-			}
-			busy, err := s.hasOpenWork(ctx, projectID, "drift_case", "case_id", c.ID,
-				`payload->>'type' = 'update' and payload->>'ver_source' = 'code_drift' and (payload->>'case_number')::int = $5`, c.Number)
-			if err != nil {
-				return nil, err
-			}
-			// After an undo the case stays "drifted" on purpose. The same
-			// change is not proposed again. The same goes for a proposal that
-			// a person rejected, while the case is at the version that the
-			// proposal was for. (A proposal that testgem dropped has no
-			// decided_by; its task is in the queue again.) A task that failed
-			// waits for "Try again" in Admin › AI, which shows it for 7 days.
-			var undone bool
-			if err := s.pool.QueryRow(ctx, `
-				select exists(select 1 from ai_suggestions where project_id = $1
-				              and payload->>'code_hash' = $2 and (payload->>'case_number')::int = $3
-				              and (status = 'undone' or (status = 'rejected' and decided_by is not null
-				                                         and (payload->>'base_version')::int = $4)))
-				    or exists(select 1 from ai_jobs where project_id = $1 and kind = 'drift_case' and status = 'failed'
-				              and finished_at > now() - interval '7 days'
-				              and payload->>'case_id' = $5::text and payload->>'new_hash' = $2)`,
-				projectID, h, c.Number, c.Version, fmt.Sprint(c.ID)).Scan(&undone); err != nil {
-				return nil, err
-			}
-			if busy || undone {
-				continue
-			}
-			if err := s.enqueue(ctx, "drift_case", projectID, nil, jobPayload{CaseID: c.ID, OldCode: c.Text, Code: code, NewHash: h}); err != nil {
-				return nil, err
-			}
-			drifted++
-		default:
-			// The code is the code that the case was compared with. A case
-			// that is "drifted" got there because the test was not found one
-			// time, because of a code change that someone took back, or
-			// because of an undo. In the first two cases it is in sync again,
-			// and an update proposal for that code change is out of date.
-			if _, err := s.pool.Exec(ctx, `
-				with back as (
-					update test_cases set sync_state = 'in_sync' where id = $1 and sync_state = 'drifted'
-					  -- After an undo of the update for this code, the case and
-					  -- the test differ on purpose. That case stays "drifted".
-					  and not exists (select 1 from ai_suggestions g where g.project_id = $2 and g.status = 'undone'
-					                  and g.payload->>'type' = 'update' and g.payload->>'ver_source' = 'code_drift'
-					                  and (g.payload->>'case_number')::int = $3 and g.payload->>'code_hash' = $4))
-				update ai_suggestions set status = 'rejected', decided_at = now(),
-					why = why || ' (Dropped: the code of the test is the same as before again.)'
-				where project_id = $2 and status = 'pending' and payload->>'type' = 'update'
-				  and payload->>'ver_source' = 'code_drift' and (payload->>'case_number')::int = $3`,
-				c.ID, projectID, c.Number, h); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if driftedOff > 0 {
-		msgs = append(msgs, fmt.Sprintf("The code of %d %s changed. The AI is off, so no one checked the cases. Add an AI key in Admin › AI.", driftedOff, plural(driftedOff, "test", "tests")))
-	}
-	if removed > 0 {
-		msgs = append(msgs, fmt.Sprintf("%d %s not in the code any more. See the AI inbox.", removed, plural(removed, "test is", "tests are")))
-	}
-	if drifted > 0 {
-		msgs = append(msgs, fmt.Sprintf("The code of %d %s changed. The AI checks if the cases must change.", drifted, plural(drifted, "test", "tests")))
-	}
+	msgs = append(msgs, codeMsgs...)
 	if _, err := s.pool.Exec(ctx, `update projects set synced_at = now() where id = $1`, projectID); err != nil {
 		return nil, err
 	}
 	if len(msgs) == 0 {
-		msgs = append(msgs, fmt.Sprintf("All in sync with %s. testgem checked %d linked issues and %d automated cases.", repo, len(issues), len(cases)))
+		msgs = append(msgs, fmt.Sprintf("All in sync with %s. testgem checked %d linked issues and %d automated cases.", repo, len(issues), nCode))
 	}
 	return msgs, nil
 }
@@ -689,8 +528,8 @@ func (s *Server) draftUnlinked(ctx context.Context, projectID int64, runNumber i
 	if len(tests) == 0 {
 		return
 	}
-	var repoURL string
-	_ = s.pool.QueryRow(ctx, `select repo_url from projects where id = $1`, projectID).Scan(&repoURL)
+	var repoURL, branch string
+	_ = s.pool.QueryRow(ctx, `select repo_url, code_branch from projects where id = $1`, projectID).Scan(&repoURL, &branch)
 	gh, _ := s.githubClient(ctx)
 	repo, hasRepo := github.ParseRepo(repoURL)
 	files := map[string]string{}
@@ -699,7 +538,7 @@ func (s *Server) draftUnlinked(ctx context.Context, projectID int64, runNumber i
 		if gh != nil && hasRepo {
 			text, ok := files[t.File]
 			if !ok {
-				text, _ = gh.File(ctx, repo, t.File)
+				text, _ = gh.File(ctx, repo, t.File, branch)
 				files[t.File] = text
 			}
 			if p.Code = testCode(text, t.Line); p.Code != "" {

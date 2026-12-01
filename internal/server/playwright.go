@@ -49,6 +49,24 @@ func caseNumbers(t api.PlaywrightTest, keys []string) map[int][]int {
 	return out
 }
 
+// pickReported gives the test of a case that the report links: a test in the
+// file that the case has now, else the first by file and line.
+func pickReported(tests []api.PlaywrightTest, curFile string) api.PlaywrightTest {
+	tests = slices.Clone(tests)
+	slices.SortStableFunc(tests, func(a, b api.PlaywrightTest) int {
+		if a.File != b.File {
+			return strings.Compare(a.File, b.File)
+		}
+		return a.Line - b.Line
+	})
+	for _, t := range tests {
+		if t.File == curFile {
+			return t
+		}
+	}
+	return tests[0]
+}
+
 // sameTest says if two entries are the same Playwright test in the same
 // browser. A CI job that runs again reports the same tests again.
 func sameTest(a, b api.PlaywrightTest) bool {
@@ -198,13 +216,26 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			// The case has a Playwright test now. Remember where the test is.
-			first := hits[0].test
+			// The order is the one of the code sync, so that the two do not
+			// change the link back and forth: the file that the case has now,
+			// then by file and line.
+			var curFile string
+			if err := tx.QueryRow(ctx, `select code_file from test_cases where id = $1`, caseID).Scan(&curFile); err != nil {
+				return err
+			}
+			reported := make([]api.PlaywrightTest, len(hits))
+			for i, h := range hits {
+				reported[i] = h.test
+			}
+			first := pickReported(reported, curFile)
 			if _, err := tx.Exec(ctx, `
-				update test_cases set automation = 'automated', code_file = $2, code_line = $3, code_title = $4,
-					sync_state = case when sync_state = 'drifted' and code_file = $2 then 'drifted' else 'in_sync' end,
+				update test_cases set automation = 'automated', code_file = $2, code_line = $3, code_title = $4, code_kind = $5,
 					-- A test in another file is another test: compare from new.
+					sync_state = case when code_file = $2 then sync_state else 'in_sync' end,
+					code_compare = case when code_file = $2 then code_compare else '' end,
+					code_steps = case when code_file = $2 then code_steps else '[]' end,
 					code_hash = case when code_file = $2 then code_hash else '' end
-				where id = $1`, caseID, first.File, first.Line, lastTitle(first.Title)); err != nil {
+				where id = $1`, caseID, first.File, first.Line, lastTitle(first.Title), codeKind(first.File)); err != nil {
 				return err
 			}
 

@@ -3,13 +3,10 @@ package server
 import (
 	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/testgem/testgem/internal/api"
-	"github.com/testgem/testgem/internal/github"
 )
 
 // The read-only views of one case: its place in the folder, its test code and
@@ -41,47 +38,6 @@ func (s *Server) caseNeighbors(w http.ResponseWriter, r *http.Request) {
 	}
 	if archived {
 		out.Position = 0 // an archived case is not in the list
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// githubFileURL gives the address of a file of the repository on GitHub, or
-// "" when the project has no GitHub repository.
-func githubFileURL(repoURL, file string, line *int) string {
-	repo, ok := github.ParseRepo(repoURL)
-	if !ok || file == "" {
-		return ""
-	}
-	u := "https://github.com/" + repo + "/blob/HEAD/" + strings.TrimPrefix(file, "/")
-	if line != nil && *line > 0 {
-		u += "#L" + strconv.Itoa(*line)
-	}
-	return u
-}
-
-func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
-	p := currentProject(r)
-	var out api.CaseCode
-	err := s.pool.QueryRow(r.Context(), `
-		select code_file, code_line, code_title, code_text, sync_state from test_cases where project_id = $1 and number = $2`,
-		p.ID, caseNumber(r)).Scan(&out.File, &out.Line, &out.Title, &out.Code, &out.SyncState)
-	if errors.Is(err, pgx.ErrNoRows) {
-		respondErr(w, r, errStatus(http.StatusNotFound, "No such test case."))
-		return
-	}
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-	out.URL = githubFileURL(p.RepoURL, out.File, out.Line)
-	if hideSecrets(r.Context(), currentUser(r).Role) && out.Code != "" {
-		// A viewer never gets a secret test data value, also not inside the code.
-		secrets, err := s.secretValues(r.Context(), p.ID)
-		if err != nil {
-			fail(w, r, err)
-			return
-		}
-		out.Code = scrub(out.Code, secrets)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

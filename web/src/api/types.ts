@@ -158,6 +158,24 @@ export interface Project {
    */
   auto_quarantine: boolean;
   /**
+   * CodeBranch is the branch that testgem reads the test code from. Empty:
+   * the default branch of the repository.
+   */
+  code_branch: string;
+  /**
+   * PlaywrightDirs and GherkinDirs are the folders of the repository with
+   * Playwright tests and with Gherkin .feature files. testgem finds the
+   * @KEY-n tags in them.
+   */
+  playwright_dirs: string[];
+  gherkin_dirs: string[];
+  /**
+   * ComparePlaywright and CompareGherkin say if testgem compares the steps
+   * of the code with the steps of the case, for each kind of test.
+   */
+  compare_playwright: boolean;
+  compare_gherkin: boolean;
+  /**
    * MyRole is the role of the member who asks, in this project.
    */
   my_role: Role;
@@ -248,6 +266,15 @@ export interface ProjectUpdate {
   environments: string[] | null;
   auto_quarantine: boolean | null;
   setup_hidden: boolean | null;
+  /**
+   * The place of the test code. A lead or an admin of the install changes
+   * them, as the repository.
+   */
+  code_branch: string | null;
+  playwright_dirs: string[] | null;
+  gherkin_dirs: string[] | null;
+  compare_playwright: boolean | null;
+  compare_gherkin: boolean | null;
 }
 /**
  * KeyCheck is the answer to "can I use this project key?".
@@ -360,6 +387,11 @@ export interface Case extends CaseContent {
   automation: string; // manual | automated
   review_state: string; // draft | accepted
   sync_state: string; // none | in_sync | drifted
+  /**
+   * CodeCompare says if the code of the test follows the steps:
+   * "" (not compared yet), off, no_steps, same, differs, gone.
+   */
+  code_compare: string;
   code_file: string;
   code_line: number /* int */ | null;
   archived: boolean;
@@ -384,6 +416,7 @@ export interface CaseSummary {
   automation: string;
   review_state: string;
   sync_state: string;
+  code_compare: string; // as Case.CodeCompare
   owner: UserRef | null;
   step_count: number /* int */;
   row_count: number /* int */;
@@ -521,14 +554,49 @@ export interface CaseCode {
   line: number /* int */ | null;
   title: string; // the title of the test in the code
   /**
+   * Kind is "playwright", "gherkin", or "" when no test is linked.
+   */
+  kind: string;
+  /**
    * Code is empty when testgem did not read the code yet.
    */
   code: string;
   sync_state: string;
   /**
+   * Compare is the result of the compare of the steps:
+   * "" (not compared yet), "off", "no_steps", "same", "differs", "gone".
+   */
+  compare: string;
+  /**
+   * Warning says that the tag of the case is in more than one test.
+   */
+  warning: string;
+  /**
+   * Rows put the steps of the case next to the steps of the code, one row
+   * for each place. Empty when the code has no steps.
+   */
+  rows: CodeRow[];
+  /**
    * URL is the file on GitHub, or empty when the project has no repository.
    */
   url: string;
+}
+/**
+ * CodeStep is one step: of the code, or of a case with its shared steps
+ * written out.
+ */
+export interface CodeStep {
+  action: string;
+  expected: string;
+}
+/**
+ * CodeRow is one place in the compare. Case or Code is null when that side
+ * has fewer steps.
+ */
+export interface CodeRow {
+  case: CodeStep | null;
+  code: CodeStep | null;
+  same: boolean;
 }
 /**
  * CaseRunResult is the result of a case in one run.

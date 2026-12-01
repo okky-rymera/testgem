@@ -75,6 +75,18 @@ func driftApp(t *testing.T) (*app, *fakeGitHub) {
 	return a, gh
 }
 
+// specSteps is specV1 with one step name: the step that the fake AI writes
+// for an update from the code. The case of driftApp does not follow it.
+var specSteps = strings.Replace(specV1, "  await page.getByRole('button', { name: 'Pay now' }).click()",
+	"  await test.step('Select Pay now and wait for the payment frame', async () => {\n    await page.getByRole('button', { name: 'Pay now' }).click()\n  })", 1)
+
+// codeUpdate asks for "Update from the code" for CHK-1, and runs the AI.
+func (a *app) codeUpdate(t *testing.T) {
+	t.Helper()
+	a.must(202, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil)
+	a.srv.WorkAll(ctx)
+}
+
 func (g *fakeGitHub) set(path, text string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -86,55 +98,13 @@ func (g *fakeGitHub) set(path, text string) {
 }
 
 // A proposal that a person rejected must not come back at the next sync.
+// (A change of the test code makes no proposal: TestCodeSteps.)
 func TestRejectedProposalsStayRejected(t *testing.T) {
 	a, gh := driftApp(t)
-	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{Rules: map[string]api.AIRule{"drift": {Mode: "ask"}}}, nil)
-	changed := strings.Replace(specV1, ".click()", ".click()\n  await page.getByText('Ready').waitFor()", 1)
-
-	// The test code changes. The AI proposes an update, a person rejects it.
-	gh.set("tests/checkout.spec.ts", changed)
-	a.sync(t)
-	in := a.inbox(t, "CHK", "")
-	if len(in.Items) != 1 || in.Items[0].AcceptLabel != "Update case" {
-		t.Fatalf("drift proposal: %+v", in.Items)
-	}
-	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/reject", in.Items[0].ID), nil, nil)
-	calls := a.ai.calls
-	a.sync(t)
-	a.sync(t)
-	if in = a.inbox(t, "CHK", ""); len(in.Items) != 0 || a.ai.calls != calls {
-		t.Fatalf("after a reject the sync asked the AI again: %d proposals, %d more model calls", len(in.Items), a.ai.calls-calls)
-	}
-
-	// The case gets a new version. The reject was for the old one, so the
-	// sync asks again.
-	var c api.Case
-	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
-	edit := c.CaseContent
-	edit.Steps = append(edit.Steps, api.Step{Kind: api.StepInline, Action: "Open the order page.", Expected: "The order is there."})
-	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: edit}, nil)
-	a.sync(t)
-	if in = a.inbox(t, "CHK", ""); len(in.Items) != 1 {
-		t.Fatalf("after the case changed the sync must ask again: %d proposals", len(in.Items))
-	}
-	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/reject", in.Items[0].ID), nil, nil)
-
-	// A drift task that failed is not started again at each sync.
-	a.ai.mode = "bad"
-	gh.set("tests/checkout.spec.ts", strings.Replace(changed, "Ready", "Done", 1))
-	a.sync(t)
-	jobs := a.count(t, `select count(*) from ai_jobs where kind = 'drift_case'`)
-	a.sync(t)
-	a.sync(t)
-	if n := a.count(t, `select count(*) from ai_jobs where kind = 'drift_case'`); n != jobs {
-		t.Fatalf("a failed drift task was added again: %d tasks, want %d", n, jobs)
-	}
-	a.ai.mode = ""
-
 	// The test goes away. A person rejects "the test is gone".
 	gh.set("tests/checkout.spec.ts", "import { test } from '@playwright/test'\n")
 	a.sync(t)
-	in = a.inbox(t, "CHK", "")
+	in := a.inbox(t, "CHK", "")
 	if len(in.Items) != 1 || in.Items[0].AcceptLabel != "Mark manual" {
 		t.Fatalf("'the test is gone' proposal: %+v", in.Items)
 	}
@@ -388,12 +358,13 @@ func TestOneTestForTwoDataRows(t *testing.T) {
 // An undo of an AI change must not remove the changes that people made after it.
 func TestUndoKeepsLaterEdits(t *testing.T) {
 	a, gh := driftApp(t)
-	gh.set("tests/checkout.spec.ts", strings.Replace(specV1, ".click()", ".click()\n  await page.getByText('Ready').waitFor()", 1))
-	a.sync(t) // the default rule accepts the code drift update: version 2
+	gh.set("tests/checkout.spec.ts", specSteps)
+	a.sync(t)
+	a.codeUpdate(t) // the default rule accepts the update from the code: version 2
 	var c api.Case
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
 	if c.Version != 2 {
-		t.Fatalf("the drift update must make version 2, got %d", c.Version)
+		t.Fatalf("the update from the code must make version 2, got %d", c.Version)
 	}
 	edit := c.CaseContent
 	edit.Steps = append(edit.Steps, api.Step{Kind: api.StepInline, Action: "Open the order page.", Expected: "The order is there."})

@@ -250,7 +250,11 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 			vid, i, row.RowKey, row.Values)
 	}
 	b.Queue(`update test_cases set current_version_id = $2 where id = $1`, caseID, vid)
-	return tx.SendBatch(ctx, b).Close()
+	if err := tx.SendBatch(ctx, b).Close(); err != nil {
+		return err
+	}
+	// The steps changed: compare them with the code of the test again.
+	return recheckCode(ctx, tx, caseID)
 }
 
 // loadContent reads the content of one version.
@@ -671,7 +675,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		select c.number, v.title, c.folder_id, v.priority, v.tags, c.automation, c.review_state, c.sync_state,
+		select c.number, v.title, c.folder_id, v.priority, v.tags, c.automation, c.review_state, c.sync_state, c.code_compare,
 		       u.id, u.name,
 		       (select count(*) from case_version_steps s where s.version_id = v.id),
 		       case when v.data_set_id is null then (select count(*) from case_version_rows x where x.version_id = v.id)
@@ -689,7 +693,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		var ownerID *int64
 		var ownerName *string
 		err := row.Scan(&c.Number, &c.Title, &c.FolderID, &c.Priority, &c.Tags, &c.Automation, &c.ReviewState,
-			&c.SyncState, &ownerID, &ownerName, &c.StepCount, &c.RowCount, &c.UpdatedAt, &c.Quarantined, &c.LastRuns)
+			&c.SyncState, &c.CodeCompare, &ownerID, &ownerName, &c.StepCount, &c.RowCount, &c.UpdatedAt, &c.Quarantined, &c.LastRuns)
 		if ownerID != nil {
 			c.Owner = &api.UserRef{ID: *ownerID, Name: *ownerName}
 		}
@@ -791,13 +795,13 @@ func (s *Server) readCase(ctx context.Context, p api.Project, number int, viewer
 	var vid int64
 	var ownerName *string
 	err := s.pool.QueryRow(ctx, `
-		select c.folder_id, c.automation, c.review_state, c.sync_state, c.code_file, c.code_line,
+		select c.folder_id, c.automation, c.review_state, c.sync_state, c.code_compare, c.code_file, c.code_line,
 		       c.archived_at is not null, v.id, v.version, v.created_at, u.name,
 		       (select count(*) from case_versions x where x.case_id = c.id), c.quarantined_at is not null
 		from test_cases c join case_versions v on v.id = c.current_version_id
 		left join users u on u.id = v.owner_id
 		where c.project_id = $1 and c.number = $2`, p.ID, number).Scan(
-		&c.FolderID, &c.Automation, &c.ReviewState, &c.SyncState, &c.CodeFile, &c.CodeLine,
+		&c.FolderID, &c.Automation, &c.ReviewState, &c.SyncState, &c.CodeCompare, &c.CodeFile, &c.CodeLine,
 		&c.Archived, &vid, &c.Version, &c.UpdatedAt, &ownerName, &c.Versions, &c.Quarantined)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, errStatus(http.StatusNotFound, "No such test case.")

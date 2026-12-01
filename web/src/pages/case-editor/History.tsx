@@ -23,7 +23,7 @@ import { ago, daysLeft, formatDateTime } from '@/lib/helpers'
 const sourceName: Record<string, string> = {
   edit: 'Edit',
   case_draft: 'Case draft',
-  code_drift: 'Code drift',
+  code_drift: 'Update from the code',
   story_change: 'Story change',
   shared_step: 'Shared step',
   restore: 'Restore',

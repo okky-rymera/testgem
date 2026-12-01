@@ -77,7 +77,7 @@ function Card({ title, text, aside, children }: { title: string; text?: string; 
 
 const ruleInfo: [string, string, string][] = [
   ['label', 'Failure labels', 'Labels run results as product bug, test issue or environment. Does not change cases or code.'],
-  ['drift', 'Code drift updates', 'Rewrites a case to match its Playwright test. The old version stays in the case history.'],
+  ['drift', 'Updates from the code', 'Rewrites a case to match its test code, when a person asks for “Update the case from the code”. The old version stays in the case history.'],
   ['draft', 'Case drafts and coverage gaps', 'Adds new cases to the project.'],
   ['stale', 'Story changes', 'Edits a case after its linked GitHub issue changed.'],
   ['dup', 'Shared steps and duplicates', 'Can change many cases at once, so a person always reviews these.'],

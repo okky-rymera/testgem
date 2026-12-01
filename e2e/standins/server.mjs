@@ -5,10 +5,14 @@
 // Each stand-in has control addresses under /__ that the tests use to set
 // its data and to read what testgem sent.
 
+import { createHash } from 'node:crypto'
 import http from 'node:http'
 
 const AI_PORT = Number(process.env.E2E_AI_PORT || 8790)
 const GITHUB_PORT = Number(process.env.E2E_GITHUB_PORT || 8791)
+
+/** The hash of a file content, as GitHub gives one for each file. */
+const blobSHA = (text) => createHash('sha1').update(text).digest('hex')
 
 function readBody(req) {
   return new Promise((resolve) => {
@@ -228,7 +232,20 @@ const ghServer = http.createServer(async (req, res) => {
     const found = gh.issues[issue[1]]
     return found ? send(res, 200, found) : send(res, 404, { message: 'Not Found' })
   }
-  if (req.method === 'GET' && path.startsWith(`${REPO}/commits/`)) return gh.head ? send(res, 200, { sha: gh.head }) : send(res, 404, { message: 'Not Found' })
+  // With no commit set, the default branch has the commit "main".
+  if (req.method === 'GET' && path.startsWith(`${REPO}/commits/`)) return send(res, 200, { sha: gh.head || 'main' })
+  // The list of files of a commit (each commit has the files of now), and a file by the hash of its content.
+  if (req.method === 'GET' && path.startsWith(`${REPO}/git/trees/`))
+    return send(res, 200, {
+      truncated: false,
+      tree: Object.entries(gh.files).map(([p, text]) => ({ path: p, type: 'blob', sha: blobSHA(text), size: Buffer.byteLength(text) })),
+    })
+  if (req.method === 'GET' && path.startsWith(`${REPO}/git/blobs/`)) {
+    const sha = path.slice(`${REPO}/git/blobs/`.length)
+    const text = Object.values(gh.files).find((t) => blobSHA(t) === sha)
+    if (text === undefined) return send(res, 404, { message: 'Not Found' })
+    return send(res, 200, { encoding: 'base64', content: Buffer.from(text).toString('base64') })
+  }
   if (req.method === 'GET' && path.startsWith(`${REPO}/compare/`))
     return send(res, 200, { files: gh.changed.map((filename) => ({ filename, status: 'modified' })) })
   if (req.method === 'GET' && path.startsWith(`${REPO}/contents/`)) {

@@ -221,7 +221,7 @@ var jobNames = map[string]string{
 	"draft_issue":     "case draft from an issue",
 	"draft_test":      "case draft from a Playwright test",
 	"triage_run":      "failure labels",
-	"drift_case":      "code drift check",
+	"drift_case":      "update from the code",
 	"stale_case":      "story change check",
 	"suggest_rows":    "data rows",
 	"check_criteria":  "acceptance check",

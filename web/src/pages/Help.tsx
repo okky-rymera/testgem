@@ -144,7 +144,10 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>Each save makes a new version. The History tab shows what changed, and "Restore" adds a new version with the old content.</li>
               <li>A save with no change makes no version.</li>
               <li>When another member saved a newer version, testgem refuses your save and asks you to load the new version first.</li>
-              <li>The Code tab shows the Playwright test of the case. The Results tab shows the case in its last 50 runs.</li>
+              <li>
+                The Automation tab shows the automated test of the case (Playwright or Gherkin), with its steps next to the steps of the case. The Results tab shows the case in
+                its last 50 runs.
+              </li>
               <li>The arrows at the top go to the previous and the next case of the same folder.</li>
             </ul>
             <H>The case list</H>
@@ -345,7 +348,10 @@ J  K           next and previous case
         summary: 'A tag on the test names its case.',
         body: (
           <>
-            <p>Give a test the tag of its case. The next report makes the case "Automated".</p>
+            <p>
+              Give a test the tag of its case. The next sync finds the tag in the test folders of the project settings, and the case becomes "Automated". A Playwright report
+              links the test too.
+            </p>
             <Block label="A test with the tag of a case">{`test('pays with a saved card', { tag: '@CHK-128' }, async ({ page }) => {
   // …
 })`}</Block>
@@ -354,6 +360,18 @@ J  K           next and previous case
                 <Code>@CHK-128:2</Code> reports for data row 2 of the case. <Code>@CHK-128</Code> reports for each row.
               </li>
               <li>One test can have tags for more than one case or row.</li>
+              <li>
+                A tag on a <Code>test.describe</Code> line counts for each test of the group in a report. For the steps, testgem links the case to the first test of the
+                group.
+              </li>
+              <li>
+                A Gherkin scenario (in a <Code>.feature</Code> file) has the tag on the line above <Code>Scenario:</Code>. A tag on the{' '}
+                <Code>Feature:</Code> line counts for each scenario of the file.
+              </li>
+              <li>
+                Keep the tag of a case in one test. When it is in more than one test, the case shows a warning, and testgem uses the first test by file name and line. Tags for
+                data rows (<Code>@CHK-128:1</Code>, <Code>@CHK-128:2</Code>) are no problem.
+              </li>
               <li>A test with no tag shows on the Automation page as "a test with no case". The AI drafts a case for it when it has a key.</li>
               <li>A case is "flaky" when, in its last 10 runs, a test passed only after a retry, or the result changed between passed and failed 3 times or more.</li>
               <li>
@@ -366,18 +384,58 @@ J  K           next and previous case
       },
       {
         id: 'github',
-        title: 'GitHub: issues, code and drift',
+        title: 'GitHub: issues and test code',
         summary: 'testgem reads your repository. It does not write to it.',
         body: (
           <>
-            <p>An admin sets a personal access token in Admin › Integrations. A lead sets the repository of a project in the project settings. Then testgem:</p>
+            <p>An admin sets a personal access token in Admin › Integrations. A lead or an admin of the install sets the repository of a project in the project settings. Then testgem:</p>
             <ul>
               <li>Links GitHub issues to a case, and shows their title and state.</li>
               <li>Drafts cases for the open issues with the story label of the project that have no case.</li>
-              <li>Reads the code of each test with a case. When the code changes and the case does not, the case is "Drifted", and the AI proposes an update of the case.</li>
+              <li>Reads the test code of the project, and compares the steps of each test with the steps of its case.</li>
               <li>Files a bug as a GitHub issue from a failed result.</li>
             </ul>
-            <p>The sync runs every 15 minutes. "Sync now" on the Automation page runs it at once. testgem does not start CI runs and does not open pull requests.</p>
+            <p>The sync runs every 15 minutes. "Sync now" on the Automation page or in the project settings runs it at once. testgem does not start CI runs and does not open pull requests.</p>
+          </>
+        ),
+      },
+      {
+        id: 'test-code',
+        title: 'Does the code follow the steps?',
+        summary: 'testgem puts the steps of a test next to the steps of its case.',
+        body: (
+          <>
+            <p>
+              In the project settings, "Test code" says which branch testgem reads (empty: the default branch), the folders with Playwright tests, and the folders with
+              Gherkin <Code>.feature</Code> files. testgem keeps a copy of each file and reads a file from GitHub again only when it changed.
+            </p>
+            <ul>
+              <li>
+                Playwright: each <Code>test.step('…')</Code> name is a step. It must have the words of the action of the case step at the same place. The expected result is not
+                compared.
+              </li>
+              <li>
+                Gherkin: a <Code>Given</Code> or <Code>When</Code> line is the action of a step. The <Code>Then</Code> lines after it (and the <Code>And</Code> or{' '}
+                <Code>But</Code> lines after them) are its expected result, one line each. The steps of a <Code>Background</Code> come first.
+              </li>
+              <li>
+                These differences do not count: upper and lower case, spaces, the kind of quote, the punctuation at the end, and <Code>{'<name>'}</Code> or{' '}
+                <Code>{'${name}'}</Code> in place of <Code>{'{name}'}</Code>. A shared step counts as its lines.
+              </li>
+              <li>
+                A case whose code follows its steps shows "Follows steps". A case whose code does not follow its steps is "Drifted", and so is a case whose test testgem
+                cannot find. The Automation tab of the case shows the rows that differ.
+              </li>
+              <li>The compare runs at each sync, and at once when the case, a shared step that it uses, or a compare switch changes. It makes no call to the AI.</li>
+              <li>
+                Each kind has a switch in the project settings. With the switch off, a test of that kind is linked and shown, but not compared. A test with no step names is
+                not compared either.
+              </li>
+              <li>
+                "Update the case from the code" asks the AI to change the case so that it says what the test does. The proposal comes to the AI inbox, with the rule "Updates
+                from the code" of Admin › AI. testgem never changes the test code.
+              </li>
+            </ul>
           </>
         ),
       },

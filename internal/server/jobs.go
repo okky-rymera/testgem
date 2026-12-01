@@ -40,8 +40,9 @@ type jobPayload struct {
 	CaseIDs []int64 `json:"case_ids,omitempty"`
 	// pick_cases
 	RunTypeID int64 `json:"run_type_id,omitempty"`
-	// drift_case, stale_case
-	CaseID  int64  `json:"case_id,omitempty"`
+	// drift_case (a person asked for "Update from the code"), stale_case
+	CaseID int64 `json:"case_id,omitempty"`
+	// OldCode is for old tasks only: testgem does not write it any more.
 	OldCode string `json:"old_code,omitempty"`
 	NewHash string `json:"new_hash,omitempty"`
 }
@@ -493,7 +494,7 @@ File: %s
 
 <<<CODE
 %s
-CODE>>>`, p.TestTitle, p.File, code)
+CODE>>>`, p.TestTitle, p.File, modelCode(code))
 	if err := call.ask(ctx, writerRules, user, caseSc, &out); err != nil {
 		return err
 	}
@@ -723,17 +724,18 @@ func cutBytes(s string, n int) string {
 	return s[:n]
 }
 
-// ---- Job: update a case after its test or its issue changed ----------------
+// ---- Job: update a case from its test code, or after its issue changed ----
 
 func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 	p := j.Payload
 	var number, version int
 	var vid int64
-	var key, file string
+	var key, file, code, codeKind, compare, automation string
+	var codeSteps []api.CodeStep
 	err := s.pool.QueryRow(ctx, `
-		select c.number, v.version, v.id, pr.key, c.code_file
+		select c.number, v.version, v.id, pr.key, c.code_file, c.code_text, c.code_kind, c.code_steps, c.code_compare, c.automation
 		from test_cases c join case_versions v on v.id = c.current_version_id join projects pr on pr.id = c.project_id
-		where c.id = $1 and c.archived_at is null`, p.CaseID).Scan(&number, &version, &vid, &key, &file)
+		where c.id = $1 and c.archived_at is null`, p.CaseID).Scan(&number, &version, &vid, &key, &file, &code, &codeKind, &codeSteps, &compare, &automation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the case was removed
 	}
@@ -750,9 +752,18 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 	var now strings.Builder
 	fmt.Fprintf(&now, "Title: %s\nPreconditions: %s\nSteps:\n", content.Title, content.Preconditions)
 	for i, st := range content.Steps {
-		if st.Kind == api.StepShared {
+		switch {
+		case st.Kind == api.StepShared && j.Kind == "drift_case":
+			// The compare counts a shared step as its lines, so the model
+			// must see them to match the step names of the code.
+			fmt.Fprintf(&now, "%d. [shared step %d: %s] (it counts as %d step names, its lines:", i+1, *st.SharedNumber, st.Shared.Title, len(st.Shared.Steps))
+			for _, l := range st.Shared.Steps {
+				fmt.Fprintf(&now, " \"%s\";", l.Action)
+			}
+			fmt.Fprintf(&now, " to keep it, give one step with shared_number %d and empty action and expected)\n", *st.SharedNumber)
+		case st.Kind == api.StepShared:
 			fmt.Fprintf(&now, "%d. [shared step %d: %s] (keep this step: give shared_number %d and empty action and expected)\n", i+1, *st.SharedNumber, st.Shared.Title, *st.SharedNumber)
-		} else {
+		default:
 			fmt.Fprintf(&now, "%d. %s => %s\n", i+1, st.Action, st.Expected)
 		}
 	}
@@ -774,21 +785,28 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 	})
 	var user, verSource, kind, source, url string
 	if j.Kind == "drift_case" {
+		if compare == "same" {
+			// A person changed the case to follow the code while the task
+			// waited (a waiting proposal is asked again after each new
+			// version). Nothing to do, and no model call.
+			return nil
+		}
+		if code == "" || compare == "gone" || automation != "automated" || file == "" {
+			// The test went away while the task waited.
+			return &aiNoAnswer{"testgem has no test of this case in the code any more."}
+		}
 		verSource, kind = "code_drift", "drift"
-		source = file + " · the test code changed"
-		user = fmt.Sprintf(`The Playwright test of this test case changed. Decide if the steps of the case must change to match the new test.
-Set "changed" to false when the case still says what the test does (for example after a refactor or a new locator).
+		source = file + " · update from the code"
+		p.NewHash = hashOf(code)
+		user = fmt.Sprintf(`A person asked to change this test case so that it says what its automated test does.
+Set "changed" to false only when the case says exactly what the test does already.
 When "changed" is true, give ALL steps of the case as they must be now, and say in "summary" what you changed in 10 words or less.
-
+%s
 The test case now:
 %s
-<<<OLD_CODE
+<<<CODE
 %s
-OLD_CODE>>>
-
-<<<NEW_CODE
-%s
-NEW_CODE>>>`, now.String(), orNone(p.OldCode), p.Code)
+CODE>>>`, codeStepRules(codeKind, codeSteps), now.String(), modelCode(code))
 	} else {
 		verSource, kind = "story_change", "stale"
 		source, url = fmt.Sprintf("GitHub issue #%d · %s", p.Issue.Number, p.Issue.Title), p.Issue.URL
@@ -807,10 +825,10 @@ ISSUE>>>`, now.String(), p.Text)
 	}
 	if !out.Changed || len(out.Steps) == 0 {
 		if j.Kind == "drift_case" {
-			// The code changed, the meaning did not. The case is in sync.
-			_, err = s.pool.Exec(ctx, `update test_cases set sync_state = 'in_sync', code_hash = $2, code_text = $3 where id = $1`, p.CaseID, p.NewHash, p.Code)
+			// The person asked for this: say why nothing comes.
+			return &aiNoAnswer{"The AI found nothing to change: the case already says what the test does."}
 		}
-		return err
+		return nil
 	}
 	next := content
 	next.Steps = nil
@@ -827,11 +845,30 @@ ISSUE>>>`, now.String(), p.Text)
 			RedoKind: j.Kind, Redo: &p})
 }
 
-func orNone(s string) string {
-	if s == "" {
-		return "(testgem did not store the old code)"
+// codeStepRules tells the model how the steps of the case must follow the
+// step names of the code, so that the compare finds them the same after the
+// accept.
+func codeStepRules(kind string, steps []api.CodeStep) string {
+	if len(steps) == 0 {
+		return "The test has no step names. Write the steps from what the code does.\n"
 	}
-	return s
+	var b strings.Builder
+	b.WriteString("The test has step names. Give one case step for each step name, in the same order, and no other steps. Use each step name as the action, with the same words.\n")
+	b.WriteString("A shared step of the case counts as all its lines, one step name each. Keep a shared step only when its lines are the step names at that place, in that order. Else write its lines as normal steps.\n")
+	if kind == "gherkin" {
+		b.WriteString("The expected result of a step is its Then lines, one line each, with the same words.\n")
+	} else {
+		b.WriteString("Write the expected result of each step from the checks in the code of that step.\n")
+	}
+	b.WriteString("The step names:\n")
+	for i, st := range steps {
+		fmt.Fprintf(&b, "%d. %s", i+1, st.Action)
+		if st.Expected != "" {
+			fmt.Fprintf(&b, " => %s", strings.ReplaceAll(st.Expected, "\n", " / "))
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 // hasOpenWork says if a job or a proposal for the same thing waits already,
@@ -849,4 +886,11 @@ func (s *Server) hasOpenWork(ctx context.Context, projectID int64, jobKind, jobF
 func (s *Server) WorkAll(ctx context.Context) {
 	for s.workOne(ctx) {
 	}
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(testgem did not store the old code)"
+	}
+	return s
 }

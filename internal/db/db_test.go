@@ -6,11 +6,15 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 )
 
 func migrationFiles(t *testing.T) []string {
@@ -127,5 +131,97 @@ func TestOpenErrors(t *testing.T) {
 	// Port 1 has no database. The error must say which step failed.
 	if _, err := Open(ctx, "postgres://u:p@127.0.0.1:1/x?sslmode=disable&connect_timeout=2"); err == nil || !strings.HasPrefix(err.Error(), "ping database: ") {
 		t.Errorf("a database that is not there: %v, want a \"ping database\" error", err)
+	}
+}
+
+// The migration 0026 (test code and steps) on a database with data of the
+// version before: the waiting code drift proposals and tasks go away, a case
+// with a waiting "the test is gone" is "gone", and the other drifted cases
+// are compared again at the next sync.
+func TestCodeStepsMigrationOnOldData(t *testing.T) {
+	ctx := context.Background()
+	const name = "testgem_db_unit_0026"
+	admin, err := pgx.Connect(ctx, adminURL())
+	if err != nil {
+		t.Skipf("no test database (%v). Run `make db`.", err)
+	}
+	drop := func() {
+		if _, err := admin.Exec(ctx, `drop database if exists `+name+` with (force)`); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { drop(); admin.Close(ctx) })
+	drop()
+	if _, err := admin.Exec(ctx, `create database `+name); err != nil {
+		t.Skipf("the database user cannot make a database for this test: %v", err)
+	}
+	u, _ := url.Parse(adminURL())
+	u.Path = "/" + name
+	pool, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, mustSub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 25); err != nil {
+		t.Fatal(err)
+	}
+	// Data of version 25: four automated cases. CHK-1 drifted with a waiting
+	// update, CHK-2 drifted with a waiting "the test is gone", CHK-3 in sync,
+	// CHK-4 manual. A queued and a failed drift task, and a done one.
+	for _, q := range []string{
+		`insert into projects (key, name) values ('CHK', 'Checkout')`,
+		`insert into test_cases (project_id, number, automation, sync_state, code_file) values
+			(1, 1, 'automated', 'drifted', 'tests/a.spec.ts'), (1, 2, 'automated', 'drifted', 'tests/b.spec.ts'),
+			(1, 3, 'automated', 'in_sync', 'tests/c.spec.ts'), (1, 4, 'manual', 'none', '')`,
+		`insert into ai_suggestions (project_id, kind, title, payload) values
+			(1, 'drift', 'Update CHK-1', '{"type": "update", "case_number": 1, "ver_source": "code_drift"}'),
+			(1, 'drift', 'The test of CHK-2 is gone', '{"type": "deleted", "case_number": 2, "file": "tests/b.spec.ts"}'),
+			(1, 'stale', 'Update CHK-3', '{"type": "update", "case_number": 3, "ver_source": "story_change"}')`,
+		`insert into ai_jobs (kind, project_id, status) values ('drift_case', 1, 'queued'), ('drift_case', 1, 'failed'), ('drift_case', 1, 'done'), ('stale_case', 1, 'queued')`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("the migration on old data: %v", err)
+	}
+	type row struct {
+		Number              int
+		Sync, Compare, Kind string
+	}
+	rows, err := pool.Query(ctx, `select number, sync_state, code_compare, code_kind from test_cases order by number`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []row{{1, "in_sync", "", "playwright"}, {2, "drifted", "gone", "playwright"}, {3, "in_sync", "", "playwright"}, {4, "none", "", ""}}
+	if !slices.Equal(got, want) {
+		t.Errorf("cases after the migration:\n got %+v\nwant %+v", got, want)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `select status from ai_suggestions where title = 'Update CHK-1'`).Scan(&status); err != nil || status != "rejected" {
+		t.Errorf("the waiting code drift update must be dropped: %q %v", status, err)
+	}
+	var pending int
+	if err := pool.QueryRow(ctx, `select count(*) from ai_suggestions where status = 'pending'`).Scan(&pending); err != nil || pending != 2 {
+		t.Errorf("'the test is gone' and the story update must still wait: %d %v", pending, err)
+	}
+	var jobs []string
+	rows, err = pool.Query(ctx, `select kind || ':' || status from ai_jobs order by id`)
+	if err == nil {
+		jobs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil || !slices.Equal(jobs, []string{"drift_case:done", "stale_case:queued"}) {
+		t.Errorf("tasks after the migration: %v %v", jobs, err)
 	}
 }

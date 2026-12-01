@@ -21,12 +21,13 @@ func (a *app) tester(t *testing.T) *client {
 // the undo in the AI inbox: a tester cannot undo a change to a case.
 func TestTesterCannotUndoFromTheHistory(t *testing.T) {
 	a, gh := driftApp(t)
-	gh.set("tests/checkout.spec.ts", strings.Replace(specV1, ".click()", ".click()\n  await page.getByText('Ready').waitFor()", 1))
-	a.sync(t) // the default rule accepts the code drift update: version 2
+	gh.set("tests/checkout.spec.ts", specSteps)
+	a.sync(t)
+	a.codeUpdate(t) // the default rule accepts the update from the code: version 2
 	var c api.Case
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
-	if c.Version != 2 {
-		t.Fatalf("the drift update must make version 2, got %d", c.Version)
+	if c.Version != 2 || c.SyncState != "in_sync" {
+		t.Fatalf("the update from the code must make version 2, in sync: %d %s", c.Version, c.SyncState)
 	}
 	lena := a.tester(t)
 	lena.must(403, "POST", "/api/projects/CHK/cases/1/versions/2/undo", nil, nil)
@@ -38,7 +39,7 @@ func TestTesterCannotUndoFromTheHistory(t *testing.T) {
 	if c.Version != 3 {
 		t.Fatalf("an admin's undo must make version 3, got %d", c.Version)
 	}
-	// After an undo the case and its test differ. The case stays "drifted",
+	// After an undo the steps do not follow the code. The case is "drifted",
 	// also after the next sync.
 	a.sync(t)
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
@@ -244,25 +245,6 @@ func TestCaseIsInSyncAgainWhenItsTestIsBack(t *testing.T) {
 	a.sync(t)
 	if in = a.inbox(t, "CHK", ""); len(in.Items) != 1 || in.Items[0].AcceptLabel != "Mark manual" {
 		t.Fatalf("the test went away again: %+v", in.Items)
-	}
-}
-
-// A code change that someone takes back before a person decided: the case is
-// in sync again and the update proposal goes away.
-func TestCodeChangeTakenBack(t *testing.T) {
-	a, gh := driftApp(t)
-	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{Rules: map[string]api.AIRule{"drift": {Mode: "ask"}}}, nil)
-	gh.set("tests/checkout.spec.ts", strings.Replace(specV1, ".click()", ".click()\n  await page.getByText('Ready').waitFor()", 1))
-	a.sync(t)
-	if in := a.inbox(t, "CHK", ""); len(in.Items) != 1 || in.Items[0].AcceptLabel != "Update case" {
-		t.Fatalf("drift proposal: %+v", in.Items)
-	}
-	gh.set("tests/checkout.spec.ts", specV1)
-	a.sync(t)
-	var c api.Case
-	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
-	if in := a.inbox(t, "CHK", ""); c.SyncState != "in_sync" || len(in.Items) != 0 {
-		t.Fatalf("after the code change was taken back: %s, %d proposals", c.SyncState, len(in.Items))
 	}
 }
 

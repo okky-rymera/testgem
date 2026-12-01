@@ -389,6 +389,18 @@ export const useCaseNeighbors = (key: string, number: number | null) =>
 export const useCaseCode = (key: string, number: number) =>
   useQuery({ queryKey: ['case-code', key, number], queryFn: () => api<CaseCode>('GET', `/projects/${key}/cases/${number}/code`) })
 
+/** Asks the AI to change the case so that it says what its test code does. The proposal comes to the AI inbox. */
+export function useCodeUpdate(key: string, number: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<Queued>('POST', `/projects/${key}/cases/${number}/code-update`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['ai-status'] })
+      qc.invalidateQueries({ queryKey: ['inbox', key] })
+    },
+  })
+}
+
 export const useCaseResults = (key: string, number: number | null) =>
   useQuery({
     queryKey: ['case-results', key, number],
@@ -401,7 +413,8 @@ function useCaseChanged(key: string) {
   const qc = useQueryClient()
   return (c: Case) => {
     qc.setQueryData(['case', key, c.number], c)
-    for (const k of ['cases', 'case-versions', 'case-neighbors', 'data-sets', 'folders', 'tags', 'shared', 'shared-usage', 'project'])
+    // case-code: the steps of the case are compared with the code of its test.
+    for (const k of ['cases', 'case-versions', 'case-neighbors', 'case-code', 'data-sets', 'folders', 'tags', 'shared', 'shared-usage', 'project'])
       qc.invalidateQueries({ queryKey: [k, key] })
     qc.invalidateQueries({ queryKey: ['projects'] })
   }
@@ -484,7 +497,8 @@ export function useSaveShared(key: string) {
         : api<SharedStep>('PUT', `/projects/${key}/shared-steps/${number}`, in_),
     onSuccess: () => {
       // A shared step shows inside cases, so the open cases must reload too.
-      for (const k of ['shared', 'case', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
+      // Its lines count in the compare of the cases with their code.
+      for (const k of ['shared', 'case', 'cases', 'case-code', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
     },
   })
 }

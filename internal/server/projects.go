@@ -233,12 +233,14 @@ const projectSelect = `
 	       (select count(*) from ai_suggestions g where g.project_id = p.id and (g.status = 'pending' or (g.notice and g.seen_at is null and g.status = 'auto_accepted'))),
 	       coalesce((select array_agg(a.key order by a.created_at) from project_key_aliases a where a.project_id = p.id), '{}'),
 	       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null),
-	       p.created_at, p.environments, p.visibility, p.auto_quarantine
+	       p.created_at, p.environments, p.visibility, p.auto_quarantine,
+	       p.code_branch, p.playwright_dirs, p.gherkin_dirs, p.compare_playwright, p.compare_gherkin
 	from projects p`
 
 func scanProject(row pgx.Row) (api.Project, error) {
 	var p api.Project
-	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt, &p.Environments, &p.Visibility, &p.AutoQuarantine)
+	err := row.Scan(&p.ID, &p.Key, &p.Name, &p.GroupID, &p.RepoURL, &p.Archived, &p.StoryLabel, &p.SyncedAt, &p.InboxCount, &p.OldKeys, &p.CaseCount, &p.CreatedAt, &p.Environments, &p.Visibility, &p.AutoQuarantine,
+		&p.CodeBranch, &p.PlaywrightDirs, &p.GherkinDirs, &p.ComparePlaywright, &p.CompareGherkin)
 	return p, err
 }
 
@@ -475,13 +477,15 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	// The key, the repository, the group and the archive are for a lead or an
-	// admin of the install. A member who is a lead in this project only can
-	// change its name, story label, environments and members. The repository
-	// decides what testgem reads with the GitHub token of the install.
+	// The key, the repository, the place of the test code, the group and the
+	// archive are for a lead or an admin of the install. A member who is a
+	// lead in this project only can change its name, story label,
+	// environments and members. The repository, the branch and the folders
+	// decide what testgem reads with the GitHub token of the install.
+	codePlace := in.CodeBranch != nil || in.PlaywrightDirs != nil || in.GherkinDirs != nil || in.ComparePlaywright != nil || in.CompareGherkin != nil
 	if own := installRole(r); own != api.RoleAdmin && own != api.RoleLead &&
-		(in.Key != nil || in.RepoURL != nil || in.NoGroup || in.GroupID != nil || in.Archived != nil) {
-		writeError(w, http.StatusForbidden, "Only a lead or an admin of the install can change the key, the repository, the group or the archive state of a project.")
+		(in.Key != nil || in.RepoURL != nil || in.NoGroup || in.GroupID != nil || in.Archived != nil || codePlace) {
+		writeError(w, http.StatusForbidden, "Only a lead or an admin of the install can change the key, the repository, the test code settings, the group or the archive state of a project.")
 		return
 	}
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
@@ -497,6 +501,41 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.RepoURL != nil {
 			if _, err := tx.Exec(ctx, `update projects set repo_url = $2 where id = $1`, p.ID, strings.TrimSpace(*in.RepoURL)); err != nil {
+				return err
+			}
+		}
+		if in.CodeBranch != nil {
+			branch := strings.TrimSpace(*in.CodeBranch)
+			if strings.ContainsAny(branch, " ~^:?*[\\") || strings.Contains(branch, "..") || len(branch) > 200 {
+				return errField("code_branch", "This is not a branch name. Leave it empty for the default branch.")
+			}
+			if _, err := tx.Exec(ctx, `update projects set code_branch = $2 where id = $1`, p.ID, branch); err != nil {
+				return err
+			}
+		}
+		for _, d := range []struct {
+			field, column string
+			dirs          *[]string
+		}{{"playwright_dirs", "playwright_dirs", in.PlaywrightDirs}, {"gherkin_dirs", "gherkin_dirs", in.GherkinDirs}} {
+			if d.dirs == nil {
+				continue
+			}
+			dirs, err := cleanDirs(*d.dirs)
+			if err != nil {
+				return errField(d.field, err.Error())
+			}
+			if _, err := tx.Exec(ctx, `update projects set `+d.column+` = $2 where id = $1`, p.ID, dirs); err != nil {
+				return err
+			}
+		}
+		if in.ComparePlaywright != nil || in.CompareGherkin != nil {
+			if _, err := tx.Exec(ctx, `
+				update projects set compare_playwright = coalesce($2, compare_playwright), compare_gherkin = coalesce($3, compare_gherkin)
+				where id = $1`, p.ID, in.ComparePlaywright, in.CompareGherkin); err != nil {
+				return err
+			}
+			// The switch decides the result of the compare: compare again now.
+			if err := recheckProject(ctx, tx, p.ID); err != nil {
 				return err
 			}
 		}

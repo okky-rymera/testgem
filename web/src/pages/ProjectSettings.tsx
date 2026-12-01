@@ -3,14 +3,30 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { canManage, useDeleteProject, useGroups, useInstallRole, useKeyCheck, useMe, useProject, useProjectAccess, useSaveProjectAccess, useUpdateProject, useUsers } from '@/api/hooks'
+import {
+  canManage,
+  useDeleteProject,
+  useGroups,
+  useInstallRole,
+  useKeyCheck,
+  useMe,
+  useProject,
+  useProjectAccess,
+  useSaveProjectAccess,
+  useSync,
+  useUpdateProject,
+  useUsers,
+} from '@/api/hooks'
 import type { Project, ProjectMemberSet, Role } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { keyStatus, roleName, useDebounced } from '@/lib/helpers'
 
 import { RunTypes } from './RunTypes'
@@ -120,6 +136,8 @@ function Settings({ project }: { project: Project }) {
             </div>
           )}
         </form>
+
+        <TestCode key={[project.code_branch, ...project.playwright_dirs, '|', ...project.gherkin_dirs, project.compare_playwright, project.compare_gherkin].join('\n')} project={project} readOnly={installOnly} />
 
         <Members projectKey={project.key} readOnly={readOnly} />
 
@@ -300,6 +318,92 @@ function MembersForm(props: { projectKey: string; readOnly: boolean; saved: { vi
         </div>
       )}
     </section>
+  )
+}
+
+/** Where testgem reads the test code of the project, and if it compares the steps. */
+function TestCode({ project, readOnly }: { project: Project; readOnly: boolean }) {
+  const update = useUpdateProject(project.key)
+  const sync = useSync(project.key)
+  const [branch, setBranch] = useState(project.code_branch)
+  const [pwDirs, setPWDirs] = useState(project.playwright_dirs.join('\n'))
+  const [ghDirs, setGHDirs] = useState(project.gherkin_dirs.join('\n'))
+  const [comparePW, setComparePW] = useState(project.compare_playwright)
+  const [compareGH, setCompareGH] = useState(project.compare_gherkin)
+  const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter((l) => l !== '')
+
+  function save(e: FormEvent) {
+    e.preventDefault()
+    // The promise, not the callbacks of mutate: the saved values show this part again from the start.
+    update
+      .mutateAsync({ code_branch: branch, playwright_dirs: lines(pwDirs), gherkin_dirs: lines(ghDirs), compare_playwright: comparePW, compare_gherkin: compareGH })
+      .then(() => toast.success('Saved. The folders and the branch count from the next sync.'))
+      .catch((err) => toast.error(errorText(err)))
+  }
+
+  return (
+    <form onSubmit={save} className="flex flex-col gap-5" aria-labelledby="test-code-title">
+      <div className="flex flex-col gap-1">
+        <h2 id="test-code-title" className="font-display text-xl font-semibold">
+          Test code
+        </h2>
+        <p className="text-[13px] text-ink-soft">
+          testgem reads these folders of the repository at each sync. A test with the tag of a case (for example{' '}
+          <span className="font-mono">@{project.key}-12</span>) is linked to that case, and the case becomes automated.
+        </p>
+      </div>
+      <Field id="cbranch" label="Branch (optional)" hint="The branch with the tests. Empty: the default branch of the repository. “AI picks cases” reads this branch too.">
+        <Input id="cbranch" value={branch} disabled={readOnly} onChange={(e) => setBranch(e.target.value)} placeholder="main" className="max-w-xs font-mono" />
+      </Field>
+      <Field id="cpw" label="Playwright folders" hint="One folder for each line, from the top folder of the repository. For example: tests/Playwright/specs">
+        <Textarea id="cpw" value={pwDirs} disabled={readOnly} onChange={(e) => setPWDirs(e.target.value)} rows={2} className="max-w-md font-mono" placeholder="tests/e2e" />
+      </Field>
+      <Field id="cgh" label="Gherkin folders" hint="Folders with .feature files. One folder for each line.">
+        <Textarea id="cgh" value={ghDirs} disabled={readOnly} onChange={(e) => setGHDirs(e.target.value)} rows={2} className="max-w-md font-mono" placeholder="tests/features" />
+      </Field>
+      <div className="flex flex-col gap-3">
+        <div className="flex items-start gap-2.5">
+          <Checkbox id="ccpw" className="mt-0.5" checked={comparePW} disabled={readOnly} onCheckedChange={(on) => setComparePW(on === true)} />
+          <div className="flex flex-col gap-0.5">
+            <Label htmlFor="ccpw">Compare the steps of Playwright tests</Label>
+            <span className="text-[13px] text-muted-foreground">
+              Each <span className="font-mono">test.step()</span> name must have the words of the action of the case step at the same place.
+            </span>
+          </div>
+        </div>
+        <div className="flex items-start gap-2.5">
+          <Checkbox id="ccgh" className="mt-0.5" checked={compareGH} disabled={readOnly} onCheckedChange={(on) => setCompareGH(on === true)} />
+          <div className="flex flex-col gap-0.5">
+            <Label htmlFor="ccgh">Compare the steps of Gherkin scenarios</Label>
+            <span className="text-[13px] text-muted-foreground">
+              A Given or When line is the action of a step. The Then lines after it are its expected result.
+            </span>
+          </div>
+        </div>
+      </div>
+      {readOnly ? (
+        <p className="text-[13px] text-muted-foreground">Only a lead or an admin of the install can change where testgem reads the test code.</p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={update.isPending}>
+            Save test code settings
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={sync.isPending}
+            onClick={() =>
+              sync.mutateAsync().then(
+                (r) => toast.success(r.messages.join(' ')),
+                (err) => toast.error(errorText(err)),
+              )
+            }
+          >
+            {sync.isPending ? 'Syncing…' : 'Sync now'}
+          </Button>
+        </div>
+      )}
+    </form>
   )
 }
 

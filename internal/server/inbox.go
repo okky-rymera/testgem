@@ -316,15 +316,6 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		if err := insertVersion(ctx, tx, id, version+1, content, sharedIDs, aiMeta(p.VerSource, summary, "", user)); err != nil {
 			return res, err
 		}
-		if p.VerSource == "code_drift" {
-			code := ""
-			if p.Redo != nil {
-				code = p.Redo.Code
-			}
-			if _, err := tx.Exec(ctx, `update test_cases set sync_state = 'in_sync', code_hash = $2, code_text = $3 where id = $1`, id, p.CodeHash, code); err != nil {
-				return res, err
-			}
-		}
 		if err := supersede(ctx, tx, g.ProjectID, p.CaseNumber, g.ID); err != nil {
 			return res, err
 		}
@@ -333,7 +324,8 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 	case "deleted":
 		err := tx.QueryRow(ctx, `
 			with old as (select id, code_file, code_line from test_cases where project_id = $1 and number = $2 for update)
-			update test_cases c set automation = 'manual', sync_state = 'none', code_file = '', code_line = null, code_hash = ''
+			update test_cases c set automation = 'manual', sync_state = 'none', code_file = '', code_line = null, code_hash = '',
+				code_kind = '', code_compare = '', code_steps = '[]', code_warning = ''
 			from old where c.id = old.id returning old.code_file, old.code_line`, g.ProjectID, p.CaseNumber).Scan(&res.OldFile, &res.OldLine)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return res, errStatus(http.StatusConflict, "The case is not there any more. Reject this proposal.")
@@ -464,16 +456,15 @@ func undoSuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, us
 		if err := supersede(ctx, tx, g.ProjectID, p.CaseNumber, 0); err != nil {
 			return err
 		}
-		if p.VerSource == "code_drift" {
-			// The case and its test differ again. The old code hash stays, so
-			// the sync does not propose the same change a second time.
-			_, err = tx.Exec(ctx, `update test_cases set sync_state = 'drifted' where id = $1`, id)
-		}
-		return err
+		// The new version compared the steps with the code again
+		// (insertVersion): an undo of an "Update from the code" shows the
+		// case as different from its code again.
+		return nil
 	case "deleted":
+		// The test is still not in the code: the next sync says so again.
 		_, err := tx.Exec(ctx, `
-			update test_cases set automation = 'automated', code_file = $3, code_line = $4
-			where project_id = $1 and number = $2`, g.ProjectID, p.CaseNumber, g.Result.OldFile, g.Result.OldLine)
+			update test_cases set automation = 'automated', code_file = $3, code_line = $4, code_kind = $5, code_compare = 'gone', sync_state = 'drifted'
+			where project_id = $1 and number = $2`, g.ProjectID, p.CaseNumber, g.Result.OldFile, g.Result.OldLine, codeKind(g.Result.OldFile))
 		return err
 	}
 	return errStatus(http.StatusConflict, "This kind of proposal has no undo. Change it by hand.")

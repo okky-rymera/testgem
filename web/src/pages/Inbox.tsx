@@ -19,7 +19,7 @@ const kinds: [string, string, string][] = [
   ['stale', 'Story changes', 'Story changed'],
   ['label', 'Failure labels', 'Failure label'],
   ['dup', 'Duplicates', 'Duplicate'],
-  ['drift', 'Code drift', 'Code drift'],
+  ['drift', 'Test code', 'Test code'],
 ]
 const kindName = Object.fromEntries(kinds.map(([k, , one]) => [k, one]))
 

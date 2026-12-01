@@ -1,0 +1,555 @@
+package server
+
+// The steps of a test in the code, and the compare with the steps of a case.
+//
+// A Playwright test gives its steps as test.step('name', …) calls. The name is
+// the action of a step; the expected result is not compared.
+//
+// A Gherkin scenario gives its steps as lines. A Given or When line is the
+// action of a new step. A Then line, and each And, But or * line after it, is
+// a line of the expected result of the step before. A Then line with no step
+// before it is a step with an empty action.
+
+import (
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+// ---- A small reader of JavaScript and TypeScript ---------------------------
+
+// skipString gives the index after the string literal that starts at i (a
+// quote character). A template literal can hold ${…} with more code inside.
+func skipString(s string, i int) int {
+	q := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch {
+		case s[j] == '\\':
+			j++
+		case q == '`' && s[j] == '$' && j+1 < len(s) && s[j+1] == '{':
+			j = skipCode(s, j+2, '}')
+		case s[j] == q:
+			return j + 1
+		case s[j] == '\n' && q != '`':
+			return j // a line ends a plain string: the code is broken, stop here
+		}
+	}
+	return len(s)
+}
+
+// skipComment gives the index after a comment that starts at i, or i when no
+// comment starts there.
+func skipComment(s string, i int) int {
+	if i+1 >= len(s) || s[i] != '/' {
+		return i
+	}
+	switch s[i+1] {
+	case '/':
+		if end := strings.IndexByte(s[i:], '\n'); end >= 0 {
+			return i + end
+		}
+		return len(s)
+	case '*':
+		if end := strings.Index(s[i+2:], "*/"); end >= 0 {
+			return i + 2 + end + 2
+		}
+		return len(s)
+	}
+	return i
+}
+
+// regexAt says if a regex literal (for example /You're in/) starts at i. A
+// "/" is a division after a name, a number or a ")" or "]"; at each other
+// place it starts a regex.
+func regexAt(s string, i int) bool {
+	if s[i] != '/' || (i+1 < len(s) && (s[i+1] == '/' || s[i+1] == '*')) {
+		return false
+	}
+	j := i - 1
+	for j >= 0 && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
+		j--
+	}
+	if j < 0 {
+		return true
+	}
+	c := s[j]
+	if c == ')' || c == ']' || c == '}' || c == '\'' || c == '"' || c == '`' {
+		return false
+	}
+	if isIdent(c) && c != '.' {
+		// After a name it is a division, except after a word such as "return".
+		end := j + 1
+		for j >= 0 && isIdent(s[j]) && s[j] != '.' {
+			j--
+		}
+		switch s[j+1 : end] {
+		case "return", "typeof", "case", "in", "of", "void", "delete", "throw", "new", "await", "yield":
+			return true
+		}
+		return false
+	}
+	return true
+}
+
+// skipRegex gives the index after the regex literal that starts at i, with
+// its flags. A "/" inside [...] does not end it. A line end stops it.
+func skipRegex(s string, i int) int {
+	inClass := false
+	for j := i + 1; j < len(s); j++ {
+		switch c := s[j]; {
+		case c == '\\':
+			j++
+		case c == '\n':
+			return i + 1 // not a regex after all: read on from the next character
+		case c == '[':
+			inClass = true
+		case c == ']':
+			inClass = false
+		case c == '/' && !inClass:
+			j++
+			for j < len(s) && unicode.IsLetter(rune(s[j])) {
+				j++
+			}
+			return j
+		}
+	}
+	return i + 1
+}
+
+// skipCode reads code from i until the close character at the same level,
+// and gives the index after it (or the end of the text).
+func skipCode(s string, i int, close byte) int {
+	open := map[byte]byte{')': '(', '}': '{', ']': '['}[close]
+	depth := 0
+	for i < len(s) {
+		if j := skipComment(s, i); j != i {
+			i = j
+			continue
+		}
+		c := s[i]
+		switch {
+		case c == '\'' || c == '"' || c == '`':
+			i = skipString(s, i)
+			continue
+		case c == '/' && regexAt(s, i):
+			i = skipRegex(s, i)
+			continue
+		case c == open:
+			depth++
+		case c == close:
+			if depth == 0 {
+				return i + 1
+			}
+			depth--
+		}
+		i++
+	}
+	return len(s)
+}
+
+// stringAt reads the string literal that starts at i, after spaces. It gives
+// the text with the escapes taken out, and false when no string starts there.
+func stringAt(s string, i int) (string, bool) {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
+		i++
+	}
+	if i >= len(s) || (s[i] != '\'' && s[i] != '"' && s[i] != '`') {
+		return "", false
+	}
+	end := skipString(s, i)
+	if end-1 <= i || s[end-1] != s[i] {
+		return "", false
+	}
+	raw := s[i+1 : end-1]
+	var b strings.Builder
+	for j := 0; j < len(raw); j++ {
+		if raw[j] == '\\' && j+1 < len(raw) {
+			j++
+		}
+		b.WriteByte(raw[j])
+	}
+	return b.String(), true
+}
+
+// playwrightSteps gives the names of the test.step calls of one test, in
+// their order. A step inside another step is part of that step and does not
+// count.
+func playwrightSteps(code string) []api.CodeStep {
+	steps := []api.CodeStep{}
+	i := 0
+	for i < len(code) {
+		if j := skipComment(code, i); j != i {
+			i = j
+			continue
+		}
+		c := code[i]
+		if c == '\'' || c == '"' || c == '`' {
+			i = skipString(code, i)
+			continue
+		}
+		if c == '/' && regexAt(code, i) {
+			i = skipRegex(code, i)
+			continue
+		}
+		if c == 't' && (i == 0 || !isIdent(code[i-1])) && strings.HasPrefix(code[i:], "test.step") {
+			open := i + len("test.step")
+			for open < len(code) && (code[open] == ' ' || code[open] == '\t') {
+				open++
+			}
+			if open < len(code) && code[open] == '(' {
+				open++ // after the "("
+				if name, ok := stringAt(code, open); ok {
+					steps = append(steps, api.CodeStep{Action: name})
+				}
+				i = skipCode(code, open, ')') // the inner steps belong to this step
+				continue
+			}
+		}
+		i++
+	}
+	return steps
+}
+
+func isIdent(c byte) bool {
+	return c == '_' || c == '$' || c == '.' || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c))
+}
+
+// testTitle gives the title of the test that starts at the line (1-based):
+// the first string after "test(" or "it(", also when it is on the next line.
+func testTitle(file string, line int) string {
+	off := lineOffset(file, line)
+	if off < 0 {
+		return ""
+	}
+	open := strings.IndexByte(file[off:], '(')
+	if open < 0 {
+		return ""
+	}
+	t, _ := stringAt(file, off+open+1)
+	return t
+}
+
+// lineOffset gives the index of the first character of the line (1-based),
+// or -1.
+func lineOffset(file string, line int) int {
+	off := 0
+	for n := 1; n < line; n++ {
+		i := strings.IndexByte(file[off:], '\n')
+		if i < 0 {
+			return -1
+		}
+		off += i + 1
+	}
+	return off
+}
+
+// ---- Gherkin ---------------------------------------------------------------
+
+var (
+	gherkinScenarioRe = regexp.MustCompile(`^\s*(Scenario Outline|Scenario Template|Scenario|Example)\s*:\s*(.*)$`)
+	gherkinBlockRe    = regexp.MustCompile(`^\s*(Feature|Rule|Background|Examples|Scenarios)\s*:`)
+	gherkinStepRe     = regexp.MustCompile(`^\s*(Given|When|Then|And|But|\*)\s+(.*)$`)
+)
+
+// gherkinScenario is one scenario of a .feature file.
+type gherkinScenario struct {
+	Line  int    // the line of the Scenario keyword (1-based)
+	Title string // the text after "Scenario:"
+	Tags  []string
+	Code  string // the Background and the scenario, as the file has them
+	Steps []api.CodeStep
+}
+
+// parseGherkin gives the scenarios of a .feature file. The tags of the Feature
+// and of a Rule are tags of each scenario in them. The steps of a Background
+// come before the steps of each scenario after it.
+func parseGherkin(file string) []gherkinScenario {
+	lines := strings.Split(strings.ReplaceAll(file, "\r\n", "\n"), "\n")
+	var out []gherkinScenario
+	var featureTags, ruleTags, pending []string
+	var background []string // the Background lines that come before each scenario here
+	var bgFeature []string  // the Background of the feature (before the first Rule)
+	inRule := false         // a Rule with no tags has no ruleTags, so it needs its own flag
+
+	// examplesTags says if the tag line at j belongs to an Examples block
+	// (the next line that is not a tag, a comment or empty is "Examples:").
+	examplesTags := func(j int) bool {
+		for ; j < len(lines); j++ {
+			t := strings.TrimSpace(lines[j])
+			if t == "" || strings.HasPrefix(t, "@") || strings.HasPrefix(t, "#") {
+				continue
+			}
+			m := gherkinBlockRe.FindStringSubmatch(lines[j])
+			return m != nil && (m[1] == "Examples" || m[1] == "Scenarios")
+		}
+		return false
+	}
+	// blockEnd gives the index of the first line after the block that starts
+	// at i: the next tag line, scenario, rule, background or feature.
+	blockEnd := func(i int) int {
+		inDoc := false
+		for j := i + 1; j < len(lines); j++ {
+			t := strings.TrimSpace(lines[j])
+			if strings.HasPrefix(t, `"""`) || strings.HasPrefix(t, "```") {
+				inDoc = !inDoc
+				continue
+			}
+			if inDoc {
+				continue
+			}
+			if strings.HasPrefix(t, "@") && examplesTags(j) {
+				continue // the tags of an Examples block are part of the scenario
+			}
+			if strings.HasPrefix(t, "@") || gherkinScenarioRe.MatchString(lines[j]) {
+				return j
+			}
+			if m := gherkinBlockRe.FindStringSubmatch(lines[j]); m != nil && m[1] != "Examples" && m[1] != "Scenarios" {
+				return j
+			}
+		}
+		return len(lines)
+	}
+	trim := func(block []string) []string {
+		for len(block) > 0 && strings.TrimSpace(block[len(block)-1]) == "" {
+			block = block[:len(block)-1]
+		}
+		return block
+	}
+
+	for i := 0; i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		switch {
+		case t == "" || strings.HasPrefix(t, "#"):
+			continue
+		case strings.HasPrefix(t, "@"):
+			for _, f := range strings.Fields(t) {
+				if strings.HasPrefix(f, "#") {
+					break
+				}
+				pending = append(pending, f)
+			}
+			continue
+		}
+		if m := gherkinBlockRe.FindStringSubmatch(lines[i]); m != nil {
+			switch m[1] {
+			case "Feature":
+				featureTags, pending = pending, nil
+			case "Rule":
+				ruleTags, pending = pending, nil
+				inRule = true
+				background = bgFeature // a Background of another Rule does not count here
+			case "Background":
+				end := blockEnd(i)
+				block := trim(lines[i:end])
+				if inRule {
+					// The Background of the feature comes first, then the one of the Rule.
+					background = append(append([]string{}, bgFeature...), block...)
+				} else {
+					bgFeature = block
+					background = block
+				}
+				i = end - 1
+			}
+			continue
+		}
+		if m := gherkinScenarioRe.FindStringSubmatch(lines[i]); m != nil {
+			end := blockEnd(i)
+			body := trim(lines[i:end])
+			tags := append(append(append([]string{}, featureTags...), ruleTags...), pending...)
+			// The tag lines just above the scenario are part of its code.
+			first := i
+			for first > 0 && strings.HasPrefix(strings.TrimSpace(lines[first-1]), "@") {
+				first--
+			}
+			var code []string
+			if len(background) > 0 {
+				code = append(append(code, background...), "")
+			}
+			code = append(code, lines[first:i]...)
+			code = append(code, body...)
+			out = append(out, gherkinScenario{
+				Line: i + 1, Title: strings.TrimSpace(m[2]), Tags: tags,
+				Code:  strings.Join(dedent(code), "\n"),
+				Steps: gherkinSteps(append(append([]string{}, background...), body...)),
+			})
+			pending = nil
+			i = end - 1
+		}
+	}
+	return out
+}
+
+// dedent takes away the indent that all lines have.
+func dedent(lines []string) []string {
+	least := -1
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		in := len(l) - len(strings.TrimLeft(l, " \t"))
+		if least < 0 || in < least {
+			least = in
+		}
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		if len(l) >= least && least > 0 {
+			out[i] = l[least:]
+		} else {
+			out[i] = strings.TrimLeft(l, " \t")
+		}
+	}
+	return out
+}
+
+// gherkinSteps maps the step lines of a scenario to testgem steps. Tables, doc
+// strings, comments and the Examples of an outline are not steps.
+func gherkinSteps(lines []string) []api.CodeStep {
+	steps := []api.CodeStep{}
+	inThen, inDoc := false, false
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, `"""`) || strings.HasPrefix(t, "```") {
+			inDoc = !inDoc
+			continue
+		}
+		if inDoc {
+			continue
+		}
+		if m := gherkinBlockRe.FindStringSubmatch(l); m != nil && (m[1] == "Examples" || m[1] == "Scenarios") {
+			break
+		}
+		m := gherkinStepRe.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		word, text := m[1], strings.TrimSpace(m[2])
+		addExpected := func() {
+			last := &steps[len(steps)-1]
+			if last.Expected != "" {
+				last.Expected += "\n"
+			}
+			last.Expected += text
+		}
+		switch {
+		case word == "Given" || word == "When":
+			steps = append(steps, api.CodeStep{Action: text})
+			inThen = false
+		case word == "Then":
+			// A Then with no step before it is a step with an empty action.
+			if !inThen && len(steps) == 0 {
+				steps = append(steps, api.CodeStep{})
+			}
+			addExpected()
+			inThen = true
+		default: // And, But, *
+			if inThen {
+				addExpected()
+			} else {
+				steps = append(steps, api.CodeStep{Action: text})
+			}
+		}
+	}
+	return steps
+}
+
+// ---- The compare -----------------------------------------------------------
+
+var (
+	gherkinParamRe  = regexp.MustCompile(`<([^<>\s]+)>`)
+	templateParamRe = regexp.MustCompile(`\$\{\s*([^{}\s]+)\s*\}`)
+	spacesRe        = regexp.MustCompile(`\s+`)
+	quoteReplacer   = strings.NewReplacer(`"`, "'", "`", "'", "“", "'", "”", "'", "‘", "'", "’", "'")
+)
+
+// normCodeStep makes a step text ready for the compare. These differences do not
+// count: upper and lower case, spaces, the kind of quote, the punctuation at
+// the end, and the form of a parameter (<name> in Gherkin, ${name} in a
+// template string, {name} in testgem).
+func normCodeStep(s string) string {
+	s = gherkinParamRe.ReplaceAllString(s, "{$1}")
+	s = templateParamRe.ReplaceAllString(s, "{$1}")
+	s = quoteReplacer.Replace(strings.ToLower(s))
+	s = strings.TrimSpace(spacesRe.ReplaceAllString(s, " "))
+	return strings.TrimRight(s, ".!?:;, ")
+}
+
+// normLines makes each line of an expected result ready for the compare.
+// Empty lines do not count.
+func normLines(s string) []string {
+	out := []string{}
+	for _, l := range strings.Split(s, "\n") {
+		if l = normCodeStep(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// flatSteps gives the steps of a case with each shared step written out. The
+// shared steps must be attached (attachShared).
+func flatSteps(steps []api.Step) []api.CodeStep {
+	out := []api.CodeStep{}
+	for _, st := range steps {
+		if st.Kind == api.StepShared && st.Shared != nil {
+			for _, l := range st.Shared.Steps {
+				out = append(out, api.CodeStep{Action: l.Action, Expected: l.Expected})
+			}
+			continue
+		}
+		out = append(out, api.CodeStep{Action: st.Action, Expected: st.Expected})
+	}
+	return out
+}
+
+// compareSteps puts the steps of the case next to the steps of the code, one
+// row for each place. A Gherkin row also compares the expected result.
+func compareSteps(kind string, testgem, code []api.CodeStep) ([]api.CodeRow, bool) {
+	n := max(len(testgem), len(code))
+	rows := make([]api.CodeRow, n)
+	same := len(testgem) == len(code)
+	for i := range n {
+		var row api.CodeRow
+		if i < len(testgem) {
+			row.Case = &testgem[i]
+		}
+		if i < len(code) {
+			row.Code = &code[i]
+		}
+		if row.Case != nil && row.Code != nil {
+			row.Same = normCodeStep(row.Case.Action) == normCodeStep(row.Code.Action)
+			if kind == "gherkin" && row.Same {
+				row.Same = strings.Join(normLines(row.Case.Expected), "\n") == strings.Join(normLines(row.Code.Expected), "\n")
+			}
+		}
+		same = same && row.Same
+		rows[i] = row
+	}
+	return rows, same
+}
+
+// compareState gives the value of test_cases.code_compare for a test.
+func compareState(kind string, on bool, testgem, code []api.CodeStep) string {
+	switch {
+	case !on:
+		return "off"
+	case len(code) == 0:
+		return "no_steps"
+	}
+	if _, same := compareSteps(kind, testgem, code); same {
+		return "same"
+	}
+	return "differs"
+}
+
+// modelCode cuts the code of a test at 150 lines for the text for the model,
+// so that one test cannot fill the request.
+func modelCode(code string) string {
+	lines := strings.Split(code, "\n")
+	if len(lines) <= 150 {
+		return code
+	}
+	return strings.Join(lines[:150], "\n") + "\n// (testgem cut the code here: the test is longer than 150 lines)"
+}

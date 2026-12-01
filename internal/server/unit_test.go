@@ -190,10 +190,19 @@ func TestTestCode(t *testing.T) {
 			t.Errorf("line %d is not in the file, got %q", line, got)
 		}
 	}
-	// A very long test is cut at 150 lines, so that one test cannot fill the request to the model.
+	// A long test is kept to its end, so that no step is lost for the compare.
 	big := "test('big', () => {\n" + strings.Repeat("  step()\n", 400) + "})\n"
-	if n := strings.Count(testCode(big, 1), "\n") + 1; n != 150 {
-		t.Errorf("a long test gives %d lines, want 150", n)
+	if n := strings.Count(testCode(big, 1), "\n") + 1; n != 402 {
+		t.Errorf("a long test gives %d lines, want 402", n)
+	}
+	// The text for the model is cut at 150 lines, so that one test cannot fill the request.
+	if n := strings.Count(modelCode(testCode(big, 1)), "\n") + 1; n != 151 {
+		t.Errorf("the code for the model has %d lines, want 150 and a note", n)
+	}
+	// A ")" or a "}" in a string or a comment does not end the test.
+	tricky := "test('a', async () => {\n  // a ) in a comment\n  log(')')\n  log(`${x}}`)\n})\ntest('b', () => {})\n"
+	if got := testCode(tricky, 1); !strings.HasSuffix(got, "})") || strings.Contains(got, "'b'") || strings.Count(got, "\n") != 4 {
+		t.Errorf("the test with a ) in a string:\n%s", got)
 	}
 }
 
@@ -403,16 +412,19 @@ func TestDropRetypedSecrets(t *testing.T) {
 func TestGithubFileURL(t *testing.T) {
 	line := 42
 	for _, tc := range []struct {
-		repo, file string
-		line       *int
-		want       string
+		repo, branch, file string
+		line               *int
+		want               string
 	}{
-		{"https://github.com/acme/shop", "tests/pay.spec.ts", &line, "https://github.com/acme/shop/blob/HEAD/tests/pay.spec.ts#L42"},
-		{"github.com/acme/shop.git", "/tests/pay.spec.ts", nil, "https://github.com/acme/shop/blob/HEAD/tests/pay.spec.ts"},
-		{"", "tests/pay.spec.ts", &line, ""},
-		{"https://github.com/acme/shop", "", nil, ""},
+		{"https://github.com/acme/shop", "", "tests/pay.spec.ts", &line, "https://github.com/acme/shop/blob/HEAD/tests/pay.spec.ts#L42"},
+		{"github.com/acme/shop.git", "", "/tests/pay.spec.ts", nil, "https://github.com/acme/shop/blob/HEAD/tests/pay.spec.ts"},
+		{"", "", "tests/pay.spec.ts", &line, ""},
+		{"https://github.com/acme/shop", "", "", nil, ""},
+		// The branch of the project settings, and a file name with a space, "&" and "#".
+		{"acme/shop", "release/2.0", "tests/Open the Import & Export #1.feature", &line,
+			"https://github.com/acme/shop/blob/release/2.0/tests/Open%20the%20Import%20&%20Export%20%231.feature#L42"},
 	} {
-		if got := githubFileURL(tc.repo, tc.file, tc.line); got != tc.want {
+		if got := githubFileURL(tc.repo, tc.branch, tc.file, tc.line); got != tc.want {
 			t.Errorf("githubFileURL(%q, %q) = %q, want %q", tc.repo, tc.file, got, tc.want)
 		}
 	}
@@ -763,5 +775,318 @@ func TestIsTime(t *testing.T) {
 		if got := isTime(s); got != want {
 			t.Errorf("isTime(%q) = %v, want %v", s, got, want)
 		}
+	}
+}
+
+// A Playwright test as the example repository writes it: test( on its own
+// line, the title and the tag on the next lines, quotes inside a step name,
+// and a step inside a step.
+const stepSpec = `test.describe('Coupons', () => {
+  test(
+    'Wholesale customer does not see the coupon section',
+    { tag: ['@smoke-test', '@WWP-7'] },
+    async ({ page }) => {
+      await test.step('Enable the "Disable Coupons" setting', async () => {
+        await settings.set({ x: 'yes' })
+      });
+      // await test.step('Not a step: a comment', async () => {})
+      await test.step("Log in as a wholesale customer", async () => {
+        await test.step('An inner step is part of the step', async () => {})
+      });
+      await test.step(` + "`Open the ${page} page`" + `, async () => {
+        log('test.step("not a step: a string")')
+      });
+    },
+  );
+});
+`
+
+func TestPlaywrightSteps(t *testing.T) {
+	line, ok := findTest(stepSpec, []string{"@WWP-7"}, "", 0)
+	if !ok || line != 2 {
+		t.Fatalf("the test of @WWP-7 starts at line 2, got %d %v", line, ok)
+	}
+	code := testCode(stepSpec, line)
+	if !strings.HasSuffix(code, "  );") {
+		t.Errorf("the test must end at the line that closes it:\n%s", code)
+	}
+	got := playwrightSteps(code)
+	want := []api.CodeStep{
+		{Action: `Enable the "Disable Coupons" setting`},
+		{Action: "Log in as a wholesale customer"},
+		{Action: "Open the ${page} page"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("steps:\n got %+v\nwant %+v", got, want)
+	}
+	if got := playwrightSteps("test('no steps', async () => { await page.click() })"); len(got) != 0 {
+		t.Errorf("a test with no test.step has no steps: %+v", got)
+	}
+	// The title is on the line after "test(".
+	if got := testTitle(stepSpec, 2); got != "Wholesale customer does not see the coupon section" {
+		t.Errorf("title: %q", got)
+	}
+	if line, ok := findTest(stepSpec, []string{"@WWP-99"}, "Wholesale customer does not see the coupon section", 0); !ok || line != 2 {
+		t.Errorf("by a title on the next line: %d %v", line, ok)
+	}
+}
+
+func TestHasTag(t *testing.T) {
+	for text, want := range map[string]bool{
+		"@WWP-1":         true,
+		"'@WWP-1'":       true,
+		"@WWP-12":        false,
+		"@WWP-12 @WWP-1": true,
+		"@WWP-1:2":       true,
+		"no tag":         false,
+	} {
+		if got := hasTag(text, "@WWP-1"); got != want {
+			t.Errorf("hasTag(%q) = %v", text, got)
+		}
+	}
+}
+
+// A feature file as the example repository writes it.
+const featureFile = `@feature:export @area:wp-admin
+Feature: Export wholesale customers
+
+  As a store owner
+  I want to download my wholesale customers
+
+  Background:
+    Given the "admin" user logs in
+
+  @user:admin @WWP-3
+  Scenario: Exporting every wholesale customer
+    When the user navigates to the "Import & Export" page
+    And the user opens the "Export customers" tab
+    And the user exports "All wholesale customers"
+    Then the export download should ask for every wholesale role
+    And the export download should return a CSV file
+      | name | role |
+      | Ann  | wc   |
+
+  @WWP-4
+  Scenario Outline: The order type shows
+    Given a "<orderType>" order is created
+    When the user opens the orders page
+    Then the order type should show "<orderStatus>"
+    But no error shows
+    When the user opens the order
+    Then the type shows again
+    """
+    a doc string with Then inside
+    """
+
+    @examples-tag
+    Examples:
+      | orderType | orderStatus |
+      | wholesale | Wholesale   |
+
+  Scenario: No tag of its own
+    Then the page shows
+    And it has a title
+`
+
+func TestParseGherkin(t *testing.T) {
+	sc := parseGherkin(featureFile)
+	if len(sc) != 3 {
+		t.Fatalf("3 scenarios, got %d: %+v", len(sc), sc)
+	}
+	first := sc[0]
+	if first.Line != 11 || first.Title != "Exporting every wholesale customer" {
+		t.Errorf("first scenario: line %d title %q", first.Line, first.Title)
+	}
+	// The tags of the feature are tags of each scenario.
+	if !slices.Contains(first.Tags, "@WWP-3") || !slices.Contains(first.Tags, "@feature:export") || slices.Contains(first.Tags, "@WWP-4") {
+		t.Errorf("tags: %v", first.Tags)
+	}
+	if !slices.Contains(sc[2].Tags, "@area:wp-admin") || slices.Contains(sc[2].Tags, "@WWP-4") {
+		t.Errorf("the tags of the third scenario: %v", sc[2].Tags)
+	}
+	// The code has the Background, the tag line and the scenario, with no indent.
+	if !strings.HasPrefix(first.Code, "Background:\n  Given the \"admin\" user logs in\n\n@user:admin @WWP-3\nScenario: Exporting") ||
+		strings.Contains(first.Code, "Scenario Outline") {
+		t.Errorf("code of the first scenario:\n%s", first.Code)
+	}
+	// Then and the And lines after it are the expected result of the step
+	// before. The table is not a step. The Background comes first.
+	want := []api.CodeStep{
+		{Action: `the "admin" user logs in`},
+		{Action: `the user navigates to the "Import & Export" page`},
+		{Action: `the user opens the "Export customers" tab`},
+		{Action: `the user exports "All wholesale customers"`, Expected: "the export download should ask for every wholesale role\nthe export download should return a CSV file"},
+	}
+	if !reflect.DeepEqual(first.Steps, want) {
+		t.Errorf("steps of the first scenario:\n got %+v\nwant %+v", first.Steps, want)
+	}
+	// A When after a Then starts a new step. The doc string and the Examples
+	// are not steps.
+	want = []api.CodeStep{
+		{Action: `the "admin" user logs in`},
+		{Action: `a "<orderType>" order is created`},
+		{Action: "the user opens the orders page", Expected: `the order type should show "<orderStatus>"` + "\nno error shows"},
+		{Action: "the user opens the order", Expected: "the type shows again"},
+	}
+	if !reflect.DeepEqual(sc[1].Steps, want) {
+		t.Errorf("steps of the outline:\n got %+v\nwant %+v", sc[1].Steps, want)
+	}
+	if !strings.Contains(sc[1].Code, "Examples:") || !strings.Contains(sc[1].Code, "| wholesale |") {
+		t.Errorf("the code of an outline keeps its examples:\n%s", sc[1].Code)
+	}
+	// The tag of an Examples block is not a tag of the next scenario.
+	if slices.Contains(sc[2].Tags, "@examples-tag") {
+		t.Errorf("the tag of the examples went to the next scenario: %v", sc[2].Tags)
+	}
+	// A Then with no step before it (after the Background) belongs to the
+	// last Background step; a Then at the very start has an empty action.
+	if got := gherkinSteps([]string{"Then the page shows", "And it has a title", "When I click", "Then it goes"}); !reflect.DeepEqual(got, []api.CodeStep{
+		{Expected: "the page shows\nit has a title"}, {Action: "I click", Expected: "it goes"},
+	}) {
+		t.Errorf("a Then at the start: %+v", got)
+	}
+}
+
+func TestNormCodeStep(t *testing.T) {
+	for a, b := range map[string]string{
+		"Log in as a wholesale customer.": "log in as a wholesale customer",
+		`Open the "Cart"  page`:           "open the 'cart' page",
+		"Open the “Cart” page":            "open the 'cart' page",
+		"Type <email> in the field":       "type {email} in the field",
+		"Type ${ email } in the field":    "type {email} in the field",
+		"Type {email} in the field":       "type {email} in the field",
+		"  Click   Save!  ":               "click save",
+	} {
+		if got := normCodeStep(a); got != b {
+			t.Errorf("normCodeStep(%q) = %q, want %q", a, got, b)
+		}
+	}
+}
+
+func TestCompareSteps(t *testing.T) {
+	testgem := []api.CodeStep{{Action: "Log in as a wholesale customer", Expected: "The shop shows"}, {Action: "Open the cart", Expected: "2 items"}}
+	// Playwright: the names follow the actions. The expected result is not compared.
+	if got := compareState("playwright", true, testgem, []api.CodeStep{{Action: "log in as a Wholesale customer."}, {Action: "OPEN the cart"}}); got != "same" {
+		t.Errorf("playwright same: %s", got)
+	}
+	if got := compareState("playwright", true, testgem, []api.CodeStep{{Action: "Log in as a wholesale customer"}}); got != "differs" {
+		t.Errorf("one step less: %s", got)
+	}
+	rows, same := compareSteps("playwright", testgem, []api.CodeStep{{Action: "Log in as an admin"}, {Action: "Open the cart"}, {Action: "Pay"}})
+	if same || len(rows) != 3 || rows[0].Same || !rows[1].Same || rows[2].Same || rows[2].Case != nil || rows[2].Code == nil {
+		t.Errorf("rows: %+v", rows)
+	}
+	// Gherkin compares the expected result too, line by line.
+	code := []api.CodeStep{{Action: "log in as a wholesale customer", Expected: "the shop shows"}, {Action: "open the cart", Expected: "2 items"}}
+	if got := compareState("gherkin", true, testgem, code); got != "same" {
+		t.Errorf("gherkin same: %s", got)
+	}
+	code[1].Expected = "3 items"
+	if got := compareState("gherkin", true, testgem, code); got != "differs" {
+		t.Errorf("gherkin with another result: %s", got)
+	}
+	if got := compareState("gherkin", false, testgem, code); got != "off" {
+		t.Errorf("the switch is off: %s", got)
+	}
+	if got := compareState("playwright", true, testgem, nil); got != "no_steps" {
+		t.Errorf("no steps in the code: %s", got)
+	}
+	// A shared step is written out before the compare.
+	steps := []api.Step{
+		{Kind: api.StepInline, Action: "Open the shop"},
+		{Kind: api.StepShared, Shared: &api.SharedStepRef{Steps: []api.SharedLine{{Action: "Log in"}, {Action: "Open the cart"}}}},
+	}
+	if got := flatSteps(steps); len(got) != 3 || got[1].Action != "Log in" || got[2].Action != "Open the cart" {
+		t.Errorf("flatSteps: %+v", got)
+	}
+}
+
+// The Background of a Rule counts for the scenarios of that Rule only, after
+// the Background of the feature. A Rule with no tags too.
+func TestParseGherkinRules(t *testing.T) {
+	sc := parseGherkin(`Feature: Cart
+  Background:
+    Given the shop is open
+
+  Rule: A
+    Background:
+      Given I am logged in
+
+    Scenario: s1
+      When I open the cart
+
+  Rule: B
+    Scenario: s2
+      Given the cart is empty
+`)
+	if len(sc) != 2 {
+		t.Fatalf("2 scenarios, got %d", len(sc))
+	}
+	if want := []api.CodeStep{{Action: "the shop is open"}, {Action: "I am logged in"}, {Action: "I open the cart"}}; !reflect.DeepEqual(sc[0].Steps, want) {
+		t.Errorf("s1: %+v", sc[0].Steps)
+	}
+	if want := []api.CodeStep{{Action: "the shop is open"}, {Action: "the cart is empty"}}; !reflect.DeepEqual(sc[1].Steps, want) {
+		t.Errorf("s2 must not get the Background of Rule A: %+v", sc[1].Steps)
+	}
+}
+
+// A regex literal with a quote or a ")" inside does not hide the steps after it.
+func TestPlaywrightStepsWithRegex(t *testing.T) {
+	code := `test('sign in', async ({ page }) => {
+  await test.step('Sign in', async () => {
+    await expect(page.getByText(/You're signed in (now)/i)).toBeVisible()
+    const half = total / 2 / count
+    if (/[/"]x/.test(name)) return
+  })
+  await test.step('Open the cart', async () => {
+    const ok = a.match(/it's ok/) && b / c > 1
+  })
+  await test.step("Pay", async () => {})
+})`
+	got := playwrightSteps(code)
+	want := []api.CodeStep{{Action: "Sign in"}, {Action: "Open the cart"}, {Action: "Pay"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("steps: %+v", got)
+	}
+	if got := testCode(code+"\ntest('next', () => {})", 1); strings.Contains(got, "'next'") {
+		t.Errorf("the test must end before the next test:\n%s", got)
+	}
+	for text, want := range map[string]bool{"x = /a/": true, "f(/a/)": true, "a / b": false, "x) / 2": false, "return /a/": true, "n.total / 2": false} {
+		// The first "/" of each text: the start of a regex, or a division.
+		if got := regexAt(text, strings.Index(text, "/")); got != want {
+			t.Errorf("regexAt(%q) = %v", text, got)
+		}
+	}
+}
+
+// A tag on a test.describe line links the first test inside the group, not
+// the whole group.
+func TestTagOnAGroup(t *testing.T) {
+	file := `import { test } from '@playwright/test'
+
+test.describe('Checkout @CHK-1', () => {
+  test.beforeEach(async () => {})
+  test('a', async () => {
+    await test.step('Step A', async () => {})
+  })
+  test('b', async () => {
+    await test.step('Step B', async () => {})
+  })
+})
+`
+	line, ok := findTest(file, []string{"@CHK-1"}, "", 0)
+	if !ok || line != 5 {
+		t.Fatalf("the first test of the group is at line 5, got %d %v", line, ok)
+	}
+	if got := playwrightSteps(testCode(file, line)); !reflect.DeepEqual(got, []api.CodeStep{{Action: "Step A"}}) {
+		t.Errorf("steps of the linked test: %+v", got)
+	}
+	hits := findHits("playwright", "x.spec.ts", file, codeTagRe("CHK", nil))
+	if len(hits[1]) != 1 || hits[1][0].Line != 5 || hits[1][0].Title != "a" {
+		t.Errorf("the hit of the tag on the group: %+v", hits[1])
+	}
+	// A plain test stays where it is.
+	if got := firstTestIn(file, 8); got != 8 {
+		t.Errorf("a test is its own first test: %d", got)
 	}
 }

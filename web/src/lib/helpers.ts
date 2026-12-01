@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 
 import type { Folder, KeyCheck, RunCounts, Step } from '@/api/types'
 
-export type CaseState = { automation: string; review_state: string; sync_state: string }
+export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string }
 
 const roleNames: Record<string, string> = { admin: 'Admin', lead: 'Lead', tester: 'Tester', viewer: 'Viewer' }
 
@@ -20,6 +20,8 @@ export const roleName = (role: string) => roleNames[role] ?? role
 export function caseStatus(c: CaseState) {
   if (c.review_state === 'draft') return { text: 'AI draft', className: 'bg-blue-soft text-blue-dark' }
   if (c.sync_state === 'drifted') return { text: 'Drifted', className: 'bg-amber-soft text-amber' }
+  // An automated case whose test code follows its steps.
+  if (c.automation === 'automated' && c.code_compare === 'same') return { text: 'Follows steps', className: 'bg-green-soft text-green' }
   if (c.automation === 'automated') return { text: 'Automated', className: 'bg-green-soft text-green' }
   return { text: 'Manual', className: 'bg-accent text-ink-soft' }
 }

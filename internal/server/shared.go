@@ -70,8 +70,11 @@ func insertSharedVersion(ctx context.Context, tx pgx.Tx, id int64, version int, 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `update shared_steps set current_version_id = $2 where id = $1`, id, vid)
-	return err
+	if _, err = tx.Exec(ctx, `update shared_steps set current_version_id = $2 where id = $1`, id, vid); err != nil {
+		return err
+	}
+	// Each case that uses the shared step has other steps now.
+	return recheckShared(ctx, tx, id)
 }
 
 // usedIn counts the cases whose current version uses the shared step.

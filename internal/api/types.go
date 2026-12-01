@@ -145,6 +145,18 @@ type Project struct {
 	Visibility string `json:"visibility"`
 	// AutoQuarantine: testgem quarantines a case when it becomes flaky.
 	AutoQuarantine bool `json:"auto_quarantine"`
+	// CodeBranch is the branch that testgem reads the test code from. Empty:
+	// the default branch of the repository.
+	CodeBranch string `json:"code_branch"`
+	// PlaywrightDirs and GherkinDirs are the folders of the repository with
+	// Playwright tests and with Gherkin .feature files. testgem finds the
+	// @KEY-n tags in them.
+	PlaywrightDirs []string `json:"playwright_dirs"`
+	GherkinDirs    []string `json:"gherkin_dirs"`
+	// ComparePlaywright and CompareGherkin say if testgem compares the steps
+	// of the code with the steps of the case, for each kind of test.
+	ComparePlaywright bool `json:"compare_playwright"`
+	CompareGherkin    bool `json:"compare_gherkin"`
 	// MyRole is the role of the member who asks, in this project.
 	MyRole Role `json:"my_role"`
 	// Card is for the list of projects only. It is null in other answers.
@@ -222,6 +234,13 @@ type ProjectUpdate struct {
 	Environments   *[]string `json:"environments,omitempty"`
 	AutoQuarantine *bool     `json:"auto_quarantine,omitempty"`
 	SetupHidden    *bool     `json:"setup_hidden,omitempty"`
+	// The place of the test code. A lead or an admin of the install changes
+	// them, as the repository.
+	CodeBranch        *string   `json:"code_branch,omitempty"`
+	PlaywrightDirs    *[]string `json:"playwright_dirs,omitempty"`
+	GherkinDirs       *[]string `json:"gherkin_dirs,omitempty"`
+	ComparePlaywright *bool     `json:"compare_playwright,omitempty"`
+	CompareGherkin    *bool     `json:"compare_gherkin,omitempty"`
 }
 
 // KeyCheck is the answer to "can I use this project key?".
@@ -341,6 +360,9 @@ type Case struct {
 	Automation  string `json:"automation"`   // manual | automated
 	ReviewState string `json:"review_state"` // draft | accepted
 	SyncState   string `json:"sync_state"`   // none | in_sync | drifted
+	// CodeCompare says if the code of the test follows the steps:
+	// "" (not compared yet), off, no_steps, same, differs, gone.
+	CodeCompare string `json:"code_compare"`
 	CodeFile    string `json:"code_file"`
 	CodeLine    *int   `json:"code_line"`
 	Archived    bool   `json:"archived"`
@@ -363,6 +385,7 @@ type CaseSummary struct {
 	Automation  string    `json:"automation"`
 	ReviewState string    `json:"review_state"`
 	SyncState   string    `json:"sync_state"`
+	CodeCompare string    `json:"code_compare"` // as Case.CodeCompare
 	Owner       *UserRef  `json:"owner"`
 	StepCount   int       `json:"step_count"`
 	RowCount    int       `json:"row_count"`
@@ -485,11 +508,36 @@ type CaseCode struct {
 	File  string `json:"file"`
 	Line  *int   `json:"line"`
 	Title string `json:"title"` // the title of the test in the code
+	// Kind is "playwright", "gherkin", or "" when no test is linked.
+	Kind string `json:"kind"`
 	// Code is empty when testgem did not read the code yet.
 	Code      string `json:"code"`
 	SyncState string `json:"sync_state"`
+	// Compare is the result of the compare of the steps:
+	// "" (not compared yet), "off", "no_steps", "same", "differs", "gone".
+	Compare string `json:"compare"`
+	// Warning says that the tag of the case is in more than one test.
+	Warning string `json:"warning"`
+	// Rows put the steps of the case next to the steps of the code, one row
+	// for each place. Empty when the code has no steps.
+	Rows []CodeRow `json:"rows"`
 	// URL is the file on GitHub, or empty when the project has no repository.
 	URL string `json:"url"`
+}
+
+// CodeStep is one step: of the code, or of a case with its shared steps
+// written out.
+type CodeStep struct {
+	Action   string `json:"action"`
+	Expected string `json:"expected"`
+}
+
+// CodeRow is one place in the compare. Case or Code is null when that side
+// has fewer steps.
+type CodeRow struct {
+	Case *CodeStep `json:"case"`
+	Code *CodeStep `json:"code"`
+	Same bool      `json:"same"`
 }
 
 // CaseRunResult is the result of a case in one run.

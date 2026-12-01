@@ -226,7 +226,7 @@ func TestFile(t *testing.T) {
 	half := len(b64) / 2
 	raw, _ := json.Marshal(map[string]string{"encoding": "base64", "content": b64[:half] + "\n" + b64[half:] + "\n"})
 	answer = string(raw)
-	got, err := c.File(ctx, "acme/shop", "/tests/my checkout #1.spec.ts")
+	got, err := c.File(ctx, "acme/shop", "/tests/my checkout #1.spec.ts", "")
 	if err != nil || got != code {
 		t.Fatalf("File: %q, %v", got, err)
 	}
@@ -237,12 +237,70 @@ func TestFile(t *testing.T) {
 
 	// A file of more than 1 MB comes with the encoding "none".
 	answer = `{"encoding":"none","content":""}`
-	if _, err := c.File(ctx, "acme/shop", "big.ts"); err == nil || !strings.Contains(err.Error(), "cannot read") {
+	if _, err := c.File(ctx, "acme/shop", "big.ts", ""); err == nil || !strings.Contains(err.Error(), "cannot read") {
 		t.Fatalf("a file that is not base64: %v", err)
 	}
 	answer = `{"encoding":"base64","content":"%%%"}`
-	if _, err := c.File(ctx, "acme/shop", "bad.ts"); err == nil {
+	if _, err := c.File(ctx, "acme/shop", "bad.ts", ""); err == nil {
 		t.Fatal("damaged base64 must give an error")
+	}
+	// A branch goes in the ref of the query.
+	answer = string(raw)
+	var query string
+	c = fake(t, func(w http.ResponseWriter, r *http.Request) {
+		path, query = r.URL.EscapedPath(), r.URL.RawQuery
+		io.WriteString(w, answer)
+	})
+	if _, err := c.File(ctx, "acme/shop", "tests/Open the Import & Export screen.feature", "release/2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/repos/acme/shop/contents/tests/Open%20the%20Import%20&%20Export%20screen.feature" || query != "ref=release%2F2.0" {
+		t.Fatalf("path %s query %s", path, query)
+	}
+}
+
+func TestTree(t *testing.T) {
+	var path, query string
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		path, query = r.URL.EscapedPath(), r.URL.RawQuery
+		if strings.HasSuffix(r.URL.Path, "/gone") {
+			w.WriteHeader(404)
+			return
+		}
+		io.WriteString(w, `{"sha":"c1","truncated":true,"tree":[
+			{"path":"tests","type":"tree","sha":"t1"},
+			{"path":"tests/a b.spec.ts","type":"blob","sha":"b1","size":40},
+			{"path":"vendor/lib","type":"commit","sha":"s1"}]}`)
+	})
+	files, truncated, err := c.Tree(ctx, "acme/shop", "9c41e07aa1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/repos/acme/shop/git/trees/9c41e07aa1" || query != "recursive=1" {
+		t.Errorf("request: %s?%s", path, query)
+	}
+	// Only the files: no folders and no submodules.
+	if want := []TreeEntry{{Path: "tests/a b.spec.ts", Type: "blob", SHA: "b1", Size: 40}}; fmt.Sprint(files) != fmt.Sprint(want) || !truncated {
+		t.Errorf("files: %v truncated %v", files, truncated)
+	}
+	if _, _, err := c.Tree(ctx, "acme/shop", "gone"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a commit that is not there: %v", err)
+	}
+}
+
+func TestBlob(t *testing.T) {
+	var path string
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.EscapedPath()
+		raw, _ := json.Marshal(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("Feature: Pay\n"))})
+		w.Write(raw)
+	})
+	text, err := c.Blob(ctx, "acme/shop", "b1")
+	if err != nil || text != "Feature: Pay\n" {
+		t.Fatalf("Blob: %q, %v", text, err)
+	}
+	if path != "/repos/acme/shop/git/blobs/b1" {
+		t.Errorf("path: %s", path)
 	}
 }
 

@@ -10,7 +10,7 @@ import { EditFirstDialog } from '@/components/EditFirstDialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-const kindName: Record<string, string> = { draft: 'AI draft', gap: 'Coverage gap', stale: 'Story changed', label: 'Failure label', dup: 'Duplicate steps', drift: 'Code drift' }
+const kindName: Record<string, string> = { draft: 'AI draft', gap: 'Coverage gap', stale: 'Story changed', label: 'Failure label', dup: 'Duplicate steps', drift: 'Test code' }
 
 /**
  * The AI panel of a case: the proposals of the AI that wait for this case.

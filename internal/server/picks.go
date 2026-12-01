@@ -247,7 +247,7 @@ func (s *Server) jobPickCases(ctx context.Context, j job, call *aiCall) error {
 	var branch, repoURL string
 	var always []string
 	err := s.pool.QueryRow(ctx, `
-		select t.branch, t.always_tags, p.repo_url from run_types t join projects p on p.id = t.project_id
+		select coalesce(nullif(t.branch, ''), p.code_branch), t.always_tags, p.repo_url from run_types t join projects p on p.id = t.project_id
 		where t.id = $1 and t.project_id = $2 and t.deleted_at is null and t.scope_kind = 'ai'`, j.Payload.RunTypeID, j.ProjectID).Scan(&branch, &always, &repoURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the run type is gone, or it does not let the AI pick any more
