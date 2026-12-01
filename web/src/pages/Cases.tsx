@@ -77,7 +77,21 @@ export function Cases() {
   const current = list.find((f) => String(f.id) === folder)
   const heading = folder === 'none' ? 'No folder' : (current?.name ?? 'All test cases')
   const total = cases.data?.total ?? 0
-  const filtered = Boolean(text || search.get('priority') || search.get('tag') || search.get('status') || search.get('owner'))
+  // The delayed search text, as the server gets it: the folder rows and the cases change at the same moment.
+  const filtered = Boolean(q || search.get('priority') || search.get('tag') || search.get('status') || search.get('owner'))
+  // An open folder shows the folders inside it above its own cases, as a file manager does.
+  // A search or a filter is for cases only, so it hides them.
+  const subfolders = current && !filtered ? list.filter((f) => f.parent_id === current.id) : []
+  const children = page === 1 ? subfolders : []
+  // The heading counts what the folder holds: the folders inside, then the cases. It is for the whole
+  // folder, not for one page, so page 2 still counts the folders that page 1 shows.
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const shownCount = [
+    subfolders.length > 0 && plural(subfolders.length, 'folder'),
+    (total > 0 || subfolders.length === 0) && plural(total, 'case'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   // The selection is for one view of the list. Another folder, filter or page starts with no selection.
   const view = search.toString()
@@ -199,7 +213,7 @@ export function Cases() {
             <div className="flex flex-[1_1_200px] items-baseline gap-2">
               <h1 className="text-xl font-semibold">{heading}</h1>
               <span className="text-[13px] text-muted-foreground">
-                {total} {total === 1 ? 'case' : 'cases'}
+                {shownCount}
               </span>
             </div>
             <Input
@@ -276,10 +290,17 @@ export function Cases() {
             </div>
           )}
 
-          {cases.isSuccess && total === 0 ? (
+          {cases.isSuccess && total === 0 && children.length === 0 ? (
             <Empty icon={<ListChecks aria-hidden />} title={filtered ? 'No cases match' : 'No test cases here yet'}>
               {filtered ? (
-                <p>Change the search or the filters.</p>
+                <>
+                  <p>Change the search or the filters.{current && ' They look in this folder only, not in the folders inside it.'}</p>
+                  {folder && (
+                    <Button variant="outline" onClick={() => set('folder', '')}>
+                      Look in all folders
+                    </Button>
+                  )}
+                </>
               ) : (
                 <>
                   <p>A test case says what to do, step by step, and what must happen.</p>
@@ -297,11 +318,13 @@ export function Cases() {
                 <div className="flex items-center border-b bg-surface-soft">
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
-                      <Checkbox
-                        aria-label="Select all cases"
-                        checked={selected.length > 0 && selected.length === shown.length ? true : selected.length > 0 ? 'indeterminate' : false}
-                        onCheckedChange={(on) => select(on === true ? shown : [])}
-                      />
+                      {shown.length > 0 && (
+                        <Checkbox
+                          aria-label="Select all cases"
+                          checked={selected.length > 0 && selected.length === shown.length ? true : selected.length > 0 ? 'indeterminate' : false}
+                          onCheckedChange={(on) => select(on === true ? shown : [])}
+                        />
+                      )}
                     </span>
                   )}
                 <div className={cn(cols, 'flex-1 items-center text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5', !editable && '[&>span:first-child]:pl-5')}>
@@ -314,6 +337,23 @@ export function Cases() {
                   <span>Owner</span>
                 </div>
                 </div>
+                {children.map((f) => (
+                  <div key={`folder-${f.id}`} className="flex items-center border-b border-line-soft hover:bg-surface-soft">
+                    {editable && <span className="w-11 shrink-0" />}
+                    <button
+                      type="button"
+                      onClick={() => set('folder', String(f.id))}
+                      className={cn(cols, 'min-h-[52px] flex-1 items-center text-left text-[13px] [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}
+                    >
+                      <span className="text-muted-foreground">
+                        <FolderIcon className="size-4" aria-hidden />
+                        <span className="sr-only">Folder</span>
+                      </span>
+                      {/* Only the name: the tree on the left has the count. The columns of a case stay empty. */}
+                      <span className="truncate text-sm font-medium">{f.name}</span>
+                    </button>
+                  </div>
+                ))}
                 {cases.data?.cases.map((c) => (
                   <div key={c.number} className={cn('flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
                   {editable && (

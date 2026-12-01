@@ -333,8 +333,26 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
 
   await page.goto('/p/FOLD/cases')
+  // A folder shows its own cases, and the folder inside it as a row, not the cases of that folder.
   await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
   await expect(caseRow(page, 'FOLD-1')).toBeVisible()
+  // The heading counts the folder inside and the own case.
+  await expect(page.getByText('1 folder · 1 case', { exact: true })).toBeVisible()
+  const cardsRow = page.getByRole('button', { name: 'Folder Cards', exact: true })
+  await expect(cardsRow).toBeVisible()
+  await expect(caseRow(page, 'FOLD-2')).toHaveCount(0)
+
+  // A search in a folder looks in that folder only, and offers a search of all cases.
+  await page.getByLabel('Search cases').fill('saved card')
+  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
+  await page.getByRole('button', { name: 'Look in all folders' }).click()
+  await expect(caseRow(page, 'FOLD-2')).toBeVisible()
+  await page.getByLabel('Search cases').fill('')
+  await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
+  await cardsRow.click()
+  await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
+  await expect(caseRow(page, 'FOLD-2')).toBeVisible()
+  await expect(caseRow(page, 'FOLD-1')).toHaveCount(0)
   await folders.getByRole('button', { name: 'No folder' }).click()
   await expect(page.getByRole('heading', { name: 'No test cases here yet' })).toBeVisible()
 

@@ -219,6 +219,7 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
           {scope === 'folders' && (
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-1.5 text-[13px] font-medium">Folders</legend>
+              <p className="text-[13px] text-muted-foreground">A folder includes the cases of the folders inside it.</p>
               {folders.data?.length === 0 && <p className="text-[13px] text-muted-foreground">This project has no folders yet.</p>}
               {folders.data?.map((f) => (
                 <label key={f.id} className="flex items-center gap-2 text-sm">

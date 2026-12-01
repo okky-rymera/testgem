@@ -156,6 +156,10 @@ const sections: { title: string; topics: Topic[] }[] = [
 status:draft          (also: manual, automated, drifted, flaky)
 tag:smoke owner:me    (also: owner:none, owner:"Maya Reyes")
 CHK-128               (a case by its ID)`}</Block>
+            <p>
+              A folder shows its own cases. The folders inside it show as rows above the cases: open one to see its cases. "All test cases" shows the cases of all
+              folders. A search or a filter in a folder looks at the cases of that folder only.
+            </p>
             <p>Select cases with the checkboxes to move them to a folder, set the priority or the owner, add or remove a tag, or archive them. A change of a field makes a version of each case.</p>
           </>
         ),
@@ -223,7 +227,7 @@ CHK-128               (a case by its ID)`}</Block>
           <>
             <p>Each project has run types, for example Smoke, Regression and Nightly. A lead changes them in the project settings. A run type has:</p>
             <ul>
-              <li>The cases: all cases, the cases with a tag, or the cases of folders. A run type can also always include the cases with a tag, for example "smoke".</li>
+              <li>The cases: all cases, the cases with a tag, or the cases of folders. A folder of a run type includes the cases of the folders inside it, also when the case list shows them in the inner folder. A run type can also always include the cases with a tag, for example "smoke".</li>
               <li>
                 Or "The AI picks the cases for what changed", for a run that a person starts. In "New run" you ask the AI. It reads which files changed in the GitHub repository
                 since the last run of this type, and it proposes the cases for these changes, with a reason for each. You can take a case out or add one before the run starts.

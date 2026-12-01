@@ -41,7 +41,7 @@ Roles: a viewer can only read. A tester can change cases, shared steps and runs.
 // that listCases reads.
 var caseListQuery = []mcpQuery{
 	{name: "q", desc: `Search text. It also takes filters: priority:high, automated:yes|no, status:manual|automated|draft|drifted|flaky, tag:smoke, owner:me, owner:none, owner:"part of a name".`},
-	{name: "folder", desc: `A folder ID (the folder and its folders), or "none" for cases with no folder.`},
+	{name: "folder", desc: `A folder ID (the cases of that folder only, not of the folders in it: list_folders gives them), or "none" for cases with no folder.`},
 	{name: "priority", desc: "Only cases with this priority.", enum: []string{"high", "medium", "low"}},
 	{name: "automation", desc: "Only manual or only automated cases.", enum: []string{"manual", "automated"}},
 	{name: "review_state", desc: "Only AI drafts or only accepted cases.", enum: []string{"draft", "accepted"}},

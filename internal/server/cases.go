@@ -585,12 +585,9 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	if f := q.Get("folder"); f == "none" {
 		where = append(where, "c.folder_id is null")
 	} else if id, err := strconv.ParseInt(f, 10, 64); err == nil {
-		// The folder and all folders in it.
-		where = append(where, `c.folder_id in (
-			with recursive tree as (
-				select id from folders where id = `+arg(id)+`
-				union all select f.id from folders f join tree on f.parent_id = tree.id)
-			select id from tree)`)
+		// The cases of this folder only. A folder inside it shows as a folder
+		// on the screen, as in the folder list and the counts of the folders.
+		where = append(where, "c.folder_id = "+arg(id))
 	}
 	for _, f := range []struct{ name, col string }{
 		{"priority", "v.priority"}, {"automation", "c.automation"},

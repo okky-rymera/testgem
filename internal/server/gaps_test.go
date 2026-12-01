@@ -99,6 +99,65 @@ func TestCaseSearchLanguage(t *testing.T) {
 	}
 }
 
+// A folder shows its own cases. The cases of a folder inside it stay in that
+// folder, so that the list agrees with the counts of the folder list.
+func TestCaseListFolderHasOwnCasesOnly(t *testing.T) {
+	a, _ := threeCases(t)
+	var parent, child api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Checkout", Kind: api.FolderCase}, &parent)
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Cards", ParentID: &parent.ID, Kind: api.FolderCase}, &child)
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{1}, FolderID: &parent.ID}, nil)
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{2}, FolderID: &child.ID}, nil)
+	// An archived case in the folder counts in neither the list nor the folder list.
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{3}, FolderID: &parent.ID}, nil)
+	yes := true
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{3}, Archived: &yes}, nil)
+
+	numbers := func(folder int64) []int {
+		var list api.CaseList
+		a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases?folder=%d", folder), nil, &list)
+		out := []int{}
+		for _, c := range list.Cases {
+			out = append(out, c.Number)
+		}
+		if list.Total != len(out) {
+			t.Fatalf("folder %d: total %d, but %d cases", folder, list.Total, len(out))
+		}
+		return out
+	}
+	if got := numbers(parent.ID); !reflect.DeepEqual(got, []int{1}) {
+		t.Errorf("the parent folder lists %v, want only its own case [1]", got)
+	}
+	if got := numbers(child.ID); !reflect.DeepEqual(got, []int{2}) {
+		t.Errorf("the child folder lists %v, want [2]", got)
+	}
+
+	// The counts of the folder list say the same.
+	var folders []api.Folder
+	a.must(200, "GET", "/api/projects/CHK/folders?kind=case", nil, &folders)
+	for _, f := range folders {
+		if f.Count != 1 {
+			t.Errorf("folder %s counts %d cases, want 1", f.Name, f.Count)
+		}
+	}
+
+	// A run type with the parent folder still takes the cases of the folders
+	// inside it (owner decision of 2026-12-01).
+	var rt api.RunType
+	a.must(200, "POST", "/api/projects/CHK/run-types", api.RunTypeInput{Name: "Checkout", ScopeKind: "folders",
+		ScopeFolderIDs: []int64{parent.ID}, PassRule: "all_pass"}, &rt)
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Checkout", RunTypeID: &rt.ID}, &run)
+	got := []int{}
+	for _, it := range run.Items {
+		got = append(got, it.CaseNumber)
+	}
+	slices.Sort(got)
+	if !reflect.DeepEqual(got, []int{1, 2}) {
+		t.Errorf("the run of the folder Checkout has the cases %v, want [1 2]", got)
+	}
+}
+
 func TestBulkCases(t *testing.T) {
 	a, lena := threeCases(t)
 	var folder api.Folder
