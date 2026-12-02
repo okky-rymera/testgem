@@ -31,7 +31,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ago, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder } from '@/lib/helpers'
 
-import { AIPanel } from './case-editor/AIPanel'
+import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
 import { DataEditor } from './case-editor/Data'
 import { History } from './case-editor/History'
@@ -396,8 +396,6 @@ function Editor(props: {
           </p>
         )}
 
-        {saved && !saved.archived && <AIPanel projectKey={key} number={saved.number} dirty={dirty} />}
-
         {saved?.review_state === 'draft' && !saved.archived && (
           <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-line bg-blue-faint px-4 py-3 text-[13px] text-blue-dark">
             <span className="flex-1">
@@ -432,6 +430,7 @@ function Editor(props: {
                 Data-driven · {draft.rows.length} {draft.rows.length === 1 ? 'row' : 'rows'}
               </Pill>
             )}
+            {saved && !saved.archived && <AIJump projectKey={key} number={saved.number} />}
             {saved && (
               <span className="text-xs text-muted-foreground">
                 Version {saved.version} · saved {ago(saved.updated_at)}
@@ -670,6 +669,8 @@ function Editor(props: {
             </TabsContent>
           )}
         </Tabs>
+
+        {saved && !saved.archived && <AIPanel projectKey={key} number={saved.number} dirty={dirty} />}
       </div>
     </form>
   )

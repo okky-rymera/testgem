@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react'
+import { ArrowDown, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
@@ -11,6 +11,38 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 const kindName: Record<string, string> = { draft: 'AI draft', gap: 'Coverage gap', stale: 'Story changed', label: 'Failure label', dup: 'Duplicate steps', drift: 'Test code' }
+
+const panelId = 'ai-suggestions'
+
+/**
+ * A chip at the top of the case that says how many AI suggestions wait, and goes to the
+ * panel at the end of the page. The panel is at the end, so that it does not push the case down.
+ */
+export function AIJump(props: { projectKey: string; number: number }) {
+  const list = useCaseProposals(props.projectKey, props.number)
+  const n = list.data?.items.length ?? 0
+  if (n === 0) return null
+  const go = (e: React.MouseEvent) => {
+    e.preventDefault()
+    const panel = document.getElementById(panelId)
+    if (!panel) return
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    panel.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
+    panel.focus({ preventScroll: true })
+  }
+  return (
+    <a
+      href={`#${panelId}`}
+      onClick={go}
+      title="Go to the AI suggestions at the end of the page"
+      className="inline-flex items-center gap-1 rounded-full bg-blue-soft px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-blue-dark underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <Sparkles className="size-3" aria-hidden />
+      {n} AI {n === 1 ? 'suggestion' : 'suggestions'}
+      <ArrowDown className="size-3" aria-hidden />
+    </a>
+  )
+}
 
 /**
  * The AI panel of a case: the proposals of the AI that wait for this case.
@@ -36,7 +68,12 @@ export function AIPanel(props: { projectKey: string; number: number; dirty: bool
       .catch((err) => toast.error(errorText(err)))
 
   return (
-    <section aria-label="AI suggestions for this case" className="flex flex-col gap-3 rounded-xl border border-blue-line bg-blue-faint p-4">
+    <section
+      id={panelId}
+      tabIndex={-1}
+      aria-label="AI suggestions for this case"
+      className="flex scroll-mt-4 flex-col gap-3 rounded-xl border border-blue-line bg-blue-faint p-4 outline-none"
+    >
       <div className="flex flex-wrap items-center gap-2 text-[13px] text-blue-dark">
         <Sparkles className="size-4" aria-hidden />
         <b className="text-sm font-semibold">The AI suggests</b>

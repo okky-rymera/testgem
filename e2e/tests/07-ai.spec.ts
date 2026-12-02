@@ -183,17 +183,28 @@ test('the AI panel of a case shows its waiting proposal, and a member accepts it
   await page.goto('/p/AIPAN/cases/1')
   await expect(page.getByLabel('Title')).toHaveValue('A case with no proposal')
   await expect(page.getByRole('region', { name: 'AI suggestions for this case' })).toBeHidden()
+  await expect(page.getByRole('link', { name: /AI suggestion/ })).toBeHidden()
 
   // The draft case shows its own proposal, not the proposal of the other draft.
   await page.goto('/p/AIPAN/cases/2')
   const panel = page.getByRole('region', { name: 'AI suggestions for this case' })
   await expect(panel.getByRole('listitem')).toHaveCount(1)
+  // The panel is at the end of the page, below the tabs, so that the case stays at the top.
+  // A chip at the top says that a suggestion waits, and goes to the panel.
+  const tabs = await page.getByRole('tablist').boundingBox()
+  const box = await panel.boundingBox()
+  expect(box!.y).toBeGreaterThan(tabs!.y)
+  const jump = page.getByRole('link', { name: '1 AI suggestion' })
+  await jump.click()
+  await expect(panel).toBeFocused()
+  await expect(panel).toBeInViewport()
   await expect(panel).toContainText('Klarna shows for orders of $35 or more')
   await expect(panel).toContainText('Nothing changes until you accept.')
   await expect(panel).toContainText('Adds the case as Manual.')
   await panel.getByRole('button', { name: 'Accept case' }).click()
   await expect(page.getByText('Accepted: Klarna shows for orders of $35 or more')).toBeVisible()
   await expect(panel).toBeHidden()
+  await expect(jump).toBeHidden()
   // The case is a normal case now.
   await expect(page.getByText('The AI wrote this case.')).toBeHidden()
   await waiting('AIPAN', 1)
