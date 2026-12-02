@@ -356,7 +356,7 @@ func scrubJSON(text []byte, secrets []string) ([]byte, error) {
 // AI would get wrong dates, roles and row keys, and could not save them back.
 var plainFields = map[string]bool{
 	"id": true, "key": true, "row_key": true, "project_key": true, "email": true, "hint": true,
-	"role": true, "my_role": true, "status": true, "state": true, "type": true, "kind": true,
+	"role": true, "my_role": true, "status": true, "last_run": true, "state": true, "type": true, "kind": true,
 	"priority": true, "automation": true, "review_state": true, "sync_state": true, "source": true,
 	"visibility": true, "pass_rule": true, "scope_kind": true, "started_by": true, "failure_label": true,
 	"content_type": true, "commit": true, "commit_sha": true, "base_sha": true, "head_sha": true, "automation_rating": true,

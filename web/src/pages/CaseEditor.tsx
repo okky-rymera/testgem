@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, MoreHorizontal, X } from 'lucide-react'
-import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
@@ -129,39 +129,41 @@ function Loaded(props: { projectKey: string; projectName: string; incoming: Case
   }
 
   return (
-    <>
-      {newer && dirty && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 border-b bg-amber-soft px-6 py-2.5 text-[13px] text-amber">
-          Another member saved version {incoming.version} of this case. You cannot save your changes on top of it.
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              if (confirm(`Load version ${incoming.version}? Your changes that are not saved are lost.`)) {
-                setBase(incoming)
-                setDirty(false)
-              }
-            }}
-          >
-            Load version {incoming.version}
-          </Button>
-        </div>
-      )}
-      <Editor
-        // A new editor for each case and each version that it works from.
-        key={base === null ? 'new' : `${base.number}-${base.version}-${sharedRev}`}
-        projectKey={props.projectKey}
-        projectName={props.projectName}
-        saved={base}
-        readOnly={props.readOnly || Boolean(base?.archived)}
-        onDirty={setDirty}
-        onSaved={(c) => {
-          setBase(c)
-          setDirty(false)
-        }}
-      />
-    </>
+    <Editor
+      // A new editor for each case and each version that it works from.
+      key={base === null ? 'new' : `${base.number}-${base.version}-${sharedRev}`}
+      projectKey={props.projectKey}
+      projectName={props.projectName}
+      saved={base}
+      readOnly={props.readOnly || Boolean(base?.archived)}
+      onDirty={setDirty}
+      onSaved={(c) => {
+        setBase(c)
+        setDirty(false)
+      }}
+      // Below the top bar, as on the page of a shared step.
+      notice={
+        newer &&
+        dirty && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 border-b bg-amber-soft px-6 py-2.5 text-[13px] text-amber">
+            Another member saved version {incoming.version} of this case. You cannot save your changes on top of it.
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (confirm(`Load version ${incoming.version}? Your changes that are not saved are lost.`)) {
+                  setBase(incoming)
+                  setDirty(false)
+                }
+              }}
+            >
+              Load version {incoming.version}
+            </Button>
+          </div>
+        )
+      }
+    />
   )
 }
 
@@ -172,6 +174,8 @@ function Editor(props: {
   readOnly: boolean
   onDirty: (dirty: boolean) => void
   onSaved: (c: Case) => void
+  /** The notice below the top bar: another member saved a newer version. */
+  notice?: ReactNode
 }) {
   const { projectKey: key, saved, readOnly } = props
   const me = useMe()
@@ -359,6 +363,7 @@ function Editor(props: {
           </DropdownMenu>
         )}
       </PageBar>
+      {props.notice}
 
       <div className="flex flex-col gap-6 px-6 py-6 sm:px-8">
         {error && (

@@ -208,3 +208,16 @@ export const renamePlaceholder = (text: string, from: string, to: string) => tex
 export function duration(ms: number) {
   return ms >= 1000 ? `${Math.round(ms / 100) / 10} s` : `${ms} ms`
 }
+
+/** The longest description of a folder, in characters. The server has the same limit. */
+export const maxFolderDescription = 2000
+
+/** The number of characters as the server counts them: an emoji is one character, not two. */
+export const charCount = (s: string) => [...s].length
+
+/** The text cut at `max` characters, counted as the server counts them (see `charCount`). */
+export function cutText(s: string, max: number) {
+  if (s.length <= max) return s
+  const chars = [...s]
+  return chars.length <= max ? s : chars.slice(0, max).join('')
+}

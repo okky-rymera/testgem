@@ -260,16 +260,28 @@ const (
 )
 
 type Folder struct {
-	ID       int64  `json:"id"`
-	ParentID *int64 `json:"parent_id"`
-	Name     string `json:"name"`
-	Count    int    `json:"count"` // items directly in this folder
+	ID          int64  `json:"id"`
+	ParentID    *int64 `json:"parent_id"`
+	Name        string `json:"name"`
+	Description string `json:"description"` // plain text, "" when the folder has none
+	Count       int    `json:"count"`       // items directly in this folder
 }
 
 type FolderInput struct {
 	Name     string     `json:"name"`
 	ParentID *int64     `json:"parent_id"`
 	Kind     FolderKind `json:"kind"`
+	// Description is plain text, 2000 characters at most. On an update, no
+	// value keeps the description; "" removes it.
+	Description *string `json:"description,omitempty"`
+}
+
+// FolderUpdate changes the name or the description of a folder. No value keeps
+// the stored one, so a save of one field cannot undo a change of the other by
+// another member. An empty name is refused; "" removes the description.
+type FolderUpdate struct {
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
 }
 
 // ---- Test cases ------------------------------------------------------------
@@ -586,6 +598,23 @@ type Version struct {
 	Changes      []FieldChange `json:"changes"`
 }
 
+// SharedChange is a new version of a shared step that changed a case, because
+// the version of the case at that time used the shared step. It is not a
+// version of the case.
+type SharedChange struct {
+	SharedNumber int           `json:"shared_number"`
+	Title        string        `json:"title"`
+	Version      int           `json:"version"`
+	Author       *UserRef      `json:"author"`
+	ByAI         bool          `json:"by_ai"`
+	Summary      string        `json:"summary"`
+	CreatedAt    time.Time     `json:"created_at"`
+	Changes      []FieldChange `json:"changes"`
+	// Gone is true when the shared step was deleted or converted back to steps
+	// later. Its page and its history do not open any more.
+	Gone bool `json:"gone"`
+}
+
 type RestoreRequest struct {
 	Version int `json:"version"`
 }
@@ -631,6 +660,13 @@ type SharedSummary struct {
 	StepCount   int      `json:"step_count"`
 	UsedIn      int      `json:"used_in"`
 	Owner       *UserRef `json:"owner"`
+	// Params holds the names of the parameters, in their order.
+	Params []string `json:"params"`
+	// UpdatedAt and UpdatedBy are the time and the author of the current version.
+	// UpdatedBy is nil for a change by the AI or by a member who was removed.
+	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedBy *UserRef  `json:"updated_by"`
+	ByAI      bool      `json:"by_ai"`
 }
 
 type SharedCreate struct {
@@ -652,6 +688,9 @@ type SharedMove struct {
 type SharedUsage struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
+	// LastRun is the result of the case in its newest run: passed, failed,
+	// blocked, skipped or untested. Empty: the case was in no run.
+	LastRun string `json:"last_run"`
 }
 
 // ---- Runs ------------------------------------------------------------------

@@ -126,11 +126,18 @@ test('each save makes a version, and a restore adds a new version', async ({ pag
 
   await v1.click()
   await expect(history).toContainText('The first version of the case.')
+  // The History tab is inside the form of the case: its buttons must not also submit the form
+  // (a submit saves the changes that the person did not save yet). Count the saves of the case.
+  let saves = 0
+  page.on('request', (r) => {
+    if (r.method() === 'PUT' && r.url().endsWith('/api/projects/VER/cases/1')) saves++
+  })
   await page.getByRole('button', { name: 'Restore this version' }).click()
   const confirm = page.getByRole('alertdialog', { name: 'Restore v1?' })
   await expect(confirm).toContainText('This adds v3 with the content of v1.')
   await confirm.getByRole('button', { name: 'Restore as v3' }).click()
   await expect(page.getByText('Restored as v3')).toBeVisible()
+  expect(saves).toBe(0)
 
   await expect(page.getByRole('tab', { name: 'History · 3' })).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('Pay with a saved card')
@@ -173,8 +180,12 @@ test('a save on top of a newer version of another member is refused', async ({ p
   // gets the newer version and offers to load it. It does not replace the text by itself.
   await page.clock.fastForward(15_000)
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-  await expect(page.getByRole('alert').filter({ hasText: 'Another member saved version 2 of this case.' })).toBeVisible()
+  const notice = page.getByRole('alert').filter({ hasText: 'Another member saved version 2 of this case.' })
+  await expect(notice).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('My title')
+  // The notice is below the top bar, as on the page of a shared step.
+  const bar = (await page.getByRole('navigation', { name: 'Breadcrumb' }).boundingBox())!
+  expect((await notice.boundingBox())!.y).toBeGreaterThan(bar.y + bar.height)
 
   // The person loads the newer version.
   page.once('dialog', (d) => d.accept())
@@ -336,6 +347,23 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   // A folder shows its own cases, and the folder inside it as a row, not the cases of that folder.
   await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
   await expect(caseRow(page, 'FOLD-1')).toBeVisible()
+  // Add a description in place, below the name of the folder. Enter saves it, and "Saved" shows.
+  const section = page.getByRole('region', { name: 'Checkout' })
+  await section.getByRole('button', { name: 'Add a description' }).click()
+  await section.getByLabel('Folder description').fill('The cases of the checkout pages.')
+  await section.getByLabel('Folder description').press('Enter')
+  await expect(section.getByRole('status')).toHaveText('Saved')
+  await expect(section.getByRole('button', { name: /^The cases of the checkout pages\./ })).toBeVisible()
+  await expect(section.getByLabel('Folder description')).toHaveCount(0)
+  await expect(section.getByRole('status')).toHaveCount(0)
+  // Shift+Enter makes a new line. Esc puts the saved text back.
+  await section.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
+  await section.getByLabel('Folder description').press('Shift+Enter')
+  await section.getByLabel('Folder description').pressSequentially('Second line')
+  await expect(section.getByLabel('Folder description')).toHaveValue('The cases of the checkout pages.\nSecond line')
+  await section.getByLabel('Folder description').press('Escape')
+  await expect(section.getByLabel('Folder description')).toHaveCount(0)
+  await expect(section.getByText('Second line')).toHaveCount(0)
   // The heading counts the folder inside and the own case.
   await expect(page.getByText('1 folder · 1 case', { exact: true })).toBeVisible()
   const cardsRow = page.getByRole('button', { name: 'Folder Cards', exact: true })
@@ -351,19 +379,38 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
   await cardsRow.click()
   await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
+  await expect(page.getByText('The cases of the checkout pages.')).toHaveCount(0)
   await expect(caseRow(page, 'FOLD-2')).toBeVisible()
   await expect(caseRow(page, 'FOLD-1')).toHaveCount(0)
   await folders.getByRole('button', { name: 'No folder' }).click()
   await expect(page.getByRole('heading', { name: 'No test cases here yet' })).toBeVisible()
 
-  // Rename the folder.
-  await folders.getByRole('button', { name: 'Checkout', exact: true }).hover()
-  await folders.getByRole('button', { name: 'Actions for folder Checkout' }).click()
-  await page.getByRole('menuitem', { name: 'Rename' }).click()
-  dialog = page.getByRole('dialog', { name: 'Rename folder' })
-  await dialog.getByLabel('Folder name').fill('Payments')
-  await dialog.getByRole('button', { name: 'Rename' }).click()
+  // Click the name to change it in place. Esc keeps the old name.
+  await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
+  const heading = page.getByRole('heading', { level: 1 })
+  await heading.getByRole('button', { name: 'Checkout' }).click()
+  await page.getByLabel('Folder name').fill('Something else')
+  await page.getByLabel('Folder name').press('Escape')
+  await expect(heading).toHaveText('Checkout')
+  // An empty name keeps the old name, with no save.
+  await heading.getByRole('button', { name: 'Checkout' }).click()
+  await page.getByLabel('Folder name').fill('  ')
+  await page.getByLabel('Folder name').press('Enter')
+  await expect(heading).toHaveText('Checkout')
+  // A click outside the field saves the name. The description stays.
+  await heading.getByRole('button', { name: 'Checkout' }).click()
+  await page.getByLabel('Folder name').fill('Payments')
+  await page.getByLabel('Search cases').click()
+  await expect(heading.getByRole('status')).toHaveText('Saved')
+  await expect(heading).toHaveText(/^Payments/)
   await expect(folders.getByRole('button', { name: 'Payments', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^The cases of the checkout pages\./ })).toBeVisible()
+  // The name changes in the heading only. The menu of the folder has no "Rename".
+  await folders.getByRole('button', { name: 'Payments', exact: true }).hover()
+  await folders.getByRole('button', { name: 'Actions for folder Payments' }).click()
+  await expect(page.getByRole('menuitem', { name: 'New folder inside' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Rename' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
 
   // Delete the folder. The folder inside it goes too. The cases stay, with no folder.
   await folders.getByRole('button', { name: 'Payments', exact: true }).hover()
@@ -374,6 +421,189 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await folders.getByRole('button', { name: 'No folder' }).click()
   await expect(caseRow(page, 'FOLD-1')).toBeVisible()
   await expect(caseRow(page, 'FOLD-2')).toBeVisible()
+})
+
+test('the folder heading saves each field on its own, a click does not move the page, and a failed save opens the field again', async ({ page }) => {
+  await api.project('Folder Heading', 'FHD')
+  const folder = await api.call<T.Folder>('POST', '/projects/FHD/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })
+  await page.goto(`/p/FHD/cases?folder=${folder.id}`)
+  const heading = page.getByRole('heading', { level: 1 })
+  // The block above the search row. Its h1 is gone while the name field is open.
+  const header = page.locator('section > header')
+  const height = async () => (await header.boundingBox())?.height
+  const description = page.getByLabel('Folder description')
+  await expect(heading).toHaveText('Checkout')
+
+  // The text and the field have the same box: a click does not change the height of the heading.
+  // This is true for the name, for an empty description, for one line and for more lines.
+  const closed = await height()
+  // At rest the name hugs its text. The field takes the full width of the column.
+  const width = async (box: ReturnType<typeof page.locator>) => (await box.boundingBox())?.width ?? 0
+  const column = await width(header)
+  expect(await width(heading.getByRole('button'))).toBeLessThan(column / 2)
+  await heading.getByRole('button').click()
+  await expect(page.getByLabel('Folder name')).toBeFocused()
+  expect(await height()).toBe(closed)
+  expect(await width(page.getByLabel('Folder name'))).toBeGreaterThan(column - 40)
+  await page.getByLabel('Folder name').press('Escape')
+  await page.getByRole('button', { name: 'Add a description' }).click()
+  expect(await height()).toBe(closed)
+  await description.fill('The cases of the checkout pages.')
+  await description.press('Enter')
+  await expect(header.getByRole('status')).toHaveText('Saved')
+  await expect(header.getByRole('status')).toHaveCount(0)
+  for (const lines of [1, 3]) {
+    if (lines === 3) {
+      await page.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
+      await description.press('Shift+Enter')
+      await description.pressSequentially('Cards, wallets and gift cards.')
+      await description.press('Shift+Enter')
+      await description.pressSequentially('Each case starts on the cart page.')
+      await description.press('Enter')
+      await expect(header.getByRole('status')).toHaveCount(0)
+    }
+    const shown = await height()
+    await page.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
+    expect(await height()).toBe(shown)
+    await description.press('Escape')
+  }
+
+  // The name and the description work the same way: the pencil is inside the box of the text (the hover
+  // background), at its right end, with the same space to the edge.
+  const insets: number[] = []
+  for (const button of [heading.getByRole('button'), page.getByRole('button', { name: /^The cases of the checkout pages\./ })]) {
+    const box = (await button.locator(':scope > span').boundingBox())!
+    const pencil = (await button.locator(':scope > span > svg').boundingBox())!
+    expect(pencil.x).toBeGreaterThan(box.x)
+    insets.push(box.x + box.width - (pencil.x + pencil.width))
+  }
+  expect(insets[0]).toBeGreaterThan(0)
+  expect(Math.abs(insets[0] - insets[1])).toBeLessThan(1)
+
+  // A slow save of the name: the new name shows while it saves, also when the person opens the description.
+  let release = () => {}
+  const held = new Promise<void>((done) => (release = done))
+  await page.route('**/api/projects/FHD/folders/*', async (route) => {
+    await held
+    await route.continue()
+  })
+  await heading.getByRole('button').click()
+  await page.getByLabel('Folder name').fill('Payments')
+  await page.getByLabel('Folder name').press('Enter')
+  await expect(heading.getByRole('status')).toHaveText('Saving…')
+  await page.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
+  await expect(heading).toHaveText(/^Payments/)
+  await expect(heading.getByRole('status')).toHaveText('Saving…')
+  await description.press('Escape')
+  release()
+  await expect(heading.getByRole('status')).toHaveText('Saved')
+  await page.unroute('**/api/projects/FHD/folders/*')
+  // The save of the name kept the description.
+  await expect(page.getByRole('button', { name: /^The cases of the checkout pages\.\s+Cards, wallets/ })).toBeVisible()
+  const saved = await api.call<T.Folder[]>('GET', '/projects/FHD/folders?kind=case')
+  expect(saved.find((f) => f.id === folder.id)).toMatchObject({ name: 'Payments', description: expect.stringContaining('Each case starts on the cart page.') })
+
+  // A failed save shows a message and opens the field again with the text, with a red border.
+  await page.route('**/api/projects/FHD/folders/*', (route) => route.abort())
+  await heading.getByRole('button').click()
+  await page.getByLabel('Folder name').fill('Card payments')
+  await page.getByLabel('Folder name').press('Enter')
+  await expect(page.getByText('The server does not answer. Check your connection.')).toBeVisible()
+  await expect(page.getByLabel('Folder name')).toHaveValue('Card payments')
+  await expect(page.getByLabel('Folder name')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByLabel('Folder name')).toBeFocused()
+  await page.unroute('**/api/projects/FHD/folders/*')
+  await page.getByLabel('Folder name').press('Enter')
+  await expect(heading.getByRole('status')).toHaveText('Saved')
+  await expect(heading).toHaveText(/^Card payments/)
+
+  // A long description wraps at the same words at rest and in the field, so a click does not change the height.
+  await page.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
+  await description.fill(
+    'Card, wallet and gift card payments at checkout, with 3-D Secure, declined cards, refunds and partial refunds. ' +
+      'Each case names the payment provider in its tags, so that a run type can pick the cases of one provider. ' +
+      'The cases start on the cart page with one product in the cart, and they end on the page that confirms the order.',
+  )
+  await description.press('Enter')
+  await expect(header.getByRole('status')).toHaveCount(0)
+  // The room for the lines (the width inside the padding) is the same at rest and in the field.
+  const room = (box: ReturnType<typeof page.locator>) =>
+    box.evaluate((el) => el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) - parseFloat(getComputedStyle(el).paddingRight))
+  const wrapped = await height()
+  const atRest = await room(page.getByRole('button', { name: /^Card, wallet and gift card/ }).locator(':scope > span > span'))
+  await page.getByRole('button', { name: /^Card, wallet and gift card/ }).click()
+  expect(await height()).toBe(wrapped)
+  expect(Math.abs((await room(description)) - atRest)).toBeLessThan(1)
+  await description.press('Escape')
+})
+
+test('the folder heading opens with text selected elsewhere, waits for an input method, counts characters as the server does, and keeps a newer name', async ({ page }) => {
+  await api.project('Folder Edge', 'FHE')
+  const folder = await api.call<T.Folder>('POST', '/projects/FHE/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })
+  await page.goto(`/p/FHE/cases?folder=${folder.id}`)
+  const heading = page.getByRole('heading', { level: 1 })
+  const name = page.getByLabel('Folder name')
+  const description = page.getByLabel('Folder description')
+  await expect(heading).toHaveText('Checkout')
+
+  // Text that is still selected in another part of the page (here the path at the top) does not
+  // stop the name from opening. A mouse click clears the selection first; Enter on the focused
+  // name does not.
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+  })
+  await heading.getByRole('button').focus()
+  await page.keyboard.press('Enter')
+  await expect(name).toBeFocused()
+
+  // Enter and Esc that pick a word in an input method (Chinese, Japanese, Korean) neither save nor cancel.
+  await name.fill('Kasse')
+  await name.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await name.dispatchEvent('keydown', { key: 'Escape', isComposing: true })
+  await expect(name).toHaveValue('Kasse')
+  await name.press('Escape')
+  await expect(heading).toHaveText('Checkout')
+
+  // An emoji is one character, as the server counts it: 1,900 emoji fit, and a longer paste is cut at 2,000.
+  await page.getByRole('button', { name: 'Add a description' }).click()
+  await description.fill('🛒'.repeat(1900))
+  await expect(page.getByText('1,900 / 2,000')).toBeVisible()
+  await description.fill('🛒'.repeat(2100))
+  await expect(page.getByText('2,000 / 2,000')).toBeVisible()
+  await description.fill('🛒'.repeat(1900))
+
+  // Another member renames the folder while this page shows the old name. A save of the description
+  // sends no name, so the new name stays.
+  await api.call('PATCH', `/projects/FHE/folders/${folder.id}`, { name: 'Payments' })
+  await description.press('Enter')
+  await expect(page.locator('section > header').getByRole('status')).toHaveText('Saved')
+  const saved = await api.call<T.Folder[]>('GET', '/projects/FHE/folders?kind=case')
+  expect(saved.find((f) => f.id === folder.id)).toMatchObject({ name: 'Payments', description: '🛒'.repeat(1900) })
+})
+
+test('the history of a case puts a shared step change and a case version in the order of their times', async ({ page }) => {
+  await api.project('History Order', 'HOR')
+  await api.newCase('HOR', 'Pay with a saved card', [['Pay.', 'The order is confirmed.']])
+  // The server writes no zeros at the end of the fraction of a second. Here the shared step change
+  // (.123) is later than the case version (.12), but as text ".12Z" sorts after ".123Z".
+  await page.route('**/api/projects/HOR/cases/1/versions*', async (route) => {
+    const versions = (await (await route.fetch()).json()) as T.Version[]
+    await route.fulfill({ json: versions.map((v) => ({ ...v, created_at: '2026-01-01T10:00:00.12Z' })) })
+  })
+  await page.route('**/api/projects/HOR/cases/1/shared-changes', (route) =>
+    route.fulfill({
+      json: [{ shared_number: 1, title: 'Sign in', version: 2, author: null, by_ai: false, summary: '', created_at: '2026-01-01T10:00:00.123Z', changes: [] }],
+    }),
+  )
+  await page.goto('/p/HOR/cases/1')
+  await page.getByRole('tab', { name: /^History/ }).click()
+  const lines = page.getByRole('tabpanel').locator('ol > li')
+  await expect(lines).toHaveCount(2)
+  await expect(lines.first()).toContainText('Shared step HOR-S1 changed')
+  await expect(lines.nth(1)).toContainText('v1')
 })
 
 test('the search and the filters choose which cases show', async ({ page }) => {

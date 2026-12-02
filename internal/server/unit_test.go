@@ -667,7 +667,7 @@ func TestScrubJSON(t *testing.T) {
 
 func TestPlainField(t *testing.T) {
 	for field, want := range map[string]bool{
-		"id": true, "row_key": true, "case_id": true, "created_at": true, "head_sha": true, "issue_url": true,
+		"id": true, "row_key": true, "case_id": true, "created_at": true, "head_sha": true, "issue_url": true, "last_run": true,
 		"title": false, "action": false, "notes": false, "": false, "identity": false,
 	} {
 		if got := plainField(field); got != want {

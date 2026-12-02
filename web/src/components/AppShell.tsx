@@ -176,14 +176,14 @@ function Item(props: { to: string; end?: boolean; icon: ReactNode; count?: numbe
 export function PageBar({ crumbs, children }: { crumbs: ReactNode[]; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-[18px]">
-      <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
         {crumbs.map((c, i) => (
           <span key={i} className="flex min-w-0 items-center gap-2">
             {i > 0 && <span aria-hidden>/</span>}
             <span className={cn('truncate', i === crumbs.length - 1 && 'text-foreground')}>{c}</span>
           </span>
         ))}
-      </div>
+      </nav>
       <div className="flex flex-wrap gap-2 print:hidden">{children}</div>
     </div>
   )

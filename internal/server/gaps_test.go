@@ -227,6 +227,92 @@ func TestBulkCases(t *testing.T) {
 	vic.must(403, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{3}, Priority: "high"}, nil)
 }
 
+// A folder can have a description. A rename with no description keeps it.
+func TestFolderDescription(t *testing.T) {
+	a, lena := threeCases(t)
+	text := func(s string) *string { return &s }
+	description := func(kind api.FolderKind, id int64) string {
+		t.Helper()
+		var folders []api.Folder
+		a.must(200, "GET", "/api/projects/CHK/folders?kind="+string(kind), nil, &folders)
+		for _, f := range folders {
+			if f.ID == id {
+				return f.Description
+			}
+		}
+		t.Fatalf("no folder %d", id)
+		return ""
+	}
+
+	// A new folder: the spaces at the start and the end go away.
+	var f api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Checkout", Kind: api.FolderCase,
+		Description: text("  The cases of the payment page.\nCards only.  ")}, &f)
+	want := "The cases of the payment page.\nCards only."
+	if f.Description != want || description(api.FolderCase, f.ID) != want {
+		t.Fatalf("new folder: %q, list %q", f.Description, description(api.FolderCase, f.ID))
+	}
+	// A folder with no description has "".
+	var plain api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Account", Kind: api.FolderCase}, &plain)
+	if description(api.FolderCase, plain.ID) != "" {
+		t.Error("a folder with no description must have an empty one")
+	}
+
+	// A rename with no description keeps it (an older screen or an MCP client).
+	path := fmt.Sprintf("/api/projects/CHK/folders/%d", f.ID)
+	a.must(204, "PATCH", path, api.FolderUpdate{Name: text("Payment")}, nil)
+	if got := description(api.FolderCase, f.ID); got != want {
+		t.Errorf("a rename with no description changed it to %q", got)
+	}
+	// A tester changes it; "" removes it.
+	lena.must(204, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: text("Saved cards.")}, nil)
+	if got := description(api.FolderCase, f.ID); got != "Saved cards." {
+		t.Errorf("after the change: %q", got)
+	}
+	a.must(204, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: text("")}, nil)
+	if got := description(api.FolderCase, f.ID); got != "" {
+		t.Errorf("an empty description must remove it: %q", got)
+	}
+
+	// A save of the description sends no name. So it keeps a name that another member
+	// saved after this member read the folder.
+	lena.must(204, "PATCH", path, api.FolderUpdate{Name: text("Saved cards")}, nil)
+	a.must(204, "PATCH", path, api.FolderUpdate{Description: text("Cards only.")}, nil)
+	var folders []api.Folder
+	a.must(200, "GET", "/api/projects/CHK/folders", nil, &folders)
+	for _, x := range folders {
+		if x.ID == f.ID && (x.Name != "Saved cards" || x.Description != "Cards only.") {
+			t.Errorf("a save of the description only: name %q, description %q", x.Name, x.Description)
+		}
+	}
+	// A name that is sent must not be empty.
+	a.must(422, "PATCH", path, api.FolderUpdate{Name: text("  ")}, nil)
+	a.must(204, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: text("")}, nil)
+
+	// 2000 characters are allowed (ü is one character, two bytes); 2001 are not.
+	long := strings.Repeat("ü", 2000)
+	a.must(204, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: &long}, nil)
+	a.must(422, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: text(long + "x")}, nil)
+	a.must(422, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Too long", Kind: api.FolderCase, Description: text(long + "x")}, nil)
+	if got := description(api.FolderCase, f.ID); got != long {
+		t.Error("a refused change must keep the old description")
+	}
+
+	// A folder of shared steps has a description too.
+	var sf api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Sign in", Kind: api.FolderShared, Description: text("Steps to sign in.")}, &sf)
+	if got := description(api.FolderShared, sf.ID); got != "Steps to sign in." {
+		t.Errorf("shared folder: %q", got)
+	}
+
+	// A viewer cannot change it.
+	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Vic", Email: "vic@example.test", Role: api.RoleViewer, Password: "viewer pass 1"}, nil)
+	vic := newClient(t, a.base)
+	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
+	vic.must(403, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: text("No.")}, nil)
+}
+
 // "2 of 3" and the previous and next case are for the folder of the case.
 func TestCaseNeighbors(t *testing.T) {
 	a, _ := threeCases(t)
@@ -1072,7 +1158,8 @@ func TestProjectBackup(t *testing.T) {
 	a.setup()
 	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
 	var folder api.Folder
-	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase}, &folder)
+	payDesc := "Cases for the payment page."
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase, Description: &payDesc}, &folder)
 	var shared api.SharedStep
 	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Sign in",
 		Steps: []api.SharedLine{{Action: "Sign in with {password}."}}, Params: []api.SharedParam{{Key: "password", Type: api.ParamSecret, Default: "hunter22"}}}}, &shared)
@@ -1126,7 +1213,7 @@ func TestProjectBackup(t *testing.T) {
 			Key string `json:"key"`
 		} `json:"project"`
 		Folders []struct {
-			Name, Kind string
+			Name, Kind, Description string
 		} `json:"folders"`
 		Cases []struct {
 			Number   int
@@ -1161,7 +1248,8 @@ func TestProjectBackup(t *testing.T) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatalf("the backup is not JSON: %v", err)
 	}
-	if file.Format != "testgem-backup-1" || file.Project.Key != "CHK" || len(file.Folders) != 1 || file.Folders[0].Kind != "case" {
+	if file.Format != "testgem-backup-1" || file.Project.Key != "CHK" || len(file.Folders) != 1 || file.Folders[0].Kind != "case" ||
+		file.Folders[0].Description != payDesc {
 		t.Fatalf("head of the backup: %+v %+v", file.Project, file.Folders)
 	}
 	if len(file.Cases) != 1 || len(file.Cases[0].Versions) != 2 || file.Cases[0].FolderID == nil {
@@ -2760,5 +2848,155 @@ func TestProfileSavesAllOrNothing(t *testing.T) {
 	lena.must(200, "PATCH", "/api/me", api.ProfileUpdate{TimeZone: ptr("Europe/Berlin"), Theme: ptr("dark")}, nil)
 	if got := prefs(); got.TimeZone != "Europe/Berlin" || got.Theme != "dark" {
 		t.Fatalf("a valid save: %+v", got)
+	}
+}
+
+// A new version of a shared step shows in the history of each case that used
+// the shared step at that time, and only there. It is not a version of the case.
+func TestCaseSharedChanges(t *testing.T) {
+	c, _ := newApp(t)
+	c.setup()
+	c.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+
+	var shared api.SharedStep
+	c.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{
+		Title:  "Sign in",
+		Steps:  []api.SharedLine{{Action: "Enter {email} and {password}.", Expected: "The account page shows."}},
+		Params: []api.SharedParam{{Key: "email", Type: api.ParamText}, {Key: "password", Type: api.ParamSecret, Default: "hunter2"}},
+	}}, &shared)
+	one := shared.Number
+	uses := api.CaseContent{Title: "Pay with a saved card", Priority: "high",
+		Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &one}, {Kind: api.StepInline, Action: "Pay."}}}
+	var user, other api.Case
+	c.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: uses}, &user)
+	c.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Search", Priority: "low",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Search."}}}}, &other)
+
+	var changes []api.SharedChange
+	c.must(200, "GET", "/api/projects/CHK/cases/1/shared-changes", nil, &changes)
+	if len(changes) != 0 {
+		t.Fatalf("the first version of a shared step changed no case: %+v", changes)
+	}
+
+	// Version 2 of the shared step changes case 1.
+	sc := shared.SharedContent
+	sc.Steps = []api.SharedLine{{Action: "Enter {email}, then {password} on the next screen.", Expected: "The account page shows."}}
+	sc.Params[1].Default = "hunter3"
+	c.must(200, "PUT", "/api/projects/CHK/shared-steps/1", api.SharedSave{BaseVersion: 1, SharedContent: sc}, &shared)
+
+	c.must(200, "GET", "/api/projects/CHK/cases/1/shared-changes", nil, &changes)
+	if len(changes) != 1 || changes[0].SharedNumber != 1 || changes[0].Version != 2 || changes[0].Title != "Sign in" || changes[0].Author == nil {
+		t.Fatalf("after version 2 of the shared step: %+v", changes)
+	}
+	want := api.FieldChange{Field: "CHK-S1 · step 1",
+		Old: "Enter {email} and {password}. → The account page shows.",
+		New: "Enter {email}, then {password} on the next screen. → The account page shows."}
+	if len(changes[0].Changes) != 1 || changes[0].Changes[0] != want {
+		t.Fatalf("the changes: %+v", changes[0].Changes)
+	}
+	// It is not a version of the case.
+	var versions []api.Version
+	c.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &versions)
+	if len(versions) != 1 {
+		t.Fatalf("a shared step change made a case version: %d versions", len(versions))
+	}
+	// A case that does not use the shared step has no line.
+	c.must(200, "GET", "/api/projects/CHK/cases/2/shared-changes", nil, &changes)
+	if len(changes) != 0 {
+		t.Fatalf("a case that does not use the shared step: %+v", changes)
+	}
+
+	// Version 3 changes only the owner: the case shows nothing new, so it has no line.
+	var users []api.User
+	c.must(200, "GET", "/api/users", nil, &users)
+	sc.OwnerID = &users[0].ID
+	c.must(200, "PUT", "/api/projects/CHK/shared-steps/1", api.SharedSave{BaseVersion: 2, SharedContent: sc}, &shared)
+	if shared.Version != 3 {
+		t.Fatalf("a new owner must make version 3, got %d", shared.Version)
+	}
+	c.must(200, "GET", "/api/projects/CHK/cases/1/shared-changes", nil, &changes)
+	if len(changes) != 1 || changes[0].Version != 2 {
+		t.Fatalf("a version with a new owner only must give no line: %+v", changes)
+	}
+	// Version 4 changes only a default: the case runs with the new value, so it has a line
+	// with no field changes (a default can be a secret).
+	sc.Params[1].Default = "hunter4"
+	c.must(200, "PUT", "/api/projects/CHK/shared-steps/1", api.SharedSave{BaseVersion: 3, SharedContent: sc}, nil)
+	c.must(200, "GET", "/api/projects/CHK/cases/1/shared-changes", nil, &changes)
+	if len(changes) != 2 || changes[0].Version != 4 || len(changes[0].Changes) != 0 {
+		t.Fatalf("a version with a new default must give a line: %+v", changes)
+	}
+
+	// Case 1 stops using the shared step. Version 5 of the shared step does not change it.
+	inline := user.CaseContent
+	inline.Steps = []api.Step{{Kind: api.StepInline, Action: "Sign in."}, {Kind: api.StepInline, Action: "Pay."}}
+	c.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 1, CaseContent: inline}, nil)
+	sc.Title = "Sign in as a returning customer"
+	c.must(200, "PUT", "/api/projects/CHK/shared-steps/1", api.SharedSave{BaseVersion: 4, SharedContent: sc}, nil)
+	c.must(200, "GET", "/api/projects/CHK/cases/1/shared-changes", nil, &changes)
+	if len(changes) != 2 || changes[0].Version != 4 {
+		t.Fatalf("a change after the case stopped using the shared step: %+v", changes)
+	}
+
+	// The list of shared steps gives the parameter names and the last change.
+	var list []api.SharedSummary
+	c.must(200, "GET", "/api/projects/CHK/shared-steps", nil, &list)
+	if len(list) != 1 || strings.Join(list[0].Params, ",") != "email,password" || list[0].UpdatedBy == nil || list[0].ByAI || list[0].UpdatedAt.IsZero() {
+		t.Fatalf("the list of shared steps: %+v", list)
+	}
+	if changes[0].Gone {
+		t.Fatal("a shared step that is still there must not be gone")
+	}
+	// After "Convert back to steps" the lines stay in the history of the case, marked as
+	// gone: the page and the history of the shared step do not open any more.
+	c.must(200, "POST", "/api/projects/CHK/shared-steps/1/inline", nil, nil)
+	c.must(404, "GET", "/api/projects/CHK/shared-steps/1", nil, nil)
+	c.must(200, "GET", "/api/projects/CHK/cases/1/shared-changes", nil, &changes)
+	if len(changes) != 2 || !changes[0].Gone || !changes[1].Gone {
+		t.Fatalf("the lines of a converted shared step: %+v", changes)
+	}
+
+	c.must(404, "GET", "/api/projects/CHK/cases/99/shared-changes", nil, nil)
+}
+
+func TestSharedUsageLastRun(t *testing.T) {
+	c, _ := newApp(t)
+	c.setup()
+	c.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	var shared api.SharedStep
+	c.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{
+		Title: "Sign in", Steps: []api.SharedLine{{Action: "Sign in.", Expected: "The account page shows."}}}}, &shared)
+	one := shared.Number
+	for _, title := range []string{"Pay with a saved card", "Pay with a new card"} {
+		c.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, Priority: "high",
+			Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &one}}}}, nil)
+	}
+	result := func(status string) {
+		t.Helper()
+		var run api.Run
+		c.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Smoke", CaseNumbers: []int{1}}, &run)
+		c.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, run.Items[0].Results[0].ID), api.ResultUpdate{Status: status}, nil)
+	}
+	usage := func() string {
+		t.Helper()
+		var out []api.SharedUsage
+		c.must(200, "GET", "/api/projects/CHK/shared-steps/1/usage", nil, &out)
+		var parts []string
+		for _, u := range out {
+			parts = append(parts, fmt.Sprintf("%d:%s", u.Number, u.LastRun))
+		}
+		return strings.Join(parts, ",")
+	}
+	if got := usage(); got != "1:,2:" {
+		t.Fatalf("before a run: %s", got)
+	}
+	// The newest run counts, not the worst one.
+	result("failed")
+	if got := usage(); got != "1:failed,2:" {
+		t.Fatalf("after a failed run: %s", got)
+	}
+	result("passed")
+	if got := usage(); got != "1:passed,2:" {
+		t.Fatalf("after a passed run: %s", got)
 	}
 }

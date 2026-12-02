@@ -4,9 +4,9 @@ import { caseStatus, initials } from '@/lib/helpers'
 import type { CaseState } from '@/lib/helpers'
 
 
-export function Pill({ className, children }: { className?: string; children: React.ReactNode }) {
+export function Pill({ className, title, children }: { className?: string; title?: string; children: React.ReactNode }) {
   return (
-    <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap', className)}>
+    <span title={title} className={cn('rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap', className)}>
       {children}
     </span>
   )

@@ -416,7 +416,7 @@ test('a new project shows a setup list, and the sample project shows the pages w
   await expect(page.getByRole('heading', { name: 'Latest run of each type' })).toBeVisible()
   // The newest run of each run type: an open Smoke run, and a Full run that met its rule.
   await expect(page.getByRole('link', { name: /^Smoke In progress/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /^Full Rule met/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^Full Passed/ })).toBeVisible()
   await expect(page.getByRole('img', { name: /^Pass rate of the last 2 closed runs/ })).toBeVisible()
   await mainMenu(page).getByRole('link', { name: /Test cases/ }).click()
   await expect(page.getByRole('link', { name: /^DEMO-1 Pay with a saved card/ })).toBeVisible()

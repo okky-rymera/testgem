@@ -14,6 +14,7 @@ import { ProjectSettings } from './pages/ProjectSettings'
 import { RunPage } from './pages/RunPage'
 import { Runs } from './pages/Runs'
 import { SharedSteps } from './pages/SharedSteps'
+import { SharedStepEditor } from './pages/SharedStepEditor'
 import { Help } from './pages/Help'
 import { UserSettings } from './pages/UserSettings'
 
@@ -43,7 +44,7 @@ export default function App() {
         <Route path="/help" element={<Help />} />
         <Route path="/help/:topic" element={<Help />} />
         <Route path="/p/:key/shared" element={<SharedSteps />} />
-        <Route path="/p/:key/shared/:number" element={<SharedSteps />} />
+        <Route path="/p/:key/shared/:number" element={<SharedStepEditor />} />
         <Route path="/p/:key/settings" element={<ProjectSettings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

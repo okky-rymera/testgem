@@ -40,6 +40,7 @@ import type {
   CaseSave,
   Folder,
   FolderInput,
+  FolderUpdate,
   Group,
   GroupInput,
   KeyCheck,
@@ -70,6 +71,7 @@ import type {
   SharedStep,
   SharedSummary,
   SharedUsage,
+  SharedChange,
   SharedVersion,
   StepSuggestions,
   SuggestionEdit,
@@ -273,10 +275,13 @@ export function useFolderActions(key: string) {
       mutationFn: (in_: FolderInput) => api<Folder>('POST', `/projects/${key}/folders`, in_),
       onSuccess: done,
     }),
-    rename: useMutation({
-      mutationFn: ({ id, name, kind = 'case' }: { id: number; name: string; kind?: 'case' | 'shared' }) =>
-        api<void>('PATCH', `/projects/${key}/folders/${id}`, { name, kind, parent_id: null }),
-      onSuccess: done,
+    update: useMutation({
+      // A field that is not sent keeps the stored value, so a save of one field does not undo
+      // a change of the other that another member saved.
+      mutationFn: ({ id, name, description }: { id: number; name?: string; description?: string }) =>
+        api<void>('PATCH', `/projects/${key}/folders/${id}`, { name: name ?? null, description: description ?? null } satisfies FolderUpdate),
+      // The promise of the save ends when the folders are read again, so "Saved" shows the new text.
+      onSuccess: () => qc.invalidateQueries({ queryKey: ['folders', key] }).then(done),
     }),
     remove: useMutation({
       mutationFn: (id: number) => api<void>('DELETE', `/projects/${key}/folders/${id}`),
@@ -309,6 +314,13 @@ export const useCaseVersions = (key: string, number: number, enabled: boolean) =
     queryKey: ['case-versions', key, number],
     queryFn: () => api<Version[]>('GET', `/projects/${key}/cases/${number}/versions`),
     enabled,
+  })
+
+/** The new versions of shared steps that changed a case. They are not versions of the case. */
+export const useCaseSharedChanges = (key: string, number: number) =>
+  useQuery({
+    queryKey: ['case-versions', key, number, 'shared'],
+    queryFn: () => api<SharedChange[]>('GET', `/projects/${key}/cases/${number}/shared-changes`),
   })
 
 /** The steps that the AI wrote for a case after a request. It asks again every few seconds while the AI works. */
@@ -498,7 +510,7 @@ export function useSaveShared(key: string) {
     onSuccess: () => {
       // A shared step shows inside cases, so the open cases must reload too.
       // Its lines count in the compare of the cases with their code.
-      for (const k of ['shared', 'case', 'cases', 'case-code', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
+      for (const k of ['shared', 'case', 'cases', 'case-code', 'case-versions', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
     },
   })
 }
@@ -515,7 +527,7 @@ export const useSharedVersion = (key: string, number: number, version: number | 
 export function useSharedMore(key: string) {
   const qc = useQueryClient()
   const done = () => {
-    for (const k of ['shared', 'case', 'cases', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
+    for (const k of ['shared', 'case', 'cases', 'case-versions', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
   }
   const base = `/projects/${key}/shared-steps`
   return {

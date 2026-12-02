@@ -84,9 +84,12 @@ const usedIn = `(select count(distinct c.id) from test_cases c
 
 func (s *Server) listShared(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
-		select x.number, v.title, x.folder_id, x.review_state, jsonb_array_length(v.steps), `+usedIn+`, u.id, u.name
+		select x.number, v.title, x.folder_id, x.review_state, jsonb_array_length(v.steps), `+usedIn+`, u.id, u.name,
+		       coalesce((select array_agg(p->>'key' order by o) from jsonb_array_elements(v.params) with ordinality as e(p, o)), '{}'),
+		       v.created_at, v.author_kind = 'ai', a.id, a.name
 		from shared_steps x join shared_step_versions v on v.id = x.current_version_id
 		left join users u on u.id = v.owner_id
+		left join users a on a.id = v.author_id
 		where x.project_id = $1 and x.archived_at is null order by x.number`, currentProject(r).ID)
 	if err != nil {
 		fail(w, r, err)
@@ -94,11 +97,15 @@ func (s *Server) listShared(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.SharedSummary, error) {
 		var x api.SharedSummary
-		var ownerID *int64
-		var ownerName *string
-		err := row.Scan(&x.Number, &x.Title, &x.FolderID, &x.ReviewState, &x.StepCount, &x.UsedIn, &ownerID, &ownerName)
+		var ownerID, authorID *int64
+		var ownerName, authorName *string
+		err := row.Scan(&x.Number, &x.Title, &x.FolderID, &x.ReviewState, &x.StepCount, &x.UsedIn, &ownerID, &ownerName,
+			&x.Params, &x.UpdatedAt, &x.ByAI, &authorID, &authorName)
 		if ownerID != nil {
 			x.Owner = &api.UserRef{ID: *ownerID, Name: *ownerName}
+		}
+		if authorID != nil && !x.ByAI {
+			x.UpdatedBy = &api.UserRef{ID: *authorID, Name: *authorName}
 		}
 		return x, err
 	})
@@ -278,7 +285,9 @@ func (s *Server) saveShared(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) sharedUsage(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
-		select distinct c.number, v.title
+		select distinct c.number, v.title,
+		       coalesce((select `+itemStatus+` from run_items i join runs r on r.id = i.run_id
+		                 where i.case_id = c.id order by r.number desc limit 1), '')
 		from shared_steps x
 		join case_version_steps s on s.shared_step_id = x.id
 		join test_cases c on c.current_version_id = s.version_id and c.archived_at is null

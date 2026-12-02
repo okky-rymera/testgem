@@ -293,12 +293,27 @@ export interface Folder {
   id: number /* int64 */;
   parent_id: number /* int64 */ | null;
   name: string;
+  description: string; // plain text, "" when the folder has none
   count: number /* int */; // items directly in this folder
 }
 export interface FolderInput {
   name: string;
   parent_id: number /* int64 */ | null;
   kind: FolderKind;
+  /**
+   * Description is plain text, 2000 characters at most. On an update, no
+   * value keeps the description; "" removes it.
+   */
+  description: string | null;
+}
+/**
+ * FolderUpdate changes the name or the description of a folder. No value keeps
+ * the stored one, so a save of one field cannot undo a change of the other by
+ * another member. An empty name is refused; "" removes the description.
+ */
+export interface FolderUpdate {
+  name: string | null;
+  description: string | null;
 }
 export type StepKind = string;
 export const StepInline: StepKind = "inline";
@@ -646,6 +661,26 @@ export interface Version {
   created_at: string;
   changes: FieldChange[];
 }
+/**
+ * SharedChange is a new version of a shared step that changed a case, because
+ * the version of the case at that time used the shared step. It is not a
+ * version of the case.
+ */
+export interface SharedChange {
+  shared_number: number /* int */;
+  title: string;
+  version: number /* int */;
+  author: UserRef | null;
+  by_ai: boolean;
+  summary: string;
+  created_at: string;
+  changes: FieldChange[];
+  /**
+   * Gone is true when the shared step was deleted or converted back to steps
+   * later. Its page and its history do not open any more.
+   */
+  gone: boolean;
+}
 export interface RestoreRequest {
   version: number /* int */;
 }
@@ -683,6 +718,17 @@ export interface SharedSummary {
   step_count: number /* int */;
   used_in: number /* int */;
   owner: UserRef | null;
+  /**
+   * Params holds the names of the parameters, in their order.
+   */
+  params: string[];
+  /**
+   * UpdatedAt and UpdatedBy are the time and the author of the current version.
+   * UpdatedBy is nil for a change by the AI or by a member who was removed.
+   */
+  updated_at: string;
+  updated_by: UserRef | null;
+  by_ai: boolean;
 }
 export interface SharedCreate extends SharedContent {
   folder_id: number /* int64 */ | null;
@@ -700,6 +746,11 @@ export interface SharedMove {
 export interface SharedUsage {
   number: number /* int */;
   title: string;
+  /**
+   * LastRun is the result of the case in its newest run: passed, failed,
+   * blocked, skipped or untested. Empty: the case was in no run.
+   */
+  last_run: string;
 }
 /**
  * RunType says which cases a run gets and when the run counts as passed.

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -705,7 +706,7 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		select f.id, f.parent_id, f.name,
+		select f.id, f.parent_id, f.name, f.description,
 		       case when f.kind = 'case'
 		            then (select count(*) from test_cases c where c.folder_id = f.id and c.archived_at is null)
 		            else (select count(*) from shared_steps x where x.folder_id = f.id and x.archived_at is null) end
@@ -741,6 +742,22 @@ func folderInProject(ctx context.Context, q interface {
 	return nil
 }
 
+// maxFolderDescription is the longest description of a folder, in characters.
+const maxFolderDescription = 2000
+
+// folderDescription cleans the description of a folder: no spaces at the start
+// and the end, and not too long. No value gives "".
+func folderDescription(in *string) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	d := strings.TrimSpace(*in)
+	if utf8.RuneCountInString(d) > maxFolderDescription {
+		return "", errField("description", fmt.Sprintf("Write %d characters or fewer.", maxFolderDescription))
+	}
+	return d, nil
+}
+
 func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	var in api.FolderInput
@@ -753,15 +770,20 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 		writeFieldError(w, "name", "Enter a folder name.")
 		return
 	}
+	desc, err := folderDescription(in.Description)
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
 	if err := folderInProject(r.Context(), s.pool, p.ID, kind, in.ParentID); err != nil {
 		respondErr(w, r, err)
 		return
 	}
-	f := api.Folder{ParentID: in.ParentID, Name: in.Name}
-	err := s.pool.QueryRow(r.Context(), `
-		insert into folders (project_id, parent_id, kind, name, position)
-		values ($1, $2, $3, $4, (select coalesce(max(position), 0) + 1 from folders where project_id = $1))
-		returning id`, p.ID, in.ParentID, kind, in.Name).Scan(&f.ID)
+	f := api.Folder{ParentID: in.ParentID, Name: in.Name, Description: desc}
+	err = s.pool.QueryRow(r.Context(), `
+		insert into folders (project_id, parent_id, kind, name, description, position)
+		values ($1, $2, $3, $4, $5, (select coalesce(max(position), 0) + 1 from folders where project_id = $1))
+		returning id`, p.ID, in.ParentID, kind, in.Name, desc).Scan(&f.ID)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -771,17 +793,29 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathInt(r, "id")
-	var in api.FolderInput
+	var in api.FolderUpdate
 	if !readJSON(w, r, &in) {
 		return
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		writeFieldError(w, "name", "Enter a folder name.")
+	name := ""
+	if in.Name != nil {
+		name = strings.TrimSpace(*in.Name)
+		if name == "" {
+			writeFieldError(w, "name", "Enter a folder name.")
+			return
+		}
+	}
+	desc, err := folderDescription(in.Description)
+	if err != nil {
+		respondErr(w, r, err)
 		return
 	}
-	tag, err := s.pool.Exec(r.Context(), `update folders set name = $3 where id = $1 and project_id = $2`,
-		id, currentProject(r).ID, in.Name)
+	// A field that is not in the request keeps the stored value.
+	tag, err := s.pool.Exec(r.Context(), `
+		update folders set name = case when $3 then $4 else name end,
+		       description = case when $5 then $6 else description end
+		where id = $1 and project_id = $2`,
+		id, currentProject(r).ID, in.Name != nil, name, in.Description != nil, desc)
 	if err != nil {
 		fail(w, r, err)
 		return

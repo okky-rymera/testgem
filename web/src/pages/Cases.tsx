@@ -9,6 +9,7 @@ import type { CaseBulk, Folder } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { DraftDialog } from '@/components/DraftDialog'
+import { FolderHeading } from '@/components/FolderHeading'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -22,7 +23,7 @@ import { folderPath, priorityName, resultColor, resultName, useDebounced } from 
 const PAGE = 50
 const cols = 'grid grid-cols-[88px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
 
-type FolderDialog = { mode: 'new'; parent: number | null } | { mode: 'rename'; folder: Folder } | null
+type FolderDialog = { mode: 'new'; parent: number | null } | null
 
 export function Cases() {
   const key = useParams().key!
@@ -166,7 +167,6 @@ export function Cases() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start">
                         <DropdownMenuItem onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => setDialog({ mode: 'rename', folder: f })}>Rename</DropdownMenuItem>
                         <DropdownMenuItem
                           variant="destructive"
                           onSelect={() => {
@@ -209,13 +209,19 @@ export function Cases() {
         </aside>
 
         <section aria-label={heading} className="flex min-w-0 flex-[1_1_560px] flex-col">
-          <div className="flex flex-wrap items-center gap-2 border-b px-5 py-4">
-            <div className="flex flex-[1_1_200px] items-baseline gap-2">
-              <h1 className="text-xl font-semibold">{heading}</h1>
-              <span className="text-[13px] text-muted-foreground">
-                {shownCount}
-              </span>
-            </div>
+          <header className="px-5 pt-[18px] pb-4">
+            {current ? (
+              <FolderHeading
+                key={current.id}
+                folder={current}
+                canEdit={canWrite(me)}
+                onSave={(change) => actions.update.mutateAsync({ id: current.id, ...change })}
+              />
+            ) : (
+              <h1 className="flex h-9 items-center font-display text-xl leading-tight font-semibold">{heading}</h1>
+            )}
+          </header>
+          <div role="search" className="flex flex-wrap items-center gap-2 border-b px-5 pb-3.5">
             <Input
               type="search"
               aria-label="Search cases"
@@ -232,6 +238,7 @@ export function Cases() {
             <Filter label="Owner" value={search.get('owner')} onChange={(v) => set('owner', v)}
               options={[...(users.data ?? []).filter((u) => !u.disabled || search.get('owner') === String(u.id)).map((u) => [String(u.id), u.name]), ['none', 'No owner']]} />
             <Filter label="Tag" value={search.get('tag')} onChange={(v) => set('tag', v)} options={(tags.data ?? []).map((t) => [t, t])} />
+            <span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground">{shownCount}</span>
           </div>
 
           {cases.isError && <p className="p-5 text-sm text-red">{errorText(cases.error)}</p>}
@@ -446,17 +453,7 @@ export function Cases() {
           label="Folder name"
           action="Create folder"
           onClose={() => setDialog(null)}
-          onSubmit={(name) => actions.create.mutateAsync({ name, parent_id: dialog.parent, kind: 'case' })}
-        />
-      )}
-      {dialog?.mode === 'rename' && (
-        <NameDialog
-          title="Rename folder"
-          label="Folder name"
-          initial={dialog.folder.name}
-          action="Rename"
-          onClose={() => setDialog(null)}
-          onSubmit={(name) => actions.rename.mutateAsync({ id: dialog.folder.id, name })}
+          onSubmit={(name) => actions.create.mutateAsync({ name, description: null, parent_id: dialog.parent, kind: 'case' })}
         />
       )}
     </>

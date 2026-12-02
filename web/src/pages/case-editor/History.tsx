@@ -1,10 +1,11 @@
-import { Sparkles } from 'lucide-react'
+import { CircleAlert, Sparkles } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { useCaseVersions, useRestoreCase, useUndoVersion } from '@/api/hooks'
-import type { Version } from '@/api/types'
+import { useCaseSharedChanges, useCaseVersions, useRestoreCase, useUndoVersion } from '@/api/hooks'
+import type { FieldChange, SharedChange, Version } from '@/api/types'
 import { Avatar, Pill } from '@/components/case-bits'
 import {
   AlertDialog,
@@ -40,23 +41,34 @@ function who(v: Version) {
 
 export function History(props: { projectKey: string; number: number; canRestore: boolean }) {
   const versions = useCaseVersions(props.projectKey, props.number, true)
+  const sharedChanges = useCaseSharedChanges(props.projectKey, props.number)
   const restore = useRestoreCase(props.projectKey, props.number)
   const undo = useUndoVersion(props.projectKey, props.number)
   const [filter, setFilter] = useState<'all' | 'ai' | 'user'>('all')
-  const [open, setOpen] = useState<number | null>(null)
+  // "v3" for a version, "s2.4" for version 4 of the shared step S2.
+  const [open, setOpen] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Version | null>(null)
 
   if (versions.isPending) return <p className="text-sm text-muted-foreground">Loading…</p>
   if (versions.isError) return <p className="text-sm text-red">{errorText(versions.error)}</p>
 
   const all = versions.data
-  const shown = all.filter((v) => filter === 'all' || v.author_kind === filter)
   const next = all[0].version + 1
+  // The versions of the case and the changes of its shared steps, newest first.
+  const items: ({ kind: 'version'; at: string; v: Version } | { kind: 'shared'; at: string; c: SharedChange })[] = [
+    ...all.map((v) => ({ kind: 'version' as const, at: v.created_at, v })),
+    ...(sharedChanges.data ?? []).map((c) => ({ kind: 'shared' as const, at: c.created_at, c })),
+    // Sorted as times, not as text: the server writes no zeros at the end of the fraction of a
+    // second, so "10:00:00.12Z" is later than "10:00:00.123Z" as text.
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  // With the shared step changes not loaded, the list has only the versions. The line above
+  // the list says so, so nobody reads it as "no shared step changed this case".
+  const shown = items.filter((it) => filter === 'all' || (it.kind === 'version' ? it.v.author_kind : it.c.by_ai ? 'ai' : 'user') === filter)
 
   return (
     <div className="flex max-w-3xl flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[13px] text-muted-foreground">Every save is a version. Restoring adds a new version, so nothing is lost.</p>
+        <p className="text-[13px] text-muted-foreground">Every save is a version. A restore adds a new version. A change to a shared step shows here, but is not a version.</p>
         <div role="radiogroup" aria-label="Filter changes" className="flex rounded-lg border p-0.5 text-[13px]">
           {(['all', 'ai', 'user'] as const).map((f) => (
             <button
@@ -73,17 +85,33 @@ export function History(props: { projectKey: string; number: number; canRestore:
         </div>
       </div>
 
+      {sharedChanges.isError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px]">
+          <CircleAlert className="size-4 shrink-0 text-red" aria-hidden />
+          <span className="text-red">The changes of shared steps did not load, so this list can miss some.</span>
+          {/* type="button": the History tab is inside the form of the case, and a submit would save it. */}
+          <Button type="button" variant="outline" size="sm" disabled={sharedChanges.isFetching} onClick={() => void sharedChanges.refetch()}>
+            Try again
+          </Button>
+        </div>
+      )}
+
       {shown.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No changes match this filter.</p>}
 
       <ol className="flex flex-col">
-        {shown.map((v) => {
-          const expanded = open === v.version
+        {shown.map((it) => {
+          if (it.kind === 'shared') {
+            const id = `s${it.c.shared_number}.${it.c.version}`
+            return <SharedLine key={id} projectKey={props.projectKey} change={it.c} expanded={open === id} onToggle={() => setOpen(open === id ? null : id)} />
+          }
+          const v = it.v
+          const expanded = open === `v${v.version}`
           return (
             <li key={v.version} className="border-b border-line-soft last:border-b-0">
               <button
                 type="button"
                 aria-expanded={expanded}
-                onClick={() => setOpen(expanded ? null : v.version)}
+                onClick={() => setOpen(expanded ? null : `v${v.version}`)}
                 className="flex w-full items-start gap-3 px-1 py-3.5 text-left hover:bg-surface-soft"
               >
                 <span className="w-9 shrink-0 pt-0.5 font-mono text-xs text-muted-foreground">v{v.version}</span>
@@ -112,21 +140,12 @@ export function History(props: { projectKey: string; number: number; canRestore:
                   {v.changes.length === 0 ? (
                     <p className="text-[13px] text-muted-foreground">{v.version === 1 ? 'The first version of the case.' : 'The content is the same as the version before.'}</p>
                   ) : (
-                    <dl className="flex flex-col gap-2 rounded-lg border bg-surface-soft p-3 text-[13px]">
-                      {v.changes.map((ch, i) => (
-                        <div key={i} className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[130px_1fr]">
-                          <dt className="font-medium text-muted-foreground">{ch.field}</dt>
-                          <dd className="flex min-w-0 flex-col gap-0.5">
-                            {ch.old && <span className={cn('break-words text-red', 'line-through decoration-red/50')}>{ch.old}</span>}
-                            {ch.new && <span className="break-words text-green">{ch.new}</span>}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
+                    <Changes changes={v.changes} />
                   )}
                   {props.canRestore && v.current && v.author_kind === 'ai' && v.undo_until && daysLeft(v.undo_until) > 0 && (
                     <div className="flex flex-wrap items-center gap-3">
                       <Button
+                        type="button"
                         variant="outline"
                         size="sm"
                         disabled={undo.isPending}
@@ -149,7 +168,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
                   )}
                   {props.canRestore && !v.current && (
                     <div>
-                      <Button variant="outline" size="sm" onClick={() => setConfirm(v)}>
+                      <Button type="button" variant="outline" size="sm" onClick={() => setConfirm(v)}>
                         Restore this version
                       </Button>
                     </div>
@@ -185,5 +204,72 @@ export function History(props: { projectKey: string; number: number; canRestore:
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  )
+}
+
+function Changes({ changes }: { changes: FieldChange[] }) {
+  return (
+    <dl className="flex flex-col gap-2 rounded-lg border bg-surface-soft p-3 text-[13px]">
+      {changes.map((ch, i) => (
+        <div key={i} className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[130px_1fr]">
+          <dt className="font-medium text-muted-foreground">{ch.field}</dt>
+          <dd className="flex min-w-0 flex-col gap-0.5">
+            {ch.old && <span className={cn('break-words text-red', 'line-through decoration-red/50')}>{ch.old}</span>}
+            {ch.new && <span className="break-words text-green">{ch.new}</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** A new version of a shared step that changed this case. It is not a version of the case, so it has no number and no restore. */
+function SharedLine(props: { projectKey: string; change: SharedChange; expanded: boolean; onToggle: () => void }) {
+  const c = props.change
+  const id = `${props.projectKey}-S${c.shared_number}`
+  return (
+    <li className="border-b border-line-soft last:border-b-0">
+      <button type="button" aria-expanded={props.expanded} onClick={props.onToggle} className="flex w-full items-start gap-3 px-1 py-3.5 text-left hover:bg-surface-soft">
+        <span className="w-9 shrink-0" />
+        {c.by_ai ? (
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-soft text-blue-dark">
+            <Sparkles className="size-3.5" aria-hidden />
+          </span>
+        ) : (
+          <Avatar name={c.author?.name ?? '?'} id={c.author?.id} />
+        )}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-sm font-medium">Shared step {id} changed, and this case changed with it</span>
+          <span className="text-[13px] text-muted-foreground">
+            {c.by_ai ? 'AI' : (c.author?.name ?? 'A removed member')}, in Shared steps · <time dateTime={c.created_at} title={formatDateTime(c.created_at)}>{ago(c.created_at)}</time>
+          </span>
+        </span>
+        <span className="rounded bg-purple-soft px-2 py-0.5 text-xs text-purple">Shared step · not a version</span>
+      </button>
+      {props.expanded && (
+        <div className="mb-4 ml-[84px] flex flex-col gap-3">
+          {c.gone ? (
+            // The shared step was deleted or converted back to steps: its page does not open.
+            <p className="text-[13px] text-ink-soft">
+              This case used the shared step “{c.title}” (version {c.version}), so its steps changed too. {id} was deleted or converted back to steps later, so it has no
+              history to open.
+            </p>
+          ) : (
+            <p className="text-[13px] text-ink-soft">
+              This case uses the shared step “{c.title}” (version {c.version}), so its steps changed too. A change to a shared step makes no version of the case. To undo
+              it, restore an older version of {id}.
+            </p>
+          )}
+          {c.changes.length > 0 ? <Changes changes={c.changes} /> : <p className="text-[13px] text-muted-foreground">{c.summary || 'The default values of the parameters changed.'}</p>}
+          {!c.gone && (
+            <div>
+              <Button variant="outline" size="sm" asChild>
+                <Link to={`/p/${props.projectKey}/shared/${c.shared_number}?tab=history`}>Open the history of {id}</Link>
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </li>
   )
 }

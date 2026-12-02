@@ -142,6 +142,10 @@ const sections: { title: string; topics: Topic[] }[] = [
             <p>A case has a title, preconditions, a priority, an owner, tags and steps. Each step has an action and an expected result.</p>
             <ul>
               <li>Each save makes a new version. The History tab shows what changed, and "Restore" adds a new version with the old content.</li>
+              <li>
+                A change to a shared step that the case uses also shows in the History tab, with the mark "Shared step · not a version". It makes no version of the case. To undo
+                it, restore an older version of the shared step. A change of the owner of the shared step only does not show, because the case does not change.
+              </li>
               <li>A save with no change makes no version.</li>
               <li>When another member saved a newer version, testgem refuses your save and asks you to load the new version first.</li>
               <li>
@@ -160,6 +164,18 @@ CHK-128               (a case by its ID)`}</Block>
               A folder shows its own cases. The folders inside it show as rows above the cases: open one to see its cases. "All test cases" shows the cases of all
               folders. A search or a filter in a folder looks at the cases of that folder only.
             </p>
+            <p>
+              A folder can have a description, for example what its cases test. It shows below the name of the open folder. To change the name or the description, click it
+              and type. Each one saves on its own:
+            </p>
+            <ul>
+              <li>Enter, or a click outside the field, saves the text. "Saved" shows for a moment.</li>
+              <li>Esc puts the saved text back.</li>
+              <li>Shift+Enter makes a new line in the description.</li>
+              <li>An empty name puts the old name back.</li>
+              <li>A description has 2,000 characters at most. An emoji counts as one character.</li>
+            </ul>
+            <p>With no description, choose "Add a description". A folder of shared steps has the same, above its list.</p>
             <p>Select cases with the checkboxes to move them to a folder, set the priority or the owner, add or remove a tag, or archive them. A change of a field makes a version of each case.</p>
           </>
         ),
@@ -200,15 +216,26 @@ CHK-128               (a case by its ID)`}</Block>
               A shared step is a list of steps with a title, for example "Sign in". A case holds a link to it, not a copy. So a change to a shared step changes each case that uses
               it. An open run keeps the steps that it started with.
             </p>
+            <p>
+              The list shows the shared steps of a folder, with their steps, the cases that use them, their parameters and the last change. Open a shared step to see it on its
+              own page. Choose "Edit" to change it. The page has three tabs: the steps, the cases that use it (with the last run of each case), and the history.
+            </p>
             <ul>
               <li>
                 A <Code>{'{name}'}</Code> in a shared step is a parameter. Each case fills it from its own test data. A value that a case leaves empty uses the default of the shared
                 step.
               </li>
+              <li>A save makes a new version. Runs that are already open keep the old version until they close. The history of each case that uses it shows the change.</li>
+              <li>
+                When another member saves a newer version while you edit, your changes stay on the screen, but testgem refuses to save them on top of it. "Load version N" shows the
+                newer version, and your changes that are not saved are lost.
+              </li>
+              <li>The arrows at the top go to the previous and the next shared step of the same folder.</li>
               <li>"Compare" shows an old version next to the current one. "Restore" makes the old version the current one again.</li>
               <li>"Duplicate" makes a copy that no case uses.</li>
               <li>
                 "Convert back to steps" (a lead or an admin) writes the steps into each case that uses the shared step, as a new version of the case. Then the shared step goes away.
+                The history of a case still shows its old changes, with no link, because the shared step has no page any more.
               </li>
             </ul>
           </>
@@ -290,7 +317,7 @@ J  K           next and previous case
         summary: 'The report says if the pass rule is met, and sorts the failures by cause.',
         body: (
           <>
-            <p>"Close run &amp; report" judges the run with its pass rule. The report shows:</p>
+            <p>"Close run &amp; report" judges the run with its pass rule. A closed run shows "Passed" when the pass rule is met, else "Failed". The report shows:</p>
             <ul>
               <li>The failures, grouped by cause: Product bug, Test issue, Environment, or no cause yet. You set the cause in the panel of the case. The AI proposes causes when it has a key.</li>
               <li>For Playwright runs: the results for each browser and the slowest tests.</li>

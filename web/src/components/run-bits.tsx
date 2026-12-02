@@ -4,12 +4,17 @@ import { resultColor, resultName } from '@/lib/helpers'
 
 import { Pill } from './case-bits'
 
+/** The word of a run: "Passed" when its pass rule is met, else "Failed". */
 export function RunStatus({ run }: { run: Pick<RunSummary, 'status' | 'rule_met'> }) {
   if (run.status === 'open') return <Pill className="bg-blue-soft text-blue-dark">In progress</Pill>
   return run.rule_met ? (
-    <Pill className="bg-green-soft text-green">Rule met</Pill>
+    <Pill className="bg-green-soft text-green" title="The pass rule of the run is met">
+      Passed
+    </Pill>
   ) : (
-    <Pill className="bg-red-soft text-red">Rule not met</Pill>
+    <Pill className="bg-red-soft text-red" title="The pass rule of the run is not met">
+      Failed
+    </Pill>
   )
 }
 

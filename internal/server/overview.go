@@ -205,3 +205,97 @@ func (s *Server) listSharedVersions(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, out)
 }
+
+// listCaseSharedChanges lists the new versions of shared steps that changed a
+// case. A shared step version counts when the version of the case at that time
+// used the shared step. The first version of a shared step changed no case, and
+// neither did a version with the same title, steps and parameters as the one
+// before (for example a new owner only).
+func (s *Server) listCaseSharedChanges(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	ctx := r.Context()
+	var caseID int64
+	err := s.pool.QueryRow(ctx, `select id from test_cases where project_id = $1 and number = $2`, p.ID, caseNumber(r)).Scan(&caseID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "No such test case.")
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	rows, err := s.pool.Query(ctx, `
+		select x.number, sv.version, sv.title, sv.steps, sv.params, sv.author_kind = 'ai', u.id, u.name, sv.summary, sv.created_at,
+		       pv.title, pv.steps, pv.params, x.archived_at is not null
+		from shared_step_versions sv
+		join shared_steps x on x.id = sv.shared_step_id
+		join shared_step_versions pv on pv.shared_step_id = sv.shared_step_id and pv.version = sv.version - 1
+		left join users u on u.id = sv.author_id
+		where x.project_id = $1
+		-- A version that changed only the owner changed nothing that the case shows.
+		-- The defaults are part of params: a new default changes the case.
+		and (sv.title, sv.steps, sv.params) is distinct from (pv.title, pv.steps, pv.params)
+		and exists (
+			select 1 from case_version_steps cs
+			where cs.shared_step_id = sv.shared_step_id and cs.version_id = (
+				select cv.id from case_versions cv
+				where cv.case_id = $2 and cv.created_at <= sv.created_at
+				order by cv.version desc limit 1))
+		order by sv.created_at desc, x.number`, p.ID, caseID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.SharedChange, error) {
+		var c api.SharedChange
+		var cur, old api.SharedContent
+		var uid *int64
+		var uname *string
+		err := row.Scan(&c.SharedNumber, &c.Version, &cur.Title, &cur.Steps, &cur.Params, &c.ByAI, &uid, &uname, &c.Summary, &c.CreatedAt,
+			&old.Title, &old.Steps, &old.Params, &c.Gone)
+		if uid != nil {
+			c.Author = &api.UserRef{ID: *uid, Name: *uname}
+		}
+		c.Title = cur.Title
+		c.Changes = diffShared(fmt.Sprintf("%s-S%d", p.Key, c.SharedNumber), old, cur)
+		return c, err
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// diffShared lists what changed between two versions of a shared step. The
+// default values of the parameters are left out: a default can be a secret.
+func diffShared(id string, old, cur api.SharedContent) []api.FieldChange {
+	out := []api.FieldChange{}
+	add := func(field, o, n string) {
+		if o != n {
+			out = append(out, api.FieldChange{Field: field, Old: o, New: n})
+		}
+	}
+	add(id+" · title", old.Title, cur.Title)
+	line := func(l []api.SharedLine, i int) string {
+		if i >= len(l) {
+			return ""
+		}
+		if l[i].Expected == "" {
+			return l[i].Action
+		}
+		return l[i].Action + " → " + l[i].Expected
+	}
+	for i := 0; i < max(len(old.Steps), len(cur.Steps)); i++ {
+		add(fmt.Sprintf("%s · step %d", id, i+1), line(old.Steps, i), line(cur.Steps, i))
+	}
+	params := func(ps []api.SharedParam) string {
+		parts := make([]string, len(ps))
+		for i, p := range ps {
+			parts[i] = fmt.Sprintf("%s (%s)", p.Key, p.Type)
+		}
+		return strings.Join(parts, ", ")
+	}
+	add(id+" · parameters", params(old.Params), params(cur.Params))
+	return out
+}

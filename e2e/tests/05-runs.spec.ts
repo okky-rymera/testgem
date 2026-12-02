@@ -193,7 +193,7 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
   await expect(confirm).toContainText('testgem judges the run by its pass rule: every case passes.')
   await confirm.getByRole('button', { name: 'Close run' }).click()
 
-  await expect(page.getByText('Rule not met')).toBeVisible()
+  await expect(page.getByTitle('The pass rule of the run is not met')).toHaveText('Failed')
   // 1 of the 3 cases that count passed. The skipped case does not count.
   await expect(page.getByText('The pass rule is not met. 33.3% passed.')).toBeVisible()
   await expect(page.getByText(/Smoke run passes when every case passes\./)).toBeVisible()
@@ -222,7 +222,7 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
   await page.getByRole('tab', { name: 'Completed' }).click()
   const listed = page.getByRole('link', { name: /Smoke for release 4\.12/ })
   await expect(listed).toContainText('RUN-1 · release/4.12')
-  await expect(listed).toContainText('Rule not met')
+  await expect(listed.getByTitle('The pass rule of the run is not met')).toHaveText('Failed')
   await expect(listed).toContainText('33.3% passed · 2 failed')
   await expect(listed).toContainText('staging.acme.dev')
   await expect(listed.getByRole('img', { name: '1 passed, 2 failed, 1 skipped' })).toBeVisible()
@@ -246,7 +246,7 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
   await page.getByRole('button', { name: 'Close run & report' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Close run' }).click()
   await expect(page.getByText('The pass rule is met. 100% passed.')).toBeVisible()
-  await expect(page.getByText('Rule met')).toBeVisible()
+  await expect(page.getByTitle('The pass rule of the run is met')).toHaveText('Passed')
 
   // ---- Reopen ----
   await page.getByRole('button', { name: 'Reopen run' }).click()

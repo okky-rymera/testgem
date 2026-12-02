@@ -109,7 +109,7 @@ test('the reporter sends a CI run, and testgem shows its results on each case', 
   await expect(unlinked.getByRole('listitem')).toContainText('tests/checkout.spec.ts:')
   const last = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Last report from CI' }) })
   await expect(last.getByRole('link')).toContainText('RUN-1')
-  await expect(last.getByRole('link')).toContainText('Rule not met')
+  await expect(last.getByRole('link').getByTitle('The pass rule of the run is not met')).toHaveText('Failed')
   await last.getByRole('link').click()
 
   // ---- The run: it has the run type from its name, and it closed by itself ----

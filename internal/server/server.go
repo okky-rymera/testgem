@@ -172,6 +172,7 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Put("/cases/{number}", s.saveCase)
 				r.With(write).Patch("/cases/{number}", s.moveCase)
 				r.Get("/cases/{number}/versions", s.listCaseVersions)
+				r.Get("/cases/{number}/shared-changes", s.listCaseSharedChanges)
 				r.Get("/cases/{number}/neighbors", s.caseNeighbors)
 				r.Get("/cases/{number}/code", s.caseCode)
 				r.With(write).Post("/cases/{number}/code-update", s.postCodeUpdate)

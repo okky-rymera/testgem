@@ -355,6 +355,54 @@ func TestMCPHidesSecretValues(t *testing.T) {
 	}
 }
 
+// The description of a folder is free text: MCP hides a secret value in it,
+// and a rename with no description keeps the stored text.
+func TestMCPFolderDescriptionHidesSecrets(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Params: []api.Param{{Key: "pin", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"pin": "9731"}}}}}, nil)
+	desc := "Cases that use the PIN 9731."
+	var f api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase, Description: &desc}, &f)
+	stored := func() string {
+		var folders []api.Folder
+		a.must(200, "GET", "/api/projects/CHK/folders", nil, &folders)
+		return folders[0].Description
+	}
+
+	tester, _ := a.member(t, "Tess", api.RoleTester)
+	m := connectMCP(t, a.base, tester.newToken())
+	var folders []api.Folder
+	text := m.must("list_folders", map[string]any{"project": "CHK"}, &folders)
+	if strings.Contains(text, "9731") || folders[0].Description != "Cases that use the PIN [secret]." {
+		t.Fatalf("list_folders over MCP: %s", text)
+	}
+	// A rename with no description keeps the stored text.
+	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID, "body": map[string]any{"name": "Payments"}}, nil)
+	if got := stored(); got != desc {
+		t.Fatalf("a rename over MCP changed the description to %q", got)
+	}
+	// The description with "[secret]" sent back is refused.
+	m.mustFail("update_folder", map[string]any{"project": "CHK", "id": f.ID,
+		"body": map[string]any{"name": "Payments", "description": folders[0].Description}}, `"[secret]"`)
+	// A new description over MCP is saved.
+	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID,
+		"body": map[string]any{"name": "Payments", "description": "Card cases."}}, nil)
+	if got := stored(); got != "Card cases." {
+		t.Fatalf("update_folder over MCP: the description is %q", got)
+	}
+	// A description with no name keeps the name.
+	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID, "body": map[string]any{"description": "Cards."}}, nil)
+	var after []api.Folder
+	a.must(200, "GET", "/api/projects/CHK/folders", nil, &after)
+	if after[0].Name != "Payments" || after[0].Description != "Cards." {
+		t.Fatalf("update_folder over MCP with no name: %+v", after[0])
+	}
+}
+
 // The tools of the AI of testgem queue a task. The proposals come to the AI
 // inbox, and a tool decides them.
 func TestMCPUsesTheAIOfTestgem(t *testing.T) {

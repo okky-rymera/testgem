@@ -469,8 +469,9 @@ test('the sync finds steps that repeat, and a lead makes them a shared step', as
 
   // The shared step exists, and the 2 cases use it in place of their own steps.
   await page.goto('/p/GHU/shared')
-  const item = page.getByRole('complementary', { name: 'Shared steps' }).getByRole('link')
-  await expect(item).toContainText('GHU-S1 · 3 steps · used in 2 cases')
+  const item = page.getByRole('link', { name: /^GHU-S1\b/ })
+  await expect(item).toContainText('3 steps')
+  await expect(item).toContainText('2 cases')
   await page.goto('/p/GHU/cases/1')
   await expect(page.getByText(/GHU-S1 · version 1/)).toBeVisible()
   await expect(page.getByLabel('Step 2 action')).toHaveValue('Select Pay now.')

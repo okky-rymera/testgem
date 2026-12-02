@@ -24,6 +24,7 @@ type backupFolder struct {
 	ParentID *int64 `json:"parent_id"`
 	Kind     string `json:"kind"` // case | shared
 	Name     string `json:"name"`
+	Desc     string `json:"description"`
 }
 
 type backupVersion struct {
@@ -134,7 +135,7 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 	out.Project.Card = nil
 	// One snapshot of the database for the whole file.
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `select id, parent_id, kind, name from folders where project_id = $1 order by kind, position, id`, p.ID)
+		rows, err := tx.Query(ctx, `select id, parent_id, kind, name, description from folders where project_id = $1 order by kind, position, id`, p.ID)
 		if err != nil {
 			return err
 		}
