@@ -231,6 +231,23 @@ func TestMCPToolsUseTheAPI(t *testing.T) {
 		t.Fatalf("save_case: got version %d %q, want version 2 with the new title", c.Version, c.Title)
 	}
 	m.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: 1, CaseContent: c.CaseContent}}, "status 409")
+	// The description of get_case says to leave folder_preconditions out of
+	// save_case: the API refuses a field that the save does not have.
+	m.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": map[string]any{
+		"base_version": c.Version, "title": c.Title, "steps": c.Steps, "folder_preconditions": []any{}}}, "status 400")
+	var tools []string
+	listed, err := m.cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range listed.Tools {
+		if tl.Name == "get_case" {
+			tools = append(tools, tl.Description)
+		}
+	}
+	if len(tools) != 1 || !strings.Contains(tools[0], "leave folder_preconditions out of save_case") {
+		t.Fatalf("the description of get_case: %q", tools)
+	}
 
 	// The query values of a route are inputs of the tool.
 	var list api.CaseList
@@ -281,10 +298,11 @@ func TestMCPHidesSecretValues(t *testing.T) {
 	a.setup()
 	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay with a card",
-		Preconditions: "The card PIN is 9731.",
-		Steps:         []api.Step{{Kind: api.StepInline, Action: "Enter {pin}.", Expected: "The payment is done."}},
-		Params:        []api.Param{{Key: "pin", Type: api.ParamSecret}, {Key: "card", Type: api.ParamText}},
-		Rows:          []api.DataRow{{Values: map[string]string{"pin": "9731", "card": "Visa"}}}}}, nil)
+		Preconditions: []api.Precondition{{Text: "The card PIN is 9731.",
+			Steps: []api.Step{{Kind: api.StepInline, Action: "Set the PIN 9731 on the test card.", Expected: "The bank accepts 9731."}}}},
+		Steps:  []api.Step{{Kind: api.StepInline, Action: "Enter {pin}.", Expected: "The payment is done."}},
+		Params: []api.Param{{Key: "pin", Type: api.ParamSecret}, {Key: "card", Type: api.ParamText}},
+		Rows:   []api.DataRow{{Values: map[string]string{"pin": "9731", "card": "Visa"}}}}}, nil)
 	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Logins",
 		Params: []api.Param{{Key: "password", Type: api.ParamSecret}},
 		Rows:   []api.DataRow{{Values: map[string]string{"password": "hunter2-long"}}}}, nil)
@@ -324,8 +342,8 @@ func TestMCPHidesSecretValues(t *testing.T) {
 	if c.Rows[0].Values["pin"] != "•••" || c.Rows[0].Values["card"] != "Visa" {
 		t.Fatalf("get_case over MCP: got the values %v, want the mask for the pin only", c.Rows[0].Values)
 	}
-	if c.Preconditions != "The card PIN is [secret]." {
-		t.Fatalf("get_case over MCP: got the preconditions %q, want the secret value replaced", c.Preconditions)
+	if pre := c.Preconditions[0]; pre.Text != "The card PIN is [secret]." || pre.Steps[0].Action != "Set the PIN [secret] on the test card." {
+		t.Fatalf("get_case over MCP: got the preconditions %+v, want the secret value replaced", c.Preconditions)
 	}
 
 	// A text that comes back unchanged with "[secret]" keeps the stored text.
@@ -333,11 +351,15 @@ func TestMCPHidesSecretValues(t *testing.T) {
 	m.must("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, &c)
 	var stored api.Case
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &stored)
-	if stored.Preconditions != "The card PIN is 9731." || stored.Tags[0] != "payments" {
-		t.Fatalf("after a save with the unchanged preconditions: got %q %v, want the stored text and the new tag", stored.Preconditions, stored.Tags)
+	if pre := stored.Preconditions[0]; pre.Text != "The card PIN is 9731." || pre.Steps[0].Action != "Set the PIN 9731 on the test card." ||
+		pre.Steps[0].Expected != "The bank accepts 9731." || stored.Tags[0] != "payments" {
+		t.Fatalf("after a save with the unchanged preconditions: got %+v %v, want the stored texts and the new tag", stored.Preconditions, stored.Tags)
 	}
 	// A changed text with "[secret]" is refused: it would put the placeholder in place of the real text.
-	c.Preconditions = "The card PIN is [secret]!"
+	c.Preconditions[0].Text = "The card PIN is [secret]!"
+	m.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, `"[secret]"`)
+	c.Preconditions[0].Text = "The card PIN is [secret]."
+	c.Preconditions[0].Steps[0].Action = "Set the PIN [secret] again."
 	m.mustFail("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, `"[secret]"`)
 	// Also in an escaped form, in each other write.
 	raw := json.RawMessage(`{"project":"CHK","body":{"title":"Sign in as \u005bsecret]","steps":[{"kind":"inline","action":"Go."}]}}`)
@@ -346,7 +368,7 @@ func TestMCPHidesSecretValues(t *testing.T) {
 		t.Fatalf("create_case with an escaped [secret]: got %+v, %v; want a refusal", res, err)
 	}
 	// A save with the mask keeps the real value.
-	c.Preconditions = "The card is valid."
+	c.Preconditions = []api.Precondition{{Text: "The card is valid.", Steps: []api.Step{}}}
 	c.Title = "Pay with a saved card"
 	m.must("save_case", map[string]any{"project": "CHK", "number": 1, "body": api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}}, nil)
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
@@ -385,9 +407,37 @@ func TestMCPFolderDescriptionHidesSecrets(t *testing.T) {
 	if got := stored(); got != desc {
 		t.Fatalf("a rename over MCP changed the description to %q", got)
 	}
-	// The description with "[secret]" sent back is refused.
+	// The description with "[secret]" sent back unchanged keeps the stored text.
+	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID,
+		"body": map[string]any{"name": "Payments", "description": folders[0].Description}}, nil)
+	if got := stored(); got != desc {
+		t.Fatalf("an unchanged description over MCP: stored %q, want %q", got, desc)
+	}
+	// A changed description with "[secret]" is refused.
 	m.mustFail("update_folder", map[string]any{"project": "CHK", "id": f.ID,
-		"body": map[string]any{"name": "Payments", "description": folders[0].Description}}, `"[secret]"`)
+		"body": map[string]any{"name": "Payments", "description": "Use [secret] here."}}, `"[secret]"`)
+
+	// The preconditions of a folder: the same rules, by place.
+	a.must(204, "PATCH", fmt.Sprintf("/api/projects/CHK/folders/%d", f.ID), map[string]any{"preconditions_rev": 0,
+		"preconditions": []api.Precondition{{Text: "The card has the PIN 9731.",
+			Steps: []api.Step{{Kind: api.StepInline, Action: "Type 9731 in the bank page.", Expected: "9731 works."}}}}}, nil)
+	m.must("list_folders", map[string]any{"project": "CHK"}, &folders)
+	pre := folders[0].Preconditions
+	if len(pre) != 1 || pre[0].Text != "The card has the PIN [secret]." || pre[0].Steps[0].Action != "Type [secret] in the bank page." {
+		t.Fatalf("list_folders over MCP: the preconditions are %+v, want the secret value replaced", pre)
+	}
+	pre = append(pre, api.Precondition{Text: "The bank page is open.", Steps: []api.Step{}})
+	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID,
+		"body": map[string]any{"preconditions": pre, "preconditions_rev": folders[0].PreconditionsRev}}, nil)
+	var full []api.Folder
+	a.must(200, "GET", "/api/projects/CHK/folders", nil, &full)
+	if got := full[0].Preconditions; len(got) != 2 || got[0].Text != "The card has the PIN 9731." || got[0].Steps[0].Action != "Type 9731 in the bank page." ||
+		got[0].Steps[0].Expected != "9731 works." || got[1].Text != "The bank page is open." {
+		t.Fatalf("after an update over MCP with the unchanged texts: %+v", got)
+	}
+	pre[0].Steps[0].Action = "Type [secret] twice."
+	m.mustFail("update_folder", map[string]any{"project": "CHK", "id": f.ID,
+		"body": map[string]any{"preconditions": pre, "preconditions_rev": full[0].PreconditionsRev}}, `"[secret]"`)
 	// A new description over MCP is saved.
 	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID,
 		"body": map[string]any{"name": "Payments", "description": "Card cases."}}, nil)

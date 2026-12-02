@@ -160,7 +160,10 @@ func (s *Server) createSample(w http.ResponseWriter, r *http.Request) {
 		}
 		cases := []api.CaseCreate{
 			{FolderID: &checkout.ID, CaseContent: api.CaseContent{Title: "Pay with a saved card", Priority: "high", Tags: []string{"smoke", "payment"},
-				Preconditions: "A customer with a saved card. The cart has one item.",
+				Preconditions: []api.Precondition{
+					{Text: "The customer has a saved {card} card.", Steps: []api.Step{shared, step("Open Account › Payment methods and add the test card {card}.", "The list shows the card.")}},
+					{Text: "One item is in the cart.", Steps: []api.Step{}},
+				},
 				Steps: []api.Step{shared, step("Open the cart and select Checkout.", "The payment page shows the saved {card}."),
 					step("Select Pay now.", "{outcome}.")},
 				Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "outcome", Type: api.ParamText}},

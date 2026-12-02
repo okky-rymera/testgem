@@ -8,6 +8,7 @@ import { useAIStatus, useSharedList, useStepSuggestionActions, useStepSuggestion
 import type { Step } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { emptyStep } from '@/lib/helpers'
 
@@ -34,6 +35,8 @@ export function StepsEditor(props: {
   onChange: (steps: Step[]) => void
   /** "Ask AI for steps" for a saved case. unsaved: the case has changes that the AI cannot see yet. */
   ask?: { number: number; unsaved: boolean }
+  /** Inside a dialog: "Insert shared steps" is a menu, because a dialog does not open a second dialog. */
+  inDialog?: boolean
 }) {
   const { steps, onChange, readOnly } = props
   const [picking, setPicking] = useState(false)
@@ -136,9 +139,13 @@ export function StepsEditor(props: {
           <Button type="button" variant="outline" size="sm" onClick={() => onChange([...steps, emptyStep()])}>
             + Add step
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => setPicking(true)}>
-            + Insert shared steps
-          </Button>
+          {props.inDialog ? (
+            <SharedMenu projectKey={props.projectKey} onPick={(number, title) => onChange([...steps, sharedStep(number, title)])} />
+          ) : (
+            <Button type="button" variant="outline" size="sm" onClick={() => setPicking(true)}>
+              + Insert shared steps
+            </Button>
+          )}
           {canAsk && (
             <Button
               type="button"
@@ -182,7 +189,7 @@ export function StepsEditor(props: {
           projectKey={props.projectKey}
           onClose={() => setPicking(false)}
           onPick={(number, title) => {
-            onChange([...steps, { kind: 'shared', action: '', expected: '', shared_number: number, shared: { number, title, version: 0, steps: [], params: [] } }])
+            onChange([...steps, sharedStep(number, title)])
             setPicking(false)
           }}
         />
@@ -305,6 +312,43 @@ export function IconButton(props: { label: string; disabled?: boolean; onClick: 
     >
       {props.children}
     </button>
+  )
+}
+
+const sharedStep = (number: number, title: string): Step => ({
+  kind: 'shared',
+  action: '',
+  expected: '',
+  shared_number: number,
+  shared: { number, title, version: 0, steps: [], params: [] },
+})
+
+/** "Insert shared steps" as a menu, for a steps editor inside a dialog. */
+function SharedMenu(props: { projectKey: string; onPick: (number: number, title: string) => void }) {
+  const list = useSharedList(props.projectKey)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="sm">
+          + Insert shared steps
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-72 w-80 overflow-y-auto">
+        {list.isPending && <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading…</p>}
+        {list.data?.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">This project has no shared steps yet.</p>}
+        {list.data?.map((x) => (
+          <DropdownMenuItem key={x.number} onSelect={() => props.onPick(x.number, x.title)} className="gap-3">
+            <span className="font-mono text-xs text-muted-foreground">
+              {props.projectKey}-S{x.number}
+            </span>
+            <span className="min-w-0 flex-1 truncate">{x.title}</span>
+            <span className="text-xs text-muted-foreground">
+              {x.step_count} {x.step_count === 1 ? 'step' : 'steps'}
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

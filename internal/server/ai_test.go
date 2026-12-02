@@ -609,7 +609,7 @@ func TestGitHub(t *testing.T) {
 	}
 	var code api.CaseCode
 	a.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
-	if code.Compare != "differs" || len(code.Rows) != 1 || code.Rows[0].Same || code.Rows[0].Code.Action != "Select Pay now and wait for the payment frame" {
+	if code.Compare != "differs" || len(code.StepDiffs) != 1 || code.StepDiffs[0].Code.Action != "Select Pay now and wait for the payment frame" {
 		t.Fatalf("the Automation tab: %+v", code)
 	}
 	// The sync asks the AI about the story only. A code change makes no model

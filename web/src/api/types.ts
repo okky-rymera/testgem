@@ -295,6 +295,16 @@ export interface Folder {
   name: string;
   description: string; // plain text, "" when the folder has none
   count: number /* int */; // items directly in this folder
+  /**
+   * Preconditions are for each case in the folder and in the folders inside
+   * it. Only folders of cases have them.
+   */
+  preconditions: Precondition[];
+  /**
+   * PreconditionsRev counts the changes of the preconditions. An update of
+   * the preconditions sends the count that it read.
+   */
+  preconditions_rev: number /* int */;
 }
 export interface FolderInput {
   name: string;
@@ -314,6 +324,15 @@ export interface FolderInput {
 export interface FolderUpdate {
   name: string | null;
   description: string | null;
+  /**
+   * Preconditions replace the list of the folder. No value keeps it.
+   */
+  preconditions: Precondition[] | null;
+  /**
+   * PreconditionsRev is the count that the screen read. It is needed with
+   * Preconditions: a save on top of a newer change is refused.
+   */
+  preconditions_rev: number /* int */ | null;
 }
 export type StepKind = string;
 export const StepInline: StepKind = "inline";
@@ -330,6 +349,21 @@ export interface Step {
    * Filled by the server for kind = shared, so the screen can show the content.
    */
   shared: SharedStepRef | null;
+}
+/**
+ * Precondition is a state that must be true before step 1, in one line. Steps
+ * are optional setup steps: how a tester makes it true.
+ */
+export interface Precondition {
+  text: string;
+  steps: Step[];
+}
+/**
+ * FolderPrecondition is a precondition that a case gets from one of its folders.
+ */
+export interface FolderPrecondition extends Precondition {
+  folder_id: number /* int64 */;
+  folder_name: string;
 }
 export interface SharedStepRef {
   number: number /* int */;
@@ -359,7 +393,7 @@ export interface DataRow {
  */
 export interface CaseContent {
   title: string;
-  preconditions: string;
+  preconditions: Precondition[];
   priority: string; // high | medium | low
   owner_id: number /* int64 */ | null;
   tags: string[];
@@ -418,6 +452,11 @@ export interface Case extends CaseContent {
   versions: number /* int */; // how many versions exist
   owner: UserRef | null;
   updated_at: string;
+  /**
+   * FolderPreconditions come from the folders of the case, the top folder
+   * first. A save ignores them.
+   */
+  folder_preconditions: FolderPrecondition[];
 }
 /**
  * CaseSummary is one line of the case list.
@@ -587,10 +626,28 @@ export interface CaseCode {
    */
   warning: string;
   /**
-   * Rows put the steps of the case next to the steps of the code, one row
-   * for each place. Empty when the code has no steps.
+   * Background is the lines of the Background of a Gherkin scenario, as the
+   * code has them (with Given, And …). The compare puts them next to the
+   * preconditions of the case.
    */
-  rows: CodeRow[];
+  background: string[];
+  /**
+   * Steps are the steps of the test: the test.step() names of Playwright,
+   * or the steps of a Gherkin scenario.
+   */
+  steps: CodeStep[];
+  /**
+   * PreDiffs and StepDiffs are the rows of the compare that differ: the
+   * preconditions next to the lines of the Background, and the steps of the
+   * case next to the steps of the code. Empty when the compare is off or
+   * when nothing differs.
+   */
+  pre_diffs: CodeRow[];
+  step_diffs: CodeRow[];
+  /**
+   * SameRows counts the rows of the compare that are the same.
+   */
+  same_rows: number /* int */;
   /**
    * URL is the file on GitHub, or empty when the project has no repository.
    */
@@ -603,15 +660,29 @@ export interface CaseCode {
 export interface CodeStep {
   action: string;
   expected: string;
+  /**
+   * Lines are the lines of a Gherkin step as the code has them, with their
+   * words (When, Then, And …). Empty for Playwright and for a case.
+   */
+  lines: string[] | null;
 }
 /**
- * CodeRow is one place in the compare. Case or Code is null when that side
- * has fewer steps.
+ * CodeRow is one row of the compare. Case or Code is null when that side
+ * has no step (or precondition) for this row.
  */
 export interface CodeRow {
+  /**
+   * Place is the number of the row in the full compare (1, 2 …).
+   */
+  place: number /* int */;
   case: CodeStep | null;
   code: CodeStep | null;
   same: boolean;
+  /**
+   * Folder is the name of the folder of a precondition of the case that
+   * comes from a folder. Empty for an own precondition and for a step.
+   */
+  folder: string;
 }
 /**
  * CaseRunResult is the result of a case in one run.
@@ -680,6 +751,18 @@ export interface SharedChange {
    * later. Its page and its history do not open any more.
    */
   gone: boolean;
+}
+/**
+ * FolderChange is a change of the preconditions of a folder that the case is
+ * in now (or of a folder above it). It is not a version of the case.
+ */
+export interface FolderChange {
+  folder_id: number /* int64 */;
+  folder_name: string;
+  author: UserRef | null;
+  summary: string;
+  created_at: string;
+  changes: FieldChange[];
 }
 export interface RestoreRequest {
   version: number /* int */;
@@ -867,7 +950,14 @@ export interface RunCreate {
 /**
  * RunStep is one step of a case as it was when the run started. The steps of
  * a shared step are written out, with the title of the shared step.
+ * RunPrecondition is a precondition as a run copied it. Folder is the name of
+ * the folder that it came from, "" for a precondition of the case.
  */
+export interface RunPrecondition {
+  text: string;
+  folder: string;
+  steps: RunStep[];
+}
 export interface RunStep {
   action: string;
   expected: string;
@@ -884,6 +974,10 @@ export interface RunResult {
    * StepMarks holds the steps the tester marked: step index to passed or failed.
    */
   step_marks: { [key: string]: string};
+  /**
+   * PreMarks holds the preconditions the tester marked: index to met or not_met.
+   */
+  pre_marks: { [key: string]: string};
   source: string; // manual | playwright
   failure_label: string | null; // product_bug | test_issue | environment
   flaky: boolean; // passed only after a retry
@@ -911,7 +1005,7 @@ export interface RunItem {
   automation: string;
   assignee: UserRef | null;
   status: string; // the worst row
-  preconditions: string;
+  preconditions: RunPrecondition[];
   steps: RunStep[];
   params: Param[];
   /**
@@ -941,6 +1035,10 @@ export interface ResultUpdate {
   status: string;
   actual: string;
   step_marks: { [key: string]: string};
+  /**
+   * PreMarks: index of a precondition to met or not_met. No value keeps the marks.
+   */
+  pre_marks: { [key: string]: string} | null;
 }
 export interface AssignRequest {
   assignee_id: number /* int64 */ | null;
@@ -1255,7 +1353,11 @@ export interface Suggestion {
  */
 export interface SuggestionEdit {
   title: string;
-  preconditions: string;
+  /**
+   * Preconditions are the texts, one for each precondition. A precondition
+   * with the same text as one of the case keeps its setup steps.
+   */
+  preconditions: string[];
   steps: Step[];
 }
 /**

@@ -799,14 +799,14 @@ func (s *Server) failureText(ctx context.Context, p api.Project, runNumber int, 
 	var runName, env, build, actual string
 	var caseNumber, rowPos int
 	var content runContent
-	var values map[string]string
+	var values, preMarks map[string]string
 	var tests []api.PlaywrightTest
 	err = s.pool.QueryRow(ctx, `
-		select x.name, x.environment, x.build, c.number, i.title, i.content, rr.row_position, rr.row_values, rr.actual, rr.tests
+		select x.name, x.environment, x.build, c.number, i.title, i.content, rr.row_position, rr.row_values, rr.actual, rr.tests, rr.pre_marks
 		from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
 		join test_cases c on c.id = i.case_id
 		where rr.id = $3 and x.project_id = $1 and x.number = $2`, p.ID, runNumber, resultID).
-		Scan(&runName, &env, &build, &caseNumber, &title, &content, &rowPos, &values, &actual, &tests)
+		Scan(&runName, &env, &build, &caseNumber, &title, &content, &rowPos, &values, &actual, &tests, &preMarks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", errStatus(http.StatusNotFound, "No such result.")
 	}
@@ -830,10 +830,9 @@ func (s *Server) failureText(ctx context.Context, p api.Project, runNumber int, 
 	if len(data) > 0 {
 		fmt.Fprintf(&b, "Test data (row %d): %s\n", rowPos+1, strings.Join(data, ", "))
 	}
-	if content.Preconditions != "" {
-		fmt.Fprintf(&b, "Preconditions: %s\n", content.Preconditions)
+	if len(content.Preconditions) == 0 {
+		b.WriteString("\nSteps:\n")
 	}
-	b.WriteString("\nSteps:\n")
 	fill := func(t string) string {
 		for _, prm := range content.Params {
 			v := values[prm.Key]
@@ -845,6 +844,17 @@ func (s *Server) failureText(ctx context.Context, p api.Project, runNumber int, 
 			}
 		}
 		return t
+	}
+	if len(content.Preconditions) > 0 {
+		b.WriteString("Preconditions:\n")
+		for i, pre := range content.Preconditions {
+			mark := ""
+			if preMarks[fmt.Sprint(i)] == "not_met" {
+				mark = " (the tester marked it: not met)"
+			}
+			fmt.Fprintf(&b, "- %s%s\n", fill(pre.Text), mark)
+		}
+		b.WriteString("\nSteps:\n")
 	}
 	for i, st := range content.Steps {
 		fmt.Fprintf(&b, "%d. %s", i+1, fill(st.Action))

@@ -237,10 +237,16 @@ test('the code does not follow the steps: the Automation tab shows it, and a lea
   // The Automation tab of the case shows the test, and that it follows the steps.
   await page.goto('/p/GHC/cases/1')
   await page.getByRole('tab', { name: 'Automation' }).click()
-  await expect(page.getByLabel('Code of the test')).toContainText("test.step('Select Pay now'")
+  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Select Pay now')
   await expect(page.getByRole('link', { name: 'tests/ghc.spec.ts:3' })).toHaveAttribute('href', 'https://github.com/acme/shop/blob/HEAD/tests/ghc.spec.ts#L3')
   await expect(page.getByRole('tabpanel')).toContainText('Follows the steps')
-  await expect(page.getByRole('table', { name: 'Steps of the case and steps of the code' })).toContainText('Same')
+  // The flag is not a button when the code follows the steps.
+  await expect(page.getByRole('button', { name: /Follows the steps/ })).toHaveCount(0)
+  // The code is closed, because the steps say what the test does.
+  await expect(page.getByLabel('Code of the test')).toBeHidden()
+  await page.getByRole('button', { name: /^Show the code · \d+ lines$/ }).click()
+  await expect(page.getByLabel('Code of the test')).toContainText("test.step('Select Pay now'")
+  await expect(page.getByRole('button', { name: /^Hide the code/ })).toHaveAttribute('aria-expanded', 'true')
   // The case list shows the mark too.
   await page.goto('/p/GHC/cases')
   await expect(page.getByRole('link', { name: /^GHC-1\b/ })).toContainText('Follows steps')
@@ -259,15 +265,22 @@ test('the code does not follow the steps: the Automation tab shows it, and a lea
   await page.getByRole('link', { name: /^GHC-1\b/ }).click()
   await expect(page.getByText('The automated test of this case does not follow its steps, or testgem cannot find the test.')).toBeVisible()
   await page.getByRole('tab', { name: 'Automation' }).click()
-  await expect(page.getByRole('tabpanel')).toContainText('Differs from the steps')
-  const table = page.getByRole('table', { name: 'Steps of the case and steps of the code' })
+  // The tab shows the steps of the code with no marks. The flag opens the differences.
+  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Select Pay now and wait for the payment frame')
+  await expect(page.getByRole('button', { name: 'Update the case from the code' })).toBeHidden()
+  await page.getByRole('button', { name: 'Differs from the steps · 1 difference' }).click()
+  const diff = page.getByRole('dialog', { name: '1 difference between the case and the code' })
+  const table = diff.getByRole('table', { name: 'Steps that differ' })
   await expect(table).toContainText('Select Pay now.')
   await expect(table).toContainText('Select Pay now and wait for the payment frame')
   await expect(table).toContainText('Different')
+  // Only the rows that differ: a Playwright test has no Background to compare.
+  await expect(diff.getByRole('table', { name: 'Preconditions that differ' })).toHaveCount(0)
 
   // A lead asks the AI to update the case from the code.
-  await page.getByRole('button', { name: 'Update the case from the code' }).click()
+  await diff.getByRole('button', { name: 'Update the case from the code' }).click()
   await expect(page.getByText(/^The AI reads the code now/)).toBeVisible()
+  await expect(diff).toBeHidden()
   await waiting('GHC', 1)
   // The model got the code and its step names.
   const sent = (await fakeAI.requests()).at(-1)!
@@ -310,7 +323,7 @@ test('the code does not follow the steps: the Automation tab shows it, and a lea
   await expect(done).toContainText('All in sync with acme/shop.')
   await waiting('GHC', 0)
 
-  // With the compare off, the steps show side by side with no marks, and the case is "Automated".
+  // With the compare off, the tab shows the steps of the code with no flag to open, and the case is "Automated".
   await page.goto('/p/GHC/settings')
   await page.getByRole('form', { name: 'Test code' }).getByLabel('Compare the steps of Playwright tests').uncheck()
   await page.getByRole('form', { name: 'Test code' }).getByRole('button', { name: 'Save test code settings' }).click()
@@ -319,10 +332,9 @@ test('the code does not follow the steps: the Automation tab shows it, and a lea
   await expect(page.getByText('Automated', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Automation' }).click()
   await expect(page.getByRole('tabpanel')).toContainText('Not compared')
-  const offTable = page.getByRole('table', { name: 'Steps of the case and steps of the code' })
-  await expect(offTable).toContainText('Select Pay now and wait for the payment frame')
-  await expect(offTable).not.toContainText('Same')
-  await expect(page.getByRole('button', { name: 'Update the case from the code' })).toBeVisible()
+  await expect(page.getByText('The compare of Playwright tests is off in the project settings.')).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Select Pay now and wait for the payment frame')
+  await expect(page.getByRole('button', { name: /Differs from the steps/ })).toHaveCount(0)
 })
 
 test('update from the code with the rule of a new install: the update is done at once, and a person can undo it', async ({ page }) => {
@@ -337,8 +349,8 @@ test('update from the code with the rule of a new install: the update is done at
 
   await page.goto('/p/GHA/cases/1')
   await page.getByRole('tab', { name: 'Automation' }).click()
-  await expect(page.getByRole('tabpanel')).toContainText('Differs from the steps')
-  await page.getByRole('button', { name: 'Update the case from the code' }).click()
+  await page.getByRole('button', { name: /^Differs from the steps/ }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Update the case from the code' }).click()
   // The rule accepts the update. A notice stays in the inbox.
   await expect.poll(async () => (await api.inbox('GHA')).items.filter((i) => i.notice).length, { timeout: 20_000 }).toBe(1)
 
@@ -399,6 +411,68 @@ test('"Edit first": a lead changes the text of an update from the code, then acc
   await expect(page.getByText('The automated test of this case does not follow its steps, or testgem cannot find the test.')).toBeHidden()
   await page.getByRole('tab', { name: 'History · 2' }).click()
   await expect(page.getByRole('button', { name: /^v2/ })).toContainText('a person changed the proposal before the accept')
+})
+
+test('a Gherkin scenario: the Background is compared with the preconditions, and the flag opens the differences', async ({ page }) => {
+  await api.project('GitHub Gherkin', 'GHG', { repo_url: 'acme/shop' })
+  await api.call('PATCH', '/projects/GHG', { gherkin_dirs: ['features'] })
+  const folder = await api.call<T.Folder>('POST', '/projects/GHG/folders', { name: 'Checkout', parent_id: null, kind: 'case', description: null })
+  await api.call('PATCH', `/projects/GHG/folders/${folder.id}`, {
+    name: null,
+    description: null,
+    preconditions: [{ text: 'The shop has an item in stock.', steps: [] }],
+    preconditions_rev: folder.preconditions_rev,
+  })
+  await api.newCase('GHG', 'Pay with a saved card', [['I select Pay now.', 'The order is confirmed.']], {
+    folder_id: folder.id,
+    preconditions: [{ text: 'The customer has a saved card.', steps: [] }],
+  })
+  // The Background has the precondition of the folder on its second line, and one line that the case does not have.
+  await fakeGitHub.files({
+    'features/pay.feature': `Feature: Pay
+
+  Background:
+    Given the customer is signed in
+    And the shop has an item in stock
+
+  @GHG-1
+  Scenario: Pay with a saved card
+    When I select Pay now
+    Then the order is confirmed
+`,
+  })
+  await syncNow(page, 'GHG')
+
+  // The tab shows the Background and the scenario as the code has them.
+  await page.goto('/p/GHG/cases/1')
+  await page.getByRole('tab', { name: 'Automation' }).click()
+  await expect(page.getByRole('list', { name: 'Background of the scenario' })).toContainText('the customer is signed in')
+  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('I select Pay now')
+  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Then the order is confirmed')
+
+  // The steps are the same. Two preconditions differ: a line with no precondition, and a precondition with no line.
+  await page.getByRole('button', { name: 'Differs from the steps · 2 differences' }).click()
+  const diff = page.getByRole('dialog', { name: '2 differences between the case and the code' })
+  const pre = diff.getByRole('table', { name: 'Preconditions that differ' })
+  await expect(pre.getByRole('row')).toHaveCount(3)
+  await expect(pre.getByRole('row').nth(1)).toContainText('No precondition')
+  await expect(pre.getByRole('row').nth(1)).toContainText('the customer is signed in')
+  await expect(pre.getByRole('row').nth(2)).toContainText('The customer has a saved card.')
+  await expect(pre.getByRole('row').nth(2)).toContainText('No line')
+  // The line of the folder matches, in another order. The steps match too.
+  await expect(diff).not.toContainText('The shop has an item in stock.')
+  await expect(diff.getByRole('table', { name: 'Steps that differ' })).toHaveCount(0)
+  await expect(diff).toContainText('2 other rows are the same.')
+  await diff.getByRole('button', { name: 'Close' }).first().click()
+  await expect(diff).toBeHidden()
+
+  // An edit that is not saved stops the update: the AI reads the saved case.
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  await page.getByLabel('Title').fill('Pay with a saved Visa card')
+  await page.getByRole('tab', { name: 'Automation' }).click()
+  await page.getByRole('button', { name: /^Differs from the steps/ }).click()
+  await expect(diff.getByRole('button', { name: 'Update the case from the code' })).toBeDisabled()
+  await expect(diff).toContainText('Save the case first: the AI reads the saved case.')
 })
 
 test('when the test is gone from the code, a person decides if the case is manual again', async ({ page }) => {

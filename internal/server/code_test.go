@@ -67,12 +67,16 @@ func codeApp(t *testing.T) (*app, *fakeGitHub) {
 	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK", RepoURL: "github.com/acme/shop"}, nil)
 	mk := func(title string, steps ...api.Step) {
 		t.Helper()
-		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, Steps: steps}}, nil)
+		content := api.CaseContent{Title: title, Steps: steps, Preconditions: []api.Precondition{}}
+		if title == "Pay with a gift card" {
+			// The Background of its scenario is a precondition, not a step.
+			content.Preconditions = []api.Precondition{{Text: "The shopper logs in.", Steps: []api.Step{}}}
+		}
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: content}, nil)
 	}
 	mk("Pay with a saved card", api.Step{Kind: api.StepInline, Action: "Open the cart."}, api.Step{Kind: api.StepInline, Action: "Select 'Pay now'.", Expected: "The order is confirmed."})
 	mk("Add a coupon", api.Step{Kind: api.StepInline, Action: "Type the coupon code."})
 	mk("Pay with a gift card",
-		api.Step{Kind: api.StepInline, Action: "The shopper logs in"},
 		api.Step{Kind: api.StepInline, Action: "The shopper opens the cart"},
 		api.Step{Kind: api.StepInline, Action: "The shopper pays with a gift card", Expected: "The order is confirmed.\nThe balance shows."})
 	mk("Not in a folder")
@@ -119,18 +123,22 @@ func TestCodeSteps(t *testing.T) {
 	// CHK-1: the step names follow the actions (case, quotes and the end do not count).
 	c, code := a.caseState(t, 1)
 	if c.Automation != "automated" || c.SyncState != "in_sync" || c.CodeCompare != "same" || code.Kind != "playwright" || code.Compare != "same" ||
-		code.File != "e2e/pay.spec.ts" || *code.Line != 3 || code.Title != "pays with a saved card" || len(code.Rows) != 2 || !code.Rows[1].Same {
+		code.File != "e2e/pay.spec.ts" || *code.Line != 3 || code.Title != "pays with a saved card" || len(code.Steps) != 2 ||
+		len(code.StepDiffs) != 0 || len(code.PreDiffs) != 0 || code.SameRows != 2 {
 		t.Fatalf("CHK-1: %s %s / %+v", c.Automation, c.SyncState, code)
 	}
 	// CHK-2: a manual case is automated by the tag in its test. Its step name is other words.
 	c, code = a.caseState(t, 2)
-	if c.Automation != "automated" || c.SyncState != "drifted" || code.Compare != "differs" || code.Rows[0].Same {
+	if c.Automation != "automated" || c.SyncState != "drifted" || code.Compare != "differs" || len(code.StepDiffs) != 1 ||
+		code.StepDiffs[0].Case.Action != "Type the coupon code." || code.StepDiffs[0].Code.Action != "Type the code" || code.StepDiffs[0].Place != 1 {
 		t.Fatalf("CHK-2: %s %s / %+v", c.Automation, c.SyncState, code)
 	}
-	// CHK-3: a Gherkin scenario. The Background is the first step; Then and
-	// And are the expected result of the step before.
+	// CHK-3: a Gherkin scenario. The Background matches the precondition;
+	// Then and And are the expected result of the step before.
 	c, code = a.caseState(t, 3)
 	if code.Kind != "gherkin" || code.Compare != "same" || code.File != "features/Pay & go.feature" || *code.Line != 8 ||
+		!slices.Equal(code.Background, []string{"Given the shopper logs in"}) || len(code.Steps) != 2 || code.SameRows != 3 ||
+		!slices.Equal(code.Steps[1].Lines, []string{"And the shopper pays with a gift card", "Then the order is confirmed", "And the balance shows"}) ||
 		!strings.Contains(code.Code, "Background:") || !strings.Contains(code.URL, "/blob/HEAD/features/Pay%20&%20go.feature#L8") {
 		t.Fatalf("CHK-3: %+v", code)
 	}
@@ -187,9 +195,9 @@ func TestCodeSteps(t *testing.T) {
 	if c, code = a.caseState(t, 1); c.SyncState != "in_sync" || code.Compare != "off" {
 		t.Fatalf("compare off: %s %s", c.SyncState, code.Compare)
 	}
-	// The steps still show side by side, with no row marked as the same.
-	if len(code.Rows) != 2 || code.Rows[1].Code == nil || slices.ContainsFunc(code.Rows, func(r api.CodeRow) bool { return r.Same }) {
-		t.Fatalf("the rows with the compare off: %+v", code.Rows)
+	// The steps of the code still show, with no differences.
+	if len(code.Steps) != 2 || len(code.StepDiffs) != 0 || code.SameRows != 0 {
+		t.Fatalf("the steps with the compare off: %+v", code)
 	}
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{ComparePlaywright: ptr(true)}, nil)
 	if c, _ = a.caseState(t, 1); c.SyncState != "drifted" {
@@ -329,12 +337,13 @@ func TestCodeRowsHideSecrets(t *testing.T) {
 	viewer, _ := a.member(t, "Vic", api.RoleViewer)
 	var code api.CaseCode
 	viewer.must(200, "GET", "/api/projects/CHK/cases/2/code", nil, &code)
-	if len(code.Rows) != 1 || strings.Contains(code.Rows[0].Code.Action, "7421") || strings.Contains(code.Code, "7421") {
+	if len(code.StepDiffs) != 1 || strings.Contains(code.StepDiffs[0].Code.Action, "7421") || strings.Contains(code.Steps[0].Action, "7421") ||
+		strings.Contains(code.Code, "7421") {
 		t.Fatalf("a viewer must not get the secret: %+v", code)
 	}
 	a.must(200, "GET", "/api/projects/CHK/cases/2/code", nil, &code)
-	if !strings.Contains(code.Rows[0].Code.Action, "7421") {
-		t.Fatalf("an admin gets the code as it is: %+v", code.Rows)
+	if !strings.Contains(code.StepDiffs[0].Code.Action, "7421") || !strings.Contains(code.Steps[0].Action, "7421") {
+		t.Fatalf("an admin gets the code as it is: %+v", code)
 	}
 }
 
@@ -507,5 +516,132 @@ func TestCodeUpdateWithASharedStep(t *testing.T) {
 	if !strings.Contains(sent, "[shared step 1: Cart and pay] (it counts as 2 step names, its lines: \"Open the cart\"; \"Select 'Pay now'\";") ||
 		!strings.Contains(sent, "A shared step of the case counts as all its lines") {
 		t.Fatalf("the text for the model:\n%s", sent)
+	}
+}
+
+// The Background of a Gherkin scenario is compared with the preconditions of
+// the case and of its folders. A change of a folder, a move and a folder that
+// is deleted compare again. "Update the case from the code" takes the own
+// preconditions from the Background with no model call when the steps are the same.
+func TestCodeBackground(t *testing.T) {
+	a, gh := codeApp(t)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{GherkinDirs: &[]string{"features"}}, nil)
+	a.sync(t)
+	state := func() string {
+		t.Helper()
+		_, code := a.caseState(t, 3)
+		return code.Compare
+	}
+	if got := state(); got != "same" {
+		t.Fatalf("the Background matches the precondition: %s", got)
+	}
+	// After the upgrade (migration 0029) a scenario is not read yet: a save
+	// does not compare it, the update waits, and the next sync compares it.
+	if _, err := a.pool.Exec(ctx, `update test_cases set code_kind = '', code_compare = '', sync_state = 'in_sync' where number = 3`); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := a.caseState(t, 3)
+	c.Title += " again"
+	a.must(200, "PUT", "/api/projects/CHK/cases/3", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, nil)
+	if got := state(); got != "" {
+		t.Fatalf("a save must not compare a scenario that the sync did not read yet: %q", got)
+	}
+	a.must(409, "POST", "/api/projects/CHK/cases/3/code-update", nil, nil)
+	a.sync(t)
+	if got := state(); got != "same" {
+		t.Fatalf("the sync compares the scenario again: %s", got)
+	}
+
+	// A folder precondition with no line in the Background: the case differs.
+	var folder api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Checkout", Kind: api.FolderCase}, &folder)
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{FolderID: &folder.ID}, nil)
+	if got := state(); got != "same" {
+		t.Fatalf("a folder with no preconditions changes nothing: %s", got)
+	}
+	setFolderPreconds(a.client, 204, folder.ID, 0, []api.Precondition{{Text: "The cart has one item.", Steps: []api.Step{}}})
+	_, code := a.caseState(t, 3)
+	if code.Compare != "differs" || len(code.PreDiffs) != 1 || code.PreDiffs[0].Folder != "Checkout" || code.PreDiffs[0].Code != nil ||
+		code.PreDiffs[0].Case.Action != "The cart has one item." || code.SameRows != 3 {
+		t.Fatalf("after the folder change: %+v", code)
+	}
+	// The update never changes a folder: with only this difference, it says
+	// so at once, and makes no proposal.
+	var refused struct{ Error string }
+	a.must(409, "POST", "/api/projects/CHK/cases/3/code-update", nil, &refused)
+	if !strings.Contains(refused.Error, `"The cart has one item." of the folder Checkout`) {
+		t.Fatalf("the refusal must name the folder precondition: %q", refused.Error)
+	}
+	// The same when the case changes while the task waits: the task ends
+	// with that reason, with no proposal and no model call.
+	c, _ = a.caseState(t, 3)
+	extra := append(append([]api.Precondition{}, c.Preconditions...), api.Precondition{Text: "An extra state.", Steps: []api.Step{}})
+	in := c.CaseContent
+	in.Preconditions = extra
+	a.must(200, "PUT", "/api/projects/CHK/cases/3", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, &c)
+	a.must(202, "POST", "/api/projects/CHK/cases/3/code-update", nil, nil)
+	in = c.CaseContent
+	in.Preconditions = extra[:len(extra)-1]
+	a.must(200, "PUT", "/api/projects/CHK/cases/3", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, nil)
+	calls := a.ai.calls
+	a.srv.WorkAll(ctx)
+	if a.ai.calls != calls {
+		t.Fatalf("a folder difference only must not ask the AI: %d calls", a.ai.calls-calls)
+	}
+	if n := a.count(t, `select count(*) from ai_jobs where kind = 'drift_case' and status = 'failed' and error like '%of the folder Checkout%'`); n != 1 {
+		t.Fatalf("the task must fail with the folder reason: %d", n)
+	}
+	if n := a.count(t, `select count(*) from ai_suggestions where payload->>'ver_source' = 'code_drift'`); n != 0 {
+		t.Fatalf("no proposal for a folder difference only: %d", n)
+	}
+
+	// The Background gets the line, in another order: the case follows the code.
+	gh.set("features/Pay & go.feature", strings.Replace(payFeature, "    Given the shopper logs in\n",
+		"    Given the cart has one item\n    And the shopper logs in\n", 1))
+	a.sync(t)
+	if got := state(); got != "same" {
+		t.Fatalf("the Background in another order: %s", got)
+	}
+
+	// Out of the folder, the line of the Background has no precondition.
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{NoFolder: true}, nil)
+	if got := state(); got != "differs" {
+		t.Fatalf("after the move out of the folder: %s", got)
+	}
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{FolderID: &folder.ID}, nil)
+	if got := state(); got != "same" {
+		t.Fatalf("after the move back: %s", got)
+	}
+	a.must(204, "DELETE", fmt.Sprintf("/api/projects/CHK/folders/%d", folder.ID), nil, nil)
+	if got := state(); got != "differs" {
+		t.Fatalf("after the folder was deleted: %s", got)
+	}
+
+	// Only the preconditions differ: the update takes them from the
+	// Background, and asks no model.
+	calls = a.ai.calls
+	a.must(202, "POST", "/api/projects/CHK/cases/3/code-update", nil, nil)
+	a.srv.WorkAll(ctx)
+	if a.ai.calls != calls {
+		t.Fatalf("an update of the preconditions only must not ask the AI: %d calls", a.ai.calls-calls)
+	}
+	var got *api.Suggestion
+	for _, list := range []api.Inbox{a.inbox(t, "CHK", ""), a.inbox(t, "CHK", "done")} {
+		for i := range list.Items {
+			if list.Items[i].Kind == "drift" {
+				got = &list.Items[i]
+			}
+		}
+	}
+	if got == nil {
+		t.Fatal("no proposal to update the case from the code")
+	}
+	if got.Status == "pending" {
+		a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", got.ID), nil, nil)
+	}
+	c, code = a.caseState(t, 3)
+	if len(c.Preconditions) != 2 || c.Preconditions[0].Text != "The cart has one item." || c.Preconditions[1].Text != "The shopper logs in." ||
+		code.Compare != "same" || len(c.Steps) != 2 {
+		t.Fatalf("after the accept: %+v / %s", c.Preconditions, code.Compare)
 	}
 }

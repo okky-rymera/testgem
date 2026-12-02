@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useMatch } from 'react-router'
 
 import { setTimeZone } from '@/lib/helpers'
@@ -39,8 +39,10 @@ import type {
   CaseMove,
   CaseSave,
   Folder,
+  FolderChange,
   FolderInput,
   FolderUpdate,
+  Precondition,
   Group,
   GroupInput,
   KeyCheck,
@@ -61,6 +63,7 @@ import type {
   Run,
   RowHistory,
   RunCreate,
+  RunResult,
   RunSummary,
   RunType,
   RunTypeInput,
@@ -269,6 +272,9 @@ export function useFolderActions(key: string) {
     qc.invalidateQueries({ queryKey: ['folders', key] })
     qc.invalidateQueries({ queryKey: ['cases', key] })
     qc.invalidateQueries({ queryKey: ['shared', key] })
+    // A case shows the preconditions of its folders, and their changes in its history.
+    qc.invalidateQueries({ queryKey: ['case', key] })
+    qc.invalidateQueries({ queryKey: ['case-versions', key] })
   }
   return {
     create: useMutation({
@@ -278,8 +284,13 @@ export function useFolderActions(key: string) {
     update: useMutation({
       // A field that is not sent keeps the stored value, so a save of one field does not undo
       // a change of the other that another member saved.
-      mutationFn: ({ id, name, description }: { id: number; name?: string; description?: string }) =>
-        api<void>('PATCH', `/projects/${key}/folders/${id}`, { name: name ?? null, description: description ?? null } satisfies FolderUpdate),
+      mutationFn: ({ id, name, description, preconditions, rev }: { id: number; name?: string; description?: string; preconditions?: Precondition[]; rev?: number }) =>
+        api<void>('PATCH', `/projects/${key}/folders/${id}`, {
+          name: name ?? null,
+          description: description ?? null,
+          preconditions: preconditions ?? null,
+          preconditions_rev: rev ?? null,
+        } satisfies FolderUpdate),
       // The promise of the save ends when the folders are read again, so "Saved" shows the new text.
       onSuccess: () => qc.invalidateQueries({ queryKey: ['folders', key] }).then(done),
     }),
@@ -287,6 +298,30 @@ export function useFolderActions(key: string) {
       mutationFn: (id: number) => api<void>('DELETE', `/projects/${key}/folders/${id}`),
       onSuccess: done,
     }),
+  }
+}
+
+/**
+ * Saves the preconditions of a folder. Each save sends the whole list with the
+ * count of changes (preconditions_rev) that the screen read, so it does not undo
+ * the change of another member. The saves of one screen go one after the other,
+ * and each one starts from the list that the save before it left.
+ */
+export function useSaveFolderPreconditions(key: string, folderId: number) {
+  const qc = useQueryClient()
+  const { update } = useFolderActions(key)
+  const chain = useRef<Promise<unknown>>(Promise.resolve())
+  return (build: (list: Precondition[]) => Precondition[]) => {
+    const run = chain.current
+      .catch(() => undefined)
+      .then(() => {
+        const f = qc.getQueryData<Folder[]>(['folders', key, 'case'])?.find((x) => x.id === folderId)
+        if (!f) throw new ApiError(404, 'This folder is gone. Reload the page.')
+        // The promise ends when the folders are read again, with the new count.
+        return update.mutateAsync({ id: folderId, preconditions: build(f.preconditions), rev: f.preconditions_rev })
+      })
+    chain.current = run
+    return run
   }
 }
 
@@ -321,6 +356,13 @@ export const useCaseSharedChanges = (key: string, number: number) =>
   useQuery({
     queryKey: ['case-versions', key, number, 'shared'],
     queryFn: () => api<SharedChange[]>('GET', `/projects/${key}/cases/${number}/shared-changes`),
+  })
+
+/** The changes of the preconditions of the folders of a case. They are not versions of the case. */
+export const useCaseFolderChanges = (key: string, number: number) =>
+  useQuery({
+    queryKey: ['case-versions', key, number, 'folders'],
+    queryFn: () => api<FolderChange[]>('GET', `/projects/${key}/cases/${number}/folder-changes`),
   })
 
 /** The steps that the AI wrote for a case after a request. It asks again every few seconds while the AI works. */
@@ -595,6 +637,13 @@ export function useCreateRun(key: string) {
   })
 }
 
+/**
+ * A save of one result. A field that it does not name keeps its newest value.
+ * change gives fields from the newest result when the save starts (a mark that
+ * toggles).
+ */
+export type ResultSave = Partial<ResultUpdate> & { id: number; change?: (r: RunResult) => Partial<ResultUpdate> }
+
 /** The actions on one run. Each gives the whole run back, and the screen shows it at once. */
 export function useRunActions(key: string, number: number) {
   const qc = useQueryClient()
@@ -605,7 +654,26 @@ export function useRunActions(key: string, number: number) {
   const base = `/projects/${key}/runs/${number}`
   return {
     setResult: useMutation({
-      mutationFn: ({ id, ...in_ }: ResultUpdate & { id: number }) => api<Run>('PUT', `${base}/results/${id}`, in_),
+      // The save starts from the newest result that the screen has, not from
+      // the result at the click: a quick second click (a mark of a
+      // precondition just after "Passed") must not undo the first one. The
+      // answer of the save before is in the cache when this save starts.
+      // No pre_marks keeps the marks of the preconditions.
+      mutationFn: ({ id, change, ...fields }: ResultSave) => {
+        const cur = qc
+          .getQueryData<Run>(['run', key, number])
+          ?.items.flatMap((i) => i.results)
+          .find((r) => r.id === id)
+        const body: ResultUpdate = {
+          status: cur?.status ?? 'untested',
+          actual: cur?.actual ?? '',
+          step_marks: cur?.step_marks ?? {},
+          pre_marks: null,
+          ...fields,
+          ...(cur && change ? change(cur) : {}),
+        }
+        return api<Run>('PUT', `${base}/results/${id}`, body)
+      },
       onSuccess: done,
       // Two saves of one run go one after the other. Each answer holds the full
       // run: with two saves at the same time, the answer of the first save can

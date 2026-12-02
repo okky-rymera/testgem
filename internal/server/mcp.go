@@ -367,8 +367,8 @@ var plainFields = map[string]bool{
 
 // namedByUser are the fields that hold a map with keys that a person chose:
 // the values of a data row and the defaults of shared step parameters (by
-// parameter name), and the step marks of a result (by step number).
-var namedByUser = map[string]bool{"values": true, "defaults": true, "step_marks": true}
+// parameter name), and the step and precondition marks of a result (by place).
+var namedByUser = map[string]bool{"values": true, "defaults": true, "step_marks": true, "pre_marks": true}
 
 func plainField(field string) bool {
 	return plainFields[field] || strings.HasSuffix(field, "_id") || strings.HasSuffix(field, "_at")
@@ -479,7 +479,7 @@ func unscrubList(in, old []string, secrets []string) {
 // by the parameter.
 func unscrubCase(in *api.CaseContent, old api.CaseContent, secrets []string) {
 	in.Title = unscrub(in.Title, old.Title, secrets)
-	in.Preconditions = unscrub(in.Preconditions, old.Preconditions, secrets)
+	unscrubPreconds(in.Preconditions, old.Preconditions, secrets)
 	in.DataSetName = unscrub(in.DataSetName, old.DataSetName, secrets)
 	unscrubList(in.Tags, old.Tags, secrets)
 	for i := range in.Steps {
@@ -506,6 +506,27 @@ func unscrubCase(in *api.CaseContent, old api.CaseContent, secrets []string) {
 		}
 		for k, v := range row.Values {
 			row.Values[k] = unscrub(v, prev.Values[k], secrets)
+		}
+	}
+}
+
+// unscrubSteps puts the stored text back in steps that match by their place.
+func unscrubSteps(in, old []api.Step, secrets []string) {
+	for i := range in {
+		if i < len(old) {
+			in[i].Action = unscrub(in[i].Action, old[i].Action, secrets)
+			in[i].Expected = unscrub(in[i].Expected, old[i].Expected, secrets)
+		}
+	}
+}
+
+// unscrubPreconds puts the stored text back in preconditions and their setup
+// steps. They match by their place.
+func unscrubPreconds(in, old []api.Precondition, secrets []string) {
+	for i := range in {
+		if i < len(old) {
+			in[i].Text = unscrub(in[i].Text, old[i].Text, secrets)
+			unscrubSteps(in[i].Steps, old[i].Steps, secrets)
 		}
 	}
 }

@@ -46,16 +46,15 @@ func githubFileURL(repoURL, branch, file string, line *int) string {
 func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	ctx := r.Context()
-	out := api.CaseCode{Rows: []api.CodeRow{}}
-	var steps []api.CodeStep
-	var vid int64
+	out := api.CaseCode{Background: []string{}, Steps: []api.CodeStep{}, PreDiffs: []api.CodeRow{}, StepDiffs: []api.CodeRow{}}
+	var vid, caseID int64
 	var branch string
 	err := s.pool.QueryRow(ctx, `
-		select c.code_file, c.code_line, c.code_title, c.code_kind, c.code_text, c.sync_state, c.code_compare, c.code_warning,
-		       c.code_steps, c.current_version_id, pr.code_branch
+		select c.id, c.code_file, c.code_line, c.code_title, c.code_kind, c.code_text, c.sync_state, c.code_compare, c.code_warning,
+		       c.code_steps, c.code_background, c.current_version_id, pr.code_branch
 		from test_cases c join projects pr on pr.id = c.project_id where c.project_id = $1 and c.number = $2`,
-		p.ID, caseNumber(r)).Scan(&out.File, &out.Line, &out.Title, &out.Kind, &out.Code, &out.SyncState, &out.Compare, &out.Warning,
-		&steps, &vid, &branch)
+		p.ID, caseNumber(r)).Scan(&caseID, &out.File, &out.Line, &out.Title, &out.Kind, &out.Code, &out.SyncState, &out.Compare, &out.Warning,
+		&out.Steps, &out.Background, &vid, &branch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		respondErr(w, r, errStatus(http.StatusNotFound, "No such test case."))
 		return
@@ -65,41 +64,76 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.URL = githubFileURL(p.RepoURL, branch, out.File, out.Line)
-	if out.Code != "" && len(steps) > 0 {
+	// The differences show only when the compare is on and the code has steps.
+	if out.Code != "" && len(out.Steps) > 0 && out.Compare != "off" && out.Compare != "gone" {
 		content, err := loadContent(ctx, s.pool, vid)
 		if err == nil {
 			err = attachShared(ctx, s.pool, p.ID, content.Steps)
+		}
+		var pre []casePre
+		if err == nil {
+			pre, err = casePres(ctx, s.pool, caseID, content)
 		}
 		if err != nil {
 			fail(w, r, err)
 			return
 		}
-		out.Rows, _ = compareSteps(out.Kind, flatSteps(content.Steps), steps)
-		if out.Compare == "off" {
-			// The steps show side by side, but they are not compared.
-			for i := range out.Rows {
-				out.Rows[i].Same = false
-			}
-		}
+		preRows, stepRows := codeDiff(out.Kind, pre, flatSteps(content.Steps), out.Background, out.Steps)
+		out.PreDiffs, out.StepDiffs = diffsOnly(preRows, &out.SameRows), diffsOnly(stepRows, &out.SameRows)
 	}
 	if hideSecrets(ctx, currentUser(r).Role) && out.Code != "" {
 		// A viewer never gets a secret test data value, also not inside the
-		// code or its step names.
+		// code, its step names or the lines of its Background.
 		secrets, err := s.secretValues(ctx, p.ID)
 		if err != nil {
 			fail(w, r, err)
 			return
 		}
 		out.Code = scrub(out.Code, secrets)
-		for i := range out.Rows {
-			for _, st := range []*api.CodeStep{out.Rows[i].Case, out.Rows[i].Code} {
-				if st != nil {
-					st.Action, st.Expected = scrub(st.Action, secrets), scrub(st.Expected, secrets)
-				}
+		for i, l := range out.Background {
+			out.Background[i] = scrub(l, secrets)
+		}
+		scrubStep := func(st *api.CodeStep) {
+			if st == nil {
+				return
+			}
+			st.Action, st.Expected = scrub(st.Action, secrets), scrub(st.Expected, secrets)
+			for i, l := range st.Lines {
+				st.Lines[i] = scrub(l, secrets)
+			}
+		}
+		for i := range out.Steps {
+			scrubStep(&out.Steps[i])
+		}
+		for _, list := range [][]api.CodeRow{out.PreDiffs, out.StepDiffs} {
+			for i := range list {
+				scrubStep(list[i].Case)
+				scrubStep(list[i].Code)
 			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// diffsOnly gives the rows that differ, each with its own copy of its steps
+// (with no code lines), and counts the rows that are the same.
+func diffsOnly(rows []api.CodeRow, same *int) []api.CodeRow {
+	out := []api.CodeRow{}
+	cp := func(st *api.CodeStep) *api.CodeStep {
+		if st == nil {
+			return nil
+		}
+		return &api.CodeStep{Action: st.Action, Expected: st.Expected}
+	}
+	for _, r := range rows {
+		if r.Same {
+			*same++
+			continue
+		}
+		r.Case, r.Code = cp(r.Case), cp(r.Code)
+		out = append(out, r)
+	}
+	return out
 }
 
 // postCodeUpdate asks the AI to change the case so that it says what its test
@@ -116,12 +150,15 @@ func (s *Server) postCodeUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "The AI is off. An admin must add an AI key in Admin › AI.")
 		return
 	}
-	var caseID int64
+	var caseID, vid int64
 	var number int
-	var code, compare, review, automation, file string
+	var code, compare, review, automation, file, kind string
+	var codeSteps []api.CodeStep
+	var background []string
 	err = s.pool.QueryRow(ctx, `
-		select id, number, code_text, code_compare, review_state, automation, code_file from test_cases
-		where project_id = $1 and number = $2 and archived_at is null`, p.ID, caseNumber(r)).Scan(&caseID, &number, &code, &compare, &review, &automation, &file)
+		select id, number, code_text, code_compare, review_state, automation, code_file, code_kind, code_steps, code_background, current_version_id
+		from test_cases where project_id = $1 and number = $2 and archived_at is null`, p.ID, caseNumber(r)).
+		Scan(&caseID, &number, &code, &compare, &review, &automation, &file, &kind, &codeSteps, &background, &vid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "No such test case.")
 		return
@@ -140,6 +177,29 @@ func (s *Server) postCodeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	case compare == "same":
 		writeError(w, http.StatusConflict, "The steps of the case follow its code already.")
+		return
+	case compare == "" || kind == "":
+		// After the upgrade, a scenario waits for the sync to read its Background.
+		writeError(w, http.StatusConflict, "testgem did not compare this case with its code yet. Sync the project, then try again.")
+		return
+	}
+	// A precondition of a folder that the Background does not have is the
+	// only difference: the update cannot change a folder, so say it now.
+	content, err := loadContent(ctx, s.pool, vid)
+	var pres []casePre
+	if err == nil {
+		err = attachShared(ctx, s.pool, p.ID, content.Steps)
+	}
+	if err == nil {
+		pres, err = casePres(ctx, s.pool, caseID, content)
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	preRows, stepRows := codeDiff(kind, pres, flatSteps(content.Steps), background, codeSteps)
+	if gaps := folderPreGaps(preRows); len(gaps) > 0 && allSame(stepRows) && !ownPreDiffers(preRows) {
+		writeError(w, http.StatusConflict, folderOnlyMessage(gaps))
 		return
 	}
 	busy, err := s.hasOpenWork(ctx, p.ID, "drift_case", "case_id", caseID,

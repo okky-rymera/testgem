@@ -234,6 +234,7 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 					sync_state = case when code_file = $2 then sync_state else 'in_sync' end,
 					code_compare = case when code_file = $2 then code_compare else '' end,
 					code_steps = case when code_file = $2 then code_steps else '[]' end,
+					code_background = case when code_file = $2 then code_background else '[]' end,
 					code_hash = case when code_file = $2 then code_hash else '' end
 				where id = $1`, caseID, first.File, first.Line, lastTitle(first.Title), codeKind(first.File)); err != nil {
 				return err

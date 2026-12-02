@@ -14,6 +14,8 @@ import { GrowText, StepsEditor } from '@/pages/case-editor/Steps'
 export function EditFirstDialog(props: { projectKey: string; suggestion: Suggestion; start: SuggestionEdit; onClose: () => void }) {
   const decide = useDecide(props.projectKey)
   const [draft, setDraft] = useState<SuggestionEdit>(props.start)
+  // The text of the field, with the empty lines that the person types. The edit has one precondition for each line with text.
+  const [preText, setPreText] = useState(props.start.preconditions.join('\n'))
   const steps = draft.steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
   const id = `${props.projectKey}-${props.suggestion.case_number}`
   return (
@@ -32,7 +34,19 @@ export function EditFirstDialog(props: { projectKey: string; suggestion: Suggest
           <label htmlFor="ef-pre" className="text-[13px] font-medium">
             Preconditions
           </label>
-          <GrowText id="ef-pre" className="border-border" value={draft.preconditions} onChange={(e) => setDraft({ ...draft, preconditions: e.target.value })} />
+          <span id="ef-pre-hint" className="text-xs text-muted-foreground">
+            One state on each line. A precondition that keeps its text keeps its setup steps.
+          </span>
+          <GrowText
+            id="ef-pre"
+            aria-describedby="ef-pre-hint"
+            className="border-border"
+            value={preText}
+            onChange={(e) => {
+              setPreText(e.target.value)
+              setDraft({ ...draft, preconditions: e.target.value.split('\n').map((l) => l.trim()).filter(Boolean) })
+            }}
+          />
         </div>
         <StepsEditor projectKey={props.projectKey} steps={draft.steps} readOnly={false} onChange={(next) => setDraft({ ...draft, steps: next })} />
         {decide.isError && (

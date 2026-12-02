@@ -1,5 +1,5 @@
 import { ChevronRight, Folder as FolderIcon, ListChecks, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Link, useParams, useSearchParams } from 'react-router'
 
@@ -10,6 +10,8 @@ import { Empty, PageBar } from '@/components/AppShell'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { DraftDialog } from '@/components/DraftDialog'
 import { FolderHeading } from '@/components/FolderHeading'
+import { FolderPreconditions } from '@/components/FolderPreconditions'
+import { AddLink } from '@/components/Preconditions'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -40,6 +42,10 @@ export function Cases() {
   const bulk = useBulkCases(key)
   const [picked, setPicked] = useState<{ view: string; numbers: number[] }>({ view: '', numbers: [] })
   const [addingTag, setAddingTag] = useState(false)
+  // The folder whose first precondition is open in a new line, from the link in the heading.
+  const [addingPre, setAddingPre] = useState<number | null>(null)
+  const addPreButton = useRef<HTMLButtonElement>(null)
+  const preList = useRef<{ addNew: () => void }>(null)
 
   const folder = search.get('folder') ?? ''
   const text = search.get('q') ?? ''
@@ -211,12 +217,40 @@ export function Cases() {
         <section aria-label={heading} className="flex min-w-0 flex-[1_1_560px] flex-col">
           <header className="px-5 pt-[18px] pb-4">
             {current ? (
-              <FolderHeading
-                key={current.id}
-                folder={current}
-                canEdit={canWrite(me)}
-                onSave={(change) => actions.update.mutateAsync({ id: current.id, ...change })}
-              />
+              <>
+                <FolderHeading
+                  key={current.id}
+                  folder={current}
+                  canEdit={canWrite(me)}
+                  onSave={(change) => actions.update.mutateAsync({ id: current.id, ...change })}
+                  addPrecondition={
+                    canWrite(me) && current.preconditions.length === 0 && addingPre !== current.id ? (
+                      <AddLink
+                        ref={addPreButton}
+                        onClick={() => {
+                          setAddingPre(current.id)
+                          preList.current?.addNew()
+                        }}
+                      >
+                        Add a precondition
+                      </AddLink>
+                    ) : undefined
+                  }
+                />
+                <FolderPreconditions
+                  key={`pre-${current.id}`}
+                  projectKey={key}
+                  folder={current}
+                  folders={list}
+                  canEdit={canWrite(me)}
+                  adding={addingPre === current.id}
+                  listRef={preList}
+                  onAddingEnd={(focusAdd) => {
+                    setAddingPre(null)
+                    if (focusAdd) requestAnimationFrame(() => addPreButton.current?.focus())
+                  }}
+                />
+              </>
             ) : (
               <h1 className="flex h-9 items-center font-display text-xl leading-tight font-semibold">{heading}</h1>
             )}

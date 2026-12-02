@@ -236,7 +236,9 @@ func (s *Server) listCaseSharedChanges(w http.ResponseWriter, r *http.Request) {
 		-- The defaults are part of params: a new default changes the case.
 		and (sv.title, sv.steps, sv.params) is distinct from (pv.title, pv.steps, pv.params)
 		and exists (
-			select 1 from case_version_steps cs
+			-- A step or a setup step of a precondition.
+			select 1 from (select version_id, shared_step_id from case_version_steps
+			               union all select version_id, shared_step_id from case_version_setup_steps) cs
 			where cs.shared_step_id = sv.shared_step_id and cs.version_id = (
 				select cv.id from case_versions cv
 				where cv.case_id = $2 and cv.created_at <= sv.created_at

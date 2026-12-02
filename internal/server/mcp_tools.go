@@ -25,7 +25,7 @@ Cases:
 
 Secret values:
 - testgem hides each secret test data value from you. A secret value in a data row shows as "•••". Send "•••" back unchanged: the save keeps the real value.
-- A secret value in other text shows as "[secret]". When you save a case, a shared step or a data set, a text that you send back unchanged keeps its stored text. testgem refuses a changed or new text that contains "[secret]", and each other write that contains it.
+- A secret value in other text shows as "[secret]". When you save a case, a shared step, a data set or a folder, a text that you send back unchanged keeps its stored text. testgem refuses a changed or new text that contains "[secret]", and each other write that contains it.
 
 Analysis:
 - To find duplicate or weak cases, read the cases with list_cases (pages of up to 200: use "limit" and "offset"), then get_case for the cases that you want to compare.
@@ -110,12 +110,12 @@ var mcpTools = []mcpTool{
 
 	// ---- folders and tags --------------------------------------------------
 	{name: "list_folders", method: mGet, path: "/projects/{key}/folders",
-		desc:  "List the folders of the cases, or of the shared steps.",
+		desc:  "List the folders of the cases, or of the shared steps. A folder of cases has its own preconditions and preconditions_rev. Each case in the folder and in the folders inside it gets these preconditions.",
 		query: []mcpQuery{{name: "kind", desc: "Folders of cases (default) or of shared steps.", enum: []string{"case", "shared"}}}},
 	{name: "create_folder", method: mPost, path: "/projects/{key}/folders", body: api.FolderInput{},
 		desc: "Make a folder. kind is \"case\" or \"shared\". parent_id makes it a folder in a folder. description is optional plain text, 2000 characters at most. Tester, lead or admin."},
-	{name: "update_folder", method: mPatch, path: "/projects/{key}/folders/{id}", body: api.FolderUpdate{},
-		desc: "Rename a folder, or change its description (plain text, 2000 characters at most). Send only the field to change: no name keeps the name, no description keeps it, and \"\" removes the description. Tester, lead or admin."},
+	{name: "update_folder", method: mPatch, unscrubs: true, path: "/projects/{key}/folders/{id}", body: api.FolderUpdate{},
+		desc: "Rename a folder, or change its description (plain text, 2000 characters at most), or its preconditions. Send only the field to change: no name keeps the name, no description keeps it, and \"\" removes the description. preconditions replaces the full list of the folder (folders of cases only) and needs preconditions_rev, as list_folders gave it; testgem refuses the save when another member changed the list first. Each precondition is a state in one line (text), with optional setup steps (steps) that make it true. Tester, lead or admin."},
 	{name: "delete_folder", method: mDelete, path: "/projects/{key}/folders/{id}",
 		desc: "Delete a folder and the folders in it. Their cases and shared steps stay, with no folder. Tester, lead or admin."},
 	{name: "list_tags", method: mGet, path: "/projects/{key}/tags",
@@ -127,7 +127,7 @@ var mcpTools = []mcpTool{
 	{name: "get_case_counts", method: mGet, path: "/projects/{key}/case-counts",
 		desc: "Count the cases of a project for each folder and state."},
 	{name: "get_case", method: mGet, path: "/projects/{key}/cases/{number}",
-		desc: "Get a case: its version, title, preconditions, priority, owner, tags, steps (shared steps written in), parameters and data rows."},
+		desc: "Get a case: its version, title, preconditions, priority, owner, tags, steps (shared steps written in), parameters and data rows. preconditions are the own preconditions of the case: each is a state (text) with optional setup steps (steps). folder_preconditions are the preconditions that the case gets from its folders; leave folder_preconditions out of save_case (it refuses them), and use update_folder to change them."},
 	{name: "create_case", method: mPost, path: "/projects/{key}/cases", body: api.CaseCreate{},
 		bodyDesc: "The new case. title and steps are needed. priority is high, medium or low.",
 		desc:     "Make a new case. Tester, lead or admin."},
@@ -144,6 +144,8 @@ var mcpTools = []mcpTool{
 		desc: "List the versions of a case: who made each one, when, and what changed."},
 	{name: "list_case_shared_changes", method: mGet, path: "/projects/{key}/cases/{number}/shared-changes",
 		desc: "List the changes to shared steps that changed a case. They are not versions of the case: to undo one, restore an older version of the shared step."},
+	{name: "list_case_folder_changes", method: mGet, path: "/projects/{key}/cases/{number}/folder-changes",
+		desc: "List the changes to the preconditions of the folders that a case is in now (its folder and the folders above it). They are not versions of the case."},
 	{name: "restore_case_version", method: mPost, path: "/projects/{key}/cases/{number}/restore", body: api.RestoreRequest{},
 		desc: "Add a new version of a case with the content of an old version. Tester, lead or admin."},
 	{name: "undo_ai_version", method: mPost, path: "/projects/{key}/cases/{number}/versions/{version}/undo",
@@ -151,9 +153,9 @@ var mcpTools = []mcpTool{
 	{name: "get_case_neighbors", method: mGet, path: "/projects/{key}/cases/{number}/neighbors",
 		desc: "Get the previous and next case in the folder of a case."},
 	{name: "get_case_code", method: mGet, path: "/projects/{key}/cases/{number}/code",
-		desc: "Get the test code of an automated case (Playwright or a Gherkin scenario), as the last sync stored it, with a link to the file on GitHub. rows put the steps of the case next to the steps of the code; compare says if the code follows the steps (same, differs, off, no_steps, gone)."},
+		desc: "Get the test code of an automated case (Playwright or a Gherkin scenario), as the last sync stored it, with a link to the file on GitHub. steps are the steps of the code; background is the lines of the Background of a Gherkin scenario. compare says if the code follows the case (same, differs, off, no_steps, gone). pre_diffs and step_diffs are only the rows that differ: the preconditions of the case (with the ones of its folders, in any order) next to the lines of the Background, and the steps of the case next to the steps of the code. same_rows counts the rows that are the same."},
 	{name: "update_case_from_code", method: mPost, path: "/projects/{key}/cases/{number}/code-update",
-		desc: "Ask the AI of testgem to change a case so that it says what its test code does. The proposal comes to the AI inbox. Tester, lead or admin."},
+		desc: "Ask the AI of testgem to change a case so that it says what its test code does. The own preconditions of the case come from the Background of a Gherkin scenario, with no model call when only they differ. The proposal comes to the AI inbox. Tester, lead or admin."},
 	{name: "get_case_results", method: mGet, path: "/projects/{key}/cases/{number}/results",
 		desc: "Get the results of a case in its last 50 runs, and the last result of each data row."},
 	{name: "set_case_quarantine", method: mPut, path: "/projects/{key}/cases/{number}/quarantine", body: api.QuarantineRequest{},
@@ -266,7 +268,7 @@ var mcpTools = []mcpTool{
 	{name: "get_run", method: mGet, path: "/projects/{key}/runs/{number}",
 		desc: "Get a run: its cases (items) with their steps, and the result of each data row, with the IDs that the result tools need."},
 	{name: "save_result", method: mPut, path: "/projects/{key}/runs/{number}/results/{result}", body: api.ResultUpdate{},
-		bodyDesc: `status: untested, passed, failed, blocked or skipped. actual: what happened. step_marks: step number to "passed" or "failed".`,
+		bodyDesc: `status: untested, passed, failed, blocked or skipped. actual: what happened. step_marks: step number to "passed" or "failed". pre_marks: the place of a precondition in the preconditions of the run item (0, 1, 2 …) to "met" or "not_met"; leave it out to keep the marks.`,
 		desc:     "Save the result of one data row of a case in an open run. Tester, lead or admin."},
 	{name: "assign_run_item", method: mPut, path: "/projects/{key}/runs/{number}/items/{item}/assignee", body: api.AssignRequest{},
 		desc: "Give a case of a run to a member (assignee_id), or to nobody (null). Tester, lead or admin."},

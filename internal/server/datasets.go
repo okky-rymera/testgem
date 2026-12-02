@@ -78,7 +78,7 @@ func cleanDataSet(ctx context.Context, q querier, projectID int64, in *api.DataS
 		return errField("name", "Use 120 characters or less.")
 	}
 	c := api.CaseContent{Title: in.Name, Params: in.Params, Rows: in.Rows}
-	if _, err := cleanContent(ctx, q, projectID, &c); err != nil {
+	if _, err := cleanContent(ctx, q, projectID, &c, nil); err != nil {
 		return err
 	}
 	if len(c.Params) == 0 {

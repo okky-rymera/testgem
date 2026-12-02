@@ -269,7 +269,11 @@ func (s *Server) jobSuggestRows(ctx context.Context, j job, call *aiCall) error 
 Suggest up to ` + fmt.Sprint(maxRowSuggestions) + ` new rows that test something that the rows of the case do not test yet: a boundary value, a negative path, another type of input.
 Give a value for each parameter that is not a secret. For a list parameter, use one of its options. Do not repeat a row that the case has.
 "why" is one short sentence that says what the row tests. Give no rows when the case has enough.`
-	user := fmt.Sprintf("Case %s-%d: %s\nPreconditions: %s\n\nSteps:\n%s\n%s", key, number, c.Title, orNone(c.Preconditions), steps.String(), rowsForModel(c))
+	pre, err := modelPreconds(ctx, s.pool, j.ProjectID, j.Payload.CaseID, c)
+	if err != nil {
+		return err
+	}
+	user := fmt.Sprintf("Case %s-%d: %s\nPreconditions:\n%s\nSteps:\n%s\n%s", key, number, c.Title, pre, steps.String(), rowsForModel(c))
 	var out aiRows
 	if err := call.ask(ctx, system, user, rowsSc, &out); err != nil {
 		return err

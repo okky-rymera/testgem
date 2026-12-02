@@ -298,18 +298,20 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		}
 		content := *p.Content
 		summary := g.Title
+		cur, err := loadContent(ctx, tx, curVID)
+		if err != nil {
+			return res, err
+		}
 		if edit != nil {
 			// The person changed the text of the proposal. The test data and the
 			// data set stay the ones of the case now: the screen does not send them.
-			cur, err := loadContent(ctx, tx, curVID)
-			if err != nil {
-				return res, err
-			}
-			content.Title, content.Preconditions, content.Steps = edit.Title, edit.Preconditions, edit.Steps
+			// A precondition text that the proposal or the case has keeps its setup steps.
+			known := append(append([]api.Precondition{}, content.Preconditions...), cur.Preconditions...)
+			content.Title, content.Preconditions, content.Steps = edit.Title, withTexts(known, edit.Preconditions), edit.Steps
 			content.Params, content.Rows, content.DataSetID = cur.Params, cur.Rows, cur.DataSetID
 			summary += " (a person changed the proposal before the accept)"
 		}
-		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &content)
+		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &content, cur.Preconditions)
 		if err != nil {
 			return res, err
 		}
@@ -325,7 +327,7 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		err := tx.QueryRow(ctx, `
 			with old as (select id, code_file, code_line from test_cases where project_id = $1 and number = $2 for update)
 			update test_cases c set automation = 'manual', sync_state = 'none', code_file = '', code_line = null, code_hash = '',
-				code_kind = '', code_compare = '', code_steps = '[]', code_warning = ''
+				code_kind = '', code_compare = '', code_steps = '[]', code_background = '[]', code_warning = ''
 			from old where c.id = old.id returning old.code_file, old.code_line`, g.ProjectID, p.CaseNumber).Scan(&res.OldFile, &res.OldLine)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return res, errStatus(http.StatusConflict, "The case is not there any more. Reject this proposal.")
@@ -388,7 +390,7 @@ func applyShared(ctx context.Context, tx pgx.Tx, key string, g suggestion, user 
 		steps := append([]api.Step{}, c.Steps[:use.From]...)
 		steps = append(steps, api.Step{Kind: api.StepShared, SharedNumber: &number})
 		c.Steps = append(steps, c.Steps[use.From+use.Count:]...)
-		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &c)
+		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &c, c.Preconditions)
 		if err != nil {
 			return 0, err
 		}
@@ -441,7 +443,7 @@ func undoSuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, us
 		if err != nil {
 			return err
 		}
-		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &content)
+		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &content, content.Preconditions)
 		if err != nil {
 			return err
 		}
@@ -521,8 +523,8 @@ func rejudge(ctx context.Context, tx pgx.Tx, projectID int64, runNumber int) err
 
 func caseLines(op string, c api.CaseContent, key string) []api.ChangeLine {
 	out := []api.ChangeLine{}
-	if c.Preconditions != "" {
-		out = append(out, api.ChangeLine{Op: op, Text: "Preconditions: " + c.Preconditions})
+	for i, p := range c.Preconditions {
+		out = append(out, api.ChangeLine{Op: op, Text: fmt.Sprintf("Precondition %d: %s", i+1, precondText(key, p))})
 	}
 	for i, st := range c.Steps {
 		out = append(out, api.ChangeLine{Op: op, Text: fmt.Sprintf("%d. %s", i+1, stepText(key, st))})
@@ -614,7 +616,7 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 			if err := attachShared(ctx, s.pool, projectID, steps); err != nil {
 				return err
 			}
-			g.Editable = &api.SuggestionEdit{Title: p.Content.Title, Preconditions: p.Content.Preconditions, Steps: steps}
+			g.Editable = &api.SuggestionEdit{Title: p.Content.Title, Preconditions: precondTexts(p.Content.Preconditions), Steps: steps}
 		}
 	case "deleted":
 		g.CaseNumber = &p.CaseNumber
@@ -753,7 +755,7 @@ func (s *Server) decideSuggestion(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "The request data is not valid: "+err.Error())
 				return
 			}
-			if e.Title != "" || e.Preconditions != "" || len(e.Steps) > 0 {
+			if e.Title != "" || len(e.Preconditions) > 0 || len(e.Steps) > 0 {
 				edit = e
 			}
 		}

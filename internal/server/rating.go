@@ -158,8 +158,10 @@ func (s *Server) jobRateAutomation(ctx context.Context, j job, call *aiCall) err
 			return err
 		}
 		fmt.Fprintf(&b, "\nCase %d: %s\n", c.Number, content.Title)
-		if content.Preconditions != "" {
-			fmt.Fprintf(&b, "  Preconditions: %s\n", cut(content.Preconditions, 400))
+		if pre, err := modelPreconds(ctx, s.pool, j.ProjectID, c.ID, content); err != nil {
+			return err
+		} else if pre != "(none)\n" {
+			fmt.Fprintf(&b, "  Preconditions:\n%s", cut(pre, 600))
 		}
 		n := 0
 		for _, st := range content.Steps {

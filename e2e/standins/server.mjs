@@ -50,7 +50,7 @@ const aiErrors = {
 function oneCase(title) {
   return {
     title,
-    preconditions: '',
+    preconditions: [],
     priority: 'medium',
     tags: ['ai'],
     steps: [{ action: 'Do the thing.', expected: 'It works.' }],

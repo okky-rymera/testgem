@@ -221,3 +221,11 @@ export function cutText(s: string, max: number) {
   const chars = [...s]
   return chars.length <= max ? s : chars.slice(0, max).join('')
 }
+
+/** Gives the marks with the mark of place i set to value, or taken away when it has that value already. */
+export function toggleMark(marks: Record<string, string> | null | undefined, i: number, value: string) {
+  const next = { ...marks }
+  if (next[i] === value) delete next[i]
+  else next[i] = value
+  return next
+}

@@ -673,11 +673,13 @@ func purgeProject(ctx context.Context, tx pgx.Tx, projectID int64) ([]string, er
 	}
 	// Steps of other projects' cases do not point here: a shared step is
 	// used only inside its project. Remove the cases first, because a
-	// case step blocks the removal of the shared step it uses.
+	// case step (and a setup step of a folder) blocks the removal of the
+	// shared step it uses.
 	// Runs go first: a run item blocks the removal of the case version it copied.
 	for _, sql := range []string{
 		`delete from runs where project_id = $1`,
 		`delete from test_cases where project_id = $1`,
+		`delete from folder_setup_steps where folder_id in (select id from folders where project_id = $1)`,
 		`delete from projects where id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, sql, projectID); err != nil {
@@ -709,15 +711,24 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 		select f.id, f.parent_id, f.name, f.description,
 		       case when f.kind = 'case'
 		            then (select count(*) from test_cases c where c.folder_id = f.id and c.archived_at is null)
-		            else (select count(*) from shared_steps x where x.folder_id = f.id and x.archived_at is null) end
+		            else (select count(*) from shared_steps x where x.folder_id = f.id and x.archived_at is null) end,
+		       f.preconds_rev
 		from folders f where f.project_id = $1 and f.kind = $2
 		order by f.position, f.name, f.id`, currentProject(r).ID, kind)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[api.Folder])
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Folder, error) {
+		f := api.Folder{Preconditions: []api.Precondition{}}
+		err := row.Scan(&f.ID, &f.ParentID, &f.Name, &f.Description, &f.Count, &f.PreconditionsRev)
+		return f, err
+	})
 	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if err := s.folderPrecondsOf(r.Context(), currentProject(r).ID, currentUser(r).Role, out); err != nil {
 		fail(w, r, err)
 		return
 	}
@@ -805,23 +816,65 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	desc, err := folderDescription(in.Description)
+	p := currentProject(r)
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		var kind api.FolderKind
+		var folderName, oldDesc string
+		var rev int
+		err := tx.QueryRow(ctx, `select kind, name, description, preconds_rev from folders where id = $1 and project_id = $2 for update`,
+			id, p.ID).Scan(&kind, &folderName, &oldDesc, &rev)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errStatus(http.StatusNotFound, "No such folder.")
+		}
+		if err != nil {
+			return err
+		}
+		var old []api.Precondition
+		if in.Preconditions != nil {
+			if kind != api.FolderCase {
+				return errField("preconditions", "Only a folder of cases has preconditions.")
+			}
+			if in.PreconditionsRev == nil {
+				return errField("preconditions_rev", "Send preconditions_rev: the count that you read with the folder.")
+			}
+			if *in.PreconditionsRev != rev {
+				return errStatus(http.StatusConflict, "Another member changed the preconditions of this folder. Reload the page to see them, then make your change again.")
+			}
+			if old, err = loadPreconds(ctx, tx, folderPreconds, id); err != nil {
+				return err
+			}
+		}
+		// Over MCP, a text that came back unchanged with "[secret]" gets its stored text.
+		if err := s.mcpUnscrub(ctx, p.ID, &in, func(secrets []string) {
+			if in.Description != nil {
+				*in.Description = unscrub(*in.Description, oldDesc, secrets)
+			}
+			if in.Preconditions != nil {
+				unscrubPreconds(*in.Preconditions, old, secrets)
+			}
+		}); err != nil {
+			return err
+		}
+		desc, err := folderDescription(in.Description)
+		if err != nil {
+			return err
+		}
+		// A field that is not in the request keeps the stored value.
+		if _, err := tx.Exec(ctx, `
+			update folders set name = case when $3 then $4 else name end,
+			       description = case when $5 then $6 else description end
+			where id = $1 and project_id = $2`,
+			id, p.ID, in.Name != nil, name, in.Description != nil, desc); err != nil {
+			return err
+		}
+		if in.Preconditions == nil {
+			return nil
+		}
+		return setFolderPreconds(ctx, tx, p, id, folderName, old, *in.Preconditions, currentUser(r).ID)
+	})
 	if err != nil {
 		respondErr(w, r, err)
-		return
-	}
-	// A field that is not in the request keeps the stored value.
-	tag, err := s.pool.Exec(r.Context(), `
-		update folders set name = case when $3 then $4 else name end,
-		       description = case when $5 then $6 else description end
-		where id = $1 and project_id = $2`,
-		id, currentProject(r).ID, in.Name != nil, name, in.Description != nil, desc)
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-	if tag.RowsAffected() == 0 {
-		writeError(w, http.StatusNotFound, "No such folder.")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -831,9 +884,19 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 // project with no folder.
 func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathInt(r, "id")
-	if _, err := s.pool.Exec(r.Context(), `delete from folders where id = $1 and project_id = $2`,
-		id, currentProject(r).ID); err != nil {
-		fail(w, r, err)
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		// The cases lose the preconditions of the folder: compare their tests again.
+		cases, err := folderTreeCases(r.Context(), tx, id)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `delete from folders where id = $1 and project_id = $2`, id, currentProject(r).ID); err != nil {
+			return err
+		}
+		return recheckCode(r.Context(), tx, cases...)
+	})
+	if err != nil {
+		respondErr(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

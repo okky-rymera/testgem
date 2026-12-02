@@ -32,7 +32,15 @@ test('a member writes a case with steps, and the case list shows it', async ({ p
   await page.getByLabel('Tags').press('Enter')
   await page.getByLabel('Tags').fill('checkout,')
   await page.getByLabel('Tags').press('Enter')
-  await page.getByLabel('Preconditions').fill('A signed-in customer with one saved card.')
+  // A precondition is one line. Enter keeps it; its setup steps open in a popup.
+  await page.getByRole('button', { name: 'Add a precondition' }).click()
+  await page.getByLabel('New precondition').fill('The customer is signed in with one saved card.')
+  await page.getByLabel('New precondition').press('Enter')
+  await page.getByRole('button', { name: 'Add setup steps to “The customer is signed in with one saved card.”' }).click()
+  const setup = page.getByRole('dialog', { name: 'Setup steps' })
+  await setup.getByLabel('Step 1 action').fill('Sign in and add the test card.')
+  await setup.getByRole('button', { name: 'Done' }).click()
+  await expect(setup).toBeHidden()
 
   await page.getByLabel('Step 1 action').fill('Open the cart and select Checkout.')
   await page.getByLabel('Step 1 expected result').fill('The payment page shows.')
@@ -52,7 +60,12 @@ test('a member writes a case with steps, and the case list shows it', async ({ p
   await expect(page.getByLabel('Title')).toHaveValue('Pay with a saved card')
   await expect(page.getByLabel('Priority')).toHaveText('High')
   await expect(page.getByLabel('Owner')).toHaveText('Maya Admin')
-  await expect(page.getByLabel('Preconditions')).toHaveValue('A signed-in customer with one saved card.')
+  const preconditions = page.getByRole('list', { name: 'Preconditions of this case' })
+  await expect(preconditions.getByRole('listitem')).toHaveCount(1)
+  await expect(preconditions).toContainText('The customer is signed in with one saved card.')
+  await preconditions.getByRole('button', { name: '1 setup step for “The customer is signed in with one saved card.”' }).click()
+  await expect(page.getByRole('dialog', { name: 'Setup steps' }).getByLabel('Step 1 action')).toHaveValue('Sign in and add the test card.')
+  await page.keyboard.press('Escape')
   await expect(page.getByLabel('Step 2 action')).toHaveValue('Select Pay now.')
   await expect(page.getByRole('button', { name: 'Remove tag smoke' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Remove tag checkout' })).toBeVisible()
@@ -162,7 +175,7 @@ test('a save on top of a newer version of another member is refused', async ({ p
   await api.call('PUT', '/projects/CNF/cases/1', {
     base_version: first.version,
     title: 'Their title',
-    preconditions: '',
+    preconditions: [],
     priority: 'medium',
     owner_id: null,
     tags: [],
@@ -426,6 +439,9 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
 test('the folder heading saves each field on its own, a click does not move the page, and a failed save opens the field again', async ({ page }) => {
   await api.project('Folder Heading', 'FHD')
   const folder = await api.call<T.Folder>('POST', '/projects/FHD/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })
+  // With a precondition, "Add a description" is alone in its row. (With none, "Add a precondition"
+  // shares the row and goes to the next line when the field opens: see the test of folder preconditions.)
+  await api.call('PATCH', `/projects/FHD/folders/${folder.id}`, { preconditions: [{ text: 'The shop is open.', steps: [] }], preconditions_rev: 0 })
   await page.goto(`/p/FHD/cases?folder=${folder.id}`)
   const heading = page.getByRole('heading', { level: 1 })
   // The block above the search row. Its h1 is gone while the name field is open.
@@ -582,6 +598,63 @@ test('the folder heading opens with text selected elsewhere, waits for an input 
   await expect(page.locator('section > header').getByRole('status')).toHaveText('Saved')
   const saved = await api.call<T.Folder[]>('GET', '/projects/FHE/folders?kind=case')
   expect(saved.find((f) => f.id === folder.id)).toMatchObject({ name: 'Payments', description: '🛒'.repeat(1900) })
+})
+
+test('a folder has preconditions for each case in it, and in the folders inside it', async ({ page }) => {
+  await api.project('Folder preconditions', 'FPRE')
+  const top = await api.call<{ id: number }>('POST', '/projects/FPRE/folders', { name: 'Checkout', parent_id: null, kind: 'case' })
+  const inner = await api.call<{ id: number }>('POST', '/projects/FPRE/folders', { name: 'Cards', parent_id: top.id, kind: 'case' })
+  await api.newCase('FPRE', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']], { folder_id: inner.id })
+
+  // A folder with no description and no precondition shows the two links in one row.
+  await page.goto(`/p/FPRE/cases?folder=${top.id}`)
+  const addDesc = page.getByRole('button', { name: 'Add a description' })
+  const addPre = page.getByRole('button', { name: 'Add a precondition' })
+  const top1 = (await addDesc.boundingBox())!.y
+  expect((await addPre.boundingBox())!.y).toBe(top1)
+  // "Add a description" opens its field at the place of the row. "Add a precondition" goes to the next line.
+  await addDesc.click()
+  expect((await page.getByLabel('Folder description').boundingBox())!.y).toBeLessThanOrEqual(top1)
+  expect((await addPre.boundingBox())!.y).toBeGreaterThan(top1 + 20)
+  await page.getByLabel('Folder description').press('Escape')
+  expect((await addPre.boundingBox())!.y).toBe(top1)
+  // Esc on the new line closes it, and the focus goes back to the link.
+  await addPre.click()
+  await expect(page.getByRole('heading', { name: 'Preconditions', exact: true })).toBeVisible()
+  await page.getByLabel('New precondition').press('Escape')
+  await expect(addPre).toBeFocused()
+  await expect(page.getByRole('heading', { name: 'Preconditions', exact: true })).toBeHidden()
+
+  // Each line saves on its own, as the name of the folder does.
+  await addPre.click()
+  await page.getByLabel('New precondition').fill('The shop has one product in stock.')
+  await page.getByLabel('New precondition').press('Enter')
+  const own = page.getByRole('list', { name: 'Preconditions of Checkout' })
+  await expect(own).toContainText('Saved')
+  await expect(own).toContainText('The shop has one product in stock.')
+  // The folder has a precondition now: "Add a precondition" is below the list, not next to "Add a description".
+  await expect(page.getByRole('heading', { name: 'Preconditions', exact: true })).toBeVisible()
+  expect((await addPre.boundingBox())!.y).toBeGreaterThan(top1 + 40)
+
+  // The folder inside it and its case show the line closed, with the name of the folder.
+  await page.goto(`/p/FPRE/cases?folder=${inner.id}`)
+  await page.getByRole('button', { name: '1 from the folder Checkout' }).click()
+  await expect(page.getByRole('list', { name: 'Preconditions from the folders' })).toContainText('The shop has one product in stock.')
+  await page.goto('/p/FPRE/cases/1')
+  await expect(page.getByRole('button', { name: '1 from the folder Checkout' })).toHaveAttribute('aria-expanded', 'false')
+  // The change is not a version of the case. Its History tab shows it as a line of the folder.
+  await page.getByRole('tab', { name: /^History/ }).click()
+  await expect(page.getByText('The preconditions of the folder Checkout changed, and this case changed with it')).toBeVisible()
+  await expect(page.getByText('Folder · not a version')).toBeVisible()
+
+  // A delete offers Undo, which puts the line back.
+  await page.goto(`/p/FPRE/cases?folder=${top.id}`)
+  await own.getByRole('button', { name: 'Delete the precondition “The shop has one product in stock.”' }).click()
+  await expect(own).toBeHidden()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(own).toContainText('The shop has one product in stock.')
+  await page.reload()
+  await expect(own).toContainText('The shop has one product in stock.')
 })
 
 test('the history of a case puts a shared step change and a case version in the order of their times', async ({ page }) => {

@@ -265,6 +265,12 @@ type Folder struct {
 	Name        string `json:"name"`
 	Description string `json:"description"` // plain text, "" when the folder has none
 	Count       int    `json:"count"`       // items directly in this folder
+	// Preconditions are for each case in the folder and in the folders inside
+	// it. Only folders of cases have them.
+	Preconditions []Precondition `json:"preconditions"`
+	// PreconditionsRev counts the changes of the preconditions. An update of
+	// the preconditions sends the count that it read.
+	PreconditionsRev int `json:"preconditions_rev"`
 }
 
 type FolderInput struct {
@@ -282,6 +288,11 @@ type FolderInput struct {
 type FolderUpdate struct {
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
+	// Preconditions replace the list of the folder. No value keeps it.
+	Preconditions *[]Precondition `json:"preconditions,omitempty"`
+	// PreconditionsRev is the count that the screen read. It is needed with
+	// Preconditions: a save on top of a newer change is refused.
+	PreconditionsRev *int `json:"preconditions_rev,omitempty"`
 }
 
 // ---- Test cases ------------------------------------------------------------
@@ -301,6 +312,20 @@ type Step struct {
 	SharedNumber *int `json:"shared_number,omitempty"`
 	// Filled by the server for kind = shared, so the screen can show the content.
 	Shared *SharedStepRef `json:"shared,omitempty"`
+}
+
+// Precondition is a state that must be true before step 1, in one line. Steps
+// are optional setup steps: how a tester makes it true.
+type Precondition struct {
+	Text  string `json:"text"`
+	Steps []Step `json:"steps"`
+}
+
+// FolderPrecondition is a precondition that a case gets from one of its folders.
+type FolderPrecondition struct {
+	Precondition `tstype:",extends"`
+	FolderID     int64  `json:"folder_id"`
+	FolderName   string `json:"folder_name"`
 }
 
 type SharedStepRef struct {
@@ -333,14 +358,14 @@ type DataRow struct {
 
 // CaseContent is the part of a case that is versioned. Each save stores all of it.
 type CaseContent struct {
-	Title         string    `json:"title"`
-	Preconditions string    `json:"preconditions"`
-	Priority      string    `json:"priority"` // high | medium | low
-	OwnerID       *int64    `json:"owner_id"`
-	Tags          []string  `json:"tags"`
-	Steps         []Step    `json:"steps"`
-	Params        []Param   `json:"params"`
-	Rows          []DataRow `json:"rows"`
+	Title         string         `json:"title"`
+	Preconditions []Precondition `json:"preconditions"`
+	Priority      string         `json:"priority"` // high | medium | low
+	OwnerID       *int64         `json:"owner_id"`
+	Tags          []string       `json:"tags"`
+	Steps         []Step         `json:"steps"`
+	Params        []Param        `json:"params"`
+	Rows          []DataRow      `json:"rows"`
 	// DataSetID is the data set that the case uses for its test data. Then
 	// Params and Rows are the ones of the data set, and a save ignores them.
 	DataSetID *int64 `json:"data_set_id"`
@@ -384,7 +409,10 @@ type Case struct {
 	Versions    int       `json:"versions"` // how many versions exist
 	Owner       *UserRef  `json:"owner"`
 	UpdatedAt   time.Time `json:"updated_at"`
-	CaseContent `tstype:",extends"`
+	// FolderPreconditions come from the folders of the case, the top folder
+	// first. A save ignores them.
+	FolderPreconditions []FolderPrecondition `json:"folder_preconditions"`
+	CaseContent         `tstype:",extends"`
 }
 
 // CaseSummary is one line of the case list.
@@ -530,9 +558,21 @@ type CaseCode struct {
 	Compare string `json:"compare"`
 	// Warning says that the tag of the case is in more than one test.
 	Warning string `json:"warning"`
-	// Rows put the steps of the case next to the steps of the code, one row
-	// for each place. Empty when the code has no steps.
-	Rows []CodeRow `json:"rows"`
+	// Background is the lines of the Background of a Gherkin scenario, as the
+	// code has them (with Given, And …). The compare puts them next to the
+	// preconditions of the case.
+	Background []string `json:"background"`
+	// Steps are the steps of the test: the test.step() names of Playwright,
+	// or the steps of a Gherkin scenario.
+	Steps []CodeStep `json:"steps"`
+	// PreDiffs and StepDiffs are the rows of the compare that differ: the
+	// preconditions next to the lines of the Background, and the steps of the
+	// case next to the steps of the code. Empty when the compare is off or
+	// when nothing differs.
+	PreDiffs  []CodeRow `json:"pre_diffs"`
+	StepDiffs []CodeRow `json:"step_diffs"`
+	// SameRows counts the rows of the compare that are the same.
+	SameRows int `json:"same_rows"`
 	// URL is the file on GitHub, or empty when the project has no repository.
 	URL string `json:"url"`
 }
@@ -542,14 +582,22 @@ type CaseCode struct {
 type CodeStep struct {
 	Action   string `json:"action"`
 	Expected string `json:"expected"`
+	// Lines are the lines of a Gherkin step as the code has them, with their
+	// words (When, Then, And …). Empty for Playwright and for a case.
+	Lines []string `json:"lines,omitempty"`
 }
 
-// CodeRow is one place in the compare. Case or Code is null when that side
-// has fewer steps.
+// CodeRow is one row of the compare. Case or Code is null when that side
+// has no step (or precondition) for this row.
 type CodeRow struct {
-	Case *CodeStep `json:"case"`
-	Code *CodeStep `json:"code"`
-	Same bool      `json:"same"`
+	// Place is the number of the row in the full compare (1, 2 …).
+	Place int       `json:"place"`
+	Case  *CodeStep `json:"case"`
+	Code  *CodeStep `json:"code"`
+	Same  bool      `json:"same"`
+	// Folder is the name of the folder of a precondition of the case that
+	// comes from a folder. Empty for an own precondition and for a step.
+	Folder string `json:"folder"`
 }
 
 // CaseRunResult is the result of a case in one run.
@@ -613,6 +661,17 @@ type SharedChange struct {
 	// Gone is true when the shared step was deleted or converted back to steps
 	// later. Its page and its history do not open any more.
 	Gone bool `json:"gone"`
+}
+
+// FolderChange is a change of the preconditions of a folder that the case is
+// in now (or of a folder above it). It is not a version of the case.
+type FolderChange struct {
+	FolderID   int64         `json:"folder_id"`
+	FolderName string        `json:"folder_name"`
+	Author     *UserRef      `json:"author"`
+	Summary    string        `json:"summary"`
+	CreatedAt  time.Time     `json:"created_at"`
+	Changes    []FieldChange `json:"changes"`
 }
 
 type RestoreRequest struct {
@@ -788,6 +847,14 @@ type RunCreate struct {
 
 // RunStep is one step of a case as it was when the run started. The steps of
 // a shared step are written out, with the title of the shared step.
+// RunPrecondition is a precondition as a run copied it. Folder is the name of
+// the folder that it came from, "" for a precondition of the case.
+type RunPrecondition struct {
+	Text   string    `json:"text"`
+	Folder string    `json:"folder"`
+	Steps  []RunStep `json:"steps"`
+}
+
 type RunStep struct {
 	Action      string `json:"action"`
 	Expected    string `json:"expected"`
@@ -802,7 +869,9 @@ type RunResult struct {
 	Status      string            `json:"status"` // untested | passed | failed | blocked | skipped
 	Actual      string            `json:"actual"`
 	// StepMarks holds the steps the tester marked: step index to passed or failed.
-	StepMarks    map[string]string `json:"step_marks"`
+	StepMarks map[string]string `json:"step_marks"`
+	// PreMarks holds the preconditions the tester marked: index to met or not_met.
+	PreMarks     map[string]string `json:"pre_marks"`
 	Source       string            `json:"source"`        // manual | playwright
 	FailureLabel *string           `json:"failure_label"` // product_bug | test_issue | environment
 	Flaky        bool              `json:"flaky"`         // passed only after a retry
@@ -822,17 +891,17 @@ type Attachment struct {
 }
 
 type RunItem struct {
-	ID            int64     `json:"id"`
-	CaseNumber    int       `json:"case_number"`
-	CaseVersion   int       `json:"case_version"`
-	Title         string    `json:"title"`
-	Priority      string    `json:"priority"`
-	Automation    string    `json:"automation"`
-	Assignee      *UserRef  `json:"assignee"`
-	Status        string    `json:"status"` // the worst row
-	Preconditions string    `json:"preconditions"`
-	Steps         []RunStep `json:"steps"`
-	Params        []Param   `json:"params"`
+	ID            int64             `json:"id"`
+	CaseNumber    int               `json:"case_number"`
+	CaseVersion   int               `json:"case_version"`
+	Title         string            `json:"title"`
+	Priority      string            `json:"priority"`
+	Automation    string            `json:"automation"`
+	Assignee      *UserRef          `json:"assignee"`
+	Status        string            `json:"status"` // the worst row
+	Preconditions []RunPrecondition `json:"preconditions"`
+	Steps         []RunStep         `json:"steps"`
+	Params        []Param           `json:"params"`
 	// Quarantined: the case does not count for the pass rule of this run.
 	Quarantined bool `json:"quarantined"`
 	// PickReason says why the case is in the run, when the AI picked the cases. Empty for other runs.
@@ -855,6 +924,8 @@ type ResultUpdate struct {
 	Status    string            `json:"status"`
 	Actual    string            `json:"actual"`
 	StepMarks map[string]string `json:"step_marks"`
+	// PreMarks: index of a precondition to met or not_met. No value keeps the marks.
+	PreMarks map[string]string `json:"pre_marks,omitempty"`
 }
 
 type AssignRequest struct {
@@ -1137,9 +1208,11 @@ type Suggestion struct {
 // SuggestionEdit is the part of a proposed update that a person can change
 // before the accept. The test data of the case is not a part of it.
 type SuggestionEdit struct {
-	Title         string `json:"title"`
-	Preconditions string `json:"preconditions"`
-	Steps         []Step `json:"steps"`
+	Title string `json:"title"`
+	// Preconditions are the texts, one for each precondition. A precondition
+	// with the same text as one of the case keeps its setup steps.
+	Preconditions []string `json:"preconditions"`
+	Steps         []Step   `json:"steps"`
 }
 
 // FailedJob is an AI task that did not finish, with the reason.

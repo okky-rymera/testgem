@@ -77,10 +77,12 @@ func insertSharedVersion(ctx context.Context, tx pgx.Tx, id int64, version int, 
 	return recheckShared(ctx, tx, id)
 }
 
-// usedIn counts the cases whose current version uses the shared step.
+// usedIn counts the cases whose current version uses the shared step, in a
+// step or in a setup step of a precondition.
 const usedIn = `(select count(distinct c.id) from test_cases c
-	join case_version_steps s on s.version_id = c.current_version_id
-	where s.shared_step_id = x.id and c.archived_at is null)`
+	where c.archived_at is null and c.current_version_id in (
+		select s.version_id from case_version_steps s where s.shared_step_id = x.id
+		union select s.version_id from case_version_setup_steps s where s.shared_step_id = x.id))`
 
 func (s *Server) listShared(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
@@ -289,7 +291,8 @@ func (s *Server) sharedUsage(w http.ResponseWriter, r *http.Request) {
 		       coalesce((select `+itemStatus+` from run_items i join runs r on r.id = i.run_id
 		                 where i.case_id = c.id order by r.number desc limit 1), '')
 		from shared_steps x
-		join case_version_steps s on s.shared_step_id = x.id
+		join (select version_id, shared_step_id from case_version_steps
+		      union select version_id, shared_step_id from case_version_setup_steps) s on s.shared_step_id = x.id
 		join test_cases c on c.current_version_id = s.version_id and c.archived_at is null
 		join case_versions v on v.id = c.current_version_id
 		where x.project_id = $1 and x.number = $2 order by c.number`, currentProject(r).ID, caseNumber(r))
@@ -316,6 +319,17 @@ func (s *Server) deleteShared(w http.ResponseWriter, r *http.Request) {
 	}
 	if x.UsedIn > 0 {
 		writeError(w, http.StatusConflict, fmt.Sprintf("%d %s this shared step. Take it out of those cases first.", x.UsedIn, plural(x.UsedIn, "case uses", "cases use")))
+		return
+	}
+	// A folder can use it in the setup steps of a precondition.
+	folders, err := sharedInFolders(r.Context(), s.pool, p.ID, x.Number)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if len(folders) > 0 {
+		writeError(w, http.StatusConflict, fmt.Sprintf("The preconditions of the %s %s use this shared step. Take it out of the setup steps there first.",
+			plural(len(folders), "folder", "folders"), strings.Join(folders, ", ")))
 		return
 	}
 	if _, err := s.pool.Exec(r.Context(), `update shared_steps set archived_at = now() where project_id = $1 and number = $2`, p.ID, x.Number); err != nil {

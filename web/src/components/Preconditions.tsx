@@ -1,0 +1,475 @@
+import { Check, ChevronRight, ListPlus, ListTodo, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { Link } from 'react-router'
+import { toast } from 'sonner'
+
+import { errorText } from '@/api/client'
+import type { FolderPrecondition, Precondition, Step } from '@/api/types'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { cn } from '@/lib/utils'
+import { emptyStep } from '@/lib/helpers'
+import { StepsEditor } from '@/pages/case-editor/Steps'
+
+/** The text with each {name} as a small code chip. */
+function withParams(text: string): ReactNode[] {
+  return text.split(/(\{[a-z][a-z0-9_]*\})/g).map((part, i) =>
+    /^\{[a-z][a-z0-9_]*\}$/.test(part) ? (
+      <span key={i} className="rounded-[5px] bg-green-soft px-1.5 py-px font-mono text-xs text-green">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  )
+}
+
+const stepWord = (n: number) => `${n} setup ${n === 1 ? 'step' : 'steps'}`
+
+/** "Checkout", "Checkout and Payment", "A, B and C". */
+function names(list: string[]) {
+  return list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
+}
+
+/** A line has the same parts at rest, in a list of a case and of a folder: the dot, the text, the pencil. */
+const dot = 'mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground'
+const lineInner = 'flex w-fit min-w-0 items-start gap-2 rounded-lg border border-transparent px-2 py-1 text-left text-sm leading-normal'
+const lineBox = cn(lineInner, '-ml-[9px] max-w-[calc(100%+8px)]')
+
+/**
+ * A muted link that adds an empty value, for example "Add a description" or
+ * "Add a precondition". It is 13 px, smaller than the text that it adds, with
+ * the height of one line of that text, so the field opens at the same place.
+ */
+export function AddLink(props: { ref?: Ref<HTMLButtonElement>; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      ref={props.ref}
+      type="button"
+      className="flex min-h-[31px] w-fit cursor-pointer items-center gap-1.5 rounded py-[5px] text-[13px] leading-normal text-muted-foreground underline-offset-3 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      onClick={props.onClick}
+    >
+      <Plus className="size-3.5 shrink-0" aria-hidden />
+      {props.children}
+    </button>
+  )
+}
+
+/** "N setup steps": it opens the popup with the setup steps. */
+function StepsLink(props: { count: number; text: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`${stepWord(props.count)} for “${props.text}”`}
+      onClick={props.onClick}
+      className="mt-1 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium whitespace-nowrap text-blue hover:bg-blue-soft focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <ListTodo className="size-3.5" aria-hidden />
+      {stepWord(props.count)}
+    </button>
+  )
+}
+
+function ToolButton(props: { label: string; title: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={props.label}
+      title={props.title}
+      onClick={props.onClick}
+      className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3.5"
+    >
+      {props.children}
+    </button>
+  )
+}
+
+/** A line that is open: its place (the length of the list for a new one), its text, and if its last save failed. */
+type Open = { index: number; draft: string; error: string }
+/** The save of a line: its place, and "Saving…" or "Saved". */
+type Saving = { index: number; saved: boolean }
+
+/**
+ * The preconditions of a case or of a folder, as a list that a person edits in
+ * place. Each precondition is one line: a state, not an action. A click on a
+ * line opens it in a field. Enter or a click outside keeps the text, Esc puts
+ * the old text back, and an empty line is a delete. "N setup steps" opens the
+ * setup steps in a popup. A person who cannot edit sees plain lines.
+ *
+ * onCommit and onDelete can give a promise (a folder saves each line on its
+ * own). Then the line shows "Saving…" and "Saved", and a failed save opens the
+ * field again with the text and the message.
+ */
+export function PreconditionList(props: {
+  items: Precondition[]
+  canEdit: boolean
+  /** The name of the list for a screen reader. */
+  label: string
+  /** No "Add a precondition" link: the parent shows it in another place, and opens a new line with ref.addNew(). */
+  hideAdd?: boolean
+  ref?: Ref<{ addNew: () => void }>
+  /** A new line closed with no saved text, or its text was saved. focusAdd: the person used the keyboard and nothing was saved. */
+  onNewClosed?: (focusAdd: boolean) => void
+  onCommit: (index: number, text: string) => void | Promise<unknown>
+  onDelete: (index: number) => void | Promise<unknown>
+  onSteps: (index: number) => void
+}) {
+  const { items, canEdit } = props
+  const [open, setOpen] = useState<Open | null>(null)
+  const [saving, setSaving] = useState<Saving | null>(null)
+  // A line that ends by Enter or Esc must not end again when it loses the focus.
+  const closing = useRef(false)
+  const timer = useRef<number | undefined>(undefined)
+  const addRef = useRef<HTMLButtonElement>(null)
+  const lineRefs = useRef<(HTMLButtonElement | null)[]>([])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  const start = (index: number, text: string) => {
+    window.clearTimeout(timer.current)
+    closing.current = false
+    setSaving(null)
+    setOpen({ index, draft: text, error: '' })
+  }
+  // The parent opens a new line from its own "Add a precondition" link.
+  useImperativeHandle(props.ref, () => ({ addNew: () => start(items.length, '') }))
+  // After a keyboard end, the focus goes back to the line, or to "Add" for a line that is gone.
+  const back = (index: number) =>
+    requestAnimationFrame(() => {
+      const el = lineRefs.current[index]
+      if (el && el.isConnected) el.focus()
+      else addRef.current?.focus()
+    })
+
+  async function finish(keyboard: boolean) {
+    const cur = open
+    if (closing.current || !cur) return
+    closing.current = true
+    const text = cur.draft.replace(/\s+/g, ' ').trim()
+    const isNew = cur.index >= items.length
+    setOpen(null)
+    if (keyboard) back(cur.index)
+    if (!isNew && text === items[cur.index].text) return
+    if (isNew && text === '') {
+      props.onNewClosed?.(keyboard)
+      return
+    }
+    const done = text === '' ? props.onDelete(cur.index) : props.onCommit(cur.index, text)
+    if (!(done instanceof Promise)) return
+    // A delete shows no "Saved": the line is gone, and the parent says it with Undo.
+    if (text !== '') setSaving({ index: cur.index, saved: false })
+    try {
+      await done
+      if (text === '') return
+      if (isNew) {
+        props.onNewClosed?.(false)
+        // The new line is on the page now: the focus goes to it.
+        if (keyboard) back(cur.index)
+      }
+      setSaving({ index: cur.index, saved: true })
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setSaving(null), 2000)
+    } catch (err) {
+      setSaving(null)
+      closing.current = false
+      setOpen({ index: cur.index, draft: cur.draft, error: `The precondition was not saved. ${errorText(err)}` })
+    }
+  }
+  const keys = (e: KeyboardEvent) => {
+    // Enter and Esc also pick or drop a word in an input method (Chinese, Japanese, Korean).
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      closing.current = true
+      const index = open?.index ?? 0
+      setOpen(null)
+      back(index)
+      if (index >= items.length) props.onNewClosed?.(true)
+    } else if (e.key === 'Enter') {
+      // A precondition is one line: Shift+Enter makes no new line either.
+      e.preventDefault()
+      void finish(true)
+    }
+  }
+  // A drag that selects text in a line does not open the field.
+  const selecting = (el: HTMLElement) => {
+    const sel = window.getSelection()
+    return !!sel && !sel.isCollapsed && el.contains(sel.anchorNode)
+  }
+
+  const status = (index: number) => {
+    if (saving?.index !== index) return null
+    const Icon = saving.saved ? Check : Loader2
+    return (
+      <span role="status" className={cn('ml-2.5 text-xs font-medium whitespace-nowrap', saving.saved ? 'text-green' : 'text-muted-foreground')}>
+        <Icon className={cn('mr-1 inline-block size-3.5 align-[-2px]', !saving.saved && 'animate-spin')} aria-hidden />
+        {saving.saved ? 'Saved' : 'Saving…'}
+      </span>
+    )
+  }
+
+  const field = (o: Open) => (
+    <div className="flex flex-col gap-1">
+      {/* The field takes the full width. Its text is at the place of the text at rest. */}
+      <div className="relative -ml-[9px] w-[calc(100%+9px)]">
+        <span className={cn(dot, 'absolute top-[13px] left-[9px] mt-0')} aria-hidden />
+        <textarea
+          aria-label={o.index < items.length ? `Precondition ${o.index + 1}` : 'New precondition'}
+          aria-invalid={o.error !== ''}
+          rows={1}
+          autoFocus
+          placeholder="A state, for example “The customer is signed in”"
+          className={cn(
+            'field-sizing-content block min-h-[31px] w-full resize-none rounded-lg border bg-card py-1 pr-2 pl-[22px] text-sm leading-normal ring-3 outline-none placeholder:text-muted-foreground',
+            o.error ? 'border-red ring-red/20' : 'border-ring ring-ring/30',
+          )}
+          value={o.draft}
+          onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+          onChange={(e) => setOpen({ ...o, draft: e.target.value })}
+          onKeyDown={keys}
+          onBlur={() => void finish(false)}
+        />
+      </div>
+      {o.error && (
+        <p role="alert" className="text-[13px] text-red">
+          {o.error}
+        </p>
+      )}
+    </div>
+  )
+
+  return (
+    <div className="flex flex-col">
+      {items.length > 0 && (
+        <ul aria-label={props.label} className="flex max-w-[760px] flex-col gap-0.5">
+          {items.map((p, i) => (
+            <li
+              key={i}
+              className={cn(
+                'flex min-w-0 items-start',
+                open?.index === i
+                  ? ''
+                  : canEdit
+                    ? // One hover background holds the whole line: the text, the pencil, the setup steps and the icons.
+                      'group/item -ml-[9px] w-fit max-w-[calc(100%+9px)] gap-1 rounded-lg pr-0.5 focus-within:bg-accent/60 hover:bg-accent/60'
+                    : 'gap-1.5',
+              )}
+            >
+              {open?.index === i ? (
+                <div className="min-w-0 flex-1">{field(open)}</div>
+              ) : canEdit ? (
+                <>
+                  <button
+                    ref={(el) => {
+                      lineRefs.current[i] = el
+                    }}
+                    type="button"
+                    title="Edit this precondition"
+                    className={cn(lineInner, 'group/line cursor-text select-text focus-visible:border-ring focus-visible:outline-none')}
+                    onClick={(e) => !selecting(e.currentTarget) && start(i, p.text)}
+                  >
+                    <span className={dot} aria-hidden />
+                    <span className="min-w-0 wrap-anywhere">
+                      {withParams(p.text)}
+                      {status(i)}
+                    </span>
+                    <Pencil
+                      className="mt-[3.5px] size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/item:opacity-100 group-focus-visible/line:opacity-100 [@media(hover:none)]:opacity-100"
+                      aria-hidden
+                    />
+                  </button>
+                  {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
+                  <span className="mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100">
+                    {p.steps.length === 0 && (
+                      <ToolButton label={`Add setup steps to “${p.text}”`} title="Add setup steps: how a tester makes this true" onClick={() => props.onSteps(i)}>
+                        <ListPlus />
+                      </ToolButton>
+                    )}
+                    <ToolButton label={`Delete the precondition “${p.text}”`} title="Delete" onClick={() => void Promise.resolve(props.onDelete(i)).catch((err) => toast.error(errorText(err)))}>
+                      <Trash2 />
+                    </ToolButton>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className={lineBox}>
+                    <span className={dot} aria-hidden />
+                    <span className="min-w-0 wrap-anywhere">{withParams(p.text)}</span>
+                  </span>
+                  {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canEdit &&
+        (open && open.index >= items.length ? (
+          <div className="max-w-[760px]">{field(open)}</div>
+        ) : (
+          !props.hideAdd && (
+            <AddLink ref={addRef} onClick={() => start(items.length, '')}>
+              Add a precondition
+            </AddLink>
+          )
+        ))}
+    </div>
+  )
+}
+
+/**
+ * The preconditions that come from the folders, in one closed line: "2 more
+ * from the folders Checkout and Payment". Open, each line ends with the name
+ * of its folder in gray text, a link to the folder where it changes.
+ */
+export function FolderPreconditionList(props: {
+  projectKey: string
+  items: FolderPrecondition[]
+  /** The case or the folder has its own preconditions: the line says "N more". */
+  hasOwn: boolean
+  onSteps: (index: number) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const { items } = props
+  if (items.length === 0) return null
+  const folders = [...new Set(items.map((p) => p.folder_name))]
+  const label = `${items.length}${props.hasOwn ? ' more' : ''} from the ${folders.length === 1 ? 'folder' : 'folders'} ${names(folders)}`
+  return (
+    <div className="flex flex-col">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="mt-0.5 -ml-1.5 flex min-h-7 w-fit items-start gap-1.5 rounded-md px-1.5 py-[3px] text-left text-[13px] leading-[21px] text-muted-foreground hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <ChevronRight className={cn('mt-[3.5px] size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-90')} aria-hidden />
+        {label}
+      </button>
+      {open && (
+        <ul aria-label="Preconditions from the folders" className="flex max-w-[760px] flex-col gap-0.5">
+          {items.map((p, i) => (
+            <li key={i} className="flex min-w-0 items-start gap-1.5">
+              <span className={cn(lineBox, 'text-ink-soft')}>
+                <span className={dot} aria-hidden />
+                <span className="min-w-0 wrap-anywhere">{withParams(p.text)}</span>
+              </span>
+              {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
+              <Link
+                to={`/p/${props.projectKey}/cases?folder=${p.folder_id}`}
+                title={`Open the folder ${p.folder_name}. Change it there.`}
+                className="mt-[5px] shrink-0 text-xs leading-[21px] whitespace-nowrap text-muted-foreground underline-offset-3 hover:text-foreground hover:underline"
+              >
+                {p.folder_name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The setup steps of one precondition, in a popup. mode "case": the steps
+ * change with the case, and "Done" closes. "folder": "Save setup steps" saves
+ * the folder. "read": a viewer, or a precondition of a folder seen from a case.
+ */
+export function SetupStepsDialog(props: {
+  projectKey: string
+  text: string
+  steps: Step[]
+  mode: 'case' | 'folder' | 'read'
+  /** The folder of a precondition seen from a case (read mode): a link to change it there. */
+  folder?: { id: number; name: string }
+  /** For "folder": where a save goes, for the hint. */
+  folderName?: string
+  onDone?: (steps: Step[]) => void | Promise<unknown>
+  onClose: () => void
+}) {
+  const editing = props.mode !== 'read'
+  const [steps, setSteps] = useState<Step[]>(props.steps.length === 0 && editing ? [emptyStep()] : props.steps)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  // Lines with no text go away, as in the steps of a case.
+  const kept = () => steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
+
+  async function done() {
+    if (!props.onDone) return props.onClose()
+    const out = props.onDone(kept())
+    if (!(out instanceof Promise)) return props.onClose()
+    setBusy(true)
+    setError('')
+    try {
+      await out
+      props.onClose()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const note = props.folder
+    ? `This precondition comes from the folder ${props.folder.name}. Change it there.`
+    : props.mode === 'folder'
+      ? `Each case in ${props.folderName} and in its folders starts with this precondition. In a run, the tester sees these steps below it.`
+      : 'In a run, the tester sees these steps below the precondition.'
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && props.onClose()}>
+      <DialogContent className="max-h-[min(720px,calc(100vh-64px))] gap-3 overflow-y-auto sm:max-w-[680px]">
+        <DialogHeader>
+          <DialogTitle>Setup steps</DialogTitle>
+          <DialogDescription>How a tester makes this precondition true:</DialogDescription>
+          <p className="flex items-start gap-2 text-sm leading-normal font-medium">
+            <span className={dot} aria-hidden />
+            <span className="min-w-0 wrap-anywhere">{withParams(props.text)}</span>
+          </p>
+        </DialogHeader>
+        {steps.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No setup steps.</p>
+        ) : (
+          <StepsEditor projectKey={props.projectKey} steps={steps} readOnly={!editing} onChange={setSteps} inDialog />
+        )}
+        <p className="text-xs text-muted-foreground">{note}</p>
+        {error && (
+          <p role="alert" className="text-[13px] text-red">
+            {error}
+          </p>
+        )}
+        <DialogFooter className="items-center gap-2 sm:justify-end">
+          {props.mode === 'case' && (
+            <>
+              <span className="mr-auto text-xs text-muted-foreground">Saved with the case.</span>
+              <Button type="button" onClick={() => void done()}>
+                Done
+              </Button>
+            </>
+          )}
+          {props.mode === 'folder' && (
+            <>
+              <Button type="button" variant="outline" onClick={props.onClose}>
+                Cancel
+              </Button>
+              <Button type="button" disabled={busy} onClick={() => void done()}>
+                {busy && <Loader2 className="animate-spin" aria-hidden />}
+                Save setup steps
+              </Button>
+            </>
+          )}
+          {props.mode === 'read' && (
+            <>
+              {props.folder && (
+                <Link to={`/p/${props.projectKey}/cases?folder=${props.folder.id}`} className="mr-auto text-[13px] text-blue hover:underline">
+                  Open the folder {props.folder.name}
+                </Link>
+              )}
+              <Button type="button" variant="outline" onClick={props.onClose}>
+                Close
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

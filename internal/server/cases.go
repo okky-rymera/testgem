@@ -47,8 +47,6 @@ func userEdit(userID int64, summary string) versionMeta {
 
 // ---- Clean and check the content -------------------------------------------
 
-// cleanContent puts the content in its stored form and checks it. It returns
-// the database IDs of the shared steps, in step order (0 for an inline step).
 // checkNewOwner refuses a new owner of a case who cannot open the project. An
 // owner that the case has already stays, also after the member lost the
 // access: so a save, a restore or an AI change of such a case still works.
@@ -68,27 +66,31 @@ func (s *Server) checkNewOwner(ctx context.Context, q querier, projectID int64, 
 	return nil
 }
 
-func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseContent) ([]int64, error) {
+// cleanContent puts the content in its stored form and checks it. It returns
+// the database IDs of the shared steps, in step order (0 for an inline step).
+// kept is the stored list of preconditions of the case (nil for a new case):
+// see cleanPreconds.
+func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseContent, kept []api.Precondition) (stepRefs, error) {
 	c.Title = strings.TrimSpace(c.Title)
 	if c.Title == "" {
-		return nil, errField("title", "Enter a title.")
+		return stepRefs{}, errField("title", "Enter a title.")
 	}
 	if len(c.Title) > 300 {
-		return nil, errField("title", "Use 300 characters or less.")
+		return stepRefs{}, errField("title", "Use 300 characters or less.")
 	}
 	if c.Priority == "" {
 		c.Priority = "medium"
 	}
 	if !slices.Contains([]string{"high", "medium", "low"}, c.Priority) {
-		return nil, errField("priority", "Choose a priority.")
+		return stepRefs{}, errField("priority", "Choose a priority.")
 	}
 	if c.OwnerID != nil {
 		var ok bool
 		if err := q.QueryRow(ctx, `select exists(select 1 from users where id = $1)`, *c.OwnerID).Scan(&ok); err != nil {
-			return nil, err
+			return stepRefs{}, err
 		}
 		if !ok {
-			return nil, errField("owner_id", "This member does not exist.")
+			return stepRefs{}, errField("owner_id", "This member does not exist.")
 		}
 	}
 
@@ -106,7 +108,7 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 	if c.DataSetID != nil {
 		set, err := loadDataSet(ctx, q, projectID, *c.DataSetID)
 		if err != nil {
-			return nil, err
+			return stepRefs{}, err
 		}
 		c.Params, c.Rows = set.Params, set.Rows
 	}
@@ -117,10 +119,10 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 		p := &c.Params[i]
 		p.Key = strings.TrimSpace(p.Key)
 		if !paramKeyRe.MatchString(p.Key) {
-			return nil, errField("params", fmt.Sprintf("The parameter name %q is not valid. Use lower-case letters, digits and _.", p.Key))
+			return stepRefs{}, errField("params", fmt.Sprintf("The parameter name %q is not valid. Use lower-case letters, digits and _.", p.Key))
 		}
 		if _, dup := keys[p.Key]; dup {
-			return nil, errField("params", fmt.Sprintf("The parameter %q is there two times.", p.Key))
+			return stepRefs{}, errField("params", fmt.Sprintf("The parameter %q is there two times.", p.Key))
 		}
 		opts := []string{}
 		switch p.Type {
@@ -132,10 +134,10 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 				}
 			}
 			if len(opts) == 0 {
-				return nil, errField("params", fmt.Sprintf("Give the list parameter %q one option or more.", p.Key))
+				return stepRefs{}, errField("params", fmt.Sprintf("Give the list parameter %q one option or more.", p.Key))
 			}
 		default:
-			return nil, errField("params", fmt.Sprintf("The parameter %q has no valid type.", p.Key))
+			return stepRefs{}, errField("params", fmt.Sprintf("The parameter %q has no valid type.", p.Key))
 		}
 		p.Options = opts
 		keys[p.Key] = *p
@@ -162,7 +164,7 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 				continue // a value of a removed parameter
 			}
 			if p.Type == api.ParamList && !slices.Contains(p.Options, v) {
-				return nil, errField("rows", fmt.Sprintf("Row %d: %q is not an option of %q.", i+1, v, k))
+				return stepRefs{}, errField("rows", fmt.Sprintf("Row %d: %q is not an option of %q.", i+1, v, k))
 			}
 			vals[k] = v
 		}
@@ -172,10 +174,25 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 		c.Rows = []api.DataRow{}
 	}
 
-	// Steps.
+	// Steps, then the preconditions with their setup steps.
+	var refs stepRefs
+	var err error
+	if c.Steps, refs.Steps, err = cleanStepList(ctx, q, projectID, c.Steps, "steps"); err != nil {
+		return refs, err
+	}
+	if c.Preconditions, refs.Setup, err = cleanPreconds(ctx, q, projectID, c.Preconditions, kept); err != nil {
+		return refs, err
+	}
+	return refs, nil
+}
+
+// cleanStepList trims the steps, drops the empty ones and finds the shared
+// steps. It gives the ID of the shared step of each step, 0 for an inline one.
+// field names the field of an error.
+func cleanStepList(ctx context.Context, q querier, projectID int64, in []api.Step, field string) ([]api.Step, []int64, error) {
 	steps := []api.Step{}
 	sharedIDs := []int64{}
-	for _, st := range c.Steps {
+	for _, st := range in {
 		st.Shared = nil
 		switch st.Kind {
 		case api.StepInline, "":
@@ -187,40 +204,39 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 			sharedIDs = append(sharedIDs, 0)
 		case api.StepShared:
 			if st.SharedNumber == nil {
-				return nil, errField("steps", "A shared step has no number.")
+				return nil, nil, errField(field, "A shared step has no number.")
 			}
 			var id int64
 			err := q.QueryRow(ctx, `select id from shared_steps where project_id = $1 and number = $2 and archived_at is null`,
 				projectID, *st.SharedNumber).Scan(&id)
 			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, errField("steps", fmt.Sprintf("The shared step S%d does not exist in this project.", *st.SharedNumber))
+				return nil, nil, errField(field, fmt.Sprintf("The shared step S%d does not exist in this project.", *st.SharedNumber))
 			}
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			st.Action, st.Expected = "", ""
 			sharedIDs = append(sharedIDs, id)
 		default:
-			return nil, errField("steps", "A step has no valid kind.")
+			return nil, nil, errField(field, "A step has no valid kind.")
 		}
 		steps = append(steps, st)
 	}
-	c.Steps = steps
-	return sharedIDs, nil
+	return steps, sharedIDs, nil
 }
 
 // ---- Read and write versions -----------------------------------------------
 
 // insertVersion stores one immutable version and makes it the current one.
-func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c api.CaseContent, sharedIDs []int64, m versionMeta) error {
+func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c api.CaseContent, refs stepRefs, m versionMeta) error {
 	var vid int64
 	err := tx.QueryRow(ctx, `
-		insert into case_versions (case_id, version, title, preconditions, priority, owner_id, tags,
+		insert into case_versions (case_id, version, title, priority, owner_id, tags,
 			author_kind, author_id, source, acceptance, accepted_by, summary, why, restored_from, undo_until, data_set_id)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-			case when $11 = 'auto_accepted' then now() + interval '7 days' end, $16)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+			case when $10 = 'auto_accepted' then now() + interval '7 days' end, $15)
 		returning id`,
-		caseID, version, c.Title, c.Preconditions, c.Priority, c.OwnerID, c.Tags,
+		caseID, version, c.Title, c.Priority, c.OwnerID, c.Tags,
 		m.AuthorKind, m.AuthorID, m.Source, m.Acceptance, m.AcceptedBy, m.Summary, m.Why, m.RestoredFrom, c.DataSetID).Scan(&vid)
 	if c.DataSetID != nil && isForeignKeyViolation(err) {
 		// A lead deleted the data set while this save worked.
@@ -234,13 +250,10 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 	}
 	b := &pgx.Batch{}
 	for i, st := range c.Steps {
-		var shared *int64
-		if sharedIDs[i] != 0 {
-			shared = &sharedIDs[i]
-		}
 		b.Queue(`insert into case_version_steps (version_id, position, kind, action, expected, shared_step_id)
-			values ($1, $2, $3, $4, $5, $6)`, vid, i, st.Kind, st.Action, st.Expected, shared)
+			values ($1, $2, $3, $4, $5, $6)`, vid, i, st.Kind, st.Action, st.Expected, refID(refs.Steps[i]))
 	}
+	queuePreconds(b, caseVersionPreconds, vid, c.Preconditions, refs.Setup)
 	for i, p := range c.Params {
 		b.Queue(`insert into case_version_params (version_id, position, key, type, options) values ($1, $2, $3, $4, $5)`,
 			vid, i, p.Key, p.Type, p.Options)
@@ -260,9 +273,12 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 // loadContent reads the content of one version.
 func loadContent(ctx context.Context, q querier, versionID int64) (api.CaseContent, error) {
 	c := api.CaseContent{Steps: []api.Step{}, Params: []api.Param{}, Rows: []api.DataRow{}}
-	err := q.QueryRow(ctx, `select title, preconditions, priority, owner_id, tags, data_set_id from case_versions where id = $1`,
-		versionID).Scan(&c.Title, &c.Preconditions, &c.Priority, &c.OwnerID, &c.Tags, &c.DataSetID)
+	err := q.QueryRow(ctx, `select title, priority, owner_id, tags, data_set_id from case_versions where id = $1`,
+		versionID).Scan(&c.Title, &c.Priority, &c.OwnerID, &c.Tags, &c.DataSetID)
 	if err != nil {
+		return c, err
+	}
+	if c.Preconditions, err = loadPreconds(ctx, q, caseVersionPreconds, versionID); err != nil {
 		return c, err
 	}
 	rows, err := q.Query(ctx, `
@@ -386,7 +402,16 @@ func diffContent(key string, old, cur api.CaseContent, userName func(*int64) str
 		}
 	}
 	add("Title", old.Title, cur.Title)
-	add("Preconditions", old.Preconditions, cur.Preconditions)
+	for i := 0; i < max(len(old.Preconditions), len(cur.Preconditions)); i++ {
+		var o, n string
+		if i < len(old.Preconditions) {
+			o = precondText(key, old.Preconditions[i])
+		}
+		if i < len(cur.Preconditions) {
+			n = precondText(key, cur.Preconditions[i])
+		}
+		add(fmt.Sprintf("Precondition %d", i+1), o, n)
+	}
 	add("Priority", old.Priority, cur.Priority)
 	add("Owner", userName(old.OwnerID), userName(cur.OwnerID))
 	add("Tags", strings.Join(old.Tags, ", "), strings.Join(cur.Tags, ", "))
@@ -740,7 +765,7 @@ func (s *Server) duplicateCase(w http.ResponseWriter, r *http.Request) {
 		for i := range content.Rows {
 			content.Rows[i].RowKey = "" // the copy has its own rows
 		}
-		sharedIDs, err := cleanContent(ctx, tx, p.ID, &content)
+		sharedIDs, err := cleanContent(ctx, tx, p.ID, &content, content.Preconditions)
 		if err != nil {
 			return err
 		}
@@ -815,12 +840,27 @@ func (s *Server) readCase(ctx context.Context, p api.Project, number int, viewer
 	if err := attachShared(ctx, s.pool, p.ID, c.Steps); err != nil {
 		return c, err
 	}
+	if err := attachSharedPreconds(ctx, s.pool, p.ID, c.Preconditions); err != nil {
+		return c, err
+	}
+	if c.FolderPreconditions, err = loadFolderPreconds(ctx, s.pool, p.ID, c.FolderID, true); err != nil {
+		return c, err
+	}
 	if hideSecrets(ctx, viewer.Role) {
 		maskSecrets(&c.CaseContent)
-		for _, st := range c.Steps {
-			if st.Shared != nil {
-				maskSharedParams(st.Shared.Params)
+		mask := func(steps []api.Step) {
+			for _, st := range steps {
+				if st.Shared != nil {
+					maskSharedParams(st.Shared.Params)
+				}
 			}
+		}
+		mask(c.Steps)
+		for _, pre := range c.Preconditions {
+			mask(pre.Steps)
+		}
+		for _, pre := range c.FolderPreconditions {
+			mask(pre.Steps)
 		}
 	}
 	return c, nil
@@ -850,7 +890,7 @@ func (s *Server) createCase(w http.ResponseWriter, r *http.Request) {
 		if err := keepSecrets(&in.CaseContent, api.CaseContent{}); err != nil {
 			return err // a new case has no stored value to keep
 		}
-		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent)
+		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent, nil)
 		if err != nil {
 			return err
 		}
@@ -1009,7 +1049,7 @@ func (s *Server) saveCase(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		dropRetypedSecrets(&in.CaseContent, old)
-		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent)
+		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent, old.Preconditions)
 		if err != nil {
 			return err
 		}
@@ -1070,6 +1110,10 @@ func moveCaseTx(ctx context.Context, tx pgx.Tx, projectID int64, number int, in 
 			return err
 		}
 		if _, err := tx.Exec(ctx, `update test_cases set folder_id = $2 where id = $1`, id, in.FolderID); err != nil {
+			return err
+		}
+		// Another folder gives other preconditions: compare the test again.
+		if err := recheckCode(ctx, tx, id); err != nil {
 			return err
 		}
 	}
@@ -1159,7 +1203,7 @@ func (s *Server) bulkCases(w http.ResponseWriter, r *http.Request) {
 			}
 			cur.Tags = slices.DeleteFunc(cur.Tags, func(t string) bool { return slices.Contains(remove, t) })
 			cur.Tags = append(cur.Tags, in.AddTags...)
-			sharedIDs, err := cleanContent(ctx, tx, p.ID, &cur)
+			sharedIDs, err := cleanContent(ctx, tx, p.ID, &cur, cur.Preconditions)
 			if err != nil {
 				return err
 			}
@@ -1320,7 +1364,9 @@ func (s *Server) restoreCase(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// A shared step that was archived later cannot come back in a case.
-		sharedIDs, err := cleanContent(ctx, tx, p.ID, &content)
+		// The preconditions of an old version were stored, so their limits
+		// do not count.
+		sharedIDs, err := cleanContent(ctx, tx, p.ID, &content, content.Preconditions)
 		if err != nil {
 			return err
 		}

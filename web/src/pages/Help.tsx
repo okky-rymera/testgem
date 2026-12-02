@@ -149,10 +149,31 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>A save with no change makes no version.</li>
               <li>When another member saved a newer version, testgem refuses your save and asks you to load the new version first.</li>
               <li>
-                The Automation tab shows the automated test of the case (Playwright or Gherkin), with its steps next to the steps of the case. The Results tab shows the case in
-                its last 50 runs.
+                The Automation tab shows the steps of the automated test of the case (Playwright or Gherkin), and if they follow the steps of the case. The Results tab
+                shows the case in its last 50 runs.
               </li>
               <li>The arrows at the top go to the previous and the next case of the same folder.</li>
+            </ul>
+            <H>Preconditions</H>
+            <p>
+              A precondition is a state that must be true before step 1, in one line: "Payment test mode is on". It is not an action. Click "Add a precondition", type the
+              state, and press Enter. Click a line to change it. An empty line is a delete. Esc puts the old text back.
+            </p>
+            <ul>
+              <li>
+                A precondition can have setup steps: how a tester makes it true. "Add setup steps" opens them in a popup. A setup step is an action with an expected result, or a
+                shared step.
+              </li>
+              <li>A change to the preconditions of a case is saved with "Save case", and makes a version.</li>
+              <li>
+                A folder of cases can have preconditions too. Each case in the folder, and in the folders inside it, gets them. In a case they are in one closed line below its
+                own preconditions, for example "2 more from the folders Checkout and Payment". Each one ends with the name of its folder. Change them in the folder.
+              </li>
+              <li>
+                On a folder, each line saves on its own, as the name does. A delete offers Undo. A change makes no version of a case: the History tab of each case shows it as
+                "Folder · not a version". When another member changed the list first, testgem refuses your change and asks you to reload.
+              </li>
+              <li>A tester, a lead or an admin changes them. A viewer reads them.</li>
             </ul>
             <H>The case list</H>
             <p>The search box takes words and filters together:</p>
@@ -295,7 +316,14 @@ CHK-128               (a case by its ID)`}</Block>
               or share them between testers in turn.
             </p>
             <ul>
-              <li>A run copies each case when it starts, with the shared steps written out. A later change of a case does not change an open run.</li>
+              <li>
+                A run copies each case when it starts, with the shared steps written out. It also copies the preconditions of the case and of its folders, with their setup
+                steps. A later change of a case or a folder does not change an open run.
+              </li>
+              <li>
+                The tester marks each precondition "met" or "not met" for each data row. When one is not met, testgem offers "Mark row … blocked". It does not set the result by
+                itself. A bug report that you file from the result names the preconditions that were not met.
+              </li>
               <li>The environment comes from the list of the project (project settings), or you type another name.</li>
               <li>
                 "Test data for this run" takes a data set for this run only. A case whose parameters are all in the data set runs with the rows of the data set. The cases do not
@@ -433,7 +461,7 @@ J  K           next and previous case
       {
         id: 'test-code',
         title: 'Does the code follow the steps?',
-        summary: 'testgem puts the steps of a test next to the steps of its case.',
+        summary: 'testgem compares the steps of a test with the steps of its case.',
         body: (
           <>
             <p>
@@ -442,12 +470,18 @@ J  K           next and previous case
             </p>
             <ul>
               <li>
-                Playwright: each <Code>test.step('…')</Code> name is a step. It must have the words of the action of the case step at the same place. The expected result is not
-                compared.
+                Playwright: each <Code>test.step('…')</Code> name is a step. It must have the words of the action of the case step. The expected result is not compared.
               </li>
               <li>
                 Gherkin: a <Code>Given</Code> or <Code>When</Code> line is the action of a step. The <Code>Then</Code> lines after it (and the <Code>And</Code> or{' '}
-                <Code>But</Code> lines after them) are its expected result, one line each. The steps of a <Code>Background</Code> come first.
+                <Code>But</Code> lines after them) are its expected result, one line each.
+              </li>
+              <li>
+                Gherkin: the lines of the <Code>Background</Code> are compared with the preconditions of the case, also the ones from its folders, in any order. A
+                precondition with no line, or a line with no precondition, is a difference. A Playwright test has no Background, so its preconditions are not compared.
+              </li>
+              <li>
+                The steps are compared in their order. A step that only one side has is one difference: the steps after it still match.
               </li>
               <li>
                 These differences do not count: upper and lower case, spaces, the kind of quote, the punctuation at the end, and <Code>{'<name>'}</Code> or{' '}
@@ -455,16 +489,20 @@ J  K           next and previous case
               </li>
               <li>
                 A case whose code follows its steps shows "Follows steps". A case whose code does not follow its steps is "Drifted", and so is a case whose test testgem
-                cannot find. The Automation tab of the case shows the rows that differ.
+                cannot find. The Automation tab of the case shows the steps of the test. When they differ, the flag "Differs from the steps" opens the rows that differ.
               </li>
-              <li>The compare runs at each sync, and at once when the case, a shared step that it uses, or a compare switch changes. It makes no call to the AI.</li>
+              <li>The compare runs at each sync, and at once when the case, a shared step that it uses, the preconditions of its folders, its folder, or a compare switch
+                changes. It makes no call to the AI.</li>
               <li>
                 Each kind has a switch in the project settings. With the switch off, a test of that kind is linked and shown, but not compared. A test with no step names is
                 not compared either.
               </li>
               <li>
-                "Update the case from the code" asks the AI to change the case so that it says what the test does. The proposal comes to the AI inbox, with the rule "Updates
-                from the code" of Admin › AI. testgem never changes the test code.
+                "Update the case from the code" is in the window of the differences. It asks the AI to change the steps of the case so that they say what the test does. The
+                own preconditions of the case come from the lines of the Background that are not preconditions of its folders. When only the preconditions differ, testgem
+                makes the proposal with no call to the AI. The proposal comes to the AI inbox, with the rule "Updates from the code" of Admin › AI. testgem never changes the
+                test code or the preconditions of a folder. So when the only difference is a precondition of a folder that the Background does not have, the update
+                says so: change the preconditions of the folder, or add the line to the Background.
               </li>
             </ul>
           </>
@@ -502,6 +540,10 @@ J  K           next and previous case
           <>
             <ul>
               <li>The text that the task is about: the steps of a case, the text of a GitHub issue, the code of a Playwright test, the error text of a failed test, and the note of the tester.</li>
+              <li>
+                With the steps of a case, the model gets its preconditions with their setup steps, and the preconditions of its folders. A draft into a folder gets the
+                preconditions of that folder, so that the AI does not repeat them in the new cases.
+              </li>
               <li>Before a text goes to the model, testgem replaces each value of a secret test data parameter of the project with "[secret]". This cannot be turned off.</li>
               <li>Test data rows go to the model in two places only, and never with a secret value: "Fill with AI" gets the rows of its one case, and a bug draft gets the values of one row.</li>
               <li>

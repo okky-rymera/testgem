@@ -4,8 +4,8 @@ import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { useCaseSharedChanges, useCaseVersions, useRestoreCase, useUndoVersion } from '@/api/hooks'
-import type { FieldChange, SharedChange, Version } from '@/api/types'
+import { useCaseFolderChanges, useCaseSharedChanges, useCaseVersions, useRestoreCase, useUndoVersion } from '@/api/hooks'
+import type { FieldChange, FolderChange, SharedChange, Version } from '@/api/types'
 import { Avatar, Pill } from '@/components/case-bits'
 import {
   AlertDialog,
@@ -42,6 +42,7 @@ function who(v: Version) {
 export function History(props: { projectKey: string; number: number; canRestore: boolean }) {
   const versions = useCaseVersions(props.projectKey, props.number, true)
   const sharedChanges = useCaseSharedChanges(props.projectKey, props.number)
+  const folderChanges = useCaseFolderChanges(props.projectKey, props.number)
   const restore = useRestoreCase(props.projectKey, props.number)
   const undo = useUndoVersion(props.projectKey, props.number)
   const [filter, setFilter] = useState<'all' | 'ai' | 'user'>('all')
@@ -55,20 +56,24 @@ export function History(props: { projectKey: string; number: number; canRestore:
   const all = versions.data
   const next = all[0].version + 1
   // The versions of the case and the changes of its shared steps, newest first.
-  const items: ({ kind: 'version'; at: string; v: Version } | { kind: 'shared'; at: string; c: SharedChange })[] = [
+  const items: ({ kind: 'version'; at: string; v: Version } | { kind: 'shared'; at: string; c: SharedChange } | { kind: 'folder'; at: string; f: FolderChange })[] = [
     ...all.map((v) => ({ kind: 'version' as const, at: v.created_at, v })),
     ...(sharedChanges.data ?? []).map((c) => ({ kind: 'shared' as const, at: c.created_at, c })),
+    ...(folderChanges.data ?? []).map((f) => ({ kind: 'folder' as const, at: f.created_at, f })),
     // Sorted as times, not as text: the server writes no zeros at the end of the fraction of a
     // second, so "10:00:00.12Z" is later than "10:00:00.123Z" as text.
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
   // With the shared step changes not loaded, the list has only the versions. The line above
   // the list says so, so nobody reads it as "no shared step changed this case".
-  const shown = items.filter((it) => filter === 'all' || (it.kind === 'version' ? it.v.author_kind : it.c.by_ai ? 'ai' : 'user') === filter)
+  // A change of the preconditions of a folder is always by a person.
+  const shown = items.filter((it) => filter === 'all' || (it.kind === 'version' ? it.v.author_kind : it.kind === 'folder' ? 'user' : it.c.by_ai ? 'ai' : 'user') === filter)
 
   return (
     <div className="flex max-w-3xl flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[13px] text-muted-foreground">Every save is a version. A restore adds a new version. A change to a shared step shows here, but is not a version.</p>
+        <p className="text-[13px] text-muted-foreground">
+          Every save is a version. A restore adds a new version. A change to a shared step, or to the preconditions of a folder, shows here, but is not a version.
+        </p>
         <div role="radiogroup" aria-label="Filter changes" className="flex rounded-lg border p-0.5 text-[13px]">
           {(['all', 'ai', 'user'] as const).map((f) => (
             <button
@@ -96,10 +101,24 @@ export function History(props: { projectKey: string; number: number; canRestore:
         </div>
       )}
 
+      {folderChanges.isError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px]">
+          <CircleAlert className="size-4 shrink-0 text-red" aria-hidden />
+          <span className="text-red">The changes of the folder preconditions did not load, so this list can miss some.</span>
+          <Button type="button" variant="outline" size="sm" disabled={folderChanges.isFetching} onClick={() => void folderChanges.refetch()}>
+            Try again
+          </Button>
+        </div>
+      )}
+
       {shown.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No changes match this filter.</p>}
 
       <ol className="flex flex-col">
         {shown.map((it) => {
+          if (it.kind === 'folder') {
+            const id = `f${it.f.folder_id}.${it.f.created_at}`
+            return <FolderLine key={id} projectKey={props.projectKey} change={it.f} expanded={open === id} onToggle={() => setOpen(open === id ? null : id)} />
+          }
           if (it.kind === 'shared') {
             const id = `s${it.c.shared_number}.${it.c.version}`
             return <SharedLine key={id} projectKey={props.projectKey} change={it.c} expanded={open === id} onToggle={() => setOpen(open === id ? null : id)} />
@@ -220,6 +239,40 @@ function Changes({ changes }: { changes: FieldChange[] }) {
         </div>
       ))}
     </dl>
+  )
+}
+
+/** A change of the preconditions of a folder of this case. It is not a version of the case, so it has no number and no restore. */
+function FolderLine(props: { projectKey: string; change: FolderChange; expanded: boolean; onToggle: () => void }) {
+  const c = props.change
+  return (
+    <li className="border-b border-line-soft last:border-b-0">
+      <button type="button" aria-expanded={props.expanded} onClick={props.onToggle} className="flex w-full items-start gap-3 px-1 py-3.5 text-left hover:bg-surface-soft">
+        <span className="w-9 shrink-0" />
+        <Avatar name={c.author?.name ?? '?'} id={c.author?.id} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-sm font-medium">The preconditions of the folder {c.folder_name} changed, and this case changed with it</span>
+          <span className="text-[13px] text-muted-foreground">
+            {c.author?.name ?? 'A removed member'}, in Test cases · <time dateTime={c.created_at} title={formatDateTime(c.created_at)}>{ago(c.created_at)}</time>
+          </span>
+        </span>
+        <span className="rounded bg-muted px-2 py-0.5 text-xs whitespace-nowrap text-ink-soft">Folder · not a version</span>
+      </button>
+      {props.expanded && (
+        <div className="mb-4 ml-[84px] flex flex-col gap-3">
+          <p className="text-[13px] text-ink-soft">
+            Each case in the folder {c.folder_name} starts with the preconditions of the folder. A change to them makes no version of the case. Open runs
+            keep the preconditions that they started with.
+          </p>
+          <Changes changes={c.changes} />
+          <div>
+            <Button variant="outline" size="sm" asChild>
+              <Link to={`/p/${props.projectKey}/cases?folder=${c.folder_id}`}>Open the folder {c.folder_name}</Link>
+            </Button>
+          </div>
+        </div>
+      )}
+    </li>
   )
 }
 

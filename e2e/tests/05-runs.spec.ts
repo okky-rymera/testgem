@@ -99,7 +99,11 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
       ['Open the cart and select Checkout.', 'The payment page shows.'],
       ['Select Pay now.', 'The order is confirmed.'],
     ],
-    { tags: ['smoke'], priority: 'high', preconditions: 'A customer with one saved card.' },
+    {
+      tags: ['smoke'],
+      priority: 'high',
+      preconditions: [{ text: 'A customer with one saved card.', steps: [{ kind: 'inline', action: 'Add the test card.', expected: 'It shows.' }] }],
+    },
   )
   await api.newCase('RUN', 'Pay with a gift card', [['Enter the gift card code.', 'The balance shows.']], { tags: ['smoke'] })
   await api.newCase('RUN', 'Refund an order', [['Select Refund.', 'The refund is made.']], { tags: ['smoke'] })
@@ -144,7 +148,17 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
   // ---- Case 1: pass, with a mark on a step ----
   await expect(openCase(page)).toHaveText('Pay with a saved card')
   await expect(page.getByText('RUN-1 · version 1 · High priority · 1 of 4')).toBeVisible()
-  await expect(page.getByText('Precondition: A customer with one saved card.')).toBeVisible()
+  // The tester marks each precondition. One that is not met offers "Mark … blocked".
+  const pre = page.getByRole('region', { name: 'Preconditions' })
+  await expect(pre.getByText('0 of 1 met')).toBeVisible()
+  await pre.getByRole('button', { name: 'Show 1 setup step' }).click()
+  await expect(pre.getByText('Add the test card.')).toBeVisible()
+  await pre.getByRole('button', { name: 'Not met: A customer with one saved card.', exact: true }).click()
+  await expect(page.getByText('“A customer with one saved card.” is not met, so this case cannot run as written.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Mark this case blocked' })).toBeVisible()
+  await pre.getByRole('button', { name: 'Met: A customer with one saved card.', exact: true }).click()
+  await expect(pre.getByText('1 of 1 met')).toBeVisible()
+  await expect(pre.getByRole('button', { name: 'Met: A customer with one saved card.', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByText('Expected: The payment page shows.')).toBeVisible()
   await page.getByRole('button', { name: 'Mark step 1 passed' }).click()
   await expect(page.getByRole('button', { name: 'Mark step 1 passed' })).toHaveAttribute('aria-pressed', 'true')
@@ -322,7 +336,7 @@ test('an open run keeps the case as it was when the run started', async ({ page 
   await api.call('PUT', '/projects/RCP/cases/1', {
     base_version: first.version,
     title: 'Pay with a saved card (new)',
-    preconditions: '',
+    preconditions: [],
     priority: 'medium',
     owner_id: null,
     tags: [],
@@ -750,4 +764,45 @@ test('a run type says how it starts, takes the reports of its branch, and always
   await page.getByRole('tab', { name: 'Completed' }).click()
   await expect(page.getByRole('link', { name: /Nightly · main/ })).toBeVisible()
   for (const t of await api.call<{ id: number; name: string }[]>('GET', '/tokens')) if (t.name === 'run-start') await api.call('DELETE', `/tokens/${t.id}`)
+})
+
+test('a quick second click does not undo the click before it', async ({ page }) => {
+  await api.project('Quick Clicks', 'QCK')
+  await api.newCase('QCK', 'Pay fast', [['Pay.', 'Paid.']], {
+    preconditions: [
+      { text: 'The shop is open.', steps: [] },
+      { text: 'The cart has one item.', steps: [] },
+    ],
+  })
+  await api.newCase('QCK', 'Refund fast', [['Refund.', 'Refunded.']])
+  await startRun('QCK', [1, 2])
+  await page.goto('/p/QCK/runs/1')
+  await expect(openCase(page)).toHaveText('Pay fast')
+  const pre = page.getByRole('region', { name: 'Preconditions' })
+
+  // The first save of each pair waits on the network, so the second click
+  // comes before its answer.
+  let hold = true
+  await page.route('**/api/projects/QCK/runs/1/results/*', async (route) => {
+    if (hold) {
+      hold = false
+      await new Promise((r) => setTimeout(r, 600))
+    }
+    await route.continue()
+  })
+  await pre.getByRole('button', { name: 'Met: The shop is open.', exact: true }).click()
+  await pre.getByRole('button', { name: 'Met: The cart has one item.', exact: true }).click()
+  await expect(pre.getByText('2 of 2 met')).toBeVisible()
+
+  // "Pass", then a mark on a step before the answer: the case stays passed.
+  hold = true
+  await resultButton(page, 'Pass').click()
+  await page.getByRole('button', { name: 'Mark step 1 passed' }).click()
+  await expect
+    .poll(async () => {
+      const run = await api.call<T.Run>('GET', '/projects/QCK/runs/1')
+      const r = run.items.find((i) => i.case_number === 1)!.results[0]
+      return { status: r.status, steps: r.step_marks, pre: r.pre_marks }
+    })
+    .toEqual({ status: 'passed', steps: { '0': 'passed' }, pre: { '0': 'met', '1': 'met' } })
 })

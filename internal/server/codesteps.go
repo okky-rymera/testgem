@@ -11,6 +11,7 @@ package server
 // before it is a step with an empty action.
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -259,12 +260,16 @@ type gherkinScenario struct {
 	Title string // the text after "Scenario:"
 	Tags  []string
 	Code  string // the Background and the scenario, as the file has them
-	Steps []api.CodeStep
+	// Background is the step lines of the Background (of the feature, then
+	// of the Rule), with their words. They are compared with the
+	// preconditions of the case, not with its steps.
+	Background []string
+	Steps      []api.CodeStep
 }
 
 // parseGherkin gives the scenarios of a .feature file. The tags of the Feature
-// and of a Rule are tags of each scenario in them. The steps of a Background
-// come before the steps of each scenario after it.
+// and of a Rule are tags of each scenario in them. The step lines of a
+// Background are the Background of each scenario after it.
 func parseGherkin(file string) []gherkinScenario {
 	lines := strings.Split(strings.ReplaceAll(file, "\r\n", "\n"), "\n")
 	var out []gherkinScenario
@@ -371,8 +376,9 @@ func parseGherkin(file string) []gherkinScenario {
 			code = append(code, body...)
 			out = append(out, gherkinScenario{
 				Line: i + 1, Title: strings.TrimSpace(m[2]), Tags: tags,
-				Code:  strings.Join(dedent(code), "\n"),
-				Steps: gherkinSteps(append(append([]string{}, background...), body...)),
+				Code:       strings.Join(dedent(code), "\n"),
+				Background: backgroundLines(background),
+				Steps:      gherkinSteps(body),
 			})
 			pending = nil
 			i = end - 1
@@ -432,15 +438,16 @@ func gherkinSteps(lines []string) []api.CodeStep {
 				last.Expected += "\n"
 			}
 			last.Expected += text
+			last.Lines = append(last.Lines, t)
 		}
 		switch {
 		case word == "Given" || word == "When":
-			steps = append(steps, api.CodeStep{Action: text})
+			steps = append(steps, api.CodeStep{Action: text, Lines: []string{t}})
 			inThen = false
 		case word == "Then":
 			// A Then with no step before it is a step with an empty action.
 			if !inThen && len(steps) == 0 {
-				steps = append(steps, api.CodeStep{})
+				steps = append(steps, api.CodeStep{Lines: []string{}})
 			}
 			addExpected()
 			inThen = true
@@ -448,11 +455,37 @@ func gherkinSteps(lines []string) []api.CodeStep {
 			if inThen {
 				addExpected()
 			} else {
-				steps = append(steps, api.CodeStep{Action: text})
+				steps = append(steps, api.CodeStep{Action: text, Lines: []string{t}})
 			}
 		}
 	}
 	return steps
+}
+
+// backgroundLines gives the step lines of a Background, with their words.
+// Tables, doc strings and comments are not step lines.
+func backgroundLines(lines []string) []string {
+	out := []string{}
+	inDoc := false
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, `"""`) || strings.HasPrefix(t, "```") {
+			inDoc = !inDoc
+			continue
+		}
+		if !inDoc && gherkinStepRe.MatchString(l) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// gherkinText gives a Gherkin step line without its word ("Given", "And" …).
+func gherkinText(line string) string {
+	if m := gherkinStepRe.FindStringSubmatch(line); m != nil {
+		return strings.TrimSpace(m[2])
+	}
+	return strings.TrimSpace(line)
 }
 
 // ---- The compare -----------------------------------------------------------
@@ -504,41 +537,175 @@ func flatSteps(steps []api.Step) []api.CodeStep {
 	return out
 }
 
-// compareSteps puts the steps of the case next to the steps of the code, one
-// row for each place. A Gherkin row also compares the expected result.
-func compareSteps(kind string, testgem, code []api.CodeStep) ([]api.CodeRow, bool) {
-	n := max(len(testgem), len(code))
-	rows := make([]api.CodeRow, n)
-	same := len(testgem) == len(code)
-	for i := range n {
-		var row api.CodeRow
-		if i < len(testgem) {
-			row.Case = &testgem[i]
-		}
-		if i < len(code) {
-			row.Code = &code[i]
-		}
-		if row.Case != nil && row.Code != nil {
-			row.Same = normCodeStep(row.Case.Action) == normCodeStep(row.Code.Action)
-			if kind == "gherkin" && row.Same {
-				row.Same = strings.Join(normLines(row.Case.Expected), "\n") == strings.Join(normLines(row.Code.Expected), "\n")
+// casePre is a precondition of a case for the compare: its text, and the
+// name of its folder when it comes from a folder.
+type casePre struct {
+	Text   string
+	Folder string
+}
+
+// sameStep says if a step of the case and a step of the code have the same
+// words. A Gherkin step also compares the expected result.
+func sameStep(kind string, a, b api.CodeStep) bool {
+	if normCodeStep(a.Action) != normCodeStep(b.Action) {
+		return false
+	}
+	return kind != "gherkin" || strings.Join(normLines(a.Expected), "\n") == strings.Join(normLines(b.Expected), "\n")
+}
+
+// alignSteps puts the steps of the case next to the steps of the code. The
+// steps with the same words stay in their order (the longest common list).
+// Between two such steps, the steps that differ are put together in order,
+// and a step that one side has more shows alone. So one new step makes one
+// row that differs, not a row for each step after it. All rows are the same
+// only when the two lists are the same at each place.
+func alignSteps(kind string, testgem, code []api.CodeStep) []api.CodeRow {
+	n, m := len(testgem), len(code)
+	// lcs[i][j]: the length of the common list of testgem[i:] and code[j:].
+	lcs := make([][]int, n+1)
+	for i := range lcs {
+		lcs[i] = make([]int, m+1)
+	}
+	for i := n - 1; i >= 0; i-- {
+		for j := m - 1; j >= 0; j-- {
+			if sameStep(kind, testgem[i], code[j]) {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
 			}
 		}
-		same = same && row.Same
-		rows[i] = row
 	}
-	return rows, same
+	rows := []api.CodeRow{}
+	var onlyCase, onlyCode []*api.CodeStep
+	flush := func() {
+		for k := 0; k < max(len(onlyCase), len(onlyCode)); k++ {
+			var row api.CodeRow
+			if k < len(onlyCase) {
+				row.Case = onlyCase[k]
+			}
+			if k < len(onlyCode) {
+				row.Code = onlyCode[k]
+			}
+			rows = append(rows, row)
+		}
+		onlyCase, onlyCode = nil, nil
+	}
+	i, j := 0, 0
+	for i < n || j < m {
+		switch {
+		case i < n && j < m && sameStep(kind, testgem[i], code[j]) && lcs[i][j] == lcs[i+1][j+1]+1:
+			flush()
+			rows = append(rows, api.CodeRow{Case: &testgem[i], Code: &code[j], Same: true})
+			i, j = i+1, j+1
+		case j >= m || (i < n && lcs[i+1][j] >= lcs[i][j+1]):
+			onlyCase = append(onlyCase, &testgem[i])
+			i++
+		default:
+			onlyCode = append(onlyCode, &code[j])
+			j++
+		}
+	}
+	flush()
+	for k := range rows {
+		rows[k].Place = k + 1
+	}
+	return rows
+}
+
+// comparePre puts the preconditions of the case next to the lines of the
+// Background. The order does not count: each line must have the words of one
+// precondition. The rows follow the order of the Background; a precondition
+// that no line has comes last.
+func comparePre(pre []casePre, background []string) []api.CodeRow {
+	used := make([]bool, len(pre))
+	rows := []api.CodeRow{}
+	for _, l := range background {
+		text := gherkinText(l)
+		row := api.CodeRow{Code: &api.CodeStep{Action: text}}
+		for k, p := range pre {
+			if !used[k] && normCodeStep(p.Text) == normCodeStep(text) {
+				used[k] = true
+				row.Case, row.Folder, row.Same = &api.CodeStep{Action: p.Text}, p.Folder, true
+				break
+			}
+		}
+		rows = append(rows, row)
+	}
+	for k, p := range pre {
+		if !used[k] {
+			rows = append(rows, api.CodeRow{Case: &api.CodeStep{Action: p.Text}, Folder: p.Folder})
+		}
+	}
+	for k := range rows {
+		rows[k].Place = k + 1
+	}
+	return rows
+}
+
+// codeDiff compares a case with its test. A Playwright test has no
+// Background, so only its steps count.
+func codeDiff(kind string, pre []casePre, testgem []api.CodeStep, background []string, code []api.CodeStep) (preRows, stepRows []api.CodeRow) {
+	if kind == "gherkin" {
+		preRows = comparePre(pre, background)
+	} else {
+		preRows = []api.CodeRow{}
+	}
+	return preRows, alignSteps(kind, testgem, code)
+}
+
+// ownPreDiffers says if the own preconditions of the case must change to
+// follow the Background: a line with no precondition, or an own precondition
+// with no line.
+func ownPreDiffers(preRows []api.CodeRow) bool {
+	for _, r := range preRows {
+		if !r.Same && (r.Case == nil || r.Folder == "") {
+			return true
+		}
+	}
+	return false
+}
+
+// folderPreGaps names each precondition of a folder that has no line in the
+// Background. "Update the case from the code" never changes a folder, so it
+// cannot fix these.
+func folderPreGaps(preRows []api.CodeRow) []string {
+	out := []string{}
+	for _, r := range preRows {
+		if !r.Same && r.Case != nil && r.Folder != "" {
+			out = append(out, fmt.Sprintf("%q of the folder %s", r.Case.Action, r.Folder))
+		}
+	}
+	return out
+}
+
+// folderOnlyMessage says why an update from the code cannot help when the
+// only differences are preconditions of folders.
+func folderOnlyMessage(gaps []string) string {
+	return fmt.Sprintf("The only difference is in the preconditions of a folder: the Background has no line for %s. "+
+		"An update from the code never changes a folder. Change the preconditions of the folder, or add the line to the Background.",
+		strings.Join(gaps, ", "))
+}
+
+func allSame(rows ...[]api.CodeRow) bool {
+	for _, list := range rows {
+		for _, r := range list {
+			if !r.Same {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // compareState gives the value of test_cases.code_compare for a test.
-func compareState(kind string, on bool, testgem, code []api.CodeStep) string {
+func compareState(kind string, on bool, pre []casePre, testgem []api.CodeStep, background []string, code []api.CodeStep) string {
 	switch {
 	case !on:
 		return "off"
 	case len(code) == 0:
 		return "no_steps"
 	}
-	if _, same := compareSteps(kind, testgem, code); same {
+	if allSame(codeDiff(kind, pre, testgem, background, code)) {
 		return "same"
 	}
 	return "differs"

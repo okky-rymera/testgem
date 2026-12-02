@@ -76,7 +76,7 @@ func (f *fakeAI) Complete(_ context.Context, key string, req ai.Request) (ai.Res
 	}
 	has := func(name string) bool { return slices.Contains(req.Schema["required"].([]string), name) }
 	oneCase := func(title string) map[string]any {
-		return map[string]any{"title": title, "preconditions": "", "priority": "medium", "tags": []string{"ai"},
+		return map[string]any{"title": title, "preconditions": []string{}, "priority": "medium", "tags": []string{"ai"},
 			"steps": []map[string]any{{"action": "Do the thing.", "expected": "It works."}}, "why": "It covers the text."}
 	}
 	var out any

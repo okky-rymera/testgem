@@ -1,10 +1,10 @@
-import { Sparkles } from 'lucide-react'
+import { Check, ChevronRight, Sparkles, X } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canWrite, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers, useRunTrend } from '@/api/hooks'
+import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers, useRunTrend } from '@/api/hooks'
 import type { Run, RunItem, RunResult, RunStep } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { BugDialog } from '@/components/BugDialog'
@@ -23,7 +23,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { ago, passRate, priorityName, resultColor, resultName, resultPill, ruleText } from '@/lib/helpers'
+import { ago, passRate, priorityName, resultColor, resultName, resultPill, ruleText, toggleMark } from '@/lib/helpers'
 
 /** The step text with the values of one data row in place of the {names}. */
 function fill(text: string, values: Record<string, string>): ReactNode[] {
@@ -42,6 +42,9 @@ function fill(text: string, values: Record<string, string>): ReactNode[] {
     )
   })
 }
+
+/** The text with the values of one data row in place of the {names}, as plain text. */
+const plain = (text: string, values: Record<string, string>) => text.replace(/\{([a-z][a-z0-9_]*)\}/g, (all, key: string) => values[key] || all)
 
 function rowSummary(item: RunItem, r: RunResult) {
   return item.params
@@ -104,9 +107,9 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
 
   function record(status: string) {
     if (!item || !result || !open || !mayWrite) return
-    const actual = typed?.id === result.id ? typed.text : result.actual
+    // The other fields come from the newest result when the save starts.
     actions.setResult.mutate(
-      { id: result.id, status, actual, step_marks: result.step_marks },
+      { id: result.id, status, ...(typed?.id === result.id && { actual: typed.text }) },
       {
         onError: (err) => toast.error(errorText(err)),
         onSuccess: () => {
@@ -138,11 +141,10 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
         // 1 to 9: the step with that number passes, or has no mark again.
         const i = Number(k) - 1
         if (!item || !result || !open || !mayWrite || i >= item.steps.length) return
-        const marks = { ...result.step_marks }
-        if (marks[i] === 'passed') delete marks[i]
-        else marks[i] = 'passed'
-        const actual = typed?.id === result.id ? typed.text : result.actual
-        actions.setResult.mutate({ id: result.id, status: result.status, actual, step_marks: marks }, { onError: (err) => toast.error(errorText(err)) })
+        actions.setResult.mutate(
+          { id: result.id, change: (r) => ({ step_marks: toggleMark(r.step_marks, i, 'passed') }), ...(typed?.id === result.id && { actual: typed.text }) },
+          { onError: (err) => toast.error(errorText(err)) },
+        )
       } else return
       e.preventDefault()
     }
@@ -302,10 +304,10 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
             onPassRest={async () => {
               // Each row that has no result yet gets "passed".
               for (const r of item.results.filter((x) => x.status === 'untested')) {
-                await actions.setResult.mutateAsync({ id: r.id, status: 'passed', actual: r.actual, step_marks: r.step_marks }).catch((err) => toast.error(errorText(err)))
+                await actions.setResult.mutateAsync({ id: r.id, status: 'passed' }).catch((err) => toast.error(errorText(err)))
               }
             }}
-            onSave={(patch) => actions.setResult.mutate({ id: result.id, status: result.status, actual: result.actual, step_marks: result.step_marks, ...patch })}
+            onSave={(patch) => actions.setResult.mutate({ id: result.id, ...patch })}
             onAssign={(assignee_id) => actions.assign.mutate({ item: item.id, assignee_id })}
             busy={actions.setResult.isPending}
           />
@@ -518,6 +520,131 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
   )
 }
 
+/**
+ * The preconditions of a run item: the own ones of the case first, then the
+ * ones of its folders, each with the folder name in gray text. The tester
+ * marks each one "met" or "not met" for the data row. Setup steps open below
+ * a line, with no marks. A precondition that is not met offers "Mark … blocked":
+ * testgem does not set the result by itself.
+ */
+function RunPreconditions(props: {
+  item: RunItem
+  result: RunResult
+  values: Record<string, string>
+  canEdit: boolean
+  /** "row 2", or "this case" for a case with one row. */
+  rowName: string
+  /** Sets the mark of precondition i, or takes it away. */
+  onToggle: (i: number, v: 'met' | 'not_met') => void
+  onBlock: () => void
+}) {
+  const { item, result } = props
+  const [shown, setShown] = useState<Record<number, boolean>>({})
+  const marks = result.pre_marks ?? {}
+  const pres = item.preconditions
+  const met = pres.filter((_, i) => marks[i] === 'met').length
+  const notMet = pres.filter((_, i) => marks[i] === 'not_met')
+  const toggle = props.onToggle
+  const Row = props.rowName.charAt(0).toUpperCase() + props.rowName.slice(1)
+  return (
+    <section aria-labelledby="pre-head" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-2.5">
+        <h3 id="pre-head" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+          Preconditions
+        </h3>
+        <span className="text-xs text-muted-foreground">
+          {met} of {pres.length} met
+        </span>
+      </div>
+      <ul className="flex flex-col gap-1.5">
+        {pres.map((p, i) => {
+          const v = marks[i]
+          return (
+            <li
+              key={i}
+              className={cn(
+                'flex flex-col gap-1 rounded-lg border py-2 pr-2.5 pl-3',
+                v === 'not_met' ? 'border-red/30 bg-red-soft/40' : v === 'met' ? 'border-green/30 bg-green-soft/40' : 'border-line-soft bg-card',
+              )}
+            >
+              <div className="flex items-start gap-2.5">
+                <span className={cn('min-w-0 flex-1 pt-[3px] text-sm leading-normal wrap-anywhere', p.folder && 'text-ink-soft')}>{fill(p.text, props.values)}</span>
+                {p.folder && (
+                  <span title={`From the folder ${p.folder}`} className="mt-[3px] shrink-0 text-xs leading-[21px] whitespace-nowrap text-muted-foreground">
+                    {p.folder}
+                  </span>
+                )}
+                {(props.canEdit || v) && (
+                  <span className="flex shrink-0 gap-1.5">
+                    {(['met', 'not_met'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        disabled={!props.canEdit}
+                        aria-pressed={v === m}
+                        aria-label={`${m === 'met' ? 'Met' : 'Not met'}: ${p.text}`}
+                        title={m === 'met' ? 'Met' : 'Not met'}
+                        onClick={() => toggle(i, m)}
+                        className={cn(
+                          'flex size-7 items-center justify-center rounded-md border bg-card text-ink-soft [&_svg]:size-3.5',
+                          // text-card: white on the dark mark, dark on the light mark of the dark appearance.
+                          v === m && (m === 'met' ? 'border-green bg-green text-card' : 'border-red bg-red text-card'),
+                        )}
+                      >
+                        {m === 'met' ? <Check strokeWidth={2.2} aria-hidden /> : <X strokeWidth={2.2} aria-hidden />}
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </div>
+              {p.steps.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    aria-expanded={!!shown[i]}
+                    onClick={() => setShown({ ...shown, [i]: !shown[i] })}
+                    className="-ml-1 flex h-6 w-fit items-center gap-1 rounded-[5px] px-1 text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                  >
+                    <ChevronRight className={cn('size-3.5 transition-transform duration-150', shown[i] && 'rotate-90')} aria-hidden />
+                    {shown[i] ? 'Hide' : 'Show'} {p.steps.length} setup {p.steps.length === 1 ? 'step' : 'steps'}
+                  </button>
+                  {shown[i] && (
+                    <ol className="mb-0.5 flex list-decimal flex-col gap-0.5 pl-5 text-[13px] leading-normal text-ink-soft">
+                      {p.steps.map((st, j) => (
+                        <li key={j}>
+                          {st.shared_title && (j === 0 || p.steps[j - 1].shared_title !== st.shared_title) && (
+                            <span className="block text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
+                          )}
+                          {fill(st.action, props.values)}
+                          {st.expected && <span className="text-muted-foreground"> → {fill(st.expected, props.values)}</span>}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {notMet.length > 0 && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber/30 bg-amber-soft px-3 py-2.5 text-[13px] leading-normal text-amber">
+          <span className="flex-[1_1_260px]">
+            {notMet.length === 1 ? `“${plain(notMet[0].text, props.values)}” is not met` : `${notMet.length} preconditions are not met`}, so {props.rowName} cannot run
+            as written.
+            {result.status === 'blocked' && ` ${Row} is blocked.`}
+          </span>
+          {props.canEdit && result.status !== 'blocked' && (
+            <Button type="button" variant="outline" size="sm" className="bg-card" onClick={props.onBlock}>
+              Mark {props.rowName} blocked
+            </Button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
 function ItemPane(props: {
   projectKey: string
   runNumber: number
@@ -532,7 +659,7 @@ function ItemPane(props: {
   onRecord: (status: string) => void
   onType: (text: string) => void
   onPassRest: () => void
-  onSave: (patch: { actual?: string; step_marks?: Record<string, string> }) => void
+  onSave: (patch: Omit<ResultSave, 'id'>) => void
   onAssign: (id: number | null) => void
 }) {
   const { item, result, canEdit } = props
@@ -549,10 +676,7 @@ function ItemPane(props: {
   const many = item.results.length > 1
 
   function mark(i: number, value: string) {
-    const marks = { ...result.step_marks }
-    if (marks[i] === value) delete marks[i]
-    else marks[i] = value
-    props.onSave({ step_marks: marks, actual })
+    props.onSave({ change: (r) => ({ step_marks: toggleMark(r.step_marks, i, value) }), actual })
   }
 
   return (
@@ -573,10 +697,16 @@ function ItemPane(props: {
             <b className="font-semibold">Why in this run:</b> {item.pick_reason}
           </p>
         )}
-        {item.preconditions && (
-          <p className="rounded-lg bg-muted px-3 py-2 text-[13px] text-ink-soft">
-            <b className="font-semibold">Precondition:</b> {item.preconditions}
-          </p>
+        {item.preconditions.length > 0 && (
+          <RunPreconditions
+            item={item}
+            result={result}
+            values={values}
+            canEdit={canEdit}
+            rowName={many ? `row ${result.row_position + 1}` : 'this case'}
+            onToggle={(i, v) => props.onSave({ change: (r) => ({ pre_marks: toggleMark(r.pre_marks, i, v) }), actual })}
+            onBlock={() => props.onSave({ status: 'blocked', actual })}
+          />
         )}
 
         {many && (

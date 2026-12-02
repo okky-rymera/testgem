@@ -909,26 +909,34 @@ func TestParseGherkin(t *testing.T) {
 		strings.Contains(first.Code, "Scenario Outline") {
 		t.Errorf("code of the first scenario:\n%s", first.Code)
 	}
+	// The lines of the Background are not steps: the compare puts them next
+	// to the preconditions of the case.
+	if want := []string{`Given the "admin" user logs in`}; !reflect.DeepEqual(first.Background, want) || !reflect.DeepEqual(sc[1].Background, want) {
+		t.Errorf("the Background: %q and %q", first.Background, sc[1].Background)
+	}
 	// Then and the And lines after it are the expected result of the step
-	// before. The table is not a step. The Background comes first.
+	// before. The table is not a step.
 	want := []api.CodeStep{
-		{Action: `the "admin" user logs in`},
 		{Action: `the user navigates to the "Import & Export" page`},
 		{Action: `the user opens the "Export customers" tab`},
 		{Action: `the user exports "All wholesale customers"`, Expected: "the export download should ask for every wholesale role\nthe export download should return a CSV file"},
 	}
-	if !reflect.DeepEqual(first.Steps, want) {
+	if !reflect.DeepEqual(noLines(first.Steps), want) {
 		t.Errorf("steps of the first scenario:\n got %+v\nwant %+v", first.Steps, want)
+	}
+	// Each step keeps its lines as the code has them, with their words.
+	if got := first.Steps[2].Lines; !reflect.DeepEqual(got, []string{`And the user exports "All wholesale customers"`,
+		"Then the export download should ask for every wholesale role", "And the export download should return a CSV file"}) {
+		t.Errorf("the lines of step 3: %q", got)
 	}
 	// A When after a Then starts a new step. The doc string and the Examples
 	// are not steps.
 	want = []api.CodeStep{
-		{Action: `the "admin" user logs in`},
 		{Action: `a "<orderType>" order is created`},
 		{Action: "the user opens the orders page", Expected: `the order type should show "<orderStatus>"` + "\nno error shows"},
 		{Action: "the user opens the order", Expected: "the type shows again"},
 	}
-	if !reflect.DeepEqual(sc[1].Steps, want) {
+	if !reflect.DeepEqual(noLines(sc[1].Steps), want) {
 		t.Errorf("steps of the outline:\n got %+v\nwant %+v", sc[1].Steps, want)
 	}
 	if !strings.Contains(sc[1].Code, "Examples:") || !strings.Contains(sc[1].Code, "| wholesale |") {
@@ -938,9 +946,8 @@ func TestParseGherkin(t *testing.T) {
 	if slices.Contains(sc[2].Tags, "@examples-tag") {
 		t.Errorf("the tag of the examples went to the next scenario: %v", sc[2].Tags)
 	}
-	// A Then with no step before it (after the Background) belongs to the
-	// last Background step; a Then at the very start has an empty action.
-	if got := gherkinSteps([]string{"Then the page shows", "And it has a title", "When I click", "Then it goes"}); !reflect.DeepEqual(got, []api.CodeStep{
+	// A Then with no step before it is a step with an empty action.
+	if got := noLines(gherkinSteps([]string{"Then the page shows", "And it has a title", "When I click", "Then it goes"})); !reflect.DeepEqual(got, []api.CodeStep{
 		{Expected: "the page shows\nit has a title"}, {Action: "I click", Expected: "it goes"},
 	}) {
 		t.Errorf("a Then at the start: %+v", got)
@@ -966,29 +973,29 @@ func TestNormCodeStep(t *testing.T) {
 func TestCompareSteps(t *testing.T) {
 	testgem := []api.CodeStep{{Action: "Log in as a wholesale customer", Expected: "The shop shows"}, {Action: "Open the cart", Expected: "2 items"}}
 	// Playwright: the names follow the actions. The expected result is not compared.
-	if got := compareState("playwright", true, testgem, []api.CodeStep{{Action: "log in as a Wholesale customer."}, {Action: "OPEN the cart"}}); got != "same" {
+	if got := compareState("playwright", true, nil, testgem, nil, []api.CodeStep{{Action: "log in as a Wholesale customer."}, {Action: "OPEN the cart"}}); got != "same" {
 		t.Errorf("playwright same: %s", got)
 	}
-	if got := compareState("playwright", true, testgem, []api.CodeStep{{Action: "Log in as a wholesale customer"}}); got != "differs" {
+	if got := compareState("playwright", true, nil, testgem, nil, []api.CodeStep{{Action: "Log in as a wholesale customer"}}); got != "differs" {
 		t.Errorf("one step less: %s", got)
 	}
-	rows, same := compareSteps("playwright", testgem, []api.CodeStep{{Action: "Log in as an admin"}, {Action: "Open the cart"}, {Action: "Pay"}})
-	if same || len(rows) != 3 || rows[0].Same || !rows[1].Same || rows[2].Same || rows[2].Case != nil || rows[2].Code == nil {
+	rows := alignSteps("playwright", testgem, []api.CodeStep{{Action: "Log in as an admin"}, {Action: "Open the cart"}, {Action: "Pay"}})
+	if allSame(rows) || len(rows) != 3 || rows[0].Same || !rows[1].Same || rows[2].Same || rows[2].Case != nil || rows[2].Code == nil || rows[2].Place != 3 {
 		t.Errorf("rows: %+v", rows)
 	}
 	// Gherkin compares the expected result too, line by line.
 	code := []api.CodeStep{{Action: "log in as a wholesale customer", Expected: "the shop shows"}, {Action: "open the cart", Expected: "2 items"}}
-	if got := compareState("gherkin", true, testgem, code); got != "same" {
+	if got := compareState("gherkin", true, nil, testgem, nil, code); got != "same" {
 		t.Errorf("gherkin same: %s", got)
 	}
 	code[1].Expected = "3 items"
-	if got := compareState("gherkin", true, testgem, code); got != "differs" {
+	if got := compareState("gherkin", true, nil, testgem, nil, code); got != "differs" {
 		t.Errorf("gherkin with another result: %s", got)
 	}
-	if got := compareState("gherkin", false, testgem, code); got != "off" {
+	if got := compareState("gherkin", false, nil, testgem, nil, code); got != "off" {
 		t.Errorf("the switch is off: %s", got)
 	}
-	if got := compareState("playwright", true, testgem, nil); got != "no_steps" {
+	if got := compareState("playwright", true, nil, testgem, nil, nil); got != "no_steps" {
 		t.Errorf("no steps in the code: %s", got)
 	}
 	// A shared step is written out before the compare.
@@ -998,6 +1005,87 @@ func TestCompareSteps(t *testing.T) {
 	}
 	if got := flatSteps(steps); len(got) != 3 || got[1].Action != "Log in" || got[2].Action != "Open the cart" {
 		t.Errorf("flatSteps: %+v", got)
+	}
+}
+
+// noLines gives the steps with no code lines, for a short compare in a test.
+func noLines(steps []api.CodeStep) []api.CodeStep {
+	out := make([]api.CodeStep, len(steps))
+	for i, st := range steps {
+		out[i] = api.CodeStep{Action: st.Action, Expected: st.Expected}
+	}
+	return out
+}
+
+// One step more in the middle of the code makes one row that differs, not a
+// row for each step after it. A step with other words is one row.
+func TestAlignSteps(t *testing.T) {
+	steps := func(names ...string) []api.CodeStep {
+		out := []api.CodeStep{}
+		for _, n := range names {
+			out = append(out, api.CodeStep{Action: n})
+		}
+		return out
+	}
+	rows := alignSteps("playwright", steps("Open", "Pay", "Check"), steps("Open", "Wait", "Pay", "Check"))
+	if len(rows) != 4 || !rows[0].Same || rows[1].Same || rows[1].Case != nil || rows[1].Code.Action != "Wait" || !rows[2].Same || !rows[3].Same {
+		t.Errorf("one step more: %+v", rows)
+	}
+	rows = alignSteps("playwright", steps("Open", "Pay now", "Check"), steps("Open", "Pay", "Check"))
+	if len(rows) != 3 || rows[1].Same || rows[1].Case.Action != "Pay now" || rows[1].Code.Action != "Pay" || rows[1].Place != 2 {
+		t.Errorf("other words: %+v", rows)
+	}
+	// The same lists in another order are not the same.
+	if allSame(alignSteps("playwright", steps("A", "B"), steps("B", "A"))) {
+		t.Error("another order must differ")
+	}
+	if rows := alignSteps("playwright", nil, nil); len(rows) != 0 {
+		t.Errorf("no steps: %+v", rows)
+	}
+}
+
+// The lines of the Background match the preconditions of the case in any
+// order, with the ones of the folders.
+func TestComparePre(t *testing.T) {
+	pre := []casePre{{Text: "The customer has a saved card."}, {Text: "The shop is open", Folder: "Checkout"}}
+	rows := comparePre(pre, []string{"Given the shop is open", "And the customer has a saved card"})
+	if !allSame(rows) || len(rows) != 2 || rows[0].Folder != "Checkout" || rows[1].Folder != "" {
+		t.Errorf("the same in another order: %+v", rows)
+	}
+	rows = comparePre(pre, []string{"Given the shop is open", "And the customer is signed in"})
+	if allSame(rows) || len(rows) != 3 || !rows[0].Same || rows[1].Case != nil || rows[1].Code.Action != "the customer is signed in" ||
+		rows[2].Code != nil || rows[2].Case.Action != "The customer has a saved card." || rows[2].Place != 3 {
+		t.Errorf("a line with no precondition, and a precondition with no line: %+v", rows)
+	}
+	// One precondition matches one line only.
+	if allSame(comparePre(pre[:1], []string{"Given the customer has a saved card", "And the customer has a saved card"})) {
+		t.Error("a line two times needs two preconditions")
+	}
+	// Gherkin: the preconditions count. Playwright has no Background, so they do not.
+	code := []api.CodeStep{{Action: "pay"}}
+	if got := compareState("gherkin", true, pre, code, nil, code); got != "differs" {
+		t.Errorf("preconditions and no Background: %s", got)
+	}
+	if got := compareState("gherkin", true, pre, code, []string{"Given the shop is open", "* the customer has a saved card"}, code); got != "same" {
+		t.Errorf("preconditions that the Background has: %s", got)
+	}
+	if got := compareState("playwright", true, pre, code, nil, code); got != "same" {
+		t.Errorf("playwright with preconditions: %s", got)
+	}
+}
+
+// "Update the case from the code" takes the own preconditions from the
+// Background: with no line of a folder precondition, with the setup steps of a
+// precondition that the case has, and with new lines as sentences.
+func TestPreFromBackground(t *testing.T) {
+	own := []api.Precondition{
+		{Text: "The customer has a saved card.", Steps: []api.Step{{Kind: api.StepInline, Action: "Add a card."}}},
+		{Text: "The cart is empty."},
+	}
+	pres := []casePre{{Text: own[0].Text}, {Text: own[1].Text}, {Text: "The shop is open.", Folder: "Checkout"}}
+	got := preFromBackground(own, pres, []string{"Given the shop is open", "And ünder test mode", "And the customer has a saved card"})
+	if len(got) != 2 || got[0].Text != "Ünder test mode." || len(got[0].Steps) != 0 || got[1].Text != own[0].Text || len(got[1].Steps) != 1 {
+		t.Errorf("preconditions from the Background: %+v", got)
 	}
 }
 
@@ -1022,11 +1110,17 @@ func TestParseGherkinRules(t *testing.T) {
 	if len(sc) != 2 {
 		t.Fatalf("2 scenarios, got %d", len(sc))
 	}
-	if want := []api.CodeStep{{Action: "the shop is open"}, {Action: "I am logged in"}, {Action: "I open the cart"}}; !reflect.DeepEqual(sc[0].Steps, want) {
+	if want := []string{"Given the shop is open", "Given I am logged in"}; !reflect.DeepEqual(sc[0].Background, want) {
+		t.Errorf("the Background of s1: %q", sc[0].Background)
+	}
+	if want := []api.CodeStep{{Action: "I open the cart"}}; !reflect.DeepEqual(noLines(sc[0].Steps), want) {
 		t.Errorf("s1: %+v", sc[0].Steps)
 	}
-	if want := []api.CodeStep{{Action: "the shop is open"}, {Action: "the cart is empty"}}; !reflect.DeepEqual(sc[1].Steps, want) {
-		t.Errorf("s2 must not get the Background of Rule A: %+v", sc[1].Steps)
+	if want := []string{"Given the shop is open"}; !reflect.DeepEqual(sc[1].Background, want) {
+		t.Errorf("s2 must not get the Background of Rule A: %q", sc[1].Background)
+	}
+	if want := []api.CodeStep{{Action: "the cart is empty"}}; !reflect.DeepEqual(noLines(sc[1].Steps), want) {
+		t.Errorf("s2: %+v", sc[1].Steps)
 	}
 }
 
@@ -1088,5 +1182,78 @@ test.describe('Checkout @CHK-1', () => {
 	// A plain test stays where it is.
 	if got := firstTestIn(file, 8); got != 8 {
 		t.Errorf("a test is its own first test: %d", got)
+	}
+}
+
+func TestWithTexts(t *testing.T) {
+	setup := []api.Step{{Kind: api.StepInline, Action: "Add the card."}}
+	old := []api.Precondition{{Text: "A card is saved.", Steps: setup}, {Text: "The cart is empty.", Steps: []api.Step{}}}
+	got := withTexts(old, []string{"One item is in the cart.", "a card  is SAVED."})
+	if len(got) != 2 || got[0].Text != "One item is in the cart." || len(got[0].Steps) != 0 || got[0].Steps == nil {
+		t.Fatalf("a new text has no setup steps (and an empty list, not null): %+v", got)
+	}
+	// The same text (case and spaces do not count) keeps its setup steps, at its new place.
+	if got[1].Text != "a card  is SAVED." || len(got[1].Steps) != 1 || got[1].Steps[0].Action != "Add the card." {
+		t.Errorf("a known text must keep its setup steps: %+v", got[1])
+	}
+	// Two equal new texts: only the first gets the setup steps.
+	got = withTexts(old, []string{"A card is saved.", "A card is saved."})
+	if len(got[0].Steps) != 1 || len(got[1].Steps) != 0 {
+		t.Errorf("the setup steps must go to one precondition only: %+v", got)
+	}
+	if got := withTexts(nil, nil); got == nil || len(got) != 0 {
+		t.Errorf("no texts give an empty list: %#v", got)
+	}
+}
+
+func TestPrecondsForModel(t *testing.T) {
+	if got := precondsForModel(nil, nil); got != "(none)\n" {
+		t.Errorf("no preconditions: %q", got)
+	}
+	n := 3
+	own := []api.Precondition{{Text: "A card is saved.", Steps: []api.Step{
+		{Kind: api.StepInline, Action: "Add the card.", Expected: "It shows."},
+		{Kind: api.StepShared, SharedNumber: &n, Shared: &api.SharedStepRef{Title: "Sign in"}},
+	}}}
+	folder := []api.FolderPrecondition{{Precondition: api.Precondition{Text: "The shop is open.", Steps: []api.Step{}}, FolderName: "Checkout"}}
+	want := "- A card is saved.\n    setup 1. Add the card. -> It shows.\n    setup 2. the shared step Sign in\n" +
+		"- The shop is open. (from the folder Checkout, not a part of the case)\n"
+	if got := precondsForModel(own, folder); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestPrecondSummaryAndEqual(t *testing.T) {
+	a := []api.Precondition{{Text: "A.", Steps: []api.Step{}}, {Text: "B.", Steps: []api.Step{}}}
+	b := []api.Precondition{{Text: "A.", Steps: []api.Step{}}, {Text: "C.", Steps: []api.Step{}}, {Text: "D.", Steps: []api.Step{}}}
+	if got := precondSummary(a, b); got != "added 1, changed 1" {
+		t.Errorf("summary: %q", got)
+	}
+	if got := precondSummary(b, a[:1]); got != "removed 2" {
+		t.Errorf("summary of a removal: %q", got)
+	}
+	if !precondsEqual(a, a) || precondsEqual(a, b) {
+		t.Error("precondsEqual compares the texts")
+	}
+	n1, n2 := 1, 2
+	x := []api.Precondition{{Text: "A.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &n1}}}}
+	y := []api.Precondition{{Text: "A.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &n2}}}}
+	if precondsEqual(x, y) {
+		t.Error("precondsEqual must compare the shared step of a setup step")
+	}
+}
+
+func TestUnscrubPreconds(t *testing.T) {
+	old := []api.Precondition{{Text: "The PIN is 9731.", Steps: []api.Step{{Kind: api.StepInline, Action: "Type 9731.", Expected: "9731 works."}}}}
+	in := []api.Precondition{
+		{Text: "The PIN is [secret].", Steps: []api.Step{{Kind: api.StepInline, Action: "Type [secret].", Expected: "It works."}}},
+		{Text: "New [secret].", Steps: []api.Step{}},
+	}
+	unscrubPreconds(in, old, []string{"9731"})
+	if in[0].Text != "The PIN is 9731." || in[0].Steps[0].Action != "Type 9731." || in[0].Steps[0].Expected != "It works." {
+		t.Errorf("an unchanged text must get the stored text back, a changed one stays: %+v", in[0])
+	}
+	if in[1].Text != "New [secret]." {
+		t.Errorf("a new precondition has no stored text: %+v", in[1])
 	}
 }

@@ -416,11 +416,12 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		var line int
 		var code string
 		var steps []api.CodeStep
+		background := []string{}
 		var ok bool
 		if kind == "gherkin" {
 			var sc gherkinScenario
 			if sc, ok = findScenario(text, tags, c.Title); ok {
-				line, code, steps = sc.Line, sc.Code, sc.Steps
+				line, code, steps, background = sc.Line, sc.Code, sc.Steps, sc.Background
 			}
 		} else if line, ok = findTest(text, tags, c.Title, c.Line); ok {
 			code = testCode(text, line)
@@ -450,10 +451,14 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		if err != nil {
 			return nil, 0, err
 		}
+		bgJSON, err := json.Marshal(background)
+		if err != nil {
+			return nil, 0, err
+		}
 		if _, err := s.pool.Exec(ctx, `
-			update test_cases set code_line = $2, code_text = $3, code_hash = $4, code_steps = $5, code_kind = $6,
+			update test_cases set code_line = $2, code_text = $3, code_hash = $4, code_steps = $5, code_kind = $6, code_background = $7,
 				code_compare = case when code_compare = 'gone' then '' else code_compare end
-			where id = $1`, c.ID, line, code, hashOf(code), stepsJSON, kind); err != nil {
+			where id = $1`, c.ID, line, code, hashOf(code), stepsJSON, kind, bgJSON); err != nil {
 			return nil, 0, err
 		}
 		before := c.Compare
@@ -599,13 +604,14 @@ func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
 	for _, id := range caseIDs {
 		var kind, compare, automation string
 		var steps []api.CodeStep
+		var background []string
 		var vid, projectID int64
 		var onPW, onGherkin, hasCode bool
 		err := q.QueryRow(ctx, `
-			select c.code_kind, c.code_compare, c.code_steps, c.current_version_id, c.project_id, c.automation, c.code_text <> '',
+			select c.code_kind, c.code_compare, c.code_steps, c.code_background, c.current_version_id, c.project_id, c.automation, c.code_text <> '',
 			       p.compare_playwright, p.compare_gherkin
 			from test_cases c join projects p on p.id = c.project_id where c.id = $1`, id).
-			Scan(&kind, &compare, &steps, &vid, &projectID, &automation, &hasCode, &onPW, &onGherkin)
+			Scan(&kind, &compare, &steps, &background, &vid, &projectID, &automation, &hasCode, &onPW, &onGherkin)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -628,7 +634,11 @@ func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
 		if kind == "gherkin" {
 			on = onGherkin
 		}
-		state := compareState(kind, on, flatSteps(content.Steps), steps)
+		pre, err := casePres(ctx, q, id, content)
+		if err != nil {
+			return err
+		}
+		state := compareState(kind, on, pre, flatSteps(content.Steps), background, steps)
 		if _, err := q.Exec(ctx, `
 			update test_cases set code_compare = $2, sync_state = case when $2 = 'differs' then 'drifted' else 'in_sync' end
 			where id = $1 and (code_compare <> $2 or sync_state <> case when $2 = 'differs' then 'drifted' else 'in_sync' end)`, id, state); err != nil {

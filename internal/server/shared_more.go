@@ -184,6 +184,19 @@ func writeOut(x api.SharedStep, caseParams []api.Param) []api.Step {
 	return out
 }
 
+// replaceShared writes out each use of the shared step x in a list of steps.
+func replaceShared(in []api.Step, x api.SharedStep, params []api.Param) []api.Step {
+	out := []api.Step{}
+	for _, st := range in {
+		if st.Kind == api.StepShared && st.SharedNumber != nil && *st.SharedNumber == x.Number {
+			out = append(out, writeOut(x, params)...)
+		} else {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
 // inlineShared converts a shared step back to steps: each case that uses it
 // gets the steps written out, as a new version of the case. Then the shared
 // step goes out of the lists. All cases change, or none.
@@ -207,7 +220,8 @@ func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
 		// point to a shared step that is gone.
 		rows, err := tx.Query(ctx, `
 			select distinct c.number from shared_steps x
-			join case_version_steps s on s.shared_step_id = x.id
+			join (select version_id, shared_step_id from case_version_steps
+			      union select version_id, shared_step_id from case_version_setup_steps) s on s.shared_step_id = x.id
 			join test_cases c on c.current_version_id = s.version_id
 			where x.project_id = $1 and x.number = $2 order by c.number`, p.ID, x.Number)
 		if err != nil {
@@ -226,16 +240,11 @@ func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			steps := []api.Step{}
-			for _, st := range c.Steps {
-				if st.Kind == api.StepShared && st.SharedNumber != nil && *st.SharedNumber == x.Number {
-					steps = append(steps, writeOut(x, c.Params)...)
-				} else {
-					steps = append(steps, st)
-				}
+			c.Steps = replaceShared(c.Steps, x, c.Params)
+			for i := range c.Preconditions {
+				c.Preconditions[i].Steps = replaceShared(c.Preconditions[i].Steps, x, c.Params)
 			}
-			c.Steps = steps
-			sharedIDs, err := cleanContent(ctx, tx, p.ID, &c)
+			sharedIDs, err := cleanContent(ctx, tx, p.ID, &c, c.Preconditions)
 			if err != nil {
 				return err
 			}
@@ -249,11 +258,49 @@ func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
 			out.Versions++
 		}
 		out.Cases = len(numbers)
+		// The setup steps of the preconditions of a folder get the lines too.
+		// A folder has no parameters: each default that is not secret goes into the text.
+		rows, err = tx.Query(ctx, `
+			select f.id, f.name from folders f where f.project_id = $1 and f.id in (
+				select s.folder_id from folder_setup_steps s join shared_steps x on x.id = s.shared_step_id
+				where x.project_id = $1 and x.number = $2)
+			order by f.id for update`, p.ID, x.Number)
+		if err != nil {
+			return err
+		}
+		type folderRef struct {
+			id   int64
+			name string
+		}
+		folders, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (folderRef, error) {
+			var f folderRef
+			return f, row.Scan(&f.id, &f.name)
+		})
+		if err != nil {
+			return err
+		}
+		for _, f := range folders {
+			old, err := loadPreconds(ctx, tx, folderPreconds, f.id)
+			if err != nil {
+				return err
+			}
+			list := make([]api.Precondition, len(old))
+			for i, pre := range old {
+				list[i] = api.Precondition{Text: pre.Text, Steps: replaceShared(pre.Steps, x, nil)}
+			}
+			if err := setFolderPreconds(ctx, tx, p, f.id, f.name, old, list, currentUser(r).ID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `update shared_steps set archived_at = now() where project_id = $1 and number = $2`, p.ID, x.Number); err != nil {
 			return err
 		}
-		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf("Converted the shared step %s-S%d back to steps in %d %s",
-			p.Key, x.Number, len(numbers), plural(len(numbers), "case", "cases")))
+		where := fmt.Sprintf("%d %s", len(numbers), plural(len(numbers), "case", "cases"))
+		if len(folders) > 0 {
+			where += fmt.Sprintf(" and %d %s", len(folders), plural(len(folders), "folder", "folders"))
+		}
+		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf("Converted the shared step %s-S%d back to steps in %s",
+			p.Key, x.Number, where))
 		return nil
 	})
 	if err != nil {

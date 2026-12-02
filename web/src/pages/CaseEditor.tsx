@@ -20,9 +20,10 @@ import {
   useSaveCase,
   useUsers,
 } from '@/api/hooks'
-import type { Case, CaseContent } from '@/api/types'
+import type { Case, CaseContent, Folder, FolderPrecondition, Step } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Pill, StatusPill, Tag } from '@/components/case-bits'
+import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Label } from '@/components/ui/label'
@@ -36,11 +37,11 @@ import { DataEditor } from './case-editor/Data'
 import { History } from './case-editor/History'
 import { Issues } from './case-editor/Issues'
 import { Results } from './case-editor/Results'
-import { GrowText, StepsEditor } from './case-editor/Steps'
+import { StepsEditor } from './case-editor/Steps'
 
 const blank: CaseContent = {
   title: '',
-  preconditions: '',
+  preconditions: [],
   priority: 'medium',
   owner_id: null,
   tags: [],
@@ -51,6 +52,12 @@ const blank: CaseContent = {
   data_set_name: '',
 }
 
+/** The steps as the server keeps them: no empty lines, no shared content. */
+const stepPrint = (steps: Step[]) =>
+  steps
+    .filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
+    .map((s) => (s.kind === 'shared' ? { n: s.shared_number } : { a: s.action.trim(), e: s.expected.trim() }))
+
 /** The content with no server-only parts, to see if the person changed something. */
 function fingerprint(c: CaseContent) {
   return JSON.stringify({
@@ -58,15 +65,26 @@ function fingerprint(c: CaseContent) {
     // With a data set, the rows are not a part of the case. A change to the set is not a change to the case.
     ...(c.data_set_id !== null ? { params: [], rows: [] } : {}),
     data_set_name: '',
-    steps: c.steps
-      .filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
-      .map((s) => (s.kind === 'shared' ? { n: s.shared_number } : { a: s.action.trim(), e: s.expected.trim() })),
+    preconditions: c.preconditions.map((p) => ({ t: p.text, s: stepPrint(p.steps) })),
+    steps: stepPrint(c.steps),
   })
 }
 
-/** The versions of the shared steps that the case shows, as one text. */
+/** The versions of the shared steps that the case shows (also in setup steps), as one text. */
 function sharedVersions(c: Case | null) {
-  return (c?.steps ?? []).map((s) => (s.shared ? `${s.shared.number}.${s.shared.version}` : '')).join(',')
+  const all = [...(c?.steps ?? []), ...(c?.preconditions ?? []).flatMap((p) => p.steps), ...(c?.folder_preconditions ?? []).flatMap((p) => p.steps)]
+  return all.map((s) => (s.shared ? `${s.shared.number}.${s.shared.version}` : '')).join(',')
+}
+
+/**
+ * The preconditions that a case in the folder gets from it and from the
+ * folders above it, the top folder first. The list of folders has them, so a
+ * new case and a move to another folder show them at once.
+ */
+function inherited(folders: Folder[] | undefined, id: number | null): FolderPrecondition[] {
+  const path: Folder[] = []
+  for (let f = folders?.find((x) => x.id === id); f && path.length < 50; f = folders?.find((x) => x.id === f?.parent_id)) path.unshift(f)
+  return path.flatMap((f) => f.preconditions.map((p) => ({ ...p, folder_id: f.id, folder_name: f.name })))
 }
 
 function content(c: Case): CaseContent {
@@ -203,7 +221,10 @@ function Editor(props: {
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : Number(search.get('folder')) || null)
   const [tagText, setTagText] = useState('')
   const [addParam, setAddParam] = useState<string | null>(null)
+  // The setup steps that show in the popup: an own precondition, or one of a folder.
+  const [setupOf, setSetupOf] = useState<{ own: boolean; index: number } | null>(null)
   const set = (patch: Partial<CaseContent>) => setDraft((d) => ({ ...d, ...patch }))
+  const fromFolders = useMemo(() => inherited(folders.data, folderId), [folders.data, folderId])
 
   const dirty = fingerprint(draft) !== fingerprint(start)
   const busy = create.isPending || save.isPending
@@ -228,14 +249,17 @@ function Editor(props: {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
+  // The {names} of the steps, of the preconditions and of their setup steps.
+  const ownSteps = useMemo(
+    () => [...draft.preconditions.map((p) => ({ ...emptyStep(), action: p.text })), ...draft.preconditions.flatMap((p) => p.steps), ...draft.steps],
+    [draft.preconditions, draft.steps],
+  )
   const used = useMemo(() => {
-    const own = placeholders(draft.steps)
-    const shared = draft.steps.flatMap((s) =>
-      placeholders((s.shared?.steps ?? []).map((l) => ({ ...emptyStep(), ...l }))),
-    )
+    const own = placeholders(ownSteps)
+    const shared = ownSteps.flatMap((s) => placeholders((s.shared?.steps ?? []).map((l) => ({ ...emptyStep(), ...l }))))
     return [...new Set([...own, ...shared])]
-  }, [draft.steps])
-  const unknown = placeholders(draft.steps).filter((p) => !draft.params.some((x) => x.key === p))
+  }, [ownSteps])
+  const unknown = placeholders(ownSteps).filter((p) => !draft.params.some((x) => x.key === p))
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -388,7 +412,7 @@ function Editor(props: {
           <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-[13px] text-amber">
             <span className="flex-1">
               <b className="font-semibold">The automated test of this case does not follow its steps, or testgem cannot find the test.</b> The Automation tab shows the
-              steps of the code next to the steps of the case.
+              steps of the code and what differs.
             </span>
           </div>
         )}
@@ -527,15 +551,46 @@ function Editor(props: {
           </TabsList>
 
           <TabsContent value="steps" className="flex flex-col gap-7 pt-4">
-            <Block title="Preconditions">
-              <GrowText
-                aria-label="Preconditions"
-                placeholder="What must be true before the first step. For example: a signed-in customer with one saved card."
-                value={draft.preconditions}
-                disabled={readOnly}
-                onChange={(e) => set({ preconditions: e.target.value })}
-                className="border-border"
-              />
+            <Block title="Preconditions" hint="What must be true before step 1.">
+              <div className="flex flex-col">
+                <PreconditionList
+                  items={draft.preconditions}
+                  canEdit={!readOnly}
+                  label="Preconditions of this case"
+                  onCommit={(i, text) =>
+                    setDraft((d) => ({
+                      ...d,
+                      preconditions:
+                        i < d.preconditions.length
+                          ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
+                          : [...d.preconditions, { text, steps: [] }],
+                    }))
+                  }
+                  onDelete={(i) => setDraft((d) => ({ ...d, preconditions: d.preconditions.filter((_, j) => j !== i) }))}
+                  onSteps={(index) => setSetupOf({ own: true, index })}
+                />
+                <FolderPreconditionList projectKey={key} items={fromFolders} hasOwn={draft.preconditions.length > 0} onSteps={(index) => setSetupOf({ own: false, index })} />
+              </div>
+              {setupOf?.own && draft.preconditions[setupOf.index] && (
+                <SetupStepsDialog
+                  projectKey={key}
+                  text={draft.preconditions[setupOf.index].text}
+                  steps={draft.preconditions[setupOf.index].steps}
+                  mode={readOnly ? 'read' : 'case'}
+                  onDone={(steps) => setDraft((d) => ({ ...d, preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)) }))}
+                  onClose={() => setSetupOf(null)}
+                />
+              )}
+              {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
+                <SetupStepsDialog
+                  projectKey={key}
+                  text={fromFolders[setupOf.index].text}
+                  steps={fromFolders[setupOf.index].steps}
+                  mode="read"
+                  folder={{ id: fromFolders[setupOf.index].folder_id, name: fromFolders[setupOf.index].folder_name }}
+                  onClose={() => setSetupOf(null)}
+                />
+              )}
             </Block>
 
             {saved && (
@@ -573,14 +628,18 @@ function Editor(props: {
                 onChange={(params, rows) => set({ params, rows })}
                 addRequest={addParam}
                 onAddRequestDone={() => setAddParam(null)}
-                onRename={(from, to) =>
+                onRename={(from, to) => {
+                  const rename = (steps: Step[]) =>
+                    steps.map((st) =>
+                      st.kind === 'shared' ? st : { ...st, action: renamePlaceholder(st.action, from, to), expected: renamePlaceholder(st.expected, from, to) },
+                    )
+                  // A new name also changes the {name} in the preconditions and their setup steps.
                   setDraft((d) => ({
                     ...d,
-                    steps: d.steps.map((st) =>
-                      st.kind === 'shared' ? st : { ...st, action: renamePlaceholder(st.action, from, to), expected: renamePlaceholder(st.expected, from, to) },
-                    ),
+                    preconditions: d.preconditions.map((p) => ({ text: renamePlaceholder(p.text, from, to), steps: rename(p.steps) })),
+                    steps: rename(d.steps),
                   }))
-                }
+                }}
                 lastRun={saved ? lastRun : undefined}
                 projectKey={key}
                 fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
@@ -645,10 +704,13 @@ function Meta({ label, id, children }: { label: string; id: string; children: Re
   )
 }
 
-function Block({ title, children }: { title: string; children: React.ReactNode }) {
+function Block({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-2.5">
-      <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</h2>
+      <div className="flex flex-wrap items-baseline gap-x-2.5">
+        <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</h2>
+        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+      </div>
       {children}
     </section>
   )

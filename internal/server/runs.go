@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -287,9 +288,10 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 type runContent struct {
-	Preconditions string        `json:"preconditions"`
-	Steps         []api.RunStep `json:"steps"`
-	Params        []api.Param   `json:"params"`
+	// Preconditions: the ones of the case, then the ones of its folders.
+	Preconditions []api.RunPrecondition `json:"preconditions"`
+	Steps         []api.RunStep         `json:"steps"`
+	Params        []api.Param           `json:"params"`
 	// Defaults of the shared step parameters, and which of them are secret.
 	Defaults       map[string]string `json:"defaults,omitempty"`
 	SecretDefaults []string          `json:"secret_defaults,omitempty"`
@@ -511,7 +513,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 
 	rows, err = s.pool.Query(ctx, `
 		select rr.run_item_id, rr.id, rr.row_position, rr.row_key::text, rr.row_values, rr.status, rr.actual, rr.step_marks,
-		       rr.source, rr.failure_label, rr.flaky, rr.tests, rr.issue_url, rr.executed_by, rr.executed_at
+		       rr.pre_marks, rr.source, rr.failure_label, rr.flaky, rr.tests, rr.issue_url, rr.executed_by, rr.executed_at
 		from run_results rr join run_items i on i.id = rr.run_item_id
 		where i.run_id = $1 order by rr.run_item_id, rr.row_position`, id)
 	if err != nil {
@@ -541,7 +543,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 	var res api.RunResult
 	var by *int64
 	_, err = pgx.ForEachRow(rows, []any{&itemID, &res.ID, &res.RowPosition, &res.RowKey, &res.Values, &res.Status, &res.Actual,
-		&res.StepMarks, &res.Source, &res.FailureLabel, &res.Flaky, &res.Tests, &res.IssueURL, &by, &res.ExecutedAt}, func() error {
+		&res.StepMarks, &res.PreMarks, &res.Source, &res.FailureLabel, &res.Flaky, &res.Tests, &res.IssueURL, &by, &res.ExecutedAt}, func() error {
 		it := &out.Items[index[itemID]]
 		x := res
 		x.ExecutedBy = userRef(names, by)
@@ -557,7 +559,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		}
 		it.Results = append(it.Results, x)
 		// The scan targets are used again for the next row.
-		res.Values, res.StepMarks, res.Tests = nil, nil, nil
+		res.Values, res.StepMarks, res.PreMarks, res.Tests = nil, nil, nil, nil
 		return nil
 	})
 	if err != nil {
@@ -588,6 +590,22 @@ func (s *Server) putResult(w http.ResponseWriter, r *http.Request) {
 			marks[k] = v
 		}
 	}
+	// No pre_marks keeps the stored marks: a client that does not know them
+	// does not remove them.
+	var preMarks any // nil is SQL null
+	if in.PreMarks != nil {
+		kept := map[string]string{}
+		preMarks = kept
+		for k, v := range in.PreMarks {
+			if n, err := strconv.Atoi(k); err != nil || n < 0 || strconv.Itoa(n) != k {
+				writeFieldError(w, "pre_marks", "Use the place of a precondition (0, 1, 2 …) as the key.")
+				return
+			}
+			if v == "met" || v == "not_met" {
+				kept[k] = v
+			}
+		}
+	}
 	var by *int64
 	var at *time.Time
 	if in.Status != "untested" {
@@ -596,12 +614,13 @@ func (s *Server) putResult(w http.ResponseWriter, r *http.Request) {
 	}
 	tag, err := s.pool.Exec(r.Context(), `
 		update run_results rr set status = $4, actual = $5, step_marks = $6, executed_by = $7, executed_at = $8, source = 'manual',
+			pre_marks = coalesce($9::jsonb, rr.pre_marks),
 			-- A failure label and a linked issue belong to one failure.
 			failure_label = case when $4 = 'failed' then rr.failure_label end,
 			issue_url = case when $4 = 'failed' then rr.issue_url else '' end
 		from run_items i join runs x on x.id = i.run_id
 		where rr.id = $3 and rr.run_item_id = i.id and x.project_id = $1 and x.number = $2 and x.status = 'open'`,
-		p.ID, number, resultID, in.Status, strings.TrimSpace(in.Actual), marks, by, at)
+		p.ID, number, resultID, in.Status, strings.TrimSpace(in.Actual), marks, by, at, preMarks)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -757,28 +776,48 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 	if err := attachShared(ctx, tx, projectID, content.Steps); err != nil {
 		return 0, nil, err
 	}
-	snap := runContent{Preconditions: content.Preconditions, Params: content.Params, Steps: []api.RunStep{}}
-	for _, st := range content.Steps {
-		if st.Shared == nil {
-			snap.Steps = append(snap.Steps, api.RunStep{Action: st.Action, Expected: st.Expected})
-			continue
-		}
-		for _, line := range st.Shared.Steps {
-			snap.Steps = append(snap.Steps, api.RunStep{Action: line.Action, Expected: line.Expected, SharedTitle: st.Shared.Title})
-		}
-		for _, prm := range st.Shared.Params {
-			if prm.Default == "" {
+	if err := attachSharedPreconds(ctx, tx, projectID, content.Preconditions); err != nil {
+		return 0, nil, err
+	}
+	folder, err := caseFolderPreconds(ctx, tx, projectID, caseID)
+	if err != nil {
+		return 0, nil, err
+	}
+	snap := runContent{Preconditions: []api.RunPrecondition{}, Params: content.Params, Steps: []api.RunStep{}}
+	// writeOut gives the steps with the lines of each shared step, and keeps
+	// the defaults of the parameters of the shared steps.
+	writeOut := func(steps []api.Step) []api.RunStep {
+		out := []api.RunStep{}
+		for _, st := range steps {
+			if st.Shared == nil {
+				out = append(out, api.RunStep{Action: st.Action, Expected: st.Expected})
 				continue
 			}
-			if snap.Defaults == nil {
-				snap.Defaults = map[string]string{}
+			for _, line := range st.Shared.Steps {
+				out = append(out, api.RunStep{Action: line.Action, Expected: line.Expected, SharedTitle: st.Shared.Title})
 			}
-			snap.Defaults[prm.Key] = prm.Default
-			if prm.Type == api.ParamSecret {
-				snap.SecretDefaults = append(snap.SecretDefaults, prm.Key)
+			for _, prm := range st.Shared.Params {
+				if prm.Default == "" {
+					continue
+				}
+				if snap.Defaults == nil {
+					snap.Defaults = map[string]string{}
+				}
+				snap.Defaults[prm.Key] = prm.Default
+				if prm.Type == api.ParamSecret && !slices.Contains(snap.SecretDefaults, prm.Key) {
+					snap.SecretDefaults = append(snap.SecretDefaults, prm.Key)
+				}
 			}
 		}
+		return out
 	}
+	for _, p := range content.Preconditions {
+		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: p.Text, Steps: writeOut(p.Steps)})
+	}
+	for _, p := range folder {
+		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: p.Text, Folder: p.FolderName, Steps: writeOut(p.Steps)})
+	}
+	snap.Steps = writeOut(content.Steps)
 	var itemID int64
 	err = tx.QueryRow(ctx, `
 		insert into run_items (run_id, case_id, case_version_id, position, title, priority, automation, content, assignee_id, quarantined)

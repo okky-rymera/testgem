@@ -1,0 +1,391 @@
+package server_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+// precondProject makes the project CHK with the shared step CHK-S1 (one
+// secret parameter with a default), the folder Checkout with the folder
+// Payment inside it, and the case CHK-1 in Payment.
+func precondProject(t *testing.T) (a *app, checkout, payment int64) {
+	t.Helper()
+	a = newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Sign in",
+		Steps:  []api.SharedLine{{Action: "Sign in with {password}.", Expected: "The home page shows."}},
+		Params: []api.SharedParam{{Key: "password", Type: api.ParamSecret, Default: "hunter2-long"}}}}, nil)
+	var f api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Checkout", Kind: api.FolderCase}, &f)
+	checkout = f.ID
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase, ParentID: &checkout}, &f)
+	payment = f.ID
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: &payment, CaseContent: api.CaseContent{Title: "Pay with a saved card",
+		Preconditions: []api.Precondition{{Text: "  A card is\n saved. ", Steps: []api.Step{{Kind: api.StepInline, Action: "Add the card.", Expected: "It shows."}}}},
+		Steps:         []api.Step{{Kind: api.StepInline, Action: "Pay.", Expected: "Paid."}}}}, nil)
+	return a, checkout, payment
+}
+
+func one(n int) *int { return &n }
+
+func folderOf(t *testing.T, c *client, id int64) api.Folder {
+	t.Helper()
+	var folders []api.Folder
+	c.must(200, "GET", "/api/projects/CHK/folders", nil, &folders)
+	for _, f := range folders {
+		if f.ID == id {
+			return f
+		}
+	}
+	t.Fatalf("no folder %d", id)
+	return api.Folder{}
+}
+
+func setFolderPreconds(c *client, want int, id int64, rev int, list []api.Precondition) {
+	c.t.Helper()
+	c.must(want, "PATCH", fmt.Sprintf("/api/projects/CHK/folders/%d", id), api.FolderUpdate{Preconditions: &list, PreconditionsRev: &rev}, nil)
+}
+
+// Each case in a folder, and in the folders inside it, gets the preconditions
+// of the folder, the top folder first. They are not part of the case.
+func TestFolderPreconditions(t *testing.T) {
+	a, checkout, payment := precondProject(t)
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{
+		{Text: "The shop is open.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}},
+		{Text: "", Steps: []api.Step{}}, // an empty line goes away
+	})
+	setFolderPreconds(a.client, 204, payment, 0, []api.Precondition{{Text: "The bank page works.", Steps: []api.Step{}}})
+
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if len(c.Preconditions) != 1 || c.Preconditions[0].Text != "A card is saved." || c.Preconditions[0].Steps[0].Action != "Add the card." {
+		t.Fatalf("the own preconditions: %+v", c.Preconditions)
+	}
+	fp := c.FolderPreconditions
+	if len(fp) != 2 || fp[0].Text != "The shop is open." || fp[0].FolderName != "Checkout" || fp[1].Text != "The bank page works." || fp[1].FolderName != "Payment" {
+		t.Fatalf("the folder preconditions: %+v", fp)
+	}
+	if fp[0].Steps[0].Shared == nil || fp[0].Steps[0].Shared.Title != "Sign in" {
+		t.Errorf("a shared step in the setup steps of a folder needs its content: %+v", fp[0].Steps[0])
+	}
+
+	// A save of the case ignores the folder preconditions, and keeps them out of the case.
+	c.Title = "Pay with a saved Visa card"
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, &c)
+	if len(c.Preconditions) != 1 || len(c.FolderPreconditions) != 2 {
+		t.Fatalf("after a save: own %+v, folder %+v", c.Preconditions, c.FolderPreconditions)
+	}
+
+	// A viewer gets the mask for the secret default of the shared step.
+	viewer, _ := a.member(t, "Vic", api.RoleViewer)
+	var seen api.Case
+	viewer.must(200, "GET", "/api/projects/CHK/cases/1", nil, &seen)
+	if d := seen.FolderPreconditions[0].Steps[0].Shared.Params[0].Default; d == "hunter2-long" {
+		t.Error("a viewer gets the secret default of a shared step in a folder precondition")
+	}
+	if d := folderOf(t, viewer, checkout).Preconditions[0].Steps[0].Shared.Params[0].Default; d == "hunter2-long" {
+		t.Error("a viewer gets the secret default in the list of folders")
+	}
+	viewer.must(403, "PATCH", fmt.Sprintf("/api/projects/CHK/folders/%d", checkout), api.FolderUpdate{}, nil)
+
+	// The count of changes protects a save from the change of another member.
+	f := folderOf(t, a.client, checkout)
+	if f.PreconditionsRev != 1 {
+		t.Fatalf("the count of changes is %d, want 1", f.PreconditionsRev)
+	}
+	setFolderPreconds(a.client, 409, checkout, 0, []api.Precondition{{Text: "Old screen.", Steps: []api.Step{}}})
+	// The same list again is no change.
+	setFolderPreconds(a.client, 204, checkout, 1, f.Preconditions)
+	if got := folderOf(t, a.client, checkout).PreconditionsRev; got != 1 {
+		t.Errorf("a save with no change counted a change: %d", got)
+	}
+	// The count is needed.
+	list := []api.Precondition{{Text: "The shop is open.", Steps: []api.Step{}}}
+	a.must(422, "PATCH", fmt.Sprintf("/api/projects/CHK/folders/%d", checkout), api.FolderUpdate{Preconditions: &list}, nil)
+	// Setup steps with no text, and a shared step that is not there, are refused.
+	setFolderPreconds(a.client, 422, checkout, 1, []api.Precondition{{Text: " ", Steps: []api.Step{{Kind: api.StepInline, Action: "Open."}}}})
+	setFolderPreconds(a.client, 422, checkout, 1, []api.Precondition{{Text: "Open.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(9)}}}})
+	setFolderPreconds(a.client, 422, checkout, 1, []api.Precondition{{Text: strings.Repeat("x", 501), Steps: []api.Step{}}})
+
+	// The History tab of a case lists the changes since the case was made.
+	var changes []api.FolderChange
+	a.must(200, "GET", "/api/projects/CHK/cases/1/folder-changes", nil, &changes)
+	if len(changes) != 2 {
+		t.Fatalf("the folder changes since the case was made: %+v", changes)
+	}
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: &payment, CaseContent: api.CaseContent{Title: "Pay later",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Pay."}}}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/2/folder-changes", nil, &changes)
+	if len(changes) != 0 {
+		t.Errorf("a new case lists the folder changes from before it was made: %+v", changes)
+	}
+
+	// A tester changes them. The History tab of the case lists the change.
+	lena := a.tester(t)
+	setFolderPreconds(lena, 204, checkout, 1, []api.Precondition{{Text: "The shop is open in the EU.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}}})
+	a.must(200, "GET", "/api/projects/CHK/cases/1/folder-changes", nil, &changes)
+	if len(changes) != 3 || changes[0].FolderName != "Checkout" || changes[0].Author == nil || changes[0].Author.Name != "Lena" {
+		t.Fatalf("the folder changes of the case: %+v", changes)
+	}
+	if ch := changes[0].Changes; len(ch) != 1 || ch[0].Field != "Precondition 1" || !strings.HasPrefix(ch[0].Old, "The shop is open.") ||
+		!strings.HasPrefix(ch[0].New, "The shop is open in the EU.") {
+		t.Errorf("the lines of the change: %+v", ch)
+	}
+	if changes[1].FolderName != "Payment" {
+		t.Errorf("the change of the folder inside: %+v", changes[1])
+	}
+	// A change of the setup steps only, with the same text, is a change too.
+	setFolderPreconds(lena, 204, checkout, 2, []api.Precondition{{Text: "The shop is open in the EU.", Steps: []api.Step{{Kind: api.StepInline, Action: "Open the shop.", Expected: "It is open."}}}})
+	a.must(200, "GET", "/api/projects/CHK/cases/1/folder-changes", nil, &changes)
+	if len(changes) != 4 {
+		t.Fatalf("a change of the setup steps only is not listed: %+v", changes)
+	}
+	if ch := changes[0].Changes; len(ch) != 1 || ch[0].Field != "Precondition 1" || !strings.Contains(ch[0].New, "Setup 1: Open the shop.") ||
+		strings.Contains(ch[0].Old, "Open the shop.") {
+		t.Errorf("the lines of a change of the setup steps: %+v", ch)
+	}
+
+	// A folder of shared steps has no preconditions.
+	var shared api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Logins", Kind: api.FolderShared}, &shared)
+	setFolderPreconds(a.client, 422, shared.ID, 0, []api.Precondition{{Text: "Open.", Steps: []api.Step{}}})
+
+	// A case with no folder gets none.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Browse",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Look."}}}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/3", nil, &c)
+	if len(c.FolderPreconditions) != 0 || len(c.Preconditions) != 0 {
+		t.Errorf("a case with no folder: %+v %+v", c.Preconditions, c.FolderPreconditions)
+	}
+	a.must(200, "GET", "/api/projects/CHK/cases/3/folder-changes", nil, &changes)
+	if len(changes) != 0 {
+		t.Errorf("a case with no folder has folder changes: %+v", changes)
+	}
+}
+
+// A run copies the own preconditions, then the ones of the folders, with the
+// shared steps written out. A tester marks each one met or not met.
+func TestRunPreconditions(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{{Text: "The shop is open.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}}})
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round"}, &run)
+	path := fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number)
+	a.must(200, "GET", path, nil, &run)
+	pre := run.Items[0].Preconditions
+	if len(pre) != 2 || pre[0].Text != "A card is saved." || pre[0].Folder != "" || pre[1].Text != "The shop is open." || pre[1].Folder != "Checkout" {
+		t.Fatalf("the preconditions of the run item: %+v", pre)
+	}
+	if s := pre[1].Steps; len(s) != 1 || s[0].Action != "Sign in with {password}." || s[0].SharedTitle != "Sign in" {
+		t.Errorf("the setup steps of a folder precondition: %+v", s)
+	}
+	if d := run.Items[0].Defaults["password"]; d != "hunter2-long" {
+		t.Errorf("the default of the shared step in a setup step: %q", d)
+	}
+
+	// An open run does not change when the folder changes.
+	setFolderPreconds(a.client, 204, checkout, 1, []api.Precondition{})
+	a.must(200, "GET", path, nil, &run)
+	if len(run.Items[0].Preconditions) != 2 {
+		t.Errorf("an open run changed with its folder: %+v", run.Items[0].Preconditions)
+	}
+
+	result := run.Items[0].Results[0].ID
+	resultPath := fmt.Sprintf("%s/results/%d", path, result)
+	a.must(200, "PUT", resultPath, api.ResultUpdate{Status: "blocked", PreMarks: map[string]string{"1": "not_met", "0": "met", "2": "maybe"}}, &run)
+	if m := run.Items[0].Results[0].PreMarks; len(m) != 2 || m["0"] != "met" || m["1"] != "not_met" {
+		t.Fatalf("the marks: %v", m)
+	}
+	// No marks keep the marks (a client that does not know them).
+	a.must(200, "PUT", resultPath, api.ResultUpdate{Status: "failed", Actual: "No bank page."}, &run)
+	if m := run.Items[0].Results[0].PreMarks; m["1"] != "not_met" {
+		t.Errorf("a save with no marks removed them: %v", m)
+	}
+	// An empty map removes them.
+	var cleared api.Run
+	a.must(200, "PUT", resultPath, map[string]any{"status": "failed", "actual": "", "step_marks": map[string]string{}, "pre_marks": map[string]string{}}, &cleared)
+	if m := cleared.Items[0].Results[0].PreMarks; len(m) != 0 {
+		t.Errorf("an empty map must remove the marks: %v", m)
+	}
+	a.must(422, "PUT", resultPath, api.ResultUpdate{Status: "failed", PreMarks: map[string]string{"first": "met"}}, nil)
+	a.must(422, "PUT", resultPath, api.ResultUpdate{Status: "failed", PreMarks: map[string]string{"01": "met"}}, nil)
+}
+
+// A shared step in a setup step counts as a use: in the count, in "Used in",
+// in the delete, and in "Convert back to steps".
+func TestSharedStepInSetupSteps(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	// CHK-1 uses CHK-S1 in a setup step only.
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	c.Preconditions[0].Steps = append(c.Preconditions[0].Steps, api.Step{Kind: api.StepShared, SharedNumber: one(1)})
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, &c)
+
+	var x api.SharedStep
+	a.must(200, "GET", "/api/projects/CHK/shared-steps/1", nil, &x)
+	if x.UsedIn != 1 {
+		t.Errorf("used_in counts %d cases, want 1 (a setup step)", x.UsedIn)
+	}
+	var usage []api.SharedUsage
+	a.must(200, "GET", "/api/projects/CHK/shared-steps/1/usage", nil, &usage)
+	if len(usage) != 1 || usage[0].Number != 1 {
+		t.Errorf("Used in: %+v", usage)
+	}
+	a.must(409, "DELETE", "/api/projects/CHK/shared-steps/1", nil, nil)
+
+	// A change of the shared step shows in the History tab of the case.
+	x.Title = "Sign in as a customer"
+	a.must(200, "PUT", "/api/projects/CHK/shared-steps/1", api.SharedSave{BaseVersion: x.Version, SharedContent: x.SharedContent}, &x)
+	var sharedChanges []api.SharedChange
+	a.must(200, "GET", "/api/projects/CHK/cases/1/shared-changes", nil, &sharedChanges)
+	if len(sharedChanges) != 1 {
+		t.Errorf("the shared step changes of a case with the shared step in a setup step: %+v", sharedChanges)
+	}
+
+	// A folder that uses it blocks the delete too, also with no case.
+	c.Preconditions[0].Steps = c.Preconditions[0].Steps[:1]
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, &c)
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{{Text: "Signed in.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}}})
+	var e struct{ Error string }
+	if got := a.do("DELETE", "/api/projects/CHK/shared-steps/1", nil, &e); got != 409 || !strings.Contains(e.Error, "Checkout") {
+		t.Errorf("a delete of a shared step that a folder uses: %d %q", got, e.Error)
+	}
+
+	// Convert back to steps writes the lines into the setup steps of the case and of the folder.
+	c.Preconditions[0].Steps = append(c.Preconditions[0].Steps, api.Step{Kind: api.StepShared, SharedNumber: one(1)})
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, &c)
+	var out api.CaseBulkResult
+	a.must(200, "POST", "/api/projects/CHK/shared-steps/1/inline", nil, &out)
+	if out.Cases != 1 {
+		t.Errorf("inline changed %d cases, want 1", out.Cases)
+	}
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if s := c.Preconditions[0].Steps; len(s) != 2 || s[1].Kind != api.StepInline || s[1].Action != "Sign in with {password}." {
+		t.Errorf("the setup steps of the case after inline: %+v", s)
+	}
+	f := folderOf(t, a.client, checkout)
+	// A folder has no parameters, and a secret default never goes into the text.
+	if s := f.Preconditions[0].Steps; len(s) != 1 || s[0].Kind != api.StepInline || s[0].Action != "Sign in with {password}." {
+		t.Errorf("the setup steps of the folder after inline: %+v", s)
+	}
+	if f.PreconditionsRev != 2 {
+		t.Errorf("inline must count a change of the folder: %d", f.PreconditionsRev)
+	}
+}
+
+// A project with a folder whose setup steps use a shared step can be deleted.
+func TestDeleteProjectWithFolderSetupSteps(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{{Text: "Signed in.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}}})
+	a.must(204, "DELETE", "/api/projects/CHK?confirm=Checkout+Web", nil, nil)
+}
+
+// The backup has the preconditions of each folder.
+func TestBackupHasFolderPreconditions(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{{Text: "The shop is open.", Steps: []api.Step{}}})
+	var b struct {
+		Folders []struct {
+			Name          string
+			Preconditions []api.Precondition
+		}
+		Cases []struct {
+			Versions []struct {
+				Content api.CaseContent
+			}
+		}
+	}
+	a.must(200, "GET", "/api/projects/CHK/backup", nil, &b)
+	found := false
+	for _, f := range b.Folders {
+		if f.Name == "Checkout" && len(f.Preconditions) == 1 && f.Preconditions[0].Text == "The shop is open." {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the backup has no folder preconditions: %+v", b.Folders)
+	}
+}
+
+// The model gets the preconditions of the folders, named as such, so it does
+// not copy them into a case.
+func TestAIGetsFolderPreconditions(t *testing.T) {
+	a, _, payment := precondProject(t)
+	a.setKey(t)
+	setFolderPreconds(a.client, 204, payment, 0, []api.Precondition{{Text: "The bank page works.",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Open the bank test page."}}}})
+
+	a.must(202, "POST", "/api/projects/CHK/ai/draft", api.DraftRequest{Text: "Klarna must show for orders of $35 or more.", FolderID: &payment}, nil)
+	a.srv.WorkAll(context.Background())
+	if len(a.ai.sent) == 0 || !strings.Contains(a.ai.sent[len(a.ai.sent)-1], "- The bank page works. (from the folder Payment, not a part of the case)") {
+		t.Errorf("a draft into the folder must name its preconditions: %v", a.ai.sent)
+	}
+
+	a.must(202, "POST", "/api/projects/CHK/cases/1/step-suggestions", api.StepRequest{Text: "Pay with the saved card."}, nil)
+	a.srv.WorkAll(context.Background())
+	last := a.ai.sent[len(a.ai.sent)-1]
+	if !strings.Contains(last, "- A card is saved.") || !strings.Contains(last, "setup 1. Add the card. -> It shows.") ||
+		!strings.Contains(last, "- The bank page works. (from the folder Payment") {
+		t.Errorf("the \"/\" command must get the own and the folder preconditions: %s", last)
+	}
+}
+
+// The migration makes one precondition of each line of the old text, with no
+// limit. Such a case must still save: the limits are for new and changed
+// preconditions only.
+func TestOldPreconditionsOverTheLimits(t *testing.T) {
+	a, _, _ := precondProject(t)
+	ctx := context.Background()
+	long := strings.Repeat("y", 600)
+	// As the migration does: a long line and 55 lines in the current version.
+	if _, err := a.pool.Exec(ctx, `
+		insert into case_version_preconds (version_id, position, text)
+		select c.current_version_id, 1, $1 from test_cases c where c.number = 1`, long); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pool.Exec(ctx, `
+		insert into case_version_preconds (version_id, position, text)
+		select c.current_version_id, g, 'Line ' || g from test_cases c, generate_series(2, 54) g where c.number = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if len(c.Preconditions) != 55 {
+		t.Fatalf("the case needs 55 preconditions: %d", len(c.Preconditions))
+	}
+
+	// A change of a step only: the save works, and the lines stay.
+	c.Steps[0].Action = "Pay now."
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, &c)
+	if len(c.Preconditions) != 55 || c.Preconditions[1].Text != long {
+		t.Fatalf("the old preconditions must stay: %d", len(c.Preconditions))
+	}
+	// A bulk change and a restore work too.
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{1}, Priority: "high"}, nil)
+	a.must(200, "POST", "/api/projects/CHK/cases/1/restore", api.RestoreRequest{Version: 1}, nil)
+	a.must(200, "POST", "/api/projects/CHK/cases/1/restore", api.RestoreRequest{Version: 2}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+
+	// A new long line, a changed long line, and one more line are refused.
+	save := func(want int, list []api.Precondition) {
+		t.Helper()
+		in := c.CaseContent
+		in.Preconditions = list
+		a.must(want, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, nil)
+	}
+	with := func(p ...api.Precondition) []api.Precondition {
+		return append(append([]api.Precondition{}, c.Preconditions...), p...)
+	}
+	save(422, with(api.Precondition{Text: strings.Repeat("z", 501), Steps: []api.Step{}}))
+	changed := with()
+	changed[1].Text = long + "z"
+	save(422, changed)
+	save(422, with(api.Precondition{Text: "One more.", Steps: []api.Step{}}))
+	// One line less is fine.
+	save(200, c.Preconditions[:54])
+}

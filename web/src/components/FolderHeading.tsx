@@ -1,9 +1,10 @@
 import { Check, Loader2, Pencil } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import type { Folder } from '@/api/types'
+import { AddLink } from '@/components/Preconditions'
 import { charCount, cutText, maxFolderDescription } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
@@ -29,6 +30,11 @@ export function FolderHeading(props: {
   canEdit: boolean
   /** A save sends only the field that changed: the server keeps the stored value of the other. */
   onSave: (change: { name?: string; description?: string }) => Promise<unknown>
+  /**
+   * The link "Add a precondition" of a folder with no precondition. It shares one row with
+   * "Add a description" when the description is empty, else it is below the description.
+   */
+  addPrecondition?: ReactNode
 }) {
   const { folder, canEdit } = props
   const [open, setOpen] = useState<Both<Open | null>>({ name: null, description: null })
@@ -260,18 +266,17 @@ export function FolderHeading(props: {
           </button>
         ) : (
           // An empty description is a text link with the height of one line of text, so the
-          // field opens at the same place.
-          <button
-            ref={descButton}
-            type="button"
-            className="flex min-h-[31px] w-fit cursor-pointer items-center gap-1.5 rounded py-[5px] text-sm leading-normal text-muted-foreground underline-offset-3 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            onClick={() => start('description')}
-          >
-            Add a description
-            {status('description')}
-          </button>
+          // field opens at the same place. With no precondition, "Add a precondition" shares the row.
+          <div className="flex flex-wrap items-center gap-x-5">
+            <AddLink ref={descButton} onClick={() => start('description')}>
+              Add a description
+              {status('description')}
+            </AddLink>
+            {props.addPrecondition}
+          </div>
         )}
       </div>
+      {props.addPrecondition && (desc || description) && <div className={cn(!desc && 'mt-1')}>{props.addPrecondition}</div>}
     </div>
   )
 }

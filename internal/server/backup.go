@@ -25,6 +25,9 @@ type backupFolder struct {
 	Kind     string `json:"kind"` // case | shared
 	Name     string `json:"name"`
 	Desc     string `json:"description"`
+	// Preconditions of a folder of cases. A shared step in the setup steps
+	// is its number only: its content is in shared_steps.
+	Preconditions []api.Precondition `json:"preconditions"`
 }
 
 type backupVersion struct {
@@ -139,8 +142,16 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if out.Folders, err = pgx.CollectRows(rows, pgx.RowToStructByPos[backupFolder]); err != nil {
+		if out.Folders, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (backupFolder, error) {
+			var f backupFolder
+			return f, row.Scan(&f.ID, &f.ParentID, &f.Kind, &f.Name, &f.Desc)
+		}); err != nil {
 			return err
+		}
+		for i := range out.Folders {
+			if out.Folders[i].Preconditions, err = loadPreconds(ctx, tx, folderPreconds, out.Folders[i].ID); err != nil {
+				return err
+			}
 		}
 
 		// Cases, with each version.
