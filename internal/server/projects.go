@@ -871,6 +871,10 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 		if in.Preconditions == nil {
 			return nil
 		}
+		if in.Name != nil {
+			// The log names the folder as it is after this request.
+			folderName = name
+		}
 		return setFolderPreconds(ctx, tx, p, id, folderName, old, *in.Preconditions, currentUser(r).ID)
 	})
 	if err != nil {
@@ -885,6 +889,14 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathInt(r, "id")
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		// The folder must be of this project before anything else reads its cases.
+		var found bool
+		if err := tx.QueryRow(r.Context(), `select exists(select 1 from folders where id = $1 and project_id = $2)`, id, currentProject(r).ID).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			return errStatus(http.StatusNotFound, "No such folder.")
+		}
 		// The cases lose the preconditions of the folder: compare their tests again.
 		cases, err := folderTreeCases(r.Context(), tx, id)
 		if err != nil {

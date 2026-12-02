@@ -645,3 +645,82 @@ func TestCodeBackground(t *testing.T) {
 		t.Fatalf("after the accept: %+v / %s", c.Preconditions, code.Compare)
 	}
 }
+
+// An own precondition with the words of a folder precondition repeats it. The
+// compare and "Update the case from the code" match a line of the Background
+// to the folder precondition first, so the update takes out the own one, and
+// does not send the person to change the folder.
+func TestCodeUpdateOwnPreconditionRepeatsFolder(t *testing.T) {
+	a, _ := codeApp(t)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{GherkinDirs: &[]string{"features"}}, nil)
+	var folder api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Checkout", Kind: api.FolderCase}, &folder)
+	setFolderPreconds(a.client, 204, folder.ID, 0, []api.Precondition{{Text: "The shopper logs in.", Steps: []api.Step{}}})
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{FolderID: &folder.ID}, nil)
+	a.sync(t)
+	_, code := a.caseState(t, 3)
+	if code.Compare != "differs" || len(code.PreDiffs) != 1 || code.PreDiffs[0].Folder != "" || code.PreDiffs[0].Case.Action != "The shopper logs in." {
+		t.Fatalf("the own precondition that repeats the folder one must be the difference: %+v", code.PreDiffs)
+	}
+	calls := a.ai.calls
+	a.must(202, "POST", "/api/projects/CHK/cases/3/code-update", nil, nil)
+	a.srv.WorkAll(ctx)
+	if a.ai.calls != calls {
+		t.Fatalf("an update of the preconditions only must not ask the AI: %d calls", a.ai.calls-calls)
+	}
+	acceptDrift(t, a)
+	c, code := a.caseState(t, 3)
+	if len(c.Preconditions) != 0 || code.Compare != "same" {
+		t.Fatalf("after the accept: %+v / %s", c.Preconditions, code.Compare)
+	}
+}
+
+// A proposal stores the case with the numbers of its shared steps only, not
+// their content: a shared step can have a secret default.
+func TestCodeUpdateProposalHasNoSharedContent(t *testing.T) {
+	a, _ := codeApp(t)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{GherkinDirs: &[]string{"features"}}, nil)
+	var sh api.SharedStep
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Sign in",
+		Steps:  []api.SharedLine{{Action: "Sign in with {password}."}},
+		Params: []api.SharedParam{{Key: "password", Type: api.ParamSecret, Default: "hunter2-long"}}}}, &sh)
+	c, _ := a.caseState(t, 3)
+	in := c.CaseContent
+	in.Preconditions[0].Steps = []api.Step{{Kind: api.StepShared, SharedNumber: &sh.Number}}
+	in.Steps = append(in.Steps, api.Step{Kind: api.StepShared, SharedNumber: &sh.Number})
+	a.must(200, "PUT", "/api/projects/CHK/cases/3", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, nil)
+	a.sync(t)
+	if _, code := a.caseState(t, 3); code.Compare != "differs" {
+		t.Fatalf("the extra step must differ: %s", code.Compare)
+	}
+	a.must(202, "POST", "/api/projects/CHK/cases/3/code-update", nil, nil)
+	a.srv.WorkAll(ctx)
+	if n := a.count(t, `select count(*) from ai_suggestions where payload->>'ver_source' = 'code_drift'`); n != 1 {
+		t.Fatalf("the proposal: %d", n)
+	}
+	if n := a.count(t, `select count(*) from ai_suggestions where payload::text like '%hunter2-long%' or payload::text like '%"shared":%'`); n != 0 {
+		t.Fatal("the proposal stores the content of a shared step, with its secret default")
+	}
+	acceptDrift(t, a)
+	if c, _ = a.caseState(t, 3); len(c.Preconditions) != 1 || len(c.Preconditions[0].Steps) != 1 || c.Preconditions[0].Steps[0].SharedNumber == nil {
+		t.Fatalf("the setup step must stay the shared step: %+v", c.Preconditions)
+	}
+}
+
+// acceptDrift accepts the proposal to update a case from the code, when no
+// auto-accept rule accepted it already.
+func acceptDrift(t *testing.T, a *app) {
+	t.Helper()
+	for _, list := range []api.Inbox{a.inbox(t, "CHK", ""), a.inbox(t, "CHK", "done")} {
+		for _, s := range list.Items {
+			if s.Kind != "drift" {
+				continue
+			}
+			if s.Status == "pending" {
+				a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", s.ID), nil, nil)
+			}
+			return
+		}
+	}
+	t.Fatal("no proposal to update the case from the code")
+}

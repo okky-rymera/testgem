@@ -948,8 +948,6 @@ export interface RunCreate {
   split_between: number /* int64 */[];
 }
 /**
- * RunStep is one step of a case as it was when the run started. The steps of
- * a shared step are written out, with the title of the shared step.
  * RunPrecondition is a precondition as a run copied it. Folder is the name of
  * the folder that it came from, "" for a precondition of the case.
  */
@@ -958,6 +956,10 @@ export interface RunPrecondition {
   folder: string;
   steps: RunStep[];
 }
+/**
+ * RunStep is one step of a case as it was when the run started. The steps of
+ * a shared step are written out, with the title of the shared step.
+ */
 export interface RunStep {
   action: string;
   expected: string;

@@ -1,7 +1,7 @@
 import { type Ref, useState } from 'react'
 import { toast } from 'sonner'
 
-import { errorText } from '@/api/client'
+import { ApiError, errorText } from '@/api/client'
 import { useSaveFolderPreconditions } from '@/api/hooks'
 import type { Folder, FolderPrecondition, Precondition } from '@/api/types'
 import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
@@ -39,9 +39,15 @@ export function FolderPreconditions(props: {
   const section = own.length > 0 || props.adding
   if (!section && above.length === 0 && !canEdit) return null
 
+  // The saves run one after the other, each on the newest list. A save that
+  // ends first can move the lines, so a save finds its line by the line that
+  // the person saw at the click, not by its place on the screen.
   function remove(i: number) {
     const gone = own[i]
-    return save((list) => list.filter((_, j) => j !== i)).then(() => {
+    return save((list) => {
+      const at = placeOf(list, gone, i)
+      return at < 0 ? list : list.filter((_, j) => j !== at)
+    }).then(() => {
       toast.success(`Precondition deleted from ${folder.name}`, {
         action: {
           label: 'Undo',
@@ -62,9 +68,14 @@ export function FolderPreconditions(props: {
         hideAdd={own.length === 0}
         ref={props.listRef}
         onNewClosed={props.onAddingEnd}
-        onCommit={(i, text) =>
-          save((list): Precondition[] => (i < list.length ? list.map((p, j) => (j === i ? { ...p, text } : p)) : [...list, { text, steps: [] }]))
-        }
+        onCommit={(i, text) => {
+          const seen = own[i]
+          return save((list): Precondition[] => {
+            if (!seen) return [...list, { text, steps: [] }]
+            const at = found(list, seen, i)
+            return list.map((p, j) => (j === at ? { ...p, text } : p))
+          })
+        }}
         onDelete={remove}
         onSteps={(index) => setSetupOf({ own: true, index })}
       />
@@ -76,7 +87,14 @@ export function FolderPreconditions(props: {
           steps={own[setupOf.index].steps}
           mode={canEdit ? 'folder' : 'read'}
           folderName={folder.name}
-          onDone={(steps) => save((list) => list.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)))}
+          onDone={(steps) => {
+            const seen = own[setupOf.index]
+            const i = setupOf.index
+            return save((list) => {
+              const at = found(list, seen, i)
+              return list.map((p, j) => (j === at ? { ...p, steps } : p))
+            })
+          }}
           onClose={() => setSetupOf(null)}
         />
       )}
@@ -92,4 +110,22 @@ export function FolderPreconditions(props: {
       )}
     </div>
   )
+}
+
+/** The place of the line that the person saw: at its place on the screen, else the nearest line that is the same. -1 when it is gone. */
+function placeOf(list: Precondition[], seen: Precondition, i: number) {
+  const same = (p: Precondition) => p.text === seen.text && JSON.stringify(p.steps) === JSON.stringify(seen.steps)
+  if (list[i] && same(list[i])) return i
+  let best = -1
+  list.forEach((p, j) => {
+    if (same(p) && (best < 0 || Math.abs(j - i) < Math.abs(best - i))) best = j
+  })
+  return best
+}
+
+/** placeOf for a change: a line that another save changed or removed first cannot take this change. */
+function found(list: Precondition[], seen: Precondition, i: number) {
+  const at = placeOf(list, seen, i)
+  if (at < 0) throw new ApiError(409, 'This precondition changed while another change was saved. Look at the list, then make your change again.')
+  return at
 }

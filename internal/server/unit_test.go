@@ -1057,6 +1057,17 @@ func TestComparePre(t *testing.T) {
 		rows[2].Code != nil || rows[2].Case.Action != "The customer has a saved card." || rows[2].Place != 3 {
 		t.Errorf("a line with no precondition, and a precondition with no line: %+v", rows)
 	}
+	// An own precondition with the words of a folder one: the line matches the
+	// folder one, as in preFromBackground, so the own one is the difference and
+	// "Update the case from the code" takes it out.
+	twice := []casePre{{Text: "The shop is open."}, {Text: "The shop is open.", Folder: "Checkout"}}
+	rows = comparePre(twice, []string{"Given the shop is open"})
+	if len(rows) != 2 || rows[0].Folder != "Checkout" || !rows[0].Same || rows[1].Folder != "" || rows[1].Same || !ownPreDiffers(rows) {
+		t.Errorf("a line that an own and a folder precondition both have: %+v", rows)
+	}
+	if got := preFromBackground([]api.Precondition{{Text: "The shop is open."}}, twice, []string{"Given the shop is open"}); len(got) != 0 {
+		t.Errorf("the update must take out the own precondition that repeats the folder one: %+v", got)
+	}
 	// One precondition matches one line only.
 	if allSame(comparePre(pre[:1], []string{"Given the customer has a saved card", "And the customer has a saved card"})) {
 		t.Error("a line two times needs two preconditions")
@@ -1231,6 +1242,23 @@ func TestPrecondSummaryAndEqual(t *testing.T) {
 	}
 	if got := precondSummary(b, a[:1]); got != "removed 2" {
 		t.Errorf("summary of a removal: %q", got)
+	}
+	// One new line at the top is one added line, not a change of each line.
+	top := append([]api.Precondition{{Text: "X.", Steps: []api.Step{}}}, a...)
+	if got := precondSummary(a, top); got != "added 1" {
+		t.Errorf("summary of a new first line: %q", got)
+	}
+	if got := precondSummary(top, a); got != "removed 1" {
+		t.Errorf("summary of a removed first line: %q", got)
+	}
+	words := func(old, cur []string) []lineDiff {
+		return diffLines(len(old), len(cur), func(i, j int) bool { return old[i] == cur[j] })
+	}
+	if got := words([]string{"A", "B", "C"}, []string{"A", "X", "C", "D"}); len(got) != 2 || got[0] != (lineDiff{1, 1}) || got[1] != (lineDiff{-1, 3}) {
+		t.Errorf("a changed line and a new last line: %+v", got)
+	}
+	if got := words([]string{"A", "B"}, []string{"A", "B"}); len(got) != 0 {
+		t.Errorf("the same lines: %+v", got)
 	}
 	if !precondsEqual(a, a) || precondsEqual(a, b) {
 		t.Error("precondsEqual compares the texts")

@@ -657,6 +657,30 @@ test('a folder has preconditions for each case in it, and in the folders inside 
   await expect(own).toContainText('The shop has one product in stock.')
 })
 
+test('two quick deletes in the preconditions of a folder delete the two lines that the person clicked', async ({ page }) => {
+  await api.project('Folder quick delete', 'FQD')
+  const folder = await api.call<{ id: number }>('POST', '/projects/FQD/folders', { name: 'Checkout', parent_id: null, kind: 'case' })
+  const lines = ['The shop is open.', 'The cart has one item.', 'The customer is signed in.'].map((text) => ({ text, steps: [] }))
+  await api.call('PATCH', `/projects/FQD/folders/${folder.id}`, { preconditions: lines, preconditions_rev: 0 })
+  // The first save is slow, so the second click comes while the screen still shows the three lines.
+  let slow = true
+  await page.route(`**/api/projects/FQD/folders/${folder.id}`, async (route) => {
+    if (route.request().method() === 'PATCH' && slow) {
+      slow = false
+      await new Promise((done) => setTimeout(done, 800))
+    }
+    await route.continue()
+  })
+  await page.goto(`/p/FQD/cases?folder=${folder.id}`)
+  const own = page.getByRole('list', { name: 'Preconditions of Checkout' })
+  await own.getByRole('button', { name: 'Delete the precondition “The shop is open.”' }).click()
+  await own.getByRole('button', { name: 'Delete the precondition “The cart has one item.”' }).click()
+  await expect(own.getByRole('listitem')).toHaveCount(1)
+  await page.reload()
+  await expect(own.getByRole('listitem')).toHaveCount(1)
+  await expect(own).toContainText('The customer is signed in.')
+})
+
 test('the history of a case puts a shared step change and a case version in the order of their times', async ({ page }) => {
   await api.project('History Order', 'HOR')
   await api.newCase('HOR', 'Pay with a saved card', [['Pay.', 'The order is confirmed.']])

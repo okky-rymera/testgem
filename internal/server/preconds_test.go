@@ -389,3 +389,107 @@ func TestOldPreconditionsOverTheLimits(t *testing.T) {
 	// One line less is fine.
 	save(200, c.Preconditions[:54])
 }
+
+// "Convert back to steps" writes the lines of a shared step into the setup
+// steps of a folder. The text of a folder is the same for each case in it, and
+// a run fills {name} from the data row of the case. So a {name} that each case
+// has as test data stays, a {name} that no case has gets its default, and a
+// {name} that only some cases have stops the convert: one text cannot be right
+// for all of them.
+func TestConvertSharedStepInFolderKeepsRowValues(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	var card api.SharedStep
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Add a card",
+		Steps:  []api.SharedLine{{Action: "Add the card {card}.", Expected: "It shows."}},
+		Params: []api.SharedParam{{Key: "card", Type: api.ParamText, Default: "visa"}}}}, &card)
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{{Text: "A card is saved.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &card.Number}}}})
+
+	// CHK-1 has the card as test data. CHK-2, in the same folder tree, does not.
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	in := c.CaseContent
+	in.Params = []api.Param{{Key: "card", Type: api.ParamText}}
+	in.Rows = []api.DataRow{{Values: map[string]string{"card": "amex"}}, {Values: map[string]string{"card": "visa"}}}
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, &c)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: &checkout, CaseContent: api.CaseContent{Title: "Pay later",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Pay later."}}}}, nil)
+
+	path := fmt.Sprintf("/api/projects/CHK/shared-steps/%d/inline", card.Number)
+	var e struct{ Error string }
+	if got := a.do("POST", path, nil, &e); got != 409 || !strings.Contains(e.Error, "{card} is test data in CHK-1 but not in CHK-2") ||
+		!strings.Contains(e.Error, "Checkout") {
+		t.Fatalf("a {name} that only some cases have must stop the convert: %d %q", got, e.Error)
+	}
+	if f := folderOf(t, a.client, checkout); f.Preconditions[0].Steps[0].Kind != api.StepShared || f.PreconditionsRev != 1 {
+		t.Fatalf("a refused convert changed the folder: %+v", f.Preconditions)
+	}
+
+	// Each case has the card now: the {name} stays, so each row gets its own card.
+	var c2 api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/2", nil, &c2)
+	in = c2.CaseContent
+	in.Params = []api.Param{{Key: "card", Type: api.ParamText}}
+	in.Rows = []api.DataRow{{Values: map[string]string{"card": "mastercard"}}}
+	a.must(200, "PUT", "/api/projects/CHK/cases/2", api.CaseSave{BaseVersion: c2.Version, CaseContent: in}, nil)
+	a.must(200, "POST", path, nil, nil)
+	if s := folderOf(t, a.client, checkout).Preconditions[0].Steps; len(s) != 1 || s[0].Action != "Add the card {card}." {
+		t.Fatalf("the folder must keep {card} for the rows of the cases: %+v", s)
+	}
+
+	// A folder where no case has the card gets the default, as before.
+	var other api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Refunds", Kind: api.FolderCase}, &other)
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Add a card again",
+		Steps:  []api.SharedLine{{Action: "Add the card {card}."}},
+		Params: []api.SharedParam{{Key: "card", Type: api.ParamText, Default: "visa"}}}}, &card)
+	setFolderPreconds(a.client, 204, other.ID, 0, []api.Precondition{{Text: "A card is saved.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &card.Number}}}})
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: &other.ID, CaseContent: api.CaseContent{Title: "Refund",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Refund."}}}}, nil)
+	a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/shared-steps/%d/inline", card.Number), nil, nil)
+	if s := folderOf(t, a.client, other.ID).Preconditions[0].Steps; len(s) != 1 || s[0].Action != "Add the card visa." {
+		t.Fatalf("a folder where no case has {card} must get the default: %+v", s)
+	}
+}
+
+// The History tab of a case shows the lines that changed in a folder: a new
+// first line is one added line, not a change of each line after it.
+func TestFolderChangeLinesMatchByText(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{{Text: "A.", Steps: []api.Step{}}, {Text: "B.", Steps: []api.Step{}}})
+	setFolderPreconds(a.client, 204, checkout, 1, []api.Precondition{{Text: "X.", Steps: []api.Step{}}, {Text: "A.", Steps: []api.Step{}}, {Text: "B.", Steps: []api.Step{}}})
+	var changes []api.FolderChange
+	a.must(200, "GET", "/api/projects/CHK/cases/1/folder-changes", nil, &changes)
+	if len(changes) != 2 {
+		t.Fatalf("the folder changes: %+v", changes)
+	}
+	if c := changes[0]; c.Summary != "added 1" || len(c.Changes) != 1 || c.Changes[0].Field != "Precondition 1" || c.Changes[0].Old != "" || c.Changes[0].New != "X." {
+		t.Errorf("a new first line: %q %+v", c.Summary, c.Changes)
+	}
+	// A removed line has the place that it had.
+	setFolderPreconds(a.client, 204, checkout, 2, []api.Precondition{{Text: "X.", Steps: []api.Step{}}, {Text: "B.", Steps: []api.Step{}}})
+	a.must(200, "GET", "/api/projects/CHK/cases/1/folder-changes", nil, &changes)
+	if c := changes[0]; c.Summary != "removed 1" || len(c.Changes) != 1 || c.Changes[0].Field != "Precondition 2" || c.Changes[0].Old != "A." || c.Changes[0].New != "" {
+		t.Errorf("a removed line: %q %+v", c.Summary, c.Changes)
+	}
+}
+
+// A rename and a change of the preconditions in one request: the activity log
+// names the folder with its new name.
+func TestFolderRenameAndPreconditionsLogNewName(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	name, rev := "Payment flow", 0
+	list := []api.Precondition{{Text: "The shop is open.", Steps: []api.Step{}}}
+	a.must(204, "PATCH", fmt.Sprintf("/api/projects/CHK/folders/%d", checkout), api.FolderUpdate{Name: &name, Preconditions: &list, PreconditionsRev: &rev}, nil)
+	if n := a.count(t, `select count(*) from activity where text = 'Changed the preconditions of the folder Payment flow'`); n != 1 {
+		t.Errorf("the log must name the folder with its new name: %d", n)
+	}
+}
+
+// A folder of another project is not found, and a delete with its ID reads
+// nothing of that project.
+func TestDeleteFolderOfAnotherProject(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Other", Key: "OTH"}, nil)
+	a.must(404, "DELETE", fmt.Sprintf("/api/projects/OTH/folders/%d", checkout), nil, nil)
+	folderOf(t, a.client, checkout) // still there
+}

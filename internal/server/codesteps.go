@@ -615,19 +615,31 @@ func alignSteps(kind string, testgem, code []api.CodeStep) []api.CodeRow {
 // comparePre puts the preconditions of the case next to the lines of the
 // Background. The order does not count: each line must have the words of one
 // precondition. The rows follow the order of the Background; a precondition
-// that no line has comes last.
+// that no line has comes last. A line matches a precondition of a folder
+// before an own precondition of the case, as in preFromBackground: an own
+// precondition with the words of a folder one repeats it, and "Update the case
+// from the code" can take it out (it never changes a folder).
 func comparePre(pre []casePre, background []string) []api.CodeRow {
 	used := make([]bool, len(pre))
 	rows := []api.CodeRow{}
+	match := func(text string, fromFolder bool) int {
+		for k, p := range pre {
+			if !used[k] && (p.Folder != "") == fromFolder && normCodeStep(p.Text) == normCodeStep(text) {
+				return k
+			}
+		}
+		return -1
+	}
 	for _, l := range background {
 		text := gherkinText(l)
 		row := api.CodeRow{Code: &api.CodeStep{Action: text}}
-		for k, p := range pre {
-			if !used[k] && normCodeStep(p.Text) == normCodeStep(text) {
-				used[k] = true
-				row.Case, row.Folder, row.Same = &api.CodeStep{Action: p.Text}, p.Folder, true
-				break
-			}
+		k := match(text, true)
+		if k < 0 {
+			k = match(text, false)
+		}
+		if k >= 0 {
+			used[k] = true
+			row.Case, row.Folder, row.Same = &api.CodeStep{Action: pre[k].Text}, pre[k].Folder, true
 		}
 		rows = append(rows, row)
 	}

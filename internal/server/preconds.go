@@ -307,10 +307,16 @@ func modelPreconds(ctx context.Context, q querier, projectID, caseID int64, c ap
 	if err != nil {
 		return "", err
 	}
-	if err := attachSharedPreconds(ctx, q, projectID, c.Preconditions); err != nil {
+	// A copy: the content of the shared steps is for the text only, and must
+	// not go back into the case (a proposal stores the case).
+	own := make([]api.Precondition, len(c.Preconditions))
+	for i, p := range c.Preconditions {
+		own[i] = api.Precondition{Text: p.Text, Steps: append([]api.Step{}, p.Steps...)}
+	}
+	if err := attachSharedPreconds(ctx, q, projectID, own); err != nil {
 		return "", err
 	}
-	return precondsForModel(c.Preconditions, folder), nil
+	return precondsForModel(own, folder), nil
 }
 
 // setFolderPreconds replaces the preconditions of a folder. A list with no
@@ -402,13 +408,13 @@ func precondChangeTexts(key string, list []api.Precondition) []string {
 // precondSummary says in a few words what changed.
 func precondSummary(old, cur []api.Precondition) string {
 	added, removed, changed := 0, 0, 0
-	for i := 0; i < max(len(old), len(cur)); i++ {
+	for _, d := range diffLines(len(old), len(cur), func(i, j int) bool { return precondsEqual(old[i:i+1], cur[j:j+1]) }) {
 		switch {
-		case i >= len(old):
+		case d.Old < 0:
 			added++
-		case i >= len(cur):
+		case d.New < 0:
 			removed++
-		case !precondsEqual(old[i:i+1], cur[i:i+1]):
+		default:
 			changed++
 		}
 	}
@@ -423,6 +429,63 @@ func precondSummary(old, cur []api.Precondition) string {
 		parts = append(parts, fmt.Sprintf("removed %d", removed))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// lineDiff is one line that differs between an old and a new list: the place
+// in the old list and in the new list, -1 for a line that the list does not have.
+type lineDiff struct{ Old, New int }
+
+// diffLines gives the lines that differ between an old list of n lines and a
+// new list of m lines. The lines that are the same stay in their order (the
+// longest common list), as alignSteps does for the steps of a test. Between
+// two such lines, the lines that differ are put together in order: a changed
+// line has both places, and a line that one side has more has one. So one new
+// line at the top is one added line, not a change of each line after it.
+func diffLines(n, m int, same func(i, j int) bool) []lineDiff {
+	lcs := make([][]int, n+1)
+	for i := range lcs {
+		lcs[i] = make([]int, m+1)
+	}
+	for i := n - 1; i >= 0; i-- {
+		for j := m - 1; j >= 0; j-- {
+			if same(i, j) {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+	out := []lineDiff{}
+	var onlyOld, onlyNew []int
+	flush := func() {
+		for k := 0; k < max(len(onlyOld), len(onlyNew)); k++ {
+			d := lineDiff{-1, -1}
+			if k < len(onlyOld) {
+				d.Old = onlyOld[k]
+			}
+			if k < len(onlyNew) {
+				d.New = onlyNew[k]
+			}
+			out = append(out, d)
+		}
+		onlyOld, onlyNew = nil, nil
+	}
+	i, j := 0, 0
+	for i < n || j < m {
+		switch {
+		case i < n && j < m && same(i, j) && lcs[i][j] == lcs[i+1][j+1]+1:
+			flush()
+			i, j = i+1, j+1
+		case j >= m || (i < n && lcs[i+1][j] >= lcs[i][j+1]):
+			onlyOld = append(onlyOld, i)
+			i++
+		default:
+			onlyNew = append(onlyNew, j)
+			j++
+		}
+	}
+	flush()
+	return out
 }
 
 // folderPrecondsOf fills the own preconditions of each folder, with the
@@ -547,17 +610,18 @@ func (s *Server) listCaseFolderChanges(w http.ResponseWriter, r *http.Request) {
 		}
 		c.FolderName = names[c.FolderID]
 		c.Changes = []api.FieldChange{}
-		for i := 0; i < max(len(before), len(after)); i++ {
+		for _, d := range diffLines(len(before), len(after), func(i, j int) bool { return before[i] == after[j] }) {
 			var o, n string
-			if i < len(before) {
-				o = before[i]
+			place := d.New
+			if d.Old >= 0 {
+				o = before[d.Old]
 			}
-			if i < len(after) {
-				n = after[i]
+			if d.New >= 0 {
+				n = after[d.New]
+			} else {
+				place = d.Old
 			}
-			if o != n {
-				c.Changes = append(c.Changes, api.FieldChange{Field: fmt.Sprintf("Precondition %d", i+1), Old: o, New: n})
-			}
+			c.Changes = append(c.Changes, api.FieldChange{Field: fmt.Sprintf("Precondition %d", place+1), Old: o, New: n})
 		}
 		return c, nil
 	})

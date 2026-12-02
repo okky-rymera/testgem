@@ -845,8 +845,6 @@ type RunCreate struct {
 	SplitBetween []int64 `json:"split_between"`
 }
 
-// RunStep is one step of a case as it was when the run started. The steps of
-// a shared step are written out, with the title of the shared step.
 // RunPrecondition is a precondition as a run copied it. Folder is the name of
 // the folder that it came from, "" for a precondition of the case.
 type RunPrecondition struct {
@@ -855,6 +853,8 @@ type RunPrecondition struct {
 	Steps  []RunStep `json:"steps"`
 }
 
+// RunStep is one step of a case as it was when the run started. The steps of
+// a shared step are written out, with the title of the shared step.
 type RunStep struct {
 	Action      string `json:"action"`
 	Expected    string `json:"expected"`

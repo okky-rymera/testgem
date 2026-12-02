@@ -256,7 +256,9 @@ CHK-128               (a case by its ID)`}</Block>
               <li>"Duplicate" makes a copy that no case uses.</li>
               <li>
                 "Convert back to steps" (a lead or an admin) writes the steps into each case that uses the shared step, as a new version of the case. Then the shared step goes away.
-                The history of a case still shows its old changes, with no link, because the shared step has no page any more.
+                The history of a case still shows its old changes, with no link, because the shared step has no page any more. A folder whose setup steps use the shared
+                step gets the steps too. A <Code>{'{name}'}</Code> stays when each case in the folder has it as test data, and gets its default when no case has it. When
+                only some cases have it, testgem stops the convert and names a case to fix: one text in the folder cannot be right for all of them.
               </li>
             </ul>
           </>
@@ -478,7 +480,8 @@ J  K           next and previous case
               </li>
               <li>
                 Gherkin: the lines of the <Code>Background</Code> are compared with the preconditions of the case, also the ones from its folders, in any order. A
-                precondition with no line, or a line with no precondition, is a difference. A Playwright test has no Background, so its preconditions are not compared.
+                precondition with no line, or a line with no precondition, is a difference. A line matches a precondition of a folder first: an own precondition with the
+                same words repeats it, and is the difference. A Playwright test has no Background, so its preconditions are not compared.
               </li>
               <li>
                 The steps are compared in their order. A step that only one side has is one difference: the steps after it still match.

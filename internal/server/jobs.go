@@ -895,6 +895,9 @@ ISSUE>>>`, now.String(), p.Text)
 		out.Why += fmt.Sprintf(" The case still differs from the code after this change: the Background has no line for %s. Change the preconditions of the folder, or the Background.",
 			strings.Join(folderGaps, ", "))
 	}
+	// The proposal stores the case with links to its shared steps only: their
+	// content is for the text to the model, and can hold a secret default.
+	next = withoutSharedContent(next)
 	title := fmt.Sprintf("Update %s-%d: %s", key, number, strings.TrimSuffix(out.Summary, "."))
 	return s.addSuggestion(ctx, j.ProjectID, kind, title, out.Why, source, url, model, nil,
 		sugPayload{Type: "update", CaseNumber: number, BaseVersion: version, Content: &next, CodeHash: p.NewHash, VerSource: verSource, Issue: p.Issue,
@@ -929,7 +932,8 @@ func codeStepRules(kind string, steps []api.CodeStep) string {
 
 // preFromBackground gives the own preconditions of a case that follow the
 // Background of its scenario, in the order of the Background. A line that a
-// precondition of a folder has is not an own precondition. A line that an own
+// precondition of a folder has is not an own precondition (the compare in
+// comparePre matches the folders first too). A line that an own
 // precondition has keeps that precondition, with its setup steps. Each other
 // line becomes a new precondition. An own precondition that no line has goes.
 func preFromBackground(own []api.Precondition, pres []casePre, background []string) []api.Precondition {
@@ -974,6 +978,26 @@ func preFromBackground(own []api.Precondition, pres []casePre, background []stri
 		}
 	}
 	return out
+}
+
+// withoutSharedContent gives a copy of the case with no content of a shared
+// step in its steps and setup steps: only the number of the shared step stays.
+func withoutSharedContent(c api.CaseContent) api.CaseContent {
+	strip := func(in []api.Step) []api.Step {
+		out := make([]api.Step, len(in))
+		for i, st := range in {
+			st.Shared = nil
+			out[i] = st
+		}
+		return out
+	}
+	c.Steps = strip(c.Steps)
+	pres := make([]api.Precondition, len(c.Preconditions))
+	for i, p := range c.Preconditions {
+		pres[i] = api.Precondition{Text: p.Text, Steps: strip(p.Steps)}
+	}
+	c.Preconditions = pres
+	return c
 }
 
 // hasOpenWork says if a job or a proposal for the same thing waits already,

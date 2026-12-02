@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -184,6 +185,69 @@ func writeOut(x api.SharedStep, caseParams []api.Param) []api.Step {
 	return out
 }
 
+// folderWriteOutParams says which parameters of the shared step x keep their
+// {name} when x is written out in the setup steps of a folder. The text of a
+// folder is the same for each case in it, and a run fills {name} from the data
+// row of the case. So a parameter keeps its {name} when each case in the folder
+// (and in the folders inside it) has it as test data, and gets its default
+// when no case has it. When only some cases have it, one text cannot be right
+// for all cases, and the convert is refused. A secret parameter, or one with no
+// default, always keeps its {name} (writeOut).
+func folderWriteOutParams(ctx context.Context, tx pgx.Tx, key string, folderID int64, folderName string, x api.SharedStep) ([]api.Param, error) {
+	rows, err := tx.Query(ctx, `
+		with recursive tree as (
+			select id from folders where id = $1
+			union all select f.id from folders f join tree on f.parent_id = tree.id)
+		select c.number, c.current_version_id from test_cases c where c.folder_id in (select id from tree) order by c.number`, folderID)
+	if err != nil {
+		return nil, err
+	}
+	type caseRef struct {
+		number int
+		vid    int64
+	}
+	cases, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (caseRef, error) {
+		var c caseRef
+		return c, row.Scan(&c.number, &c.vid)
+	})
+	if err != nil {
+		return nil, err
+	}
+	has := make([]map[string]bool, len(cases))
+	for i, c := range cases {
+		content, err := loadContent(ctx, tx, c.vid)
+		if err != nil {
+			return nil, err
+		}
+		has[i] = map[string]bool{}
+		for _, prm := range content.Params {
+			has[i][prm.Key] = true
+		}
+	}
+	keep := []api.Param{}
+	for _, prm := range x.Params {
+		with, without := 0, 0
+		for i := range cases {
+			if has[i][prm.Key] {
+				with = i + 1
+			} else {
+				without = i + 1
+			}
+		}
+		switch {
+		case with == 0:
+			// No case has it: the default goes into the text.
+		case without == 0:
+			keep = append(keep, api.Param{Key: prm.Key})
+		case prm.Type != api.ParamSecret && prm.Default != "":
+			return nil, errStatus(http.StatusConflict, fmt.Sprintf(
+				"The folder %s uses this shared step, and {%s} is test data in %s-%d but not in %s-%d. One text in the folder cannot be right for both. Add %s to the test data of %s-%d, or change the setup steps of the folder first.",
+				folderName, prm.Key, key, cases[with-1].number, key, cases[without-1].number, prm.Key, key, cases[without-1].number))
+		}
+	}
+	return keep, nil
+}
+
 // replaceShared writes out each use of the shared step x in a list of steps.
 func replaceShared(in []api.Step, x api.SharedStep, params []api.Param) []api.Step {
 	out := []api.Step{}
@@ -259,7 +323,7 @@ func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Cases = len(numbers)
 		// The setup steps of the preconditions of a folder get the lines too.
-		// A folder has no parameters: each default that is not secret goes into the text.
+		// A folder has no parameters of its own: see folderWriteOutParams.
 		rows, err = tx.Query(ctx, `
 			select f.id, f.name from folders f where f.project_id = $1 and f.id in (
 				select s.folder_id from folder_setup_steps s join shared_steps x on x.id = s.shared_step_id
@@ -284,9 +348,13 @@ func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
+			keep, err := folderWriteOutParams(ctx, tx, p.Key, f.id, f.name, x)
+			if err != nil {
+				return err
+			}
 			list := make([]api.Precondition, len(old))
 			for i, pre := range old {
-				list[i] = api.Precondition{Text: pre.Text, Steps: replaceShared(pre.Steps, x, nil)}
+				list[i] = api.Precondition{Text: pre.Text, Steps: replaceShared(pre.Steps, x, keep)}
 			}
 			if err := setFolderPreconds(ctx, tx, p, f.id, f.name, old, list, currentUser(r).ID); err != nil {
 				return err
