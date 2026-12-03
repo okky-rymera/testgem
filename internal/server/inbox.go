@@ -324,11 +324,15 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		res.FromVersion, res.ToVersion = version, version+1
 
 	case "deleted":
-		err := tx.QueryRow(ctx, `
-			with old as (select id, code_file, code_line from test_cases where project_id = $1 and number = $2 for update)
-			update test_cases c set automation = 'manual', sync_state = 'none', code_file = '', code_line = null, code_hash = '',
-				code_kind = '', code_compare = '', code_steps = '[]', code_background = '[]', code_warning = ''
-			from old where c.id = old.id returning old.code_file, old.code_line`, g.ProjectID, p.CaseNumber).Scan(&res.OldFile, &res.OldLine)
+		var caseID int64
+		err := tx.QueryRow(ctx, `select id, code_file, code_line from test_cases where project_id = $1 and number = $2 for update`,
+			g.ProjectID, p.CaseNumber).Scan(&caseID, &res.OldFile, &res.OldLine)
+		if err == nil {
+			_, err = tx.Exec(ctx, `
+				update test_cases set automation = 'manual', sync_state = 'none', code_file = '', code_line = null, code_hash = '',
+					code_kind = '', code_compare = '', code_steps = '[]', code_background = '[]', code_warning = ''
+				where id = $1`, caseID)
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return res, errStatus(http.StatusConflict, "The case is not there any more. Reject this proposal.")
 		}
@@ -660,8 +664,8 @@ func (s *Server) getInbox(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(r.URL.Query().Get("case")); err == nil {
 		args = append(args, n)
 		where = `g.status = 'pending' and ((g.payload->>'case_number')::int = $2
-			or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(g.payload->'uses') = 'array' then g.payload->'uses' else '[]' end) u
-			           where (u->>'case_number')::int = $2))`
+			or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(g.payload->'uses') = 'array' then g.payload->'uses' else '[]' end) as u(value)
+			           where (u.value->>'case_number')::int = $2))`
 	}
 	rows, err := s.pool.Query(ctx, `
 		select g.id, g.kind, g.title, g.why, g.source, g.source_url, g.model, g.confidence, g.status, g.payload,

@@ -1272,6 +1272,90 @@ export interface AIStatus {
    * Model is the model for most AI tasks. Empty when the AI is off.
    */
   model: string;
+  /**
+   * Embeddings: the search for similar cases works (a provider and a key
+   * are set, the database can store vectors, and the provider is not paused).
+   */
+  embeddings: boolean;
+}
+/**
+ * EmbedSettings is the embedding part of Admin › AI. An embedding is a list
+ * of numbers that holds the meaning of a case, so that testgem can find the
+ * cases that are similar to a text or to another case.
+ */
+export interface EmbedSettings {
+  provider: string; // "" (off), voyage, google
+  model: string;
+  has_key: boolean;
+  key_hint: string; // the last 4 characters of the key
+  /**
+   * DatabaseReady is false when the database cannot store vectors: a
+   * PostgreSQL database with no pgvector extension.
+   */
+  database_ready: boolean;
+  /**
+   * State: off | ok | delayed | paused. Reason says why.
+   */
+  state: string;
+  reason: string;
+  since: string | null;
+  /**
+   * Embedded counts the cases that have an embedding of the model now;
+   * Total counts the cases that need one (not archived).
+   */
+  embedded: number /* int */;
+  total: number /* int */;
+  /**
+   * Refused counts the cases whose text the provider refused. testgem
+   * tries them again when they change, or after a key save or key test.
+   */
+  refused: number /* int */;
+  /**
+   * The tokens and the price of this month (UTC). They do not count
+   * against the monthly limit of the AI.
+   */
+  tokens_this_month: number /* int64 */;
+  spent_usd: number /* float64 */;
+  providers: EmbedProvider[];
+}
+export interface EmbedProvider {
+  id: string;
+  name: string;
+  models: EmbedModel[];
+}
+export interface EmbedModel {
+  id: string;
+  name: string;
+  per_million_usd: number /* float64 */; // price of 1 million tokens
+  recommended: boolean;
+}
+export interface EmbedSettingsUpdate {
+  /**
+   * Provider "" turns the embeddings off. A new provider needs a new key.
+   */
+  provider: string | null;
+  model: string | null; // empty: the recommended model
+  api_key: string | null; // empty text removes the key
+}
+/**
+ * SimilarCase is a case that is near in meaning to a text or to a case.
+ */
+export interface SimilarCase {
+  number: number /* int */;
+  title: string;
+  folder: string;
+  /**
+   * Score is from 0 to 1: 1 is the same meaning.
+   */
+  score: number /* float64 */;
+  draft: boolean;
+}
+export interface SimilarCases {
+  cases: SimilarCase[];
+  /**
+   * Missing counts the cases with no embedding yet: the search cannot find them.
+   */
+  missing: number /* int */;
 }
 export interface TestResult {
   ok: boolean;

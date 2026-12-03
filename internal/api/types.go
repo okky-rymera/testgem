@@ -1132,6 +1132,74 @@ type AIStatus struct {
 	Waiting []string   `json:"waiting"` // the jobs that wait, oldest first
 	// Model is the model for most AI tasks. Empty when the AI is off.
 	Model string `json:"model"`
+	// Embeddings: the search for similar cases works (a provider and a key
+	// are set, the database can store vectors, and the provider is not paused).
+	Embeddings bool `json:"embeddings"`
+}
+
+// EmbedSettings is the embedding part of Admin › AI. An embedding is a list
+// of numbers that holds the meaning of a case, so that testgem can find the
+// cases that are similar to a text or to another case.
+type EmbedSettings struct {
+	Provider string `json:"provider"` // "" (off), voyage, google
+	Model    string `json:"model"`
+	HasKey   bool   `json:"has_key"`
+	KeyHint  string `json:"key_hint"` // the last 4 characters of the key
+	// DatabaseReady is false when the database cannot store vectors: a
+	// PostgreSQL database with no pgvector extension.
+	DatabaseReady bool `json:"database_ready"`
+	// State: off | ok | delayed | paused. Reason says why.
+	State  string     `json:"state"`
+	Reason string     `json:"reason"`
+	Since  *time.Time `json:"since"`
+	// Embedded counts the cases that have an embedding of the model now;
+	// Total counts the cases that need one (not archived).
+	Embedded int `json:"embedded"`
+	Total    int `json:"total"`
+	// Refused counts the cases whose text the provider refused. testgem
+	// tries them again when they change, or after a key save or key test.
+	Refused int `json:"refused"`
+	// The tokens and the price of this month (UTC). They do not count
+	// against the monthly limit of the AI.
+	TokensThisMonth int64           `json:"tokens_this_month"`
+	SpentUSD        float64         `json:"spent_usd"`
+	Providers       []EmbedProvider `json:"providers"`
+}
+
+type EmbedProvider struct {
+	ID     string       `json:"id"`
+	Name   string       `json:"name"`
+	Models []EmbedModel `json:"models"`
+}
+
+type EmbedModel struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	PerMillion  float64 `json:"per_million_usd"` // price of 1 million tokens
+	Recommended bool    `json:"recommended"`
+}
+
+type EmbedSettingsUpdate struct {
+	// Provider "" turns the embeddings off. A new provider needs a new key.
+	Provider *string `json:"provider,omitempty"`
+	Model    *string `json:"model,omitempty"`   // empty: the recommended model
+	APIKey   *string `json:"api_key,omitempty"` // empty text removes the key
+}
+
+// SimilarCase is a case that is near in meaning to a text or to a case.
+type SimilarCase struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Folder string `json:"folder"`
+	// Score is from 0 to 1: 1 is the same meaning.
+	Score float64 `json:"score"`
+	Draft bool    `json:"draft"`
+}
+
+type SimilarCases struct {
+	Cases []SimilarCase `json:"cases"`
+	// Missing counts the cases with no embedding yet: the search cannot find them.
+	Missing int `json:"missing"`
 }
 
 type TestResult struct {

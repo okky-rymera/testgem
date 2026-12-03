@@ -202,15 +202,37 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 
 		// Shared steps, with each version.
 		rows, err = tx.Query(ctx, `
-			select x.number, x.folder_id, x.archived_at is not null,
-			       coalesce((select jsonb_agg(jsonb_build_object('version', v.version, 'created_at', v.created_at, 'summary', v.summary,
-			           'content', jsonb_build_object('title', v.title, 'owner_id', v.owner_id, 'steps', v.steps, 'params', v.params)) order by v.version)
-			           from shared_step_versions v where v.shared_step_id = x.id), '[]')
+			select x.number, x.folder_id, x.archived_at is not null
 			from shared_steps x where x.project_id = $1 order by x.number`, p.ID)
 		if err != nil {
 			return err
 		}
-		if out.Shared, err = pgx.CollectRows(rows, pgx.RowToStructByPos[backupShared]); err != nil {
+		if out.Shared, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (backupShared, error) {
+			x := backupShared{Versions: []backupSharedVersion{}}
+			return x, row.Scan(&x.Number, &x.FolderID, &x.Archived)
+		}); err != nil {
+			return err
+		}
+		sharedAt := map[int]int{}
+		for i, x := range out.Shared {
+			sharedAt[x.Number] = i
+		}
+		rows, err = tx.Query(ctx, `
+			select x.number, v.version, v.created_at, v.summary, v.title, v.owner_id, v.steps, v.params
+			from shared_step_versions v join shared_steps x on x.id = v.shared_step_id
+			where x.project_id = $1 order by x.number, v.version`, p.ID)
+		if err != nil {
+			return err
+		}
+		var number int
+		var v backupSharedVersion
+		if _, err := pgx.ForEachRow(rows, []any{&number, &v.Version, &v.CreatedAt, &v.Summary,
+			&v.Content.Title, &v.Content.OwnerID, &v.Content.Steps, &v.Content.Params}, func() error {
+			x := &out.Shared[sharedAt[number]]
+			x.Versions = append(x.Versions, v)
+			v = backupSharedVersion{}
+			return nil
+		}); err != nil {
 			return err
 		}
 		for _, x := range out.Shared {
@@ -230,15 +252,13 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 		for i := range out.DataSets {
 			maskDataSet(&out.DataSets[i])
 		}
-		var types json.RawMessage
-		if err := tx.QueryRow(ctx, `
-			select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'scope_kind', scope_kind, 'scope_tags', scope_tags,
-			    'scope_folder_ids', scope_folder_ids, 'pass_rule', pass_rule, 'pass_share', pass_share, 'fail_on_high', fail_on_high,
-			    'started_by', started_by, 'branch', branch, 'always_tags', always_tags) order by position, id), '[]')
-			from run_types where project_id = $1 and deleted_at is null`, p.ID).Scan(&types); err != nil {
+		rows, err = tx.Query(ctx, `
+			select id, name, scope_kind, scope_tags, scope_folder_ids, pass_rule, pass_share, fail_on_high, started_by, branch, always_tags, 0, 0
+			from run_types where project_id = $1 and deleted_at is null order by position, id`, p.ID)
+		if err != nil {
 			return err
 		}
-		if err := json.Unmarshal(types, &out.RunTypes); err != nil {
+		if out.RunTypes, err = pgx.CollectRows(rows, pgx.RowToStructByPos[api.RunType]); err != nil {
 			return err
 		}
 

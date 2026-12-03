@@ -341,16 +341,20 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Note the shard. When all shards are in, close and judge the run.
-		var done int
-		if err := tx.QueryRow(ctx, `
-			update runs set
-				shard_total = greatest(shard_total, $2),
-				shards_done = (select array_agg(distinct x) from unnest(shards_done || $3::int) x)
-			where id = $1
-			returning cardinality(shards_done) - greatest(shard_total, $2)`, runID, in.ShardTotal, in.Shard).Scan(&done); err != nil {
+		var total int
+		var shards []int
+		if err := tx.QueryRow(ctx, `select shard_total, shards_done from runs where id = $1 for update`, runID).Scan(&total, &shards); err != nil {
 			return err
 		}
-		if done >= 0 {
+		total = max(total, in.ShardTotal)
+		if !slices.Contains(shards, in.Shard) {
+			shards = append(shards, in.Shard)
+			slices.Sort(shards)
+		}
+		if _, err := tx.Exec(ctx, `update runs set shard_total = $2, shards_done = $3 where id = $1`, runID, total, shards); err != nil {
+			return err
+		}
+		if len(shards) >= total {
 			met, err := ruleMet(ctx, tx, runID)
 			if err != nil {
 				return err

@@ -143,10 +143,12 @@ func (s *Server) weekFacts(ctx context.Context, projectID int64) (string, error)
 
 	// The failures of these runs, by cause, with the names of the cases.
 	rows, err = s.pool.Query(ctx, `
-		select coalesce(rr.failure_label, 'no cause yet'), count(*), string_agg(distinct i.title, '; ')
-		from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
-		where x.project_id = $1 and `+runOfWeek("x")+` and rr.status = 'failed'
-		group by 1 order by 2 desc`, projectID)
+		select label, sum(n)::int, string_agg(title, '; ' order by title)
+		from (select coalesce(rr.failure_label, 'no cause yet') as label, i.title, count(*) as n
+		      from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
+		      where x.project_id = $1 and `+runOfWeek("x")+` and rr.status = 'failed'
+		      group by 1, 2) d
+		group by label order by 2 desc, 1`, projectID)
 	if err != nil {
 		return "", err
 	}

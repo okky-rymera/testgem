@@ -1,4 +1,5 @@
-// Local stand-ins for the two outside services of testgem: the Claude API and
+// Local stand-ins for the outside services of testgem: the Claude API, the
+// embedding APIs of Voyage AI and Gemini (on the port of the Claude API), and
 // the GitHub API. The e2e tests point the test server to these addresses, so
 // no real key or token is necessary.
 //
@@ -143,6 +144,36 @@ function findRequired(body) {
   return Array.isArray(schema?.required) ? schema.required : []
 }
 
+// ---- Embeddings (Voyage AI and Gemini, on the port of the Claude API) ------
+
+const embeds = { requests: [] }
+
+/** A vector of the words of the text, so that texts with the same words are near. */
+function wordVector(text) {
+  const v = new Array(64).fill(0)
+  v[0] = 0.01
+  for (const w of String(text).toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (w.length < 3) continue
+    v[1 + (parseInt(createHash('md5').update(w).digest('hex').slice(0, 8), 16) % 63)]++
+  }
+  const n = Math.hypot(...v)
+  return v.map((x) => x / n)
+}
+
+function embedRequest(req, url, body) {
+  const key = String(req.headers['x-goog-api-key'] || String(req.headers.authorization || '').replace(/^Bearer /, ''))
+  if (url.pathname === '/v1/embeddings') {
+    const texts = Array.isArray(body.input) ? body.input : [body.input]
+    embeds.requests.push({ key, provider: 'voyage', model: body.model, texts, query: body.input_type === 'query' })
+    if (key.includes('wrong')) return [401, { detail: 'Provided API key is invalid.' }]
+    return [200, { object: 'list', data: texts.map((t, index) => ({ object: 'embedding', embedding: wordVector(t), index })), model: body.model, usage: { total_tokens: texts.length * 10 } }]
+  }
+  const texts = (body.requests || []).map((r) => r.content?.parts?.[0]?.text || '')
+  embeds.requests.push({ key, provider: 'google', model: url.pathname, texts })
+  if (key.includes('wrong')) return [400, { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }]
+  return [200, { embeddings: texts.map((t) => ({ values: wordVector(t) })), usageMetadata: { promptTokenCount: texts.length * 10 } }]
+}
+
 const aiServer = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
   const body = await readBody(req)
@@ -152,6 +183,11 @@ const aiServer = http.createServer(async (req, res) => {
     return send(res, 200, { mode: ai.mode })
   }
   if (url.pathname === '/__requests') return send(res, 200, ai.requests)
+  if (url.pathname === '/__embeddings') return send(res, 200, embeds.requests)
+  if (req.method === 'POST' && (url.pathname === '/v1/embeddings' || url.pathname.endsWith(':batchEmbedContents'))) {
+    const [status, answer] = embedRequest(req, url, body)
+    return send(res, status, answer)
+  }
   if (req.method === 'POST' && url.pathname === '/v1/messages') {
     const key = String(req.headers['x-api-key'] || String(req.headers.authorization || '').replace(/^Bearer /, ''))
     if (process.env.E2E_AI_RAW) console.log('headers', req.headers)

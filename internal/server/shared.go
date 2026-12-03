@@ -74,6 +74,9 @@ func insertSharedVersion(ctx context.Context, tx pgx.Tx, id int64, version int, 
 		return err
 	}
 	// Each case that uses the shared step has other steps now.
+	if err := markSharedStale(ctx, tx, id); err != nil {
+		return err
+	}
 	return recheckShared(ctx, tx, id)
 }
 
@@ -87,7 +90,7 @@ const usedIn = `(select count(distinct c.id) from test_cases c
 func (s *Server) listShared(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
 		select x.number, v.title, x.folder_id, x.review_state, jsonb_array_length(v.steps), `+usedIn+`, u.id, u.name,
-		       coalesce((select array_agg(p->>'key' order by o) from jsonb_array_elements(v.params) with ordinality as e(p, o)), '{}'),
+		       v.params,
 		       v.created_at, v.author_kind = 'ai', a.id, a.name
 		from shared_steps x join shared_step_versions v on v.id = x.current_version_id
 		left join users u on u.id = v.owner_id
@@ -101,8 +104,16 @@ func (s *Server) listShared(w http.ResponseWriter, r *http.Request) {
 		var x api.SharedSummary
 		var ownerID, authorID *int64
 		var ownerName, authorName *string
+		var params []struct {
+			Key string `json:"key"`
+		}
 		err := row.Scan(&x.Number, &x.Title, &x.FolderID, &x.ReviewState, &x.StepCount, &x.UsedIn, &ownerID, &ownerName,
-			&x.Params, &x.UpdatedAt, &x.ByAI, &authorID, &authorName)
+			&params, &x.UpdatedAt, &x.ByAI, &authorID, &authorName)
+		// The names of the parameters, in their order.
+		x.Params = make([]string, len(params))
+		for i, p := range params {
+			x.Params[i] = p.Key
+		}
 		if ownerID != nil {
 			x.Owner = &api.UserRef{ID: *ownerID, Name: *ownerName}
 		}

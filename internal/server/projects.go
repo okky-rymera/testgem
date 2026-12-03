@@ -349,7 +349,11 @@ func projectHealth(last *api.ProjectLastRun, noCause int) string {
 // projectCards reads what the cards of the list of projects show, for one member.
 func (s *Server) projectCards(ctx context.Context, userID int64) (map[int64]api.ProjectCard, error) {
 	rows, err := s.pool.Query(ctx, `
-		select p.id, lr.number, lr.name, lr.closed_at, lr.rule_met, lr.passed, lr.counted, lr.no_cause,
+		select p.id, x.number, x.name, x.closed_at, x.rule_met,
+		       (select count(*) from run_items i where i.run_id = x.id and `+itemStatus+` = 'passed'),
+		       (select count(*) from run_items i where i.run_id = x.id and `+itemStatus+` <> 'skipped'),
+		       (select count(*) from run_results rr join run_items i on i.id = rr.run_item_id
+		        where i.run_id = x.id and rr.status = 'failed' and rr.failure_label is null),
 		       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null),
 		       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null and c.automation = 'automated'),
 		       (select count(*) from test_cases c where c.project_id = p.id and c.archived_at is null and `+flakyCase+`),
@@ -361,13 +365,8 @@ func (s *Server) projectCards(ctx context.Context, userID int64) (map[int64]api.
 		                   where x.project_id = p.id and x.status = 'open' and i.assignee_id = $1)
 		        or exists (select 1 from project_members m where m.project_id = p.id and m.user_id = $1))
 		from projects p
-		left join lateral (
-			select x.number, x.name, x.closed_at, x.rule_met,
-			       (select count(*) from run_items i where i.run_id = x.id and `+itemStatus+` = 'passed') as passed,
-			       (select count(*) from run_items i where i.run_id = x.id and `+itemStatus+` <> 'skipped') as counted,
-			       (select count(*) from run_results rr join run_items i on i.id = rr.run_item_id
-			        where i.run_id = x.id and rr.status = 'failed' and rr.failure_label is null) as no_cause
-			from runs x where x.project_id = p.id and x.status = 'closed' order by x.number desc limit 1) lr on true`, userID)
+		-- x is the last closed run of the project.
+		left join runs x on x.id = (select y.id from runs y where y.project_id = p.id and y.status = 'closed' order by y.number desc limit 1)`, userID)
 	if err != nil {
 		return nil, err
 	}

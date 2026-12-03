@@ -3,6 +3,7 @@
 
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { type APIRequestContext, type Browser, expect, type Page, request } from '@playwright/test'
 
@@ -88,6 +89,11 @@ export class Api {
   aiSettings(patch: Partial<T.AISettingsUpdate>) {
     return this.call<T.AISettings>('PATCH', '/admin/ai', patch)
   }
+
+  /** Changes the embedding settings of the install. */
+  embedSettings(patch: Partial<T.EmbedSettingsUpdate>) {
+    return this.call<T.EmbedSettings>('PATCH', '/admin/embeddings', patch)
+  }
 }
 
 export type ReportedTest = { title: string; tags?: string[]; status: 'passed' | 'failed' | 'flaky' | 'skipped'; error?: string; file?: string; line?: number }
@@ -129,15 +135,37 @@ export async function sendReport(key: string, token: string, tests: ReportedTest
   return JSON.parse(text)
 }
 
+/** The tests run on PostgreSQL with E2E_DB=postgres (make e2e-postgres), else on SQLite. */
+export const onPostgres = process.env.E2E_DB === 'postgres'
+
 /**
  * Runs SQL on the test database. Use it only for a state that no screen and
- * no API can make, for example "this AI task can try again now".
+ * no API can make, for example "this AI task can try again now". sqlite is
+ * the statement for SQLite, when it differs. The answer is one line for each
+ * row, with | between the columns, as psql -At gives it.
  */
-export function sql(statement: string) {
-  return execFileSync('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'testgem', '-d', 'testgem_e2e', '-v', 'ON_ERROR_STOP=1', '-qAt', '-c', statement], {
-    cwd: path.resolve(import.meta.dirname, '../..'),
-    encoding: 'utf8',
-  }).trim()
+export function sql(statement: string, sqlite = statement) {
+  if (onPostgres) {
+    return execFileSync('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'testgem', '-d', 'testgem_e2e', '-v', 'ON_ERROR_STOP=1', '-qAt', '-c', statement], {
+      cwd: path.resolve(import.meta.dirname, '../..'),
+      encoding: 'utf8',
+    }).trim()
+  }
+  const db = new DatabaseSync(path.resolve(import.meta.dirname, '../.data/testgem.db'))
+  try {
+    db.exec('pragma busy_timeout = 10000')
+    const stmt = db.prepare(sqlite)
+    if (stmt.columns().length === 0) {
+      stmt.run()
+      return ''
+    }
+    return stmt
+      .all()
+      .map((row) => Object.values(row).join('|'))
+      .join('\n')
+  } finally {
+    db.close()
+  }
 }
 
 async function post(url: string, data: unknown) {
@@ -154,6 +182,12 @@ export const fakeAI = {
   /** What testgem sent to the model. */
   requests: async (): Promise<{ key: string; model: string; system: string; user: string; required: string[]; images: number }[]> =>
     (await fetch(`${aiStandIn}/__requests`)).json(),
+}
+
+/** The embedding stand-in (Voyage AI and Gemini), on the port of the Claude API. A key with "wrong" in it is refused. */
+export const fakeEmbeddings = {
+  /** What testgem sent. model is the model of Voyage, or the path of the Gemini call. */
+  requests: async (): Promise<{ key: string; provider: string; model: string; texts: string[]; query?: boolean }[]> => (await fetch(`${aiStandIn}/__embeddings`)).json(),
 }
 
 export type FakeIssue = { number: number; title: string; body?: string; label?: string; state?: 'open' | 'closed' }

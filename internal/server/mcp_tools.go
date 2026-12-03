@@ -28,6 +28,7 @@ Secret values:
 - A secret value in other text shows as "[secret]". When you save a case, a shared step, a data set or a folder, a text that you send back unchanged keeps its stored text. testgem refuses a changed or new text that contains "[secret]", and each other write that contains it.
 
 Analysis:
+- find_similar_cases gives the cases with the nearest meaning to a text or to a case, when the embeddings are on. Use it first to find duplicates.
 - To find duplicate or weak cases, read the cases with list_cases (pages of up to 200: use "limit" and "offset"), then get_case for the cases that you want to compare.
 - get_case_results, get_case_code, get_automation and get_overview give results, test code and health.
 
@@ -124,6 +125,14 @@ var mcpTools = []mcpTool{
 	// ---- cases -------------------------------------------------------------
 	{name: "list_cases", method: mGet, path: "/projects/{key}/cases", query: caseListQuery,
 		desc: "List the cases of a project, one page at a time, with the total. Each case has its number, title, priority, tags, folder, owner and states. Use get_case for the steps."},
+	{name: "find_similar_cases", method: mGet, path: "/projects/{key}/cases/similar",
+		query: []mcpQuery{
+			{name: "q", desc: "A text: find the cases whose meaning is near it. Give q or case, not both."},
+			{name: "case", desc: "A case number: find the cases whose meaning is near this case."},
+			{name: "limit", desc: "How many cases (1 to 50, default 10)."},
+			{name: "drafts", desc: `"1": include the AI drafts.`, enum: []string{"1"}},
+		},
+		desc: "Find the cases with the nearest meaning to a text or to a case, nearest first, with a score from 0 to 1 (1: the same meaning). Use it to find duplicates, or the cases about a feature. It uses embeddings: an admin turns them on in Admin › AI. missing counts the cases with no embedding yet."},
 	{name: "get_case_counts", method: mGet, path: "/projects/{key}/case-counts",
 		desc: "Count the cases of a project for each folder and state."},
 	{name: "get_case", method: mGet, path: "/projects/{key}/cases/{number}",
@@ -316,6 +325,9 @@ var mcpNotOffered = map[string]string{
 	"PATCH /api/admin/ai":                 "admin work: the Claude key",
 	"POST /api/admin/ai/test":             "admin work: the Claude key",
 	"POST /api/admin/ai/jobs/{id}/retry":  "admin work",
+	"GET /api/admin/embeddings":           "admin work: the embedding key",
+	"PATCH /api/admin/embeddings":         "admin work: the embedding key",
+	"POST /api/admin/embeddings/test":     "admin work: the embedding key",
 	"GET /api/admin/github":               "admin work: the GitHub token",
 	"PATCH /api/admin/github":             "admin work: the GitHub token",
 	"GET /api/admin/activity":             "admin work: the audit log",

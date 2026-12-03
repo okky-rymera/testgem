@@ -11,6 +11,8 @@ import type {
   AuditPage,
   AISettings,
   AISettingsUpdate,
+  EmbedSettings,
+  EmbedSettingsUpdate,
   AIStatus,
   Automation,
   AutomationRating,
@@ -778,6 +780,31 @@ export function useAIActions() {
     update: useMutation({ mutationFn: (in_: Partial<AISettingsUpdate>) => api<AISettings>('PATCH', '/admin/ai', in_), onSuccess: done }),
     test: useMutation({ mutationFn: () => api<TestResult>('POST', '/admin/ai/test'), onSuccess: () => done() }),
     retry: useMutation({ mutationFn: (id: number) => api<AISettings>('POST', `/admin/ai/jobs/${id}/retry`), onSuccess: done }),
+  }
+}
+
+/** The embeddings of Admin › AI. Asks again often while testgem makes embeddings, so the count moves. */
+export const useEmbedSettings = () =>
+  useQuery({
+    queryKey: ['embed-settings'],
+    queryFn: () => api<EmbedSettings>('GET', '/admin/embeddings'),
+    refetchInterval: (q) => {
+      const s = q.state.data
+      return s && s.has_key && s.state !== 'paused' && s.embedded + s.refused < s.total ? 3_000 : 20_000
+    },
+  })
+
+export function useEmbedActions() {
+  const qc = useQueryClient()
+  const done = (s?: EmbedSettings) => {
+    if (s) qc.setQueryData(['embed-settings'], s)
+    else qc.invalidateQueries({ queryKey: ['embed-settings'] })
+    qc.invalidateQueries({ queryKey: ['ai-status'] })
+    qc.invalidateQueries({ queryKey: ['activity'] })
+  }
+  return {
+    update: useMutation({ mutationFn: (in_: Partial<EmbedSettingsUpdate>) => api<EmbedSettings>('PATCH', '/admin/embeddings', in_), onSuccess: done }),
+    test: useMutation({ mutationFn: () => api<TestResult>('POST', '/admin/embeddings/test'), onSuccess: () => done() }),
   }
 }
 

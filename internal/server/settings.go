@@ -45,6 +45,10 @@ type aiState struct {
 	State  string     `json:"state"`
 	Reason string     `json:"reason"`
 	Since  *time.Time `json:"since"`
+	// The embeddings only: while delayed, testgem calls the provider again
+	// at RetryAt. Tries counts the busy answers in a row.
+	RetryAt *time.Time `json:"retry_at,omitempty"`
+	Tries   int        `json:"tries,omitempty"`
 }
 
 // The tasks that can have a model of their own.
@@ -239,6 +243,11 @@ func (s *Server) aiStatus(ctx context.Context, viewer int64) (api.AIStatus, erro
 		return api.AIStatus{}, err
 	}
 	out := api.AIStatus{State: c.State, Reason: c.Reason, Since: c.Since, Waiting: []string{}}
+	ec, est, err := s.embedConfig(ctx, s.pool)
+	if err != nil {
+		return out, err
+	}
+	out.Embeddings = s.embedReady(ec, est)
 	if c.KeyEnc == "" {
 		out.State, out.Reason, out.Since = "off", "", nil
 	} else {
@@ -313,11 +322,17 @@ func (s *Server) getAIStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// monthStart is the start of the calendar month of t, in UTC.
+func monthStart(t time.Time) time.Time {
+	t = t.UTC()
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
 // spentThisMonth gives the AI cost of this calendar month, in total and by task.
 func (s *Server) spentThisMonth(ctx context.Context) (float64, map[string]float64, error) {
 	rows, err := s.pool.Query(ctx, `
 		select case when kind = 'triage_run' then 'triage' else 'draft' end, sum(cost_usd)::float8
-		from ai_jobs where created_at >= date_trunc('month', now()) group by 1`)
+		from ai_jobs where created_at >= $1 group by 1`, monthStart(time.Now()))
 	if err != nil {
 		return 0, nil, err
 	}

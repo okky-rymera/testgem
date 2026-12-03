@@ -33,11 +33,18 @@ func run() error {
 	defer stop()
 
 	cfg := config.Load()
+	if cfg.DatabaseDefault {
+		_, file, _ := db.Parse(cfg.DatabaseURL)
+		if err := db.CheckNewDefault(ctx, file, db.OldDefaultURL); err != nil {
+			return err
+		}
+	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	slog.Info("database", "at", db.Where(cfg.DatabaseURL), "vectors", pool.Vectors())
 
 	box, err := secret.Open(cfg.SecretKey, cfg.DataDir)
 	if err != nil {

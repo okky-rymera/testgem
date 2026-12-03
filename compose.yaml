@@ -1,7 +1,9 @@
-# Local development database. The app itself runs on the host.
+# Local PostgreSQL, for the tests on PostgreSQL and for an app with a
+# postgres:// address. The app itself runs on the host. The image has the
+# pgvector extension, for the vector search of the AI.
 services:
   db:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: testgem
       POSTGRES_PASSWORD: testgem

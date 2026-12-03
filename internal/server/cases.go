@@ -579,13 +579,20 @@ func caseNumber(r *http.Request) int {
 
 func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
-		select distinct t from test_cases c join case_versions v on v.id = c.current_version_id, unnest(v.tags) t
-		where c.project_id = $1 and c.archived_at is null order by t`, currentProject(r).ID)
+		select v.tags from test_cases c join case_versions v on v.id = c.current_version_id
+		where c.project_id = $1 and c.archived_at is null`, currentProject(r).ID)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	lists, err := pgx.CollectRows(rows, pgx.RowTo[[]string])
+	// Each tag one time, in order.
+	out := []string{}
+	for _, l := range lists {
+		out = append(out, l...)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
 	if err != nil {
 		fail(w, r, err)
 		return

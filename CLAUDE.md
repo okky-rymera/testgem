@@ -13,11 +13,14 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 5. GitHub with a personal token: issue links, sync of issues and test code, bug filing.
 6. Test code and steps (2026-12-01): the test folders and the branch of a project, the `@KEY-n` tags in Playwright tests and Gherkin scenarios, the compare of the steps of the code with the steps of the case, "Update the case from the code".
 7. Preconditions (2026-12-02): a list of states with optional setup steps, for a case and for a folder, and the marks "met" and "not met" in a run.
+8. Two databases and embeddings (2026-12-03, branch `feat/sqlite-vectors`): SQLite (the default) or PostgreSQL, both with vector search; embeddings of Voyage AI or Google Gemini, or none. The owner approved the design of the Embeddings card of Admin › AI (canvas version 98), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
 - A real MCP client such as Claude Code. The tests use the client of the official Go SDK (`modelcontextprotocol/go-sdk`) against the real server.
 - The Claude API. No key was available. The request shape comes from `anthropic-sdk-go/v2`. This also covers the image blocks of "Send screenshots to the model".
+- The embedding APIs of Voyage AI and Google Gemini. No key was available. The request shapes come from their REST references (read on 2026-12-03). The Gemini reference puts `outputDimensionality` and `taskType` inside `embedContentConfig`; a guide example of Google puts `output_dimensionality` at the top. testgem follows the reference, and accepts any vector size that comes back.
+- A PostgreSQL service with pgvector other than the Docker image `pgvector/pgvector:pg17` (Supabase, Neon, RDS).
 - The GitHub API. No token was available. (The answer shapes of the commit, file list and file content calls of the test code sync were checked once on a public sample repository with no token, on 2026-12-01.)
 - "Continue with GitHub" sign-in. It needs a GitHub OAuth app.
 
@@ -39,22 +42,24 @@ These are in the design, are not in that list, and are not built:
 ```sh
 ./start.sh      # start all: database, build when the code changed, server on :8787
 ./start.sh dev  # the same in development mode, with live reload on :5173
-make db        # start PostgreSQL in Docker on port 5433, and make the test database
+make db        # start PostgreSQL (with pgvector) in Docker on port 5433, and make the test database
 make dev-api   # Go server on :8787 (API only)
 make dev-web   # screens with live reload on :5173, /api goes to :8787
 make types     # make web/src/api/types.ts again from internal/api/types.go
 make build     # one program file with the screens inside: bin/testgem
-make test      # Go tests (need `make db`), the TypeScript check, and the reporter tests (Node)
+make test      # Go tests on SQLite, then the server and db tests on PostgreSQL (need `make db`), the TypeScript check, the reporter tests
+TESTGEM_TEST_DB=postgres go test ./internal/server -count=1   # the server tests on PostgreSQL
 make lint
 go test ./internal/server -run TestCaseVersions -count=1   # one test
-make e2e                    # browser tests (Playwright) of the whole app, in e2e/
+make e2e                    # browser tests (Playwright) of the whole app on SQLite, in e2e/
+make e2e-postgres           # the same on PostgreSQL (needs `make db`)
 make e2e ARGS=03-cases      # one file of the browser tests
 ```
 
 The browser tests (`e2e/`):
 
-- `make e2e` builds the app and starts it on port 8788 with its own database (`testgem_e2e`, emptied at each start) and its own data folder (`e2e/.data`). The normal database and `data/` stay untouched.
-- The Claude API and the GitHub API are local stand-ins (`e2e/standins/server.mjs`, ports 8790 and 8791). A test controls them with `fakeAI` and `fakeGitHub` from `e2e/tests/lib.ts`.
+- `make e2e` builds the app and starts it on port 8788 with its own data folder (`e2e/.data`, emptied at each start) and its own SQLite file in it. `make e2e-postgres` uses the database `testgem_e2e` (emptied at each start). The normal database and `data/` stay untouched. A test that reads the database uses `sql(postgres, sqlite)` of `lib.ts`, with a statement for each database when they differ.
+- The Claude API and the GitHub API are local stand-ins (`e2e/standins/server.mjs`, ports 8790 and 8791). A test controls them with `fakeAI` and `fakeGitHub` from `e2e/tests/lib.ts`. The embedding APIs of Voyage AI and Gemini are on the port of the Claude API (`/v1/embeddings`, `:batchEmbedContents`; `/__embeddings` lists what testgem sent). A key with "wrong" in it is refused.
 - The tests run one after the other (one server, one AI queue). Each test makes its own project with its own key. The files have numbers because the AI key and the GitHub token are settings of the whole install: `07-ai` and `08-github` run last and remove them at the end.
 - A test finds elements by role and visible label. There are no `data-testid` attributes. Give a new control a label.
 - After a change in `web/src`, build again before the tests (`make e2e` does it). The tests use `bin/testgem`, not the dev server.
@@ -72,9 +77,16 @@ The `data` folder also holds the uploaded files (`data/attachments`). Its defaul
 
 Never run `sudo` here. PostgreSQL runs in Docker for this reason; do not start the system service.
 
+The database is `TESTGEM_DATABASE_URL`: `postgres://…` for PostgreSQL, or `sqlite:path` for SQLite. With no value, testgem uses the SQLite file `testgem.db` in the data folder. Before 2026-12-03 no value meant the PostgreSQL of `compose.yaml`. So, with no value and no SQLite file yet, testgem stops with a message when that PostgreSQL holds an install with members (`db.CheckNewDefault`, called in `cmd/testgem`); an empty install would let the first visitor make the admin. `./start.sh` starts that PostgreSQL first when its Docker volume is there. The log names the database at each start (`db.Where`, with no password). `./start.sh` starts Docker only for a PostgreSQL address on this machine. testgem has no tool that moves data from one database to the other (owner, 2026-12-03).
+
+On Supabase, use the direct address or the session pooler (port 5432), not the transaction pooler (port 6543). The transaction pooler does not keep prepared statements (pgx uses them), and it does not keep the session advisory locks of `pool.Lock`. Source: https://supabase.com/docs/guides/troubleshooting/disabling-prepared-statements-qL8lEL. Not tried against Supabase.
+
 ## Architecture
 
-- `cmd/testgem` starts the server. `internal/db` opens the pool and applies the SQL files in `internal/db/migrations` (goose, embedded) at each start.
+- `cmd/testgem` starts the server. `internal/db` opens the database and applies the SQL files of its kind (goose, embedded) at each start: `migrations/postgres` (0001 to now) or `migrations/sqlite` (`0029_base.sql` is the whole schema after PostgreSQL 0029). Each new migration needs a file in both folders, with the same number and name (`TestMigrationFilesAreInSequence`). `TestSchemasMatch` compares the columns of the two schemas.
+- Both databases give the interface `db.DB`, with the types of pgx (`pgx.Tx`, `pgx.Rows`), so the server has one set of queries, written for PostgreSQL. On SQLite, `translate.go` rewrites the PostgreSQL words that SQLite does not know (casts, intervals, `= any($1)`, `ilike`, `for update`, `update t x`, `extract(epoch …)`, `jsonb_*` functions). It refuses a form that it cannot rewrite, with a clear error: `distinct on`, `lateral`, `unnest`, `date_trunc`, `generate_series`, advisory locks, `&&`, `@>`. Write such a query in a form that both accept, or ask `pool.Kind()`. Advisory locks are `pool.Lock` and `pool.TxLock`.
+- SQLite (`sqlite.go`, `modernc.org/sqlite`, pure Go): WAL, one writer connection (each write transaction waits for the one before it, up to `db.WriteWait`), and up to 8 reader connections that never wait for a write. Times are UTC text (`db.TimeFormat`), lists and objects are JSON text. A RETURNING may name only the table that the statement changes. Do not hold a write transaction during a call to an outside service: on SQLite it stops each other write.
+- Vectors: sqlite-vec on SQLite (`modernc.org/sqlite/vec`), pgvector on PostgreSQL. testgem adds the extension and the column `embeddings.vec` at start when it can (`addVectorColumn`); without it, `pool.Vectors()` is false and the embeddings are off. Use `Kind().VectorParam(n)` and `Kind().CosineDistance(a, b)` for the vector SQL; a vector goes as JSON text (`db.VectorText`).
 - `internal/server` is the HTTP API (chi + pgx, hand-written SQL, no ORM). One file for each area: `auth.go`, `tokens.go`, `projects.go`, `cases.go`, `case_views.go`, `search.go`, `datasets.go`, `shared.go`, `runs.go`, `playwright.go`, `settings.go`, `jobs.go`, `inbox.go`, `sync.go`, `code_sync.go`, `codesteps.go`, `code_views.go`, `overview.go`, `preconds.go`. Routes and role guards are in `server.go`.
 - A request signs in with the session cookie (browser) or with `Authorization: Bearer tgm_…` (API token, acts as its member).
 - Access to a project is decided in one place: `loadProject` (`projects.go`, with `access.go`). It gives 404 to a member who cannot open the project, and it puts the member in the request with the role for that project. So `requireRole` and `currentUser(r).Role` inside `/api/projects/{key}` are the project role. `installRole(r)` is the role of the install. A route that is not below `/api/projects/{key}` and shows project data must check the access itself (`canOpen`, `canOpenProject`, `roleIn`): the list of projects, the two `/attachments/{id}` routes, the key check, the AI status. `TestClosedProjectHidesEachRoute` walks the router and tries each project route as a non-member.
@@ -90,7 +102,7 @@ Never run `sudo` here. PostgreSQL runs in Docker for this reason; do not start t
 - `web/` is the React app (Vite, Tailwind 4, shadcn/ui, TanStack Query, React Router). `web/src/api/hooks.ts` holds all server calls. `web/embed.go` puts `web/dist` into the Go program.
 - The server refuses JSON with unknown fields. A screen must send the exact request shape.
 - A handler returns `errField(...)` or `errStatus(...)` for a message that the person can read. All other errors go to the log and show a general message.
-- Tests in `internal/server/server_test.go` run the real HTTP handler on a real database (`testgem_test`). They drop and make the schema again for each test. Do not add mocks of the database.
+- Tests in `internal/server/server_test.go` run the real HTTP handler on a real database: a new SQLite file for each test, or with `TESTGEM_TEST_DB=postgres` the database `testgem_test` (they drop and make the schema again for each test). A trigger or another SQL of a test that differs between the databases uses `dialect(pg, sqlite)`. Do not add mocks of the database.
 - Unit tests: `internal/server/unit_test.go` (the small functions of the server, with no database), and one `_test.go` file in each of `internal/ai`, `internal/github`, `internal/secret`, `internal/config` and `internal/db`. The AI and GitHub tests use a local HTTP server (`httptest`), never the real service. The `internal/db` test makes its own database (`testgem_db_unit`) and removes it, because the server tests empty `testgem_test` at the same time.
 - `reporter/index.test.js` holds the unit tests of the reporter (`node --test`, no dependency). A local HTTP server stands in for testgem.
 
@@ -130,7 +142,7 @@ Do not change the code of a screen before step 3. A screenshot of the built scre
 
 - **Audience:** one team on its own server. One company per install. No billing, no plans, no sign-up for other companies.
 - **Backend:** one Go server.
-- **Database:** PostgreSQL.
+- **Database:** PostgreSQL. Since 2026-12-03 also SQLite, chosen by the database address (owner).
 - **Screens:** a separate JavaScript app (React, Tailwind, shadcn/ui) that talks to the Go server. Go does not render the pages.
 - **Features:** projects, test cases with steps and data rows, shared steps, manual runs, run reports, Playwright results, and the AI inbox.
 - **Playwright:** a small JavaScript reporter package sends results to testgem. testgem also reads the code repository, so that it can show when a test changed but its case did not. testgem does not write to the repository.
@@ -367,3 +379,19 @@ These rules affect the data model across many screens.
 - **Run types:** each project defines run types (for example Nightly, Smoke, Regression). A run type sets which cases run and the pass rule. A run keeps the pass rule that was in effect when it was judged.
 - **Case fields:** automated or manual, AI draft or accepted, and in sync or drifted are separate fields. The design shows them in one "Status" column, but they can overlap.
 - **One name per concept:** failure labels are "Product bug", "Test issue", "Environment". The design uses "Test issue" and "Test problem" for the same label; use "Test issue".
+
+## Decisions from 2026-12-03 (owner confirmed): two databases and embeddings
+
+- testgem runs on PostgreSQL (also a service such as Supabase) or on SQLite. Both have vector search. On SQLite the writes wait in one line and the reads never wait for a write.
+- No tool moves the data of an install from one database to the other.
+- The embedding provider is Voyage AI (hosted, the recommended one), Google Gemini, or none. With none, the features that need embeddings are off.
+
+## Decisions made in the embeddings build (the owner has not reviewed these)
+
+- Admin › AI › Embeddings (`embed.go`, routes `/api/admin/embeddings`, settings rows `embed`, `embed_state`, `embed_usage`): a provider, a model, and an encrypted key of its own. A change of provider removes the key (a key works at one provider only). A change of provider or model removes all embeddings in the same transaction, because vectors of two models cannot be compared; the worker makes them again. The state is ok, delayed or paused, as for the AI, with its own row, and a pause stops only the embeddings. The tokens of the month are counted with a price (`ai.EmbedModels`), and they do not count against the monthly AI limit. The card in Admin › AI (`EmbeddingsCard` in `Admin.tsx`) follows the approved design (owner, 2026-12-03, canvas version 98: "looks good"): a state word (Off, In progress, On, Delayed, Paused), the provider, the model with its price, the key, the count of cases that are ready, and one short line for each problem. A change of provider or model asks first when it removes a key or embeddings. The spend card has an "Embeddings" line, and "What goes to the model" has a line while a provider is set. The design uses an amber border on a key that does not work; the app uses the red border of each field with an error.
+- Models: Voyage `voyage-4` (recommended), `voyage-4-lite`, `voyage-4-large`; Gemini `gemini-embedding-2` (recommended, the task as a text prefix) and `gemini-embedding-001` (the task as `taskType`). testgem asks Gemini for 768 numbers. `voyage-code-4` is left out: the docs of Voyage conflict on its sizes, and a case is plain text. Each vector is scaled to the length 1.
+- The text of a case for its embedding (`embedText`): the title, the tags, the own preconditions, and the steps with the shared steps written out, with the secret values replaced (`scrub`), 6000 characters at most. No test data, no folder, no key and no test file: they do not change what the case tests, and a change of them would cost a new call. A search text is scrubbed too.
+- The worker (`embedPending`, from `RunWorker` and `WorkAll`, in turns with the AI tasks, 8 batches of 32 cases each turn) makes the embeddings of the cases (drafts too, not archived) with no embedding, another model, another version, or the mark `stale`. A new version of a shared step marks the cases that use it as stale. When the text has the same hash as the stored one, testgem keeps the vector and makes no call. It calls the provider with no transaction open, and writes each batch in one short transaction. A text that the provider refuses gets a row with no vector (`EmbedSettings.refused` counts them). testgem tries it again when the case changes, or after a key save or a key test that passes. When the provider refuses each text of a batch of 2 or more, the request is wrong, not the texts: testgem stores nothing and pauses the embeddings with the message of the provider. A batch of one refused text is not sent again alone. A case whose text testgem cannot read (an error of the database) gets a row with no vector, as a refused text, so that the other cases go on. After a busy answer (429 or 5xx), testgem does not call the provider by itself, nor for a search or a draft, until the wait is over: 1 minute, doubled for each busy answer in a row, 30 minutes at most (`aiState.RetryAt`, `Tries`; `embedWaits`). A key save or a key test that passes ends the wait. The tokens of the month change under the embedding lock (`addEmbedUsage`), so two calls at the same time both count.
+- The search (`GET …/cases/similar?q=text` or `?case=n`, `&limit=`, `&drafts=1`; MCP tool `find_similar_cases`) gives the nearest cases with a score from 0 to 1, and the count of cases with no embedding yet. Accepted cases only, unless `drafts=1`. The count of cases with no embedding follows the same filter. Each member of the project can search. It answers 409 when the embeddings are off. `AIStatus.embeddings` says if the search works.
+- With the embeddings on, the drafts of the AI from a text or an issue get the 15 cases nearest to the text, with their steps, before the titles of the newest cases (`nearCases`). "AI picks cases for what changed" in a project with more than 400 cases gives the model the cases whose test file changed, then the cases nearest to the list of changed files, then the others by number (`rankPickCases`). When the embeddings are off, or the call fails, both work as before, and the AI task does not fail.
+- PostgreSQL has no index for the vectors (the column has no fixed size, because the size depends on the model). The search reads the vectors of one project; this is fast for some thousands of cases.

@@ -826,8 +826,9 @@ func TestMCPInputsAndTokenUse(t *testing.T) {
 	for _, sql := range []string{
 		`create table token_writes (n int not null)`,
 		`insert into token_writes values (0)`,
-		`create function count_token_write() returns trigger language plpgsql as $$ begin update token_writes set n = n + 1; return new; end $$`,
-		`create trigger count_token_write after update on api_tokens for each row execute function count_token_write()`,
+		dialect(`create function count_token_write() returns trigger language plpgsql as $$ begin update token_writes set n = n + 1; return new; end $$`, `select 1`),
+		dialect(`create trigger count_token_write after update on api_tokens for each row execute function count_token_write()`,
+			`create trigger count_token_write after update on api_tokens begin update token_writes set n = n + 1; end`),
 	} {
 		if _, err := a.pool.Exec(ctx, sql); err != nil {
 			t.Fatal(err)

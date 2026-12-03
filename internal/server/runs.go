@@ -30,10 +30,22 @@ func scopeWhere(kind string, tags []string, folders []int64, always []string, ar
 		*args = append(*args, v)
 		return fmt.Sprintf("$%d", len(*args))
 	}
+	// hasTag: the case has one of the tags. One test for each tag, so that
+	// PostgreSQL and SQLite run the same SQL.
+	hasTag := func(list []string) string {
+		if len(list) == 0 {
+			return "false"
+		}
+		parts := make([]string, len(list))
+		for i, t := range list {
+			parts[i] = add(t) + " = any(v.tags)"
+		}
+		return "(" + strings.Join(parts, " or ") + ")"
+	}
 	scope := ""
 	switch kind {
 	case "tags":
-		scope = "v.tags && " + add(tags) + "::text[]"
+		scope = hasTag(tags)
 	case "folders":
 		scope = `c.folder_id in (
 			with recursive tree as (
@@ -44,7 +56,7 @@ func scopeWhere(kind string, tags []string, folders []int64, always []string, ar
 		return base // all cases: the tags add nothing
 	}
 	if len(always) > 0 {
-		scope = "(" + scope + " or v.tags && " + add(always) + "::text[])"
+		scope = "(" + scope + " or " + hasTag(always) + ")"
 	}
 	return base + " and " + scope
 }
@@ -204,9 +216,9 @@ func (s *Server) deleteRunType(w http.ResponseWriter, r *http.Request) {
 func seedRunTypes(ctx context.Context, tx pgx.Tx, projectID int64) error {
 	_, err := tx.Exec(ctx, `
 		insert into run_types (project_id, name, scope_kind, scope_tags, pass_rule, pass_share, fail_on_high, position) values
-			($1, 'Smoke',      'tags', '{smoke}',      'all_pass',  98, false, 1),
-			($1, 'Regression', 'tags', '{regression}', 'min_share', 98, true,  2),
-			($1, 'Full',       'all',  '{}',           'all_pass',  98, false, 3)`, projectID)
+			($1, 'Smoke',      'tags', $2, 'all_pass',  98, false, 1),
+			($1, 'Regression', 'tags', $3, 'min_share', 98, true,  2),
+			($1, 'Full',       'all',  $4, 'all_pass',  98, false, 3)`, projectID, []string{"smoke"}, []string{"regression"}, []string{})
 	return err
 }
 
@@ -243,7 +255,7 @@ const runSelect = `
 	       count(*) filter (where s.st = 'untested')
 	from runs r
 	left join users u on u.id = r.started_by
-	left join lateral (select ` + itemStatus + ` as st from run_items i where i.run_id = r.id) s on true`
+	left join (select i.run_id, ` + itemStatus + ` as st from run_items i) s on s.run_id = r.id`
 
 const runGroup = ` group by r.id, u.id`
 

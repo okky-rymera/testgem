@@ -128,7 +128,7 @@ func (s *Server) pipelines(ctx context.Context, projectID int64) ([]api.Pipeline
 		from (select type_name, branch, max(number) as last, count(*) filter (where created_at > now() - interval '7 days') as runs_7d
 		      from runs where project_id = $1 and source = 'ci' group by type_name, branch) g
 		join runs l on l.project_id = $1 and l.number = g.last
-		order by l.created_at desc limit 20`, projectID)
+		order by l.created_at desc, l.number desc limit 20`, projectID)
 	if err != nil {
 		return nil, err
 	}

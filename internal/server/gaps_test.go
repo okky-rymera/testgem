@@ -2632,9 +2632,10 @@ func TestSampleProjectEdges(t *testing.T) {
 
 	// The sample fails while it makes its runs. Cases, a shared step and test
 	// data exist already. They must all go away, and the next request makes a full sample.
-	if _, err := a.pool.Exec(ctx, `
+	if _, err := a.pool.Exec(ctx, dialect(`
 		create function no_runs() returns trigger language plpgsql as $$ begin raise exception 'no runs today'; end $$;
-		create trigger no_runs before insert on runs for each row execute function no_runs()`); err != nil {
+		create trigger no_runs before insert on runs for each row execute function no_runs()`, `
+		create trigger no_runs before insert on runs begin select raise(abort, 'no runs today'); end`)); err != nil {
 		t.Fatal(err)
 	}
 	a.must(500, "POST", "/api/sample-project", nil, nil)
@@ -2644,7 +2645,7 @@ func TestSampleProjectEdges(t *testing.T) {
 	if n := a.count(t, `select count(*) from test_cases c join projects p on p.id = c.project_id where p.name <> 'Shop'`); n != 0 {
 		t.Fatalf("%d cases of the half-made sample stay", n)
 	}
-	if _, err := a.pool.Exec(ctx, `drop trigger no_runs on runs; drop function no_runs()`); err != nil {
+	if _, err := a.pool.Exec(ctx, dialect(`drop trigger no_runs on runs; drop function no_runs()`, `drop trigger no_runs`)); err != nil {
 		t.Fatal(err)
 	}
 	a.must(201, "POST", "/api/sample-project", nil, &p)
@@ -2655,9 +2656,10 @@ func TestSampleProjectEdges(t *testing.T) {
 
 	// Two requests at the same time: one makes the sample, the other gives it.
 	// A short wait on each new project makes sure that the two requests overlap.
-	if _, err := a.pool.Exec(ctx, `
+	if _, err := a.pool.Exec(ctx, dialect(`
 		create function slow() returns trigger language plpgsql as $$ begin perform pg_sleep(0.3); return new; end $$;
-		create trigger slow before insert on projects for each row execute function slow()`); err != nil {
+		create trigger slow before insert on projects for each row execute function slow()`, `
+		create trigger slow before insert on projects begin select tg_sleep(0.3); end`)); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

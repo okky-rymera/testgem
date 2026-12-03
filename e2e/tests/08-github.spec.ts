@@ -87,7 +87,7 @@ test('an admin connects GitHub with a personal token, and testgem tests the toke
   await expect(page.getByLabel('Personal access token')).toHaveValue('')
   await expect(page.getByText('A token is saved (it ends with good). Paste a new token to replace it.')).toBeVisible()
   // The database holds the token encrypted.
-  expect(sql(`select value::text from settings where key = 'github'`)).not.toContain(goodGitHubToken)
+  expect(sql(`select value::text from settings where key = 'github'`, `select value from settings where key = 'github'`)).not.toContain(goodGitHubToken)
 })
 
 test('a member links GitHub issues to a case', async ({ page }) => {

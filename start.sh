@@ -4,7 +4,11 @@
 #   ./start.sh            start the app (builds it first when the code changed)
 #   ./start.sh --rebuild  build again, then start
 #   ./start.sh dev        development mode: live reload of the screens
-#   ./start.sh stop       stop the database container
+#   ./start.sh stop       stop the PostgreSQL container
+#
+# The database is the SQLite file data/testgem.db, with no other program.
+# With TESTGEM_DATABASE_URL=postgres://... the app uses PostgreSQL; the
+# address of the local one (Docker, port 5433) starts its container.
 #
 # The script never needs root. It stops with a clear message when a tool is missing.
 
@@ -32,7 +36,30 @@ port_in_use() {
   (exec 3<>"/dev/tcp/localhost/$1") 2>/dev/null || (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
 }
 
+# True when the app uses the local PostgreSQL of compose.yaml.
+uses_local_postgres() {
+  [[ "${TESTGEM_DATABASE_URL:-}" == postgres*://*@127.0.0.1:5433/* || "${TESTGEM_DATABASE_URL:-}" == postgres*://*@localhost:5433/* ]]
+}
+
 start_db() {
+  if [[ "${TESTGEM_DATABASE_URL:-}" != postgres* ]]; then
+    say "Database: SQLite file ${TESTGEM_DATABASE_URL:-$TESTGEM_DATA_DIR/testgem.db}"
+    # Before 2026-12-03 an empty TESTGEM_DATABASE_URL meant the PostgreSQL in
+    # Docker. When its data is still here and there is no SQLite file yet,
+    # start it, so that testgem can see the old install and stop with a
+    # message in place of making a new, empty one.
+    if [[ -z "${TESTGEM_DATABASE_URL:-}" && ! -e "$TESTGEM_DATA_DIR/testgem.db" ]] \
+      && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 \
+      && [[ -n "$(docker volume ls -q --filter label=com.docker.compose.volume=testgem-db 2>/dev/null)" ]]; then
+      say "Found the PostgreSQL data of an older testgem. Starting it, so that testgem can check it."
+      docker compose up -d --wait >/dev/null 2>&1 || say "The old PostgreSQL did not start. testgem cannot check it."
+    fi
+    return
+  fi
+  if ! uses_local_postgres; then
+    say "Database: PostgreSQL at the address in TESTGEM_DATABASE_URL"
+    return
+  fi
   need docker "Install Docker, then run this script again."
   docker info >/dev/null 2>&1 || fail "Docker does not answer. Start Docker, then run this script again."
   say "Starting the database (PostgreSQL in Docker, port 5433)"
@@ -64,7 +91,7 @@ build() {
 case "${1:-}" in
   stop)
     need docker "Nothing to stop."
-    say "Stopping the database container (the data stays)"
+    say "Stopping the PostgreSQL container (the data stays)"
     docker compose stop >/dev/null
     exit 0
     ;;

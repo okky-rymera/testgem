@@ -42,8 +42,8 @@ func (s *Server) setupSteps(ctx context.Context, p api.Project) ([]api.SetupStep
 // project is the sample, so a second request gives the same project.
 const sampleName = "Sample project"
 
-// sampleLock is the number of the database lock that lets one sample request work at a time.
-const sampleLock = 7_401_001
+// sampleLock is the name of the database lock that lets one sample request work at a time.
+const sampleLock = "testgem sample project"
 
 // createSample makes a project with sample data: cases, a shared step, test
 // data and runs with results. It makes each thing through the API of testgem,
@@ -84,19 +84,12 @@ func (s *Server) createSample(w http.ResponseWriter, r *http.Request) {
 
 	// One sample request at a time: a second request that comes while the
 	// first one works waits, and then gives the sample that the first made.
-	conn, err := s.pool.Acquire(r.Context())
+	unlock, err := s.pool.Lock(r.Context(), sampleLock)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	defer conn.Release()
-	if _, err := conn.Exec(r.Context(), `select pg_advisory_lock($1)`, sampleLock); err != nil {
-		fail(w, r, err)
-		return
-	}
-	defer func() {
-		_, _ = conn.Exec(context.WithoutCancel(r.Context()), `select pg_advisory_unlock($1)`, sampleLock)
-	}()
+	defer unlock()
 
 	// The key DEMO, or DEMO2 and so on when another project has it, also as an old key.
 	key := ""

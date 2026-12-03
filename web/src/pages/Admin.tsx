@@ -1,11 +1,11 @@
 import { Sparkles } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useId, useState } from 'react'
 import { Link, Navigate, NavLink, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { useActivity, useAIActions, useAISettings, useGitHubSettings, useMe, useUpdateGitHub } from '@/api/hooks'
-import type { AIRule, AISettings } from '@/api/types'
+import { useActivity, useAIActions, useAISettings, useEmbedActions, useEmbedSettings, useGitHubSettings, useMe, useUpdateGitHub } from '@/api/hooks'
+import type { AIRule, AISettings, EmbedSettings } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
 import { Field } from '@/components/Field'
@@ -59,11 +59,14 @@ export function Admin() {
 }
 
 function Card({ title, text, aside, children }: { title: string; text?: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  const id = useId()
   return (
-    <section className="flex flex-col gap-4 rounded-xl border p-5">
+    <section aria-labelledby={id} className="flex flex-col gap-4 rounded-xl border p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="text-base font-semibold">{title}</h2>
+          <h2 id={id} className="text-base font-semibold">
+            {title}
+          </h2>
           {text && <p className="text-[13px] text-muted-foreground">{text}</p>}
         </div>
         {aside}
@@ -93,6 +96,7 @@ function AIPanel() {
 function AIForm({ s }: { s: AISettings }) {
   const { update, test, retry } = useAIActions()
   const activity = useActivity()
+  const embed = useEmbedSettings().data
   const [key, setKey] = useState('')
   const [limit, setLimit] = useState(String(s.monthly_limit_usd || ''))
   const st = s.status
@@ -200,6 +204,8 @@ function AIForm({ s }: { s: AISettings }) {
           </div>
         </Card>
 
+        <EmbeddingsCard />
+
         <Card
           title="Auto-accept rules"
           text={'Small, easy-to-undo changes can skip the review. "Accept and notify" does the change at once and keeps a notice in the AI inbox until someone marks it as seen. Everything accepted automatically is logged and can be undone for 7 days.'}
@@ -293,6 +299,7 @@ function AIForm({ s }: { s: AISettings }) {
           <ul className="list-disc pl-5 text-[13px] leading-relaxed text-ink-soft">
             <li>The text that the task is about: the steps of a case, the text of a GitHub issue, the code of a Playwright test, the error text of a failed test, and the note of the tester ("Actual result").</li>
             <li>{s.send_screenshots ? 'The screenshots of a failed result, for the failure triage. An admin turned this on above.' : 'Screenshots are not sent. An admin can turn this on above.'} Videos and other files are never sent.</li>
+            {embed?.provider && <li>Embeddings: the title, tags, preconditions and steps of each case, with secrets masked.</li>}
             <li>Test data rows go to the model in two places only, and never with a secret value: "Fill with AI" gets the rows of its one case, and a bug report draft gets the values of one row.</li>
           </ul>
         </Card>
@@ -319,6 +326,12 @@ function AIForm({ s }: { s: AISettings }) {
                 <dd>${(s.spent_by_task[k] ?? 0).toFixed(2)}</dd>
               </div>
             ))}
+            {embed && (embed.provider || embed.spent_usd > 0) && (
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Embeddings</dt>
+                <dd>${embed.spent_usd.toFixed(2)}</dd>
+              </div>
+            )}
           </dl>
           <form
             className="flex items-end gap-2"
@@ -383,6 +396,181 @@ function AIForm({ s }: { s: AISettings }) {
         </Card>
       </aside>
     </div>
+  )
+}
+
+// ---- Embeddings ------------------------------------------------------------
+
+/** The word and the colours of the state of the embeddings. */
+function embedPill(e: EmbedSettings): [string, string] {
+  if (!e.provider || !e.has_key || !e.database_ready) return ['Off', 'bg-accent text-ink-soft']
+  if (e.state === 'paused') return ['Paused', 'bg-amber-soft text-amber']
+  if (e.state === 'delayed') return ['Delayed', 'bg-amber-soft text-amber']
+  if (e.embedded + e.refused < e.total) return ['In progress', 'bg-blue-faint text-blue-dark']
+  return ['On', 'bg-green-soft text-green']
+}
+
+const refusedEach = 'The provider refused each text: '
+const refusedOne = 'The provider refused a text: '
+
+function EmbeddingsCard() {
+  const q = useEmbedSettings()
+  if (q.isError) return <Card title="Embeddings"><p className="text-[13px] text-red">{errorText(q.error)}</p></Card>
+  if (!q.data) return null
+  return <EmbeddingsForm e={q.data} />
+}
+
+function EmbeddingsForm({ e }: { e: EmbedSettings }) {
+  const { update, test } = useEmbedActions()
+  const [key, setKey] = useState('')
+  const [pill, pillColor] = embedPill(e)
+  const provider = e.providers.find((p) => p.id === e.provider)
+  const paused = e.has_key && e.state === 'paused'
+  const save = (patch: Parameters<typeof update.mutate>[0], done?: string) =>
+    update.mutate(patch, {
+      onSuccess: () => {
+        test.reset()
+        if (done) toast.success(done)
+      },
+      onError: (err) => toast.error(errorText(err)),
+    })
+
+  function pickProvider(id: string) {
+    const next = id === 'off' ? '' : id
+    if (next === e.provider) return
+    const lose = e.has_key || e.embedded > 0
+    const ask = next === '' ? 'Turn off the embeddings? The saved key and the embeddings of all cases are removed.' : 'Change the provider? The saved key and the embeddings of all cases are removed.'
+    if (lose && !confirm(ask)) return
+    setKey('')
+    save({ provider: next })
+  }
+  function pickModel(id: string) {
+    if (id === e.model) return
+    if (e.embedded > 0 && !confirm(`Change the model? testgem makes the embeddings of all ${e.total} cases again.`)) return
+    save({ model: id })
+  }
+  function saveKey(ev: FormEvent) {
+    ev.preventDefault()
+    update.mutate({ api_key: key.trim() }, { onSuccess: () => { setKey(''); test.mutate() }, onError: (err) => toast.error(errorText(err)) })
+  }
+
+  const done = e.embedded === e.total
+  const progress = e.total === 0 ? 'No cases yet' : done ? `All ${e.total} cases ready` : `${e.embedded} of ${e.total} cases ready`
+  const pct = e.total === 0 ? 0 : Math.round((e.embedded / e.total) * 100)
+
+  return (
+    <Card title="Embeddings" text="Lets the AI find similar cases." aside={<Pill className={pillColor}>{pill}</Pill>}>
+      {e.provider && !e.database_ready && (
+        <p role="status" className="rounded-lg border border-blue-line bg-blue-faint px-3.5 py-3 text-[13px]">
+          The database has no pgvector extension. Add it, then restart testgem.
+        </p>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field id="embed-provider" label="Provider">
+          <Select value={e.provider || 'off'} onValueChange={pickProvider} disabled={update.isPending}>
+            <SelectTrigger id="embed-provider" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="off">Off</SelectItem>
+              {e.providers.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name}
+                  {p.id === 'voyage' && ' (recommended)'}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        {provider && (
+          <Field id="embed-model" label="Model">
+            <Select value={e.model} onValueChange={pickModel} disabled={update.isPending}>
+              <SelectTrigger id="embed-model" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {provider.models.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>
+                    {m.name} · ${m.per_million_usd.toFixed(2)} / 1M tokens
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
+      </div>
+      {provider && (
+        <>
+          <form onSubmit={saveKey}>
+            <Field id="embed-key" label="API key" hint={e.has_key ? `Saved key ends with ${e.key_hint}.` : undefined}>
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  id="embed-key"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={e.provider === 'google' ? 'AIza…' : 'pa-…'}
+                  aria-invalid={paused || undefined}
+                  className="max-w-md flex-1 font-mono"
+                  value={key}
+                  onChange={(ev) => setKey(ev.target.value)}
+                />
+                <Button type="submit" disabled={key.trim() === '' || update.isPending}>
+                  Save key
+                </Button>
+              </div>
+            </Field>
+          </form>
+          {paused && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber/40 bg-amber-soft px-3.5 py-3 text-amber">
+              <span className="flex min-w-0 flex-[1_1_260px] flex-col gap-0.5">
+                <b className="text-sm font-semibold">{e.reason.startsWith(refusedEach) ? 'The provider refused the texts' : 'The key does not work'}</b>
+                <code className="font-mono text-xs break-words">{e.reason.replace(refusedEach, '')}</code>
+              </span>
+              <Button variant="outline" size="sm" disabled={test.isPending} onClick={() => test.mutate()}>
+                {test.isPending ? 'Testing…' : 'Test key'}
+              </Button>
+            </div>
+          )}
+          {e.has_key && !paused && (
+            <>
+              {e.database_ready && (
+                <div className="flex max-w-lg flex-col gap-1.5">
+                  <span className="text-[13px]">{progress}</span>
+                  <span role="img" aria-label={progress} className="flex h-1.5 overflow-hidden rounded-full bg-track">
+                    <span className="bg-blue transition-[width]" style={{ width: `${pct}%` }} />
+                  </span>
+                  {e.state === 'delayed' && <span className="text-xs text-amber">Provider busy. testgem tries again soon.</span>}
+                  {e.refused > 0 && (
+                    <span className="text-xs text-amber">
+                      {e.refused} {e.refused === 1 ? 'case' : 'cases'} refused
+                      {e.reason.startsWith(refusedOne) && (
+                        <>
+                          : <code className="font-mono">{e.reason.slice(refusedOne.length)}</code>
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
+                  {test.isPending ? 'Testing…' : 'Test key'}
+                </Button>
+                {test.data && <span className={cn('text-[13px]', test.data.ok ? 'text-green' : 'text-red')}>{test.data.message}</span>}
+                <span className="flex-1" />
+                <Button
+                  variant="ghost"
+                  className="text-red hover:text-red"
+                  onClick={() => confirm('Remove the embedding key? The search for similar cases stops until you add a key again.') && save({ api_key: '' }, 'The key is removed')}
+                >
+                  Remove key
+                </Button>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </Card>
   )
 }
 

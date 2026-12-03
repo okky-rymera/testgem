@@ -349,8 +349,9 @@ func TestOldPreconditionsOverTheLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := a.pool.Exec(ctx, `
+		with recursive g (n) as (select 2 union all select n + 1 from g where n < 54)
 		insert into case_version_preconds (version_id, position, text)
-		select c.current_version_id, g, 'Line ' || g from test_cases c, generate_series(2, 54) g where c.number = 1`); err != nil {
+		select c.current_version_id, g.n, 'Line ' || g.n from test_cases c, g where c.number = 1`); err != nil {
 		t.Fatal(err)
 	}
 	var c api.Case

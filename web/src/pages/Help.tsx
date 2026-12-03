@@ -536,6 +536,32 @@ J  K           next and previous case
         ),
       },
       {
+        id: 'embeddings',
+        title: 'Embeddings: find similar cases',
+        summary: 'With an embedding provider, the AI finds the cases that are near in meaning.',
+        body: (
+          <>
+            <p>
+              An embedding is a list of numbers that holds the meaning of a case. With embeddings, the AI gets the cases that are near in meaning when it drafts new cases, so it
+              repeats fewer of them. In a large project, "AI picks cases for what changed" reads the cases that are nearest to the changed files first. An AI tool that is connected
+              over MCP can ask for the cases that are similar to a text or to a case.
+            </p>
+            <ul>
+              <li>
+                An admin chooses the provider in <Link to="/admin/ai">Admin › AI</Link>: Voyage AI (recommended) or Google Gemini, and pastes a key of that provider. The key is
+                stored encrypted. Without a provider, the embeddings are off and the AI works as before.
+              </li>
+              <li>testgem makes the embedding of each case by itself, and again when the case or a shared step in it changes. The card shows how many cases are ready.</li>
+              <li>A change of the provider or the model removes all embeddings, and testgem makes them again. A change of the provider also removes the key.</li>
+              <li>The provider gets the title, the tags, the preconditions and the steps of each case, with the secret values replaced. It gets no test data.</li>
+              <li>When the provider is busy, testgem waits and tries again by itself: first after 1 minute, then longer, up to 30 minutes. A key test that passes tries at once.</li>
+              <li>The cost shows in "Spend this month". It does not count against the monthly limit of the AI.</li>
+              <li>On PostgreSQL, the database needs the pgvector extension. SQLite needs nothing more.</li>
+            </ul>
+          </>
+        ),
+      },
+      {
         id: 'ai-data',
         title: 'What goes to the model',
         summary: 'The text of the task. Never a secret test data value.',

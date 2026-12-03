@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -23,7 +24,9 @@ var photoTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 // photoSQL gives the address of the photo of the user row "u", or an empty
 // text. The address changes with each new photo, so a browser can keep it.
-const photoSQL = `coalesce('/api/users/' || u.id || '/photo?v=' || floor(extract(epoch from u.photo_at) * 1000)::bigint, '')`
+// The time is a whole millisecond (savePhoto), so round gives it exactly on
+// both databases (the epoch of SQLite comes from a fraction of a day).
+const photoSQL = `coalesce('/api/users/' || u.id || '/photo?v=' || round(extract(epoch from u.photo_at) * 1000)::bigint, '')`
 
 func (s *Server) putPhoto(w http.ResponseWriter, r *http.Request) {
 	me := currentUser(r)
@@ -56,9 +59,22 @@ func (s *Server) putPhoto(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnsupportedMediaType, "Use a PNG, JPEG, GIF or WebP picture.")
 		return
 	}
+	// The address of the photo holds the time of the save in milliseconds
+	// (photoSQL). A second save in the same millisecond must get another
+	// address, or the browser keeps the old picture. SQLite stores
+	// milliseconds only, so this happens there in a quick test too.
+	at := time.Now().Truncate(time.Millisecond)
+	var old *time.Time
+	if err := s.pool.QueryRow(r.Context(), `select photo_at from users where id = $1`, me.ID).Scan(&old); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if old != nil && !at.Truncate(time.Millisecond).After(old.Truncate(time.Millisecond)) {
+		at = old.Truncate(time.Millisecond).Add(time.Millisecond)
+	}
 	err = s.pool.QueryRow(r.Context(), `
-		update users u set photo = $2, photo_type = $3, photo_at = clock_timestamp() where u.id = $1 returning `+photoSQL,
-		me.ID, data, kind).Scan(&me.Photo)
+		update users u set photo = $2, photo_type = $3, photo_at = $4 where u.id = $1 returning `+photoSQL,
+		me.ID, data, kind, at).Scan(&me.Photo)
 	if err != nil {
 		fail(w, r, err)
 		return

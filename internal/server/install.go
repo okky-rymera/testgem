@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/testgem/testgem/internal/api"
 )
@@ -73,7 +74,7 @@ func (s *Server) updateInstall(w http.ResponseWriter, r *http.Request) {
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		c := installSettings{MinPassword: minPassword, SessionDays: int(sessionLife / (24 * time.Hour))}
-		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('testgem install settings'))`); err != nil {
+		if err := s.pool.TxLock(ctx, tx, "testgem install settings"); err != nil {
 			return err
 		}
 		if err := s.loadSetting(ctx, tx, "install", &c); err != nil {
@@ -147,7 +148,7 @@ func (s *Server) signOutUser(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listAllTokens(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
 		select t.id, t.name, t.hint, t.last_used_at, t.created_at, u.id, u.name, u.disabled_at is not null
-		from api_tokens t join users u on u.id = t.user_id order by t.created_at desc`)
+		from api_tokens t join users u on u.id = t.user_id order by t.created_at desc, t.id desc`)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -168,7 +169,14 @@ func (s *Server) deleteAnyToken(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathInt(r, "id")
 	var token, member string
 	err := s.pool.QueryRow(r.Context(), `
-		delete from api_tokens t using users u where t.id = $1 and u.id = t.user_id returning t.name, u.name`, id).Scan(&token, &member)
+		select t.name, u.name from api_tokens t join users u on u.id = t.user_id where t.id = $1`, id).Scan(&token, &member)
+	if err == nil {
+		var tag pgconn.CommandTag
+		tag, err = s.pool.Exec(r.Context(), `delete from api_tokens where id = $1`, id)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = pgx.ErrNoRows
+		}
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "No such API token.")
 		return

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/testgem/testgem/internal/api"
 )
@@ -90,8 +89,7 @@ func cleanDataSet(ctx context.Context, q querier, projectID int64, in *api.DataS
 
 // nameTaken changes the database error for a name that exists into a message.
 func nameTaken(err error) error {
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.Code == "23505" {
+	if isUniqueViolation(err) {
 		return errField("name", "A data set with this name exists already.")
 	}
 	return err

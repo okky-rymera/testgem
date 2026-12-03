@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 
-import { Api, fakeAI, goodAIKey, pageAs, sendReport, sql } from './lib'
+import { Api, fakeAI, fakeEmbeddings, goodAIKey, pageAs, sendReport, sql } from './lib'
 
 // The AI: the key, drafts, the AI inbox, failure labels, auto-accept rules,
 // and what happens when the provider refuses the key or is busy.
@@ -22,6 +22,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   // Leave the install as the other test files expect it: the AI off, the rules as new.
   await fakeAI.mode('')
+  await api.embedSettings({ provider: '' })
   await api.aiSettings({ api_key: '', monthly_limit_usd: 0, send_screenshots: false, rules: { label: { mode: 'auto', min_confidence: 90, locked: false } } })
   await api.dispose()
 })
@@ -88,7 +89,7 @@ test('an admin saves the AI key, and testgem tests it and never shows it again',
   await page.reload()
   expect(await (await answer).text()).not.toContain(goodAIKey)
   // The database holds the key encrypted.
-  expect(sql(`select value::text from settings where key = 'ai'`)).not.toContain(goodAIKey)
+  expect(sql(`select value::text from settings where key = 'ai'`, `select value from settings where key = 'ai'`)).not.toContain(goodAIKey)
   // The stand-in got the real key, so testgem can read what it stored.
   expect((await fakeAI.requests()).at(-1)!.key).toBe(goodAIKey)
 
@@ -717,7 +718,7 @@ test('a busy provider only delays the AI, and testgem tries again by itself', as
   // The provider answers again. testgem waits 30 seconds or more before the
   // next try; the test moves that time to now, so it does not have to wait.
   await fakeAI.mode('')
-  sql(`update ai_jobs set run_after = now() where status = 'queued'`)
+  sql(`update ai_jobs set run_after = now() where status = 'queued'`, `update ai_jobs set run_after = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') where status = 'queued'`)
   await waiting('AIB', 2, 40_000)
   await page.goto('/p/AIB/inbox')
   await expect(page.getByText(/^2 waiting/)).toBeVisible()
@@ -827,6 +828,68 @@ test('an admin chooses the model for a kind of task', async ({ page }) => {
   await page.getByLabel('Failure triage').click()
   await page.getByRole('option', { name: 'Claude Haiku 5.5' }).click()
   await expect(page.getByLabel('Failure triage')).toHaveText('Claude Haiku 5.5')
+})
+
+test('an admin turns on the embeddings, and testgem makes one for each case', async ({ page }) => {
+  await api.project('AI Embeddings', 'AIEMB')
+  await api.newCase('AIEMB', 'Pay with a saved card', [['Open the checkout', 'The saved card shows']])
+  const key = 'pa-e2e-key-9876'
+
+  await page.goto('/admin/ai')
+  const card = page.getByRole('region', { name: 'Embeddings' })
+  await expect(card.getByLabel('Provider')).toHaveText('Off')
+  await expect(card.getByLabel('API key')).toBeHidden()
+  await card.getByLabel('Provider').click()
+  await page.getByRole('option', { name: 'Voyage AI (recommended)' }).click()
+  // The recommended model comes with the provider.
+  await expect(card.getByLabel('Model')).toHaveText('Voyage 4 · $0.06 / 1M tokens')
+  await expect(card.getByText('Off', { exact: true })).toBeVisible()
+
+  // A key that the provider refuses pauses the embeddings, with the words of the provider.
+  await card.getByLabel('API key').fill('pa-wrong-key')
+  await card.getByRole('button', { name: 'Save key' }).click()
+  await expect(card.getByRole('alert')).toContainText('The key does not work')
+  await expect(card.getByRole('alert')).toContainText('401 · Provided API key is invalid.')
+  await expect(card.getByText('Paused', { exact: true })).toBeVisible()
+
+  await card.getByLabel('API key').fill(key)
+  await card.getByRole('button', { name: 'Save key' }).click()
+  await expect(card.getByText('The key works with voyage-4.')).toBeVisible()
+  await expect(card.getByText('Saved key ends with 9876.')).toBeVisible()
+  await expect(card.getByLabel('API key')).toHaveValue('')
+  // The worker makes the embeddings by itself, and the card counts them.
+  await expect(card.getByText(/^All \d+ cases ready$/)).toBeVisible({ timeout: 20_000 })
+  await expect(card.getByText('On', { exact: true })).toBeVisible()
+  const sent = await fakeEmbeddings.requests()
+  expect(sent.some((r) => r.key === key && r.model === 'voyage-4' && r.texts.some((t) => t.includes('Pay with a saved card')))).toBe(true)
+  // The database holds the key encrypted.
+  expect(sql(`select value::text from settings where key = 'embed'`, `select value from settings where key = 'embed'`)).not.toContain(key)
+  await expect(page.getByText('Embeddings: the title, tags, preconditions and steps of each case, with secrets masked.')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Spend this month' }).getByText('Embeddings')).toBeVisible()
+
+  // Another model asks first, then makes each embedding again.
+  page.once('dialog', (d) => d.accept())
+  await card.getByLabel('Model').click()
+  await page.getByRole('option', { name: /^Voyage 4 Lite/ }).click()
+  await expect(card.getByLabel('Model')).toHaveText('Voyage 4 Lite · $0.02 / 1M tokens')
+  await expect
+    .poll(async () => (await fakeEmbeddings.requests()).some((r) => r.model === 'voyage-4-lite' && r.texts.some((t) => t.includes('Pay with a saved card'))), { timeout: 20_000 })
+    .toBe(true)
+  await expect(card.getByText(/^All \d+ cases ready$/)).toBeVisible({ timeout: 20_000 })
+
+  page.once('dialog', (d) => d.accept())
+  await card.getByRole('button', { name: 'Remove key' }).click()
+  await expect(page.getByText('The key is removed')).toBeVisible()
+  await expect(card.getByText('Off', { exact: true })).toBeVisible()
+  await expect(card.getByText('Saved key ends with 9876.')).toBeHidden()
+
+  // Off removes the provider, and the line about the embeddings goes away.
+  page.once('dialog', (d) => d.accept())
+  await card.getByLabel('Provider').click()
+  await page.getByRole('option', { name: 'Off' }).click()
+  await expect(card.getByLabel('Provider')).toHaveText('Off')
+  await expect(card.getByLabel('Model')).toBeHidden()
+  await expect(page.getByText('Embeddings: the title')).toBeHidden()
 })
 
 test('an admin removes the key, and the AI is off again', async ({ page }) => {

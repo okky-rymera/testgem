@@ -1,7 +1,8 @@
 package server_test
 
-// These tests use a real PostgreSQL database. Start it with `make db`.
-// They skip when the database is not there.
+// These tests use a real database: a new SQLite file for each test, or with
+// TESTGEM_TEST_DB=postgres the PostgreSQL database of `make db` (they skip
+// when it is not there). `make test` runs them on both.
 
 import (
 	"bytes"
@@ -13,15 +14,16 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/testgem/testgem/internal/ai"
 	"github.com/testgem/testgem/internal/api"
@@ -36,6 +38,48 @@ func testURL() string {
 		return v
 	}
 	return "postgres://testgem:testgem@127.0.0.1:5433/testgem_test?sslmode=disable"
+}
+
+// onPostgres says if the tests run on PostgreSQL. Else they run on SQLite.
+func onPostgres() bool { return os.Getenv("TESTGEM_TEST_DB") == "postgres" }
+
+func init() {
+	// A write that waits this long means a deadlock in the test (code that
+	// writes outside a transaction that it holds open). Fail fast.
+	db.WriteWait = 10 * time.Second
+}
+
+// dialect gives the SQL for the database of the test: a trigger, for example,
+// has another form in each.
+func dialect(postgres, sqlite string) string {
+	if onPostgres() {
+		return postgres
+	}
+	return sqlite
+}
+
+// openTestDB gives an empty database for one test.
+func openTestDB(t *testing.T) db.DB {
+	t.Helper()
+	ctx := context.Background()
+	url := "sqlite:" + filepath.Join(t.TempDir(), "test.db")
+	if onPostgres() {
+		conn, err := pgx.Connect(ctx, testURL())
+		if err != nil {
+			t.Skipf("no test database (%v). Run `make db`.", err)
+		}
+		if _, err := conn.Exec(ctx, `drop schema public cascade; create schema public`); err != nil {
+			t.Fatal(err)
+		}
+		conn.Close(ctx)
+		url = testURL()
+	}
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
 }
 
 type client struct {
@@ -181,7 +225,7 @@ type app struct {
 	base string
 	srv  *server.Server
 	ai   *fakeAI
-	pool *pgxpool.Pool
+	pool db.DB
 }
 
 // newApp gives a server on an empty database.
@@ -194,20 +238,7 @@ func newApp(t *testing.T) (*client, string) {
 // githubAPI is the address of a fake GitHub, or empty.
 func newFullApp(t *testing.T, githubAPI string) *app {
 	t.Helper()
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, testURL())
-	if err != nil {
-		t.Skipf("no test database (%v). Run `make db`.", err)
-	}
-	if _, err := conn.Exec(ctx, `drop schema public cascade; create schema public`); err != nil {
-		t.Fatal(err)
-	}
-	conn.Close(ctx)
-	pool, err := db.Open(ctx, testURL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := openTestDB(t)
 	box, err := secret.Open("a test passphrase", "")
 	if err != nil {
 		t.Fatal(err)

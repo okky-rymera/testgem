@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,31 +18,59 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-func migrationFiles(t *testing.T) []string {
+func migrationFiles(t *testing.T, kind Kind) []string {
 	t.Helper()
-	names, err := fs.Glob(mustSub(), "*.sql")
+	names, err := fs.Glob(Migrations(kind), "*.sql")
 	if err != nil || len(names) == 0 {
-		t.Fatalf("no migration files in the program: %v", err)
+		t.Fatalf("no migration files of %s in the program: %v", kind, err)
 	}
 	return names
 }
 
+// sqliteBase is the number of the first migration of SQLite. It makes the
+// schema of PostgreSQL after the migration with the same number.
+const sqliteBase = 29
+
 // The migrations run in the order of their numbers. A gap or a number that is
 // there two times means that two branches added a file with the same number.
+// SQLite starts at sqliteBase; after it, each migration is in both folders,
+// with the same name.
 func TestMigrationFilesAreInSequence(t *testing.T) {
 	nameRe := regexp.MustCompile(`^(\d{4})_[a-z0-9_]+\.sql$`)
-	for i, name := range migrationFiles(t) {
-		m := nameRe.FindStringSubmatch(name)
-		if m == nil {
-			t.Errorf("%s: the name must be like 0001_base.sql", name)
-			continue
+	for _, kind := range []Kind{Postgres, SQLite} {
+		first := 1
+		if kind == SQLite {
+			first = sqliteBase
 		}
-		if n, _ := strconv.Atoi(m[1]); n != i+1 {
-			t.Errorf("%s: this file is number %d in the list, so its number must be %04d", name, i+1, i+1)
+		for i, name := range migrationFiles(t, kind) {
+			m := nameRe.FindStringSubmatch(name)
+			if m == nil {
+				t.Errorf("%s/%s: the name must be like 0001_base.sql", kind, name)
+				continue
+			}
+			if n, _ := strconv.Atoi(m[1]); n != first+i {
+				t.Errorf("%s/%s: this file is number %d in the list, so its number must be %04d", kind, name, i+1, first+i)
+			}
+			text, _ := fs.ReadFile(Migrations(kind), name)
+			if !strings.Contains(string(text), "-- +goose Up") || !strings.Contains(string(text), "-- +goose Down") {
+				t.Errorf("%s/%s: the file needs a \"-- +goose Up\" part and a \"-- +goose Down\" part", kind, name)
+			}
 		}
-		text, _ := fs.ReadFile(mustSub(), name)
-		if !strings.Contains(string(text), "-- +goose Up") || !strings.Contains(string(text), "-- +goose Down") {
-			t.Errorf("%s: the file needs a \"-- +goose Up\" part and a \"-- +goose Down\" part", name)
+	}
+	pg := map[string]bool{}
+	for _, name := range migrationFiles(t, Postgres) {
+		pg[name] = true
+	}
+	lite := map[string]bool{}
+	for _, name := range migrationFiles(t, SQLite)[1:] {
+		lite[name] = true
+		if !pg[name] {
+			t.Errorf("sqlite/%s has no migration with the same name for PostgreSQL", name)
+		}
+	}
+	for name := range pg {
+		if n, _ := strconv.Atoi(name[:4]); n > sqliteBase && !lite[name] {
+			t.Errorf("postgres/%s has no migration with the same name for SQLite", name)
 		}
 	}
 }
@@ -101,7 +130,7 @@ func TestOpenAppliesTheMigrations(t *testing.T) {
 		t.Fatalf("Open on an empty database: %v", err)
 	}
 	pool.Close()
-	want := len(migrationFiles(t))
+	want := len(migrationFiles(t, Postgres))
 	if got := count(applied); got != want {
 		t.Fatalf("after the first start: %d migrations applied, want %d", got, want)
 	}
@@ -164,7 +193,7 @@ func TestCodeStepsMigrationOnOldData(t *testing.T) {
 	defer pool.Close()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, mustSub())
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(Postgres))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +284,7 @@ func TestPreconditionsMigrationOnOldData(t *testing.T) {
 	defer pool.Close()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, mustSub())
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(Postgres))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,5 +368,77 @@ func TestPreconditionsMigrationOnOldData(t *testing.T) {
 	if err := pool.QueryRow(ctx, `select payload->'content'->>'preconditions' from ai_suggestions`).Scan(&proposalBack); err != nil ||
 		proposalBack != "Signed in.\nCart full." {
 		t.Errorf("after Down, the proposal is %q %v", proposalBack, err)
+	}
+}
+
+// An install that set no database address used the PostgreSQL in Docker
+// before 2026-12-03. testgem must not start a new, empty SQLite install in
+// its place: the first visitor of an empty install makes the admin.
+func TestCheckNewDefault(t *testing.T) {
+	ctx := context.Background()
+	const name = "testgem_db_unit_old"
+	admin, err := pgx.Connect(ctx, adminURL())
+	if err != nil {
+		t.Skipf("no test database (%v). Run `make db`.", err)
+	}
+	drop := func() {
+		if _, err := admin.Exec(ctx, `drop database if exists `+name+` with (force)`); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { drop(); admin.Close(ctx) })
+	drop()
+	if _, err := admin.Exec(ctx, `create database `+name); err != nil {
+		t.Skipf("the database user cannot make a database for this test: %v", err)
+	}
+	u, _ := url.Parse(adminURL())
+	u.Path = "/" + name
+	old := u.String()
+	conn, err := pgx.Connect(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	file := filepath.Join(t.TempDir(), "testgem.db")
+
+	// No users table: not an install.
+	if err := CheckNewDefault(ctx, file, old); err != nil {
+		t.Fatalf("a database with no install: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `create table users (id bigint)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckNewDefault(ctx, file, old); err != nil {
+		t.Fatalf("an install with no members: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `insert into users values (1), (2)`); err != nil {
+		t.Fatal(err)
+	}
+	err = CheckNewDefault(ctx, file, old)
+	if err == nil || !strings.Contains(err.Error(), "2 members") || !strings.Contains(err.Error(), "TESTGEM_DATABASE_URL="+old) ||
+		!strings.Contains(err.Error(), "TESTGEM_DATABASE_URL=sqlite:"+file) {
+		t.Fatalf("an old install with members: %v", err)
+	}
+	// The SQLite file is there already: the owner chose it.
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckNewDefault(ctx, file, old); err != nil {
+		t.Fatalf("with the SQLite file: %v", err)
+	}
+	// No PostgreSQL at the old address.
+	if err := CheckNewDefault(ctx, filepath.Join(t.TempDir(), "x.db"), "postgres://testgem:testgem@127.0.0.1:1/testgem?sslmode=disable"); err != nil {
+		t.Fatalf("no old database: %v", err)
+	}
+}
+
+func TestWhere(t *testing.T) {
+	for in, want := range map[string]string{
+		"sqlite:data/testgem.db": "SQLite file data/testgem.db",
+		"postgres://testgem:secret@db.example.com:5432/testgem?sslmode=require": "PostgreSQL at db.example.com:5432/testgem",
+	} {
+		if got := Where(in); got != want {
+			t.Errorf("%s: %q", in, got)
+		}
 	}
 }

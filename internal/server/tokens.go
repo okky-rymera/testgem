@@ -29,16 +29,21 @@ func (s *Server) tokenUser(ctx context.Context, token string) (*api.User, error)
 			where t.token_hash = $1 and u.disabled_at is null`, hash[:]).Scan(&u.ID, &u.Email, &u.Name, &u.Role)
 		return &u, err
 	}
+	// RETURNING names the updated table only: SQLite allows no more.
 	err := s.pool.QueryRow(ctx, `
-		update api_tokens t set last_used_at = now()
-		from users u where t.token_hash = $1 and u.id = t.user_id and u.disabled_at is null
-		returning u.id, u.email, u.name, u.role`, hash[:]).Scan(&u.ID, &u.Email, &u.Name, &u.Role)
+		update api_tokens set last_used_at = now()
+		where token_hash = $1 and user_id in (select id from users where disabled_at is null)
+		returning user_id`, hash[:]).Scan(&u.ID)
+	if err != nil {
+		return &u, err
+	}
+	err = s.pool.QueryRow(ctx, `select email, name, role from users where id = $1`, u.ID).Scan(&u.Email, &u.Name, &u.Role)
 	return &u, err
 }
 
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
-		select id, name, hint, last_used_at, created_at from api_tokens where user_id = $1 order by created_at desc`,
+		select id, name, hint, last_used_at, created_at from api_tokens where user_id = $1 order by created_at desc, id desc`,
 		currentUser(r).ID)
 	if err != nil {
 		fail(w, r, err)

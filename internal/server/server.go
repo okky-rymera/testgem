@@ -16,22 +16,23 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/testgem/testgem/internal/ai"
 	"github.com/testgem/testgem/internal/api"
 	"github.com/testgem/testgem/internal/config"
+	"github.com/testgem/testgem/internal/db"
 	"github.com/testgem/testgem/internal/secret"
 )
 
 type Server struct {
 	cfg      config.Config
-	pool     *pgxpool.Pool
+	pool     db.DB
 	web      fs.FS // the built screens; nil in dev mode
 	box      *secret.Box
 	provider ai.Provider
-	wakeCh   chan struct{} // tells the AI worker that there is new work
+	// embedders are the embedding providers by name (voyage, google).
+	embedders map[string]ai.Embedder
+	wakeCh    chan struct{} // tells the AI worker that there is new work
 
 	// The MCP server (mcp.go) and the router that its tools call. Both are
 	// made at the first request to /mcp.
@@ -41,8 +42,19 @@ type Server struct {
 	api     http.Handler
 }
 
-func New(cfg config.Config, pool *pgxpool.Pool, web fs.FS, box *secret.Box, provider ai.Provider) *Server {
-	return &Server{cfg: cfg, pool: pool, web: web, box: box, provider: provider, wakeCh: make(chan struct{}, 1)}
+func New(cfg config.Config, pool db.DB, web fs.FS, box *secret.Box, provider ai.Provider) *Server {
+	return &Server{cfg: cfg, pool: pool, web: web, box: box, provider: provider, wakeCh: make(chan struct{}, 1),
+		embedders: map[string]ai.Embedder{
+			"voyage": ai.Voyage{BaseURL: cfg.VoyageBaseURL},
+			"google": ai.Google{BaseURL: cfg.GeminiBaseURL},
+		}}
+}
+
+// WithEmbedder puts e in place of the embedding provider with that name.
+// Tests use it for a fake provider.
+func (s *Server) WithEmbedder(name string, e ai.Embedder) *Server {
+	s.embedders[name] = e
+	return s
 }
 
 // WithScreens sets the built screen files that the server gives to browsers.
@@ -108,6 +120,9 @@ func (s *Server) Handler() http.Handler {
 				r.Patch("/ai", s.updateAISettings)
 				r.Post("/ai/test", s.testAIKey)
 				r.Post("/ai/jobs/{id}/retry", s.retryJob)
+				r.Get("/embeddings", s.getEmbedSettings)
+				r.Patch("/embeddings", s.updateEmbedSettings)
+				r.Post("/embeddings/test", s.testEmbedKey)
 				r.Get("/github", s.getGitHubSettings)
 				r.Patch("/github", s.updateGitHubSettings)
 				r.Get("/activity", s.listActivity)
@@ -166,6 +181,7 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/runs/{number}/trend", s.runTrend)
 				r.With(write).Put("/runs/{number}/results/{result}/issue", s.putResultIssue)
 				r.Get("/cases", s.listCases)
+				r.Get("/cases/similar", s.similarCases)
 				r.With(write).Post("/cases", s.createCase)
 				r.With(write).Post("/cases/bulk", s.bulkCases)
 				r.Get("/cases/{number}", s.getCase)
@@ -320,15 +336,8 @@ func pathInt(r *http.Request, name string) (int64, bool) {
 	return n, err == nil && n > 0
 }
 
-func isUniqueViolation(err error) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23505"
-}
-
-func isForeignKeyViolation(err error) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23503"
-}
+func isUniqueViolation(err error) bool     { return db.IsUniqueViolation(err) }
+func isForeignKeyViolation(err error) bool { return db.IsForeignKeyViolation(err) }
 
 // inTx runs fn in one database transaction.
 func (s *Server) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {

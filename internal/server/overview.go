@@ -46,8 +46,9 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(ctx, runSelect+`
-		where r.id in (select distinct on (coalesce(type_name, '')) id from runs where project_id = $1
-		               order by coalesce(type_name, ''), number desc)`+runGroup+` order by r.number desc`, p.ID)
+		where r.project_id = $1 and r.number in (
+		        -- The last run of each run type.
+		        select max(number) from runs where project_id = $1 group by coalesce(type_name, ''))`+runGroup+` order by r.number desc`, p.ID)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -72,8 +73,9 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 		select count(*) filter (where rr.failure_label = 'product_bug'), count(*) filter (where rr.failure_label is null)
 		from run_results rr join run_items i on i.id = rr.run_item_id
 		where rr.status = 'failed' and i.run_id in (
-			select distinct on (coalesce(type_name, '')) id from runs where project_id = $1 and status = 'closed'
-			order by coalesce(type_name, ''), number desc)`, p.ID).Scan(&bugs, &unlabelled); err != nil {
+			-- The last closed run of each run type.
+			select id from runs where project_id = $1 and number in (
+				select max(number) from runs where project_id = $1 and status = 'closed' group by coalesce(type_name, '')))`, p.ID).Scan(&bugs, &unlabelled); err != nil {
 		fail(w, r, err)
 		return
 	}
