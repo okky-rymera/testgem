@@ -1,5 +1,5 @@
 import { MoreHorizontal, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -389,6 +389,11 @@ function FillButton(props: { projectKey: string; number: number; unsaved: boolea
 function SuggestedRows(props: { projectKey: string; number: number; params: Param[]; onAdd: (values: Record<string, string>) => void }) {
   const list = useRowSuggestions(props.projectKey, props.number)
   const { decide } = useRowSuggestionActions(props.projectKey, props.number)
+  // The row goes in when the server answers. The newest onAdd has the rows as they are then, with the text that the person typed during the request.
+  const onAdd = useRef(props.onAdd)
+  useEffect(() => {
+    onAdd.current = props.onAdd
+  })
   const rows = list.data?.rows ?? []
   if (rows.length === 0) return null
   const shown = props.params.filter((p) => p.type !== 'secret')
@@ -415,7 +420,7 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
                 size="sm"
                 aria-label={`Add the row ${text}`}
                 disabled={decide.isPending}
-                onClick={() => decide.mutate({ id: row.id, status: 'added' }, { onSuccess: () => props.onAdd(values), onError: (err) => toast.error(errorText(err)) })}
+                onClick={() => decide.mutateAsync({ id: row.id, status: 'added' }).then(() => onAdd.current(values), (err) => toast.error(errorText(err)))}
               >
                 Add row
               </Button>

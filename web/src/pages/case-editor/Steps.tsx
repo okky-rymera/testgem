@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Repeat2, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -346,6 +346,11 @@ function AskSteps(props: { projectKey: string; number: number; unsaved: boolean;
 function SuggestedSteps(props: { projectKey: string; number: number; wait: boolean; onAdd: (lines: { action: string; expected: string }[]) => void }) {
   const list = useStepSuggestions(props.projectKey, props.number)
   const { decide } = useStepSuggestionActions(props.projectKey, props.number)
+  // The steps go in when the server answers. The newest onAdd has the steps as they are then, with the text that the person typed during the request.
+  const onAdd = useRef(props.onAdd)
+  useEffect(() => {
+    onAdd.current = props.onAdd
+  })
   const items = list.data?.items ?? []
   if (items.length === 0 && !list.data?.waiting) return null
   return (
@@ -371,7 +376,7 @@ function SuggestedSteps(props: { projectKey: string; number: number; wait: boole
               type="button"
               size="sm"
               disabled={decide.isPending || props.wait}
-              onClick={() => decide.mutate({ id: g.id, status: 'added' }, { onSuccess: () => props.onAdd(g.steps), onError: (err) => toast.error(errorText(err)) })}
+              onClick={() => decide.mutateAsync({ id: g.id, status: 'added' }).then(() => onAdd.current(g.steps), (err) => toast.error(errorText(err)))}
             >
               Add {g.steps.length} {g.steps.length === 1 ? 'step' : 'steps'}
             </Button>

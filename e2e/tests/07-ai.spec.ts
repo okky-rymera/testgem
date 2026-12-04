@@ -397,6 +397,17 @@ test('the AI drafts a case for a CI test that has no case', async ({ page }) => 
   await waiting('AIU', 0)
 })
 
+/**
+ * Holds the next request to the address (here: the POST of an add) until the test lets it go. held ends
+ * when the request is held, and gives the function that sends it.
+ */
+async function holdPost(page: Page, url: string) {
+  let hold!: (send: () => Promise<void>) => void
+  const held = new Promise<() => Promise<void>>((done) => (hold = done))
+  await page.route(url, (route) => hold(() => route.continue()), { times: 1 })
+  return { held }
+}
+
 test('"Fill with AI" suggests data rows, and a member adds one to the case', async ({ page }) => {
   await api.project('AI Rows', 'AIROW')
   await api.newCase('AIROW', 'Pay with a card', [['Pay with {card} and {cvc}.', 'The order is confirmed.']], {
@@ -429,10 +440,15 @@ test('"Fill with AI" suggests data rows, and a member adds one to the case', asy
 
   await suggested.getByRole('button', { name: 'Dismiss the row card: Mastercard 3-D Secure' }).click()
   await expect(suggested.getByRole('listitem')).toHaveCount(1)
+  // Text that the person types while the add waits for the server stays.
+  const rowAdd = await holdPost(page, '**/api/projects/AIROW/cases/1/row-suggestions/*')
   await expired.getByRole('button', { name: /^Add the row/ }).click()
+  await page.getByLabel('Row 1 card').fill('Visa Debit')
+  await (await rowAdd.held)()
   await expect(suggested).toBeHidden()
   // The row is in the test data now, with an empty secret. It is saved with the case.
   await expect(page.getByLabel('Row 2 card')).toHaveValue('Visa expired')
+  await expect(page.getByLabel('Row 1 card')).toHaveValue('Visa Debit')
   await expect(page.getByLabel('Row 2 cvc')).toHaveValue('')
   await page.getByRole('button', { name: 'Save as version 2' }).click()
   await expect(page.getByText('Saved as version 2')).toBeVisible()
@@ -479,8 +495,13 @@ test('"/" in an empty step asks the AI for steps, and a member adds them to the 
   expect(request.user).not.toContain('shop.example.test')
 
   // The steps go into the case, in the place of the empty step. They are saved with the case.
+  // Text that the person types while the add waits for the server stays.
+  const stepAdd = await holdPost(page, '**/api/projects/AISTP/cases/1/step-suggestions/*')
   await group.getByRole('button', { name: 'Add 2 steps' }).click()
+  await page.getByLabel('Step 1 expected result').fill('The payment page shows the total.')
+  await (await stepAdd.held)()
   await expect(suggested).toBeHidden()
+  await expect(page.getByLabel('Step 1 expected result')).toHaveValue('The payment page shows the total.')
   await expect(page.getByLabel('Step 2 action')).toHaveValue('Enter an expired card and select Pay now.')
   await expect(page.getByLabel('Step 3 expected result')).toHaveValue('The order is confirmed.')
   await page.getByRole('button', { name: 'Save as version 2' }).click()
