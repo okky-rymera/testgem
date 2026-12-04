@@ -27,7 +27,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, folderPath, resultColor, resultName } from '@/lib/helpers'
+import { ago, applyChange, folderPath, resultColor, resultName } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 import { GrowText, IconButton, ImageView } from './case-editor/Steps'
@@ -154,7 +154,7 @@ function SharedForm(props: SharedFormProps) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(start)
   const { onDirty } = props
   useEffect(() => onDirty?.(editing && dirty), [onDirty, editing, dirty])
-  const img = useStepImageEditing({ projectKey: key, items: draft.steps, readOnly: !editing, onChange: (steps) => setDraft((d) => ({ ...d, steps })) })
+  const img = useStepImageEditing({ projectKey: key, items: draft.steps, readOnly: !editing, onChange: (next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) })) })
   const setStep = (i: number, patch: Partial<SharedContent['steps'][number]>) =>
     setDraft({ ...draft, steps: draft.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
   const tab = saved ? (search.get('tab') ?? 'steps') : 'steps'

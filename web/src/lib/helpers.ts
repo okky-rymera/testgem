@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 
-import type { Folder, KeyCheck, RunCounts, Step } from '@/api/types'
+import type { Folder, KeyCheck, Param, RunCounts, Step } from '@/api/types'
 
 export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string }
 
@@ -228,6 +228,30 @@ export function parseCSV(text: string): string[][] {
 }
 
 /** Changes {old} to {new} in a text of a step. */
+/**
+ * A change of a list: the new list, or a function that makes it from the
+ * newest list. A change that ends after a wait (an upload, a request to the
+ * server) uses the function, so it does not undo what changed in between.
+ */
+export type ListChange<T> = T[] | ((cur: T[]) => T[])
+
+export const applyChange = <T,>(cur: T[], next: ListChange<T>): T[] => (typeof next === 'function' ? next(cur) : next)
+
+/**
+ * The values of a data row that the AI suggests, for the parameters as they
+ * are now: no value for a secret, for a name that is not a parameter any more,
+ * or for a list value that is not an option.
+ */
+export function suggestedValues(params: Param[], values: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const p of params) {
+    const v = values[p.key]
+    if (!v || p.type === 'secret' || (p.type === 'list' && !p.options.includes(v))) continue
+    out[p.key] = v
+  }
+  return out
+}
+
 export const renamePlaceholder = (text: string, from: string, to: string) => text.split(`{${from}}`).join(`{${to}}`)
 
 /** "1.2 s" or "350 ms" for a duration. */

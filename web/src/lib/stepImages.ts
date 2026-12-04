@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { useStepImageUpload } from '@/api/hooks'
 import type { StepImage } from '@/api/types'
-import { afterColon, pictureFiles, pictureProblem, pictureTypes } from '@/lib/helpers'
+import { afterColon, type ListChange, pictureFiles, pictureProblem, pictureTypes } from '@/lib/helpers'
 
 /** A line that can have a screenshot: a step of a case, a line of a shared step. */
 type WithImage = { action: string; expected: string; image: StepImage | null }
@@ -23,28 +23,26 @@ function withoutImage<T extends WithImage>(s: T): T {
  * drop, the error line of each step, remove with Undo. The steps editor of a
  * case and the editor of a shared step use it.
  */
-export function useStepImageEditing<T extends WithImage>(opts: { projectKey: string; items: T[]; readOnly: boolean; onChange: (items: T[]) => void }) {
+export function useStepImageEditing<T extends WithImage>(opts: { projectKey: string; items: T[]; readOnly: boolean; onChange: (next: ListChange<T>) => void }) {
   const { items, readOnly, onChange } = opts
-  // An upload ends after more typing: it changes the newest steps.
-  const latest = useRef(items)
-  useEffect(() => {
-    latest.current = items
-  })
-  /** Changes the steps from the newest list. The list is new at once: a second upload that ends before the next draw starts from this change. */
-  function change(fn: (s: T, j: number) => T) {
-    const next = latest.current.map(fn)
-    latest.current = next
-    onChange(next)
-  }
   const upload = useStepImageUpload(opts.projectKey)
   const input = useRef<HTMLInputElement>(null)
   const pickFor = useRef<number | null>(null)
   const [uploading, setUploading] = useState<Record<number, boolean>>({})
+  // The same as uploading, at once: a change that ends after a wait reads it.
+  const busy = useRef<Record<number, boolean>>({})
   const [problems, setProblems] = useState<Record<number, string>>({})
   const [dropAt, setDropAt] = useState<number | null>(null)
   const [viewing, setViewing] = useState<Viewing | null>(null)
   // While a picture uploads, the steps keep their places: the upload puts the picture on the step with that number.
   const anyUploading = Object.values(uploading).some(Boolean)
+
+  /** Changes the steps from the newest list. An upload ends after more typing, or at the same time as another change. */
+  const change = (fn: (s: T, j: number) => T) => onChange((cur) => cur.map(fn))
+  const setBusy = (i: number, on: boolean) => {
+    busy.current = { ...busy.current, [i]: on }
+    setUploading((u) => ({ ...u, [i]: on }))
+  }
 
   const setProblem = (i: number, text: string | null) =>
     setProblems((p) => {
@@ -62,12 +60,12 @@ export function useStepImageEditing<T extends WithImage>(opts: { projectKey: str
       return
     }
     setProblem(i, null)
-    setUploading((u) => ({ ...u, [i]: true }))
+    setBusy(i, true)
     upload
       .mutateAsync(file)
       .then((image) => change((s, j) => (j === i ? { ...s, image } : s)))
       .catch((err) => setProblem(i, `Step ${i + 1}: ${afterColon(errorText(err))}`))
-      .finally(() => setUploading((u) => ({ ...u, [i]: false })))
+      .finally(() => setBusy(i, false))
   }
 
   function pick(i: number) {
@@ -76,7 +74,7 @@ export function useStepImageEditing<T extends WithImage>(opts: { projectKey: str
   }
 
   function remove(i: number) {
-    const old = latest.current[i]?.image
+    const old = items[i]?.image
     if (!old) return
     // The key goes away, as in a step that the server sends with no screenshot: the editor sees no change after an Undo.
     change((s, j) => (j === i ? withoutImage(s) : s))
@@ -135,6 +133,12 @@ export function useStepImageEditing<T extends WithImage>(opts: { projectKey: str
 
   return {
     uploading,
+    /**
+     * The steps with a picture that uploads now. Read it when the change
+     * starts, not inside the function of the change: React runs that function
+     * later, and the upload can be over by then.
+     */
+    uploadingNow: () => new Set(Object.keys(busy.current).filter((k) => busy.current[Number(k)]).map(Number)),
     anyUploading,
     problems,
     setProblem,

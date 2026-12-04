@@ -30,7 +30,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder } from '@/lib/helpers'
+import { ago, applyChange, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder, suggestedValues } from '@/lib/helpers'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
@@ -606,7 +606,7 @@ function Editor(props: {
                 projectKey={key}
                 steps={draft.steps}
                 readOnly={readOnly}
-                onChange={(steps) => set({ steps })}
+                onChange={(next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) }))}
                 ask={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
               />
               {unknown.length > 0 && !readOnly && (
@@ -628,6 +628,12 @@ function Editor(props: {
                 usedInSteps={used}
                 readOnly={readOnly}
                 onChange={(params, rows) => set({ params, rows })}
+                onAddRow={(values) =>
+                  // The row goes in when the server answers, on the newest test data. A case that uses a data set now gets no row of its own.
+                  setDraft((d) =>
+                    d.data_set_id !== null ? d : { ...d, rows: [...d.rows, { row_key: '', values: suggestedValues(d.params, values) }] },
+                  )
+                }
                 addRequest={addParam}
                 onAddRequestDone={() => setAddParam(null)}
                 onRename={(from, to) => {

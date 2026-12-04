@@ -1,5 +1,5 @@
 import { MoreHorizontal, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -44,6 +44,8 @@ export function DataEditor(props: {
   onDataSet?: (set: DataSet | null) => void
   /** "Fill with AI" for a saved case. unsaved: the case has changes that the AI cannot see yet. */
   fill?: { number: number; unsaved: boolean }
+  /** Adds a row that the AI suggests, on the newest test data, when the server answers. Without it, the suggestions do not show. */
+  onAddRow?: (values: Record<string, string>) => void
 }) {
   const { params, rows, onChange } = props
   const linked = props.dataSet != null
@@ -313,13 +315,8 @@ export function DataEditor(props: {
         </div>
       )}
 
-      {props.fill && !linked && !readOnly && props.projectKey && (
-        <SuggestedRows
-          projectKey={props.projectKey}
-          number={props.fill.number}
-          params={params}
-          onAdd={(values) => onChange(params, [...rows, { row_key: '', values }])}
-        />
+      {props.fill && props.onAddRow && !linked && !readOnly && props.projectKey && (
+        <SuggestedRows projectKey={props.projectKey} number={props.fill.number} params={params} onAdd={props.onAddRow} />
       )}
 
       {dialogOpen && (
@@ -389,11 +386,6 @@ function FillButton(props: { projectKey: string; number: number; unsaved: boolea
 function SuggestedRows(props: { projectKey: string; number: number; params: Param[]; onAdd: (values: Record<string, string>) => void }) {
   const list = useRowSuggestions(props.projectKey, props.number)
   const { decide } = useRowSuggestionActions(props.projectKey, props.number)
-  // The row goes in when the server answers. The newest onAdd has the rows as they are then, with the text that the person typed during the request.
-  const onAdd = useRef(props.onAdd)
-  useEffect(() => {
-    onAdd.current = props.onAdd
-  })
   const rows = list.data?.rows ?? []
   if (rows.length === 0) return null
   const shown = props.params.filter((p) => p.type !== 'secret')
@@ -406,8 +398,6 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
       </div>
       <ul className="flex flex-col gap-2">
         {rows.map((row) => {
-          // A parameter that the case does not have any more is left out.
-          const values = Object.fromEntries(shown.filter((p) => row.values[p.key]).map((p) => [p.key, row.values[p.key]]))
           const text = shown.map((p) => `${p.key}: ${row.values[p.key] ?? '—'}`).join(' · ')
           return (
             <li key={row.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
@@ -420,7 +410,13 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
                 size="sm"
                 aria-label={`Add the row ${text}`}
                 disabled={decide.isPending}
-                onClick={() => decide.mutateAsync({ id: row.id, status: 'added' }).then(() => onAdd.current(values), (err) => toast.error(errorText(err)))}
+                onClick={() =>
+                  // The parent checks the values against the parameters as they are when the server answers.
+                  decide
+                    .mutateAsync({ id: row.id, status: 'added' })
+                    .then(() => props.onAdd(row.values))
+                    .catch((err) => toast.error(errorText(err)))
+                }
               >
                 Add row
               </Button>

@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Repeat2, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
-import { emptyStep, stepImageURL } from '@/lib/helpers'
+import { emptyStep, type ListChange, stepImageURL } from '@/lib/helpers'
 import { type useStepImageEditing as UseEditing, useStepImageEditing, type Viewing } from '@/lib/stepImages'
 
 /** A text box that grows with its text. */
@@ -34,7 +34,8 @@ export function StepsEditor(props: {
   projectKey: string
   steps: Step[]
   readOnly: boolean
-  onChange: (steps: Step[]) => void
+  /** A new list, or a function of the newest list (for a change that ends after a wait). */
+  onChange: (next: ListChange<Step>) => void
   /** "Ask AI for steps" for a saved case. unsaved: the case has changes that the AI cannot see yet. */
   ask?: { number: number; unsaved: boolean }
   /** Inside a dialog: "Insert shared steps" is a menu, because a dialog does not open a second dialog. */
@@ -235,13 +236,15 @@ export function StepsEditor(props: {
           projectKey={props.projectKey}
           number={props.ask.number}
           wait={img.anyUploading}
-          onAdd={(lines) =>
-            onChange([
-              // The new steps take the place of an empty last step.
-              ...steps.filter((s, i) => !(i === steps.length - 1 && s.kind === 'inline' && s.action.trim() === '' && s.expected.trim() === '' && !s.image)),
+          onAdd={(lines) => {
+            // The steps go in when the server answers, on the newest steps: the person can type during the request.
+            const busy = img.uploadingNow()
+            onChange((cur) => [
+              // The new steps take the place of an empty last step, but not of one whose picture uploads.
+              ...cur.filter((s, i) => !(i === cur.length - 1 && s.kind === 'inline' && s.action.trim() === '' && s.expected.trim() === '' && !s.image && !busy.has(i))),
               ...lines.map((l) => ({ ...emptyStep(), action: l.action, expected: l.expected })),
             ])
-          }
+          }}
         />
       )}
       {asking && props.ask && <AskSteps projectKey={props.projectKey} number={props.ask.number} unsaved={props.ask.unsaved} onClose={() => setAsking(false)} />}
@@ -346,11 +349,6 @@ function AskSteps(props: { projectKey: string; number: number; unsaved: boolean;
 function SuggestedSteps(props: { projectKey: string; number: number; wait: boolean; onAdd: (lines: { action: string; expected: string }[]) => void }) {
   const list = useStepSuggestions(props.projectKey, props.number)
   const { decide } = useStepSuggestionActions(props.projectKey, props.number)
-  // The steps go in when the server answers. The newest onAdd has the steps as they are then, with the text that the person typed during the request.
-  const onAdd = useRef(props.onAdd)
-  useEffect(() => {
-    onAdd.current = props.onAdd
-  })
   const items = list.data?.items ?? []
   if (items.length === 0 && !list.data?.waiting) return null
   return (
@@ -376,7 +374,12 @@ function SuggestedSteps(props: { projectKey: string; number: number; wait: boole
               type="button"
               size="sm"
               disabled={decide.isPending || props.wait}
-              onClick={() => decide.mutateAsync({ id: g.id, status: 'added' }).then(() => onAdd.current(g.steps), (err) => toast.error(errorText(err)))}
+              onClick={() =>
+                decide
+                  .mutateAsync({ id: g.id, status: 'added' })
+                  .then(() => props.onAdd(g.steps))
+                  .catch((err) => toast.error(errorText(err)))
+              }
             >
               Add {g.steps.length} {g.steps.length === 1 ? 'step' : 'steps'}
             </Button>

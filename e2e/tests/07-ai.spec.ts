@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 
-import { Api, fakeAI, fakeEmbeddings, goodAIKey, pageAs, sendReport, sql } from './lib'
+import { Api, fakeAI, fakeEmbeddings, goodAIKey, pageAs, png, sendReport, sql } from './lib'
 
 // The AI: the key, drafts, the AI inbox, failure labels, auto-accept rules,
 // and what happens when the provider refuses the key or is busy.
@@ -398,12 +398,19 @@ test('the AI drafts a case for a CI test that has no case', async ({ page }) => 
 })
 
 /**
- * Holds the next request to the address (here: the POST of an add) until the test lets it go. held ends
- * when the request is held, and gives the function that sends it.
+ * Holds the next request to the address (here: the POST of an add or an
+ * upload) until the test lets it go. held ends when the request is held, and
+ * gives the function that sends it. It fails after 5 seconds with no request.
  */
 async function holdPost(page: Page, url: string) {
   let hold!: (send: () => Promise<void>) => void
-  const held = new Promise<() => Promise<void>>((done) => (hold = done))
+  const held = new Promise<() => Promise<void>>((done, fail) => {
+    const timer = setTimeout(() => fail(new Error(`No request to ${url} came within 5 seconds.`)), 5000)
+    hold = (send) => {
+      clearTimeout(timer)
+      done(send)
+    }
+  })
   await page.route(url, (route) => hold(() => route.continue()), { times: 1 })
   return { held }
 }
@@ -518,6 +525,78 @@ test('"/" in an empty step asks the AI for steps, and a member adds them to the 
   await page.reload()
   await expect(page.getByLabel('Step 3 action')).toHaveValue('Select another card.')
   await expect(page.getByRole('region', { name: 'Steps that the AI suggests' })).toBeHidden()
+})
+
+test('an AI row that is added during a change of the test data follows the newest test data', async ({ page }) => {
+  await api.project('AI Rows Later', 'AIRWL')
+  await api.newCase('AIRWL', 'Pay with a card', [['Pay with {card} and {cvc}.', 'The order is confirmed.']], {
+    params: [
+      { key: 'card', type: 'text', options: [] },
+      { key: 'cvc', type: 'secret', options: [] },
+    ],
+    rows: [{ row_key: '', values: { card: 'Visa', cvc: '7421' } }],
+  })
+  await api.call('POST', '/projects/AIRWL/data-sets', { name: 'Saved cards', params: [{ key: 'card', type: 'text', options: [] }], rows: [{ row_key: '', values: { card: 'Amex' } }] })
+
+  await page.goto('/p/AIRWL/cases/1')
+  await page.getByRole('button', { name: 'Fill with AI' }).click()
+  const suggested = page.getByRole('region', { name: 'Rows that the AI suggests' })
+  await expect(suggested.getByRole('listitem')).toHaveCount(2, { timeout: 20_000 })
+
+  // A parameter becomes a secret while the add waits: the value of the AI does not go into the secret.
+  let add = await holdPost(page, '**/api/projects/AIRWL/cases/1/row-suggestions/*')
+  await suggested.getByRole('button', { name: 'Add the row card: Mastercard 3-D Secure' }).click()
+  await page.getByRole('button', { name: 'Options for card' }).click()
+  await page.getByRole('menuitem', { name: 'Rename or change type' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Change the parameter card' })
+  await dialog.getByLabel('Type').click()
+  await page.getByRole('option', { name: 'Secret' }).click()
+  await dialog.getByRole('button', { name: 'Change parameter' }).click()
+  await (await add.held)()
+  await expect(suggested.getByRole('listitem')).toHaveCount(1)
+  await expect(page.getByLabel('Row 2 card')).toHaveAttribute('type', 'password')
+  await expect(page.getByLabel('Row 2 card')).toHaveValue('')
+
+  // The case starts to use a data set while the add waits: the data set rows stay as they are.
+  add = await holdPost(page, '**/api/projects/AIRWL/cases/1/row-suggestions/*')
+  await suggested.getByRole('button', { name: /^Add the row/ }).click()
+  await page.getByRole('button', { name: 'Use a data set' }).click()
+  await page.getByRole('button', { name: 'Use the data set Saved cards' }).click()
+  await expect(page.getByLabel('Row 1 card')).toHaveValue('Amex')
+  await (await add.held)()
+  await page.waitForTimeout(300)
+  await expect(page.getByLabel('Row 1 card')).toHaveValue('Amex')
+  await expect(page.getByLabel('Row 2 card')).toBeHidden()
+})
+
+test('AI steps that come while a screenshot uploads keep the empty step of the screenshot', async ({ page }) => {
+  await api.project('AI Steps Shots', 'AISSH')
+  await api.newCase('AISSH', 'Pay with a card', [['Open the cart and select Checkout.', 'The payment page shows.']])
+  await page.goto('/p/AISSH/cases/1')
+  await page.getByRole('button', { name: '+ Add step' }).click()
+  await page.getByRole('button', { name: 'Ask AI for steps' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Ask AI for steps' })
+  await dialog.getByLabel('What the steps must do').fill('the customer pays with an expired card')
+  await dialog.getByRole('button', { name: 'Ask the AI' }).click()
+  const group = page.getByRole('group', { name: 'Steps for: the customer pays with an expired card' })
+  await expect(group.getByRole('listitem')).toHaveCount(2, { timeout: 20_000 })
+
+  // The add waits for the server. The person adds a screenshot to the empty step 2. Both answers come at the same time.
+  const add = await holdPost(page, '**/api/projects/AISSH/cases/1/step-suggestions/*')
+  await group.getByRole('button', { name: 'Add 2 steps' }).click()
+  const upload = await holdPost(page, '**/api/projects/AISSH/step-images')
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Add a screenshot to step 2' }).click()
+  await (await chooser).setFiles({ name: 'checkout.png', mimeType: 'image/png', buffer: png })
+  const [sendAdd, sendUpload] = await Promise.all([add.held, upload.held])
+  await Promise.all([sendAdd(), sendUpload()])
+
+  // Step 2 stays, with its screenshot. The AI steps come after it.
+  await expect(page.getByRole('button', { name: 'Open the screenshot of step 2' })).toBeVisible()
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('')
+  await expect(page.getByLabel('Step 3 action')).toHaveValue('Enter an expired card and select Pay now.')
+  await expect(page.getByLabel('Step 4 expected result')).toHaveValue('The order is confirmed.')
+  await expect(page.getByRole('button', { name: 'Add a screenshot to step 3' })).toBeVisible()
 })
 
 test('the AI sorts the failures of a run that a tester closes by hand', async ({ page }) => {

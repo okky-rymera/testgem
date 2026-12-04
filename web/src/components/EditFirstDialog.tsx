@@ -8,6 +8,7 @@ import { Field } from '@/components/Field'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { applyChange } from '@/lib/helpers'
 import { GrowText, StepsEditor } from '@/pages/case-editor/Steps'
 
 /** "Edit first": a person changes the text that the AI proposes for a case, then accepts it. */
@@ -49,7 +50,7 @@ export function EditFirstDialog(props: { projectKey: string; suggestion: Suggest
             }}
           />
         </div>
-        <StepsEditor projectKey={props.projectKey} steps={draft.steps} readOnly={false} onChange={(next) => setDraft({ ...draft, steps: next })} />
+        <StepsEditor projectKey={props.projectKey} steps={draft.steps} readOnly={false} onChange={(next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) }))} />
         {decide.isError && (
           <p role="alert" className="text-[13px] text-red">
             {errorText(decide.error)}
