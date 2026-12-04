@@ -52,7 +52,11 @@ start_db() {
       && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 \
       && [[ -n "$(docker volume ls -q --filter label=com.docker.compose.volume=testgem-db 2>/dev/null)" ]]; then
       say "Found the PostgreSQL data of an older testgem. Starting it, so that testgem can check it."
-      docker compose up -d --wait >/dev/null 2>&1 || say "The old PostgreSQL did not start. testgem cannot check it."
+      if docker compose up -d --wait >/dev/null 2>&1; then
+        ./scripts/pg-sort-rules.sh || fail "The indexes of the old PostgreSQL did not rebuild. See the message above."
+      else
+        say "The old PostgreSQL did not start. testgem cannot check it."
+      fi
     fi
     return
   fi
@@ -64,6 +68,9 @@ start_db() {
   docker info >/dev/null 2>&1 || fail "Docker does not answer. Start Docker, then run this script again."
   say "Starting the database (PostgreSQL in Docker, port 5433)"
   docker compose up -d --wait >/dev/null 2>&1 || fail "The database did not start. Run \"docker compose up\" in $ROOT to see why."
+  # The image changed on 2026-12-03, and the old data sorts text in another
+  # order. The script rebuilds the indexes one time.
+  ./scripts/pg-sort-rules.sh || fail "The indexes of the database did not rebuild. See the message above."
   # The tests use a second database. Make it when it is not there.
   if ! docker compose exec -T db psql -U testgem -tc "select 1 from pg_database where datname = 'testgem_test'" | grep -q 1; then
     docker compose exec -T db psql -U testgem -qc "create database testgem_test" >/dev/null

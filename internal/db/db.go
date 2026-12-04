@@ -16,7 +16,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -74,6 +73,16 @@ func Open(ctx context.Context, url string) (DB, error) {
 // Parse says which database the address is for, and gives the address for
 // its driver (for SQLite: the file path).
 func Parse(url string) (Kind, string, error) {
+	kind, target, err := parse(url)
+	// testgem sets the options of the SQLite driver itself (sqliteDSN). A
+	// second "?" would make the options a part of the file name.
+	if err == nil && kind == SQLite && strings.Contains(target, "?") {
+		return "", "", errors.New(`the SQLite address must be a file path with no options: remove the part from "?"`)
+	}
+	return kind, target, err
+}
+
+func parse(url string) (Kind, string, error) {
 	switch {
 	case strings.HasPrefix(url, "postgres://"), strings.HasPrefix(url, "postgresql://"):
 		return Postgres, url, nil
@@ -87,12 +96,6 @@ func Parse(url string) (Kind, string, error) {
 		return SQLite, url, nil
 	}
 	return "", "", errors.New(`the database address must start with "postgres://" or "sqlite:"`)
-}
-
-// DefaultURL is the database when TESTGEM_DATABASE_URL is empty: a SQLite
-// file in the data folder.
-func DefaultURL(dataDir string) string {
-	return "sqlite:" + filepath.Join(dataDir, "testgem.db")
 }
 
 // OldDefaultURL is the database that testgem used before 2026-12-03 when

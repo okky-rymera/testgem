@@ -47,6 +47,13 @@ func TestParse(t *testing.T) {
 	if _, _, err := Parse("mysql://x"); err == nil {
 		t.Error("an address of another database must fail")
 	}
+	// testgem adds its own driver options: options in the address would
+	// become a part of the file name.
+	for _, in := range []string{"file:/srv/testgem.db?mode=rwc", "sqlite:data/testgem.db?_pragma=foreign_keys(0)"} {
+		if _, _, err := Parse(in); err == nil || !strings.Contains(err.Error(), "no options") {
+			t.Errorf("Parse(%q) must refuse the options: %v", in, err)
+		}
+	}
 }
 
 func TestSQLiteOpenAppliesTheMigrations(t *testing.T) {
@@ -161,6 +168,14 @@ func TestTranslate(t *testing.T) {
 		{`select id from t where id = $1 for update`, `select id from t where id = $1`},
 		{`select id from ai_jobs order by id limit 1 for update skip locked`, `select id from ai_jobs order by id limit 1`},
 		{`where v.title ilike $3`, `where tg_ilike(v.title, $3)`},
+		// "||" binds closer than ilike: the whole chain is one side.
+		{`where a ilike '%' || $1 || '%' and b = 1`, `where tg_ilike(a, '%' || $1 || '%') and b = 1`},
+		{`where a || ' ' || b ilike $1`, `where tg_ilike(a || ' ' || b, $1)`},
+		{`where (a ilike $1 or b ilike $2)`, `where (tg_ilike(a, $1) or tg_ilike(b, $2))`},
+		// A cast on the operand of an interval.
+		{`where t > $1::timestamptz - interval '7 days'`, `where t > tg_add($1, -604800)`},
+		{`set u = $1::timestamptz + make_interval(days => $2::int)`, `set u = tg_add($1, (cast($2 as integer)) * 86400)`},
+		{`select (t + interval '1 day')::text`, `select cast((tg_add(t, 86400)) as text)`},
 		{`select array_agg(a.key order by a.created_at)`, `select json_group_array(a.key order by a.created_at)`},
 		{`select bool_or(x = 1), jsonb_build_object('a', 1)`, `select max(x = 1), json_object('a', 1)`},
 		{`update users u set name = $2 where u.id = $1 returning u.id, u.name`, `update users as u set name = $2 where u.id = $1 returning users.id, users.name`},
@@ -182,6 +197,8 @@ func TestTranslate(t *testing.T) {
 		`select jsonb_array_elements(x) from t`,
 		`where tags && $1`,
 		`select x::interval`,
+		`where a ilike $1 + 1`,
+		`where 1 + a ilike $1`,
 	} {
 		if _, err := translate(in); err == nil {
 			t.Errorf("translate(%q) must fail: SQLite has no such form", in)

@@ -586,17 +586,19 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lists, err := pgx.CollectRows(rows, pgx.RowTo[[]string])
-	// Each tag one time, in order.
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	// Each tag one time, in order. A tag is in lower case (tagRe), so the
+	// byte order puts no upper case first, and it is the same on both
+	// databases.
 	out := []string{}
 	for _, l := range lists {
 		out = append(out, l...)
 	}
 	slices.Sort(out)
 	out = slices.Compact(out)
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
 	writeJSON(w, http.StatusOK, out)
 }
 

@@ -463,6 +463,9 @@ func (s *Server) embedPending(ctx context.Context) bool {
 		vecs := make([][]float32, len(send))
 		var tokens int64
 		var refused []string
+		// stop is the state after a busy answer ("delayed") or a key error
+		// ("paused") while testgem sends the texts one at a time.
+		var stop, stopReason string
 		if len(send) > 0 {
 			texts := make([]string, len(send))
 			for i, t := range send {
@@ -488,24 +491,43 @@ func (s *Server) embedPending(ctx context.Context) bool {
 					refused = append(refused, err.Error())
 					break
 				}
+				done := 0 // the texts that have an answer: a vector or a refusal
 				for i, t := range send {
 					res, err := s.embedders[c.Provider].Embed(ctx, key, ai.EmbedRequest{Model: c.Model, Texts: []string{t.text}})
 					if err == nil {
 						vecs[i], tokens = res.Vectors[0], tokens+res.Tokens
+						done = i + 1
 						continue
 					}
-					if ai.KindOf(err) != ai.Other {
-						return false // the next pass tries again
+					switch ai.KindOf(err) {
+					case ai.Other:
+						refused = append(refused, err.Error())
+						done = i + 1
+						continue
+					case ai.KeyProblem:
+						stop, stopReason = "paused", err.Error()
+					default: // ai.Busy
+						stop, stopReason = "delayed", err.Error()
 					}
-					refused = append(refused, err.Error())
+					break
 				}
-				// Each text refused: the request is wrong, not the texts (for
-				// example a provider that changed its API). Store nothing, and
-				// pause until an admin saves a key or a key test passes.
-				if len(send) > 1 && len(refused) == len(send) {
+				passed := done - len(refused)
+				switch {
+				case passed == 0 && stop != "":
+					// No text passed: a refusal can be a wrong request. Store
+					// nothing; the wait or the pause starts now.
+					_ = s.setEmbedState(ctx, stop, stopReason, c.KeyEnc)
+					return false
+				case passed == 0 && len(refused) > 1:
+					// Each text refused: the request is wrong, not the texts (for
+					// example a provider that changed its API). Store nothing, and
+					// pause until an admin saves a key or a key test passes.
 					_ = s.setEmbedState(ctx, "paused", "The provider refused each text: "+refused[0], c.KeyEnc)
 					return false
 				}
+				// A busy answer or a key error in the middle: keep the answers
+				// that came before it. The other texts wait for the next pass.
+				send, vecs = send[:done], vecs[:done]
 			}
 		}
 		store := func(tx pgx.Tx, t *todo, vec []float32) error {
@@ -553,6 +575,10 @@ func (s *Server) embedPending(ctx context.Context) bool {
 		}
 		if tokens > 0 {
 			s.addEmbedUsage(ctx, c.Model, tokens)
+		}
+		if stop != "" {
+			_ = s.setEmbedState(ctx, stop, stopReason, c.KeyEnc)
+			return false
 		}
 		if len(refused) > 0 {
 			_ = s.setEmbedState(ctx, "ok", "The provider refused a text: "+refused[0], c.KeyEnc)
@@ -609,6 +635,12 @@ func (s *Server) embedQuery(ctx context.Context, projectID int64, text string) (
 		return nil, err
 	}
 	s.addEmbedUsage(ctx, c.Model, res.Tokens)
+	// The provider answers again: the wait ends, and the count of busy
+	// answers in a row starts again. (A refused text of the worker keeps its
+	// reason: that state is "ok".)
+	if st.State == "delayed" {
+		_ = s.setEmbedState(ctx, "ok", "", c.KeyEnc)
+	}
 	return res.Vectors[0], nil
 }
 

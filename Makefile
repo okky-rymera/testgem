@@ -7,6 +7,7 @@
 # tests on PostgreSQL and an app with a postgres:// address need it.
 db:
 	docker compose up -d --wait
+	./scripts/pg-sort-rules.sh
 	@docker compose exec -T db psql -U testgem -tc "select 1 from pg_database where datname = 'testgem_test'" | grep -q 1 \
 		|| docker compose exec -T db psql -U testgem -c "create database testgem_test"
 

@@ -18,7 +18,8 @@ import (
 //	x = any($1), x = any($1::text[])     x in (select value from json_each($1))
 //	x + interval '7 days'         tg_add(x, 604800)
 //	x + make_interval(days => $1) tg_add(x, ($1) * 86400)
-//	a ilike b                     tg_ilike(a, b)
+//	a ilike b                     tg_ilike(a, b) (a and b can be chains
+//	                              of "||": it binds closer than ilike)
 //	extract(epoch from t)         the seconds since 1970 of the time t
 //	jsonb_array_elements(x) as e(value)   json_each(x) as e
 //	                              (each item of a JSON list is e.value in both)
@@ -103,6 +104,12 @@ func translateNew(q string) (string, error) {
 	if s, err = replaceAllErr(s, anyRe, ruleAny); err != nil {
 		return "", err
 	}
+	// The casts go first: the operand of an interval can have a cast
+	// ("$1::timestamptz + interval '1 day'"), and the rule of the interval
+	// reads one operand.
+	if s, err = replaceAllErr(s, castRe, ruleCast); err != nil {
+		return "", err
+	}
 	if s, err = replaceAllErr(s, intervalRe, ruleInterval); err != nil {
 		return "", err
 	}
@@ -113,9 +120,6 @@ func translateNew(q string) (string, error) {
 		return "", err
 	}
 	if s, err = replaceAllErr(s, epochRe, ruleEpoch); err != nil {
-		return "", err
-	}
-	if s, err = replaceAllErr(s, castRe, ruleCast); err != nil {
 		return "", err
 	}
 	// SQLite needs "as" before the short name of the table of an update or
@@ -410,14 +414,54 @@ func ruleCast(s string, m []int) (string, error) {
 	return s[:start] + to + s[m[1]:], nil
 }
 
+// arithmetic are the operators that bind closer than ilike, apart from
+// "||" and "::". The rule of ilike does not read them: a query with one
+// next to ilike fails, so that a test on SQLite finds it.
+const arithmetic = "+-*/%^"
+
 func ruleIlike(s string, m []int) (string, error) {
+	ms := mask(s)
 	start, err := operandBefore(s, m[0])
 	if err != nil {
 		return "", err
 	}
+	// The left side: operands joined with "||".
+	for {
+		i := start
+		for i > 0 && (ms[i-1] == ' ' || ms[i-1] == '\t' || ms[i-1] == '\n') {
+			i--
+		}
+		if i >= 2 && ms[i-2:i] == "||" {
+			if start, err = operandBefore(s, i-2); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if i > 0 && strings.IndexByte(arithmetic, ms[i-1]) >= 0 {
+			return "", fmt.Errorf("sqlite: put the left side of ilike in brackets: %s", s)
+		}
+		break
+	}
 	end, err := operandAfter(s, m[1])
 	if err != nil {
 		return "", err
+	}
+	// The right side: operands joined with "||".
+	for {
+		j := end
+		for j < len(ms) && (ms[j] == ' ' || ms[j] == '\t' || ms[j] == '\n') {
+			j++
+		}
+		if j+2 <= len(ms) && ms[j:j+2] == "||" {
+			if end, err = operandAfter(s, j+2); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if j < len(ms) && strings.IndexByte(arithmetic, ms[j]) >= 0 {
+			return "", fmt.Errorf("sqlite: put the right side of ilike in brackets: %s", s)
+		}
+		break
 	}
 	return s[:start] + "tg_ilike(" + strings.TrimSpace(s[start:m[0]]) + ", " + strings.TrimSpace(s[m[1]:end]) + ")" + s[end:], nil
 }

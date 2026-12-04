@@ -28,6 +28,8 @@ type fakeEmbedder struct {
 	query []bool
 	// before runs during a call, while testgem waits for the answer.
 	before func()
+	// fail, when set, gives the error of a call (nil: the normal answer).
+	fail func(texts []string) error
 }
 
 func wordVector(text string) []float32 {
@@ -60,6 +62,11 @@ func (f *fakeEmbedder) Embed(_ context.Context, key string, req ai.EmbedRequest)
 	f.calls++
 	f.texts = append(f.texts, req.Texts...)
 	f.query = append(f.query, req.Query)
+	if f.fail != nil {
+		if err := f.fail(req.Texts); err != nil {
+			return ai.EmbedResponse{}, err
+		}
+	}
 	switch {
 	case f.mode == "key":
 		return ai.EmbedResponse{}, &ai.Error{Kind: ai.KeyProblem, Message: "401 · Provided API key is invalid."}
@@ -683,5 +690,95 @@ func TestSimilarMissingFollowsTheDrafts(t *testing.T) {
 	}
 	if got := a.similar(t, "CHK", "q=pay&drafts=1"); got.Missing != 1 {
 		t.Fatalf("missing with drafts: %d", got.Missing)
+	}
+}
+
+// The provider refuses a batch because of one text, and then gives a busy
+// answer while testgem sends the texts one at a time. testgem keeps the
+// answers that came before, counts their tokens, and waits before it calls
+// the provider again. Before, it stored nothing and called again at once.
+func TestBusyAnswerDuringOneAtATimeSendsWaits(t *testing.T) {
+	a, fake := withEmbeddings(t, "")
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.addCase(t, "CHK", "Pay with a voucher")
+	a.addCase(t, "CHK", "Sign in with a password")
+	a.addCase(t, "CHK", "Add a product to the cart")
+	a.addCase(t, "CHK", "Search for a product")
+	singles := 0
+	fake.fail = func(texts []string) error {
+		if len(texts) == 1 {
+			if singles++; singles == 3 {
+				return &ai.Error{Kind: ai.Busy, Message: "429 · Rate limit exceeded"}
+			}
+		}
+		return nil
+	}
+	fake.mode = "refuse:voucher"
+	a.srv.WorkAll(ctx)
+	var es api.EmbedSettings
+	a.must(200, "GET", "/api/admin/embeddings", nil, &es)
+	// The batch (1 call), the voucher case (refused), the password case
+	// (passed), the cart case (busy).
+	if es.State != "delayed" || es.Embedded != 1 || es.Refused != 1 || es.TokensThisMonth != 10 {
+		t.Fatalf("after a busy answer: %+v", es)
+	}
+	calls, _ := fake.sent()
+	if calls != 4 {
+		t.Fatalf("%d calls, want 4", calls)
+	}
+	a.srv.WorkAll(ctx)
+	if again, _ := fake.sent(); again != calls {
+		t.Fatalf("%d calls to a busy provider before the wait is over", again-calls)
+	}
+}
+
+// A key error while testgem sends the texts one at a time pauses the
+// embeddings, and keeps the answers that came before it.
+func TestKeyErrorDuringOneAtATimeSendsPauses(t *testing.T) {
+	a, fake := withEmbeddings(t, "")
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.addCase(t, "CHK", "Sign in with a password")
+	a.addCase(t, "CHK", "Pay with a voucher")
+	a.addCase(t, "CHK", "Add a product to the cart")
+	singles := 0
+	fake.fail = func(texts []string) error {
+		if len(texts) == 1 {
+			if singles++; singles == 3 {
+				return &ai.Error{Kind: ai.KeyProblem, Message: "401 · Provided API key is invalid."}
+			}
+		}
+		return nil
+	}
+	fake.mode = "refuse:voucher"
+	a.srv.WorkAll(ctx)
+	var es api.EmbedSettings
+	a.must(200, "GET", "/api/admin/embeddings", nil, &es)
+	if es.State != "paused" || !strings.Contains(es.Reason, "invalid") || es.Embedded != 1 || es.Refused != 1 {
+		t.Fatalf("after a key error: %+v", es)
+	}
+}
+
+// A search that works after a busy answer ends the wait. Before, the state
+// stayed "delayed" until the worker sent a batch, so the admin page said
+// "Provider busy" and the next busy answer doubled an old wait.
+func TestWorkingSearchEndsTheWait(t *testing.T) {
+	a, fake := withEmbeddings(t, "")
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.addCase(t, "CHK", "Sign in with a password")
+	a.srv.WorkAll(ctx)
+
+	fake.mode = "busy"
+	a.must(502, "GET", "/api/projects/CHK/cases/similar?q=password", nil, nil)
+	if st, tries, _ := a.embedState(t); st != "delayed" || tries != 1 {
+		t.Fatalf("after a busy search: %s, %d tries", st, tries)
+	}
+	if _, err := a.pool.Exec(ctx, dialect(`update settings set value = jsonb_set(value, '{retry_at}', '"2000-01-01T00:00:00Z"') where key = 'embed_state'`,
+		`update settings set value = json_set(value, '$.retry_at', '2000-01-01T00:00:00Z') where key = 'embed_state'`)); err != nil {
+		t.Fatal(err)
+	}
+	fake.mode = ""
+	a.must(200, "GET", "/api/projects/CHK/cases/similar?q=password", nil, nil)
+	if st, tries, _ := a.embedState(t); st != "ok" || tries != 0 {
+		t.Fatalf("after a search that works: %s, %d tries", st, tries)
 	}
 }

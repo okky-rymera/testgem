@@ -554,7 +554,7 @@ J  K           next and previous case
               <li>testgem makes the embedding of each case by itself, and again when the case or a shared step in it changes. The card shows how many cases are ready.</li>
               <li>A change of the provider or the model removes all embeddings, and testgem makes them again. A change of the provider also removes the key.</li>
               <li>The provider gets the title, the tags, the preconditions and the steps of each case, with the secret values replaced. It gets no test data.</li>
-              <li>When the provider is busy, testgem waits and tries again by itself: first after 1 minute, then longer, up to 30 minutes. A key test that passes tries at once.</li>
+              <li>When the provider is busy, testgem waits and tries again by itself: first after 1 minute, then longer, up to 30 minutes. A key test that passes tries at once, and a search that works ends the wait.</li>
               <li>The cost shows in "Spend this month". It does not count against the monthly limit of the AI.</li>
               <li>On PostgreSQL, the database needs the pgvector extension. SQLite needs nothing more.</li>
             </ul>
