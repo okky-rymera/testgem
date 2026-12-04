@@ -5,12 +5,14 @@ import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { useAIStatus, useSharedList, useStepSuggestionActions, useStepSuggestions } from '@/api/hooks'
-import type { Step } from '@/api/types'
+import type { SharedLine, Step } from '@/api/types'
+import { OpenImageButton, StepImageDialog, StepImageTool, StepNote } from '@/components/StepImages'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
-import { emptyStep } from '@/lib/helpers'
+import { emptyStep, stepImageURL } from '@/lib/helpers'
+import { type useStepImageEditing as UseEditing, useStepImageEditing, type Viewing } from '@/lib/stepImages'
 
 /** A text box that grows with its text. */
 export function GrowText(props: React.ComponentProps<'textarea'>) {
@@ -44,17 +46,37 @@ export function StepsEditor(props: {
   const aiOn = useAIStatus().data?.state !== 'off'
   const canAsk = !readOnly && props.ask !== undefined && aiOn
 
-  const update = (i: number, patch: Partial<Step>) => onChange(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)))
+  const img = useStepImageEditing({ projectKey: props.projectKey, items: steps, readOnly, onChange })
+  const { problems, dropAt, anyUploading } = img
+  const update = (i: number, patch: Partial<Step>) => {
+    if (problems[i] && ('action' in patch || 'expected' in patch)) img.setProblem(i, null)
+    onChange(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)))
+  }
   const move = (i: number, by: number) => {
     const next = [...steps]
     ;[next[i], next[i + by]] = [next[i + by], next[i]]
+    img.clearProblems()
     onChange(next)
   }
+  const setViewing = img.setViewing
+  const lineImage = (line: SharedLine, title: string, j: number) =>
+    line.image && (
+      <OpenImageButton
+        small
+        label={`Open the screenshot of ${title}, step ${j + 1}`}
+        onClick={() => setViewing({ title: `${title} · step ${j + 1} · screenshot`, action: line.action, expected: line.expected, image: line.image! })}
+      />
+    )
 
   return (
     <div className="flex flex-col gap-2">
       <div className="overflow-hidden rounded-xl border">
-        <div className="hidden grid-cols-[44px_1fr_1fr_96px] border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5">
+        <div
+          className={cn(
+            'hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5',
+            readOnly ? 'grid-cols-[44px_1fr_1fr_44px]' : 'grid-cols-[44px_1fr_1fr_128px]',
+          )}
+        >
           <span>#</span>
           <span>Action</span>
           <span>Expected result</span>
@@ -62,7 +84,17 @@ export function StepsEditor(props: {
         </div>
         {steps.length === 0 && <p className="px-4 py-6 text-center text-sm text-muted-foreground">No steps yet.</p>}
         {steps.map((st, i) => (
-          <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[44px_1fr_1fr_96px]">
+          <div
+            key={i}
+            role="group"
+            aria-label={`Step ${i + 1}`}
+            {...(st.kind === 'inline' ? img.dropProps(i) : {})}
+            className={cn(
+              'grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0',
+              readOnly ? 'sm:grid-cols-[44px_1fr_1fr_44px]' : 'sm:grid-cols-[44px_1fr_1fr_128px]',
+              dropAt === i && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
+            )}
+          >
             <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
             {st.kind === 'shared' ? (
               <div className="col-span-1 m-2 flex flex-col gap-1.5 rounded-lg border border-blue-line bg-blue-faint px-3 py-2.5 sm:col-span-2">
@@ -82,6 +114,7 @@ export function StepsEditor(props: {
                       <li key={j}>
                         {line.action}
                         {line.expected && <span className="text-muted-foreground"> → {line.expected}</span>}
+                        {lineImage(line, `${props.projectKey}-S${st.shared_number}`, j)}
                       </li>
                     ))}
                   </ol>
@@ -95,6 +128,7 @@ export function StepsEditor(props: {
                     placeholder="What to do"
                     value={st.action}
                     disabled={readOnly}
+                    onPaste={img.onPaste(i)}
                     onKeyDown={(e) => {
                       // "/" as the first character of an empty action asks the AI for steps.
                       // A "/" inside a text is text, as in "{base_url}/login".
@@ -112,24 +146,51 @@ export function StepsEditor(props: {
                     placeholder="What must happen"
                     value={st.expected}
                     disabled={readOnly}
+                    onPaste={img.onPaste(i)}
                     onChange={(e) => update(i, { expected: e.target.value })}
                   />
                 </div>
               </>
             )}
-            {!readOnly && (
+            {readOnly ? (
+              st.kind === 'inline' &&
+              st.image && (
+                <div className="col-start-2 flex justify-end p-2 sm:col-start-auto">
+                  <OpenImageButton label={`Open the screenshot of step ${i + 1}`} onClick={() => setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image! })} />
+                </div>
+              )
+            ) : (
               <div className="col-start-2 flex justify-end gap-0.5 p-2 text-muted-foreground sm:col-start-auto">
-                <IconButton label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                {st.kind === 'inline' ? (
+                  <StepImageTool
+                    n={i + 1}
+                    image={st.image}
+                    uploading={!!img.uploading[i]}
+                    onAdd={() => img.pick(i)}
+                    onOpen={() => st.image && setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image, step: i })}
+                  />
+                ) : (
+                  <span className="size-7 shrink-0" />
+                )}
+                <IconButton label={`Move step ${i + 1} up`} disabled={i === 0 || anyUploading} onClick={() => move(i, -1)}>
                   <ArrowUp />
                 </IconButton>
-                <IconButton label={`Move step ${i + 1} down`} disabled={i === steps.length - 1} onClick={() => move(i, 1)}>
+                <IconButton label={`Move step ${i + 1} down`} disabled={i === steps.length - 1 || anyUploading} onClick={() => move(i, 1)}>
                   <ArrowDown />
                 </IconButton>
-                <IconButton label={`Delete step ${i + 1}`} onClick={() => onChange(steps.filter((_, j) => j !== i))}>
+                <IconButton
+                  label={`Delete step ${i + 1}`}
+                  disabled={anyUploading}
+                  onClick={() => {
+                    img.clearProblems()
+                    onChange(steps.filter((_, j) => j !== i))
+                  }}
+                >
                   <Trash2 />
                 </IconButton>
               </div>
             )}
+            {st.kind === 'inline' && <StepNote n={i + 1} drop={dropAt === i} replace={!!st.image} problem={problems[i]} />}
           </div>
         ))}
       </div>
@@ -158,7 +219,7 @@ export function StepsEditor(props: {
             </Button>
           )}
           <span className="text-xs text-muted-foreground">
-            Write <span className="font-mono">{'{name}'}</span> in a step to use a test data column.
+            Write <span className="font-mono">{'{name}'}</span> in a step to use a test data column. Paste or drop a picture on a step to add its screenshot.
             {canAsk && (
               <>
                 {' '}
@@ -173,16 +234,20 @@ export function StepsEditor(props: {
         <SuggestedSteps
           projectKey={props.projectKey}
           number={props.ask.number}
+          wait={img.anyUploading}
           onAdd={(lines) =>
             onChange([
               // The new steps take the place of an empty last step.
-              ...steps.filter((s, i) => !(i === steps.length - 1 && s.kind === 'inline' && s.action.trim() === '' && s.expected.trim() === '')),
+              ...steps.filter((s, i) => !(i === steps.length - 1 && s.kind === 'inline' && s.action.trim() === '' && s.expected.trim() === '' && !s.image)),
               ...lines.map((l) => ({ ...emptyStep(), action: l.action, expected: l.expected })),
             ])
           }
         />
       )}
       {asking && props.ask && <AskSteps projectKey={props.projectKey} number={props.ask.number} unsaved={props.ask.unsaved} onClose={() => setAsking(false)} />}
+
+      <input {...img.inputProps} />
+      {img.viewing && <ImageView projectKey={props.projectKey} viewing={img.viewing} readOnly={readOnly} img={img} />}
 
       {picking && (
         <SharedPicker
@@ -195,6 +260,31 @@ export function StepsEditor(props: {
         />
       )}
     </div>
+  )
+}
+
+/** The screenshot of a step at full size. Replace and Remove are there while the steps are in edit. */
+export function ImageView(props: { projectKey: string; viewing: Viewing; readOnly: boolean; img: ReturnType<typeof UseEditing> }) {
+  const { viewing, img } = props
+  const at = props.readOnly ? undefined : viewing.step
+  return (
+    <StepImageDialog
+      title={viewing.title}
+      action={viewing.action}
+      expected={viewing.expected}
+      image={viewing.image}
+      src={stepImageURL(props.projectKey, viewing.image.id)}
+      onClose={() => img.setViewing(null)}
+      onReplace={
+        at === undefined
+          ? undefined
+          : () => {
+              img.setViewing(null)
+              img.pick(at)
+            }
+      }
+      onRemove={at === undefined ? undefined : () => img.remove(at)}
+    />
   )
 }
 
@@ -252,7 +342,8 @@ function AskSteps(props: { projectKey: string; number: number; unsaved: boolean;
 }
 
 /** The steps that the AI wrote. They go into the case only when the person adds them, and saves the case. */
-function SuggestedSteps(props: { projectKey: string; number: number; onAdd: (lines: { action: string; expected: string }[]) => void }) {
+/** wait: a screenshot uploads. The new steps can take the place of the empty last step, so its upload must end first. */
+function SuggestedSteps(props: { projectKey: string; number: number; wait: boolean; onAdd: (lines: { action: string; expected: string }[]) => void }) {
   const list = useStepSuggestions(props.projectKey, props.number)
   const { decide } = useStepSuggestionActions(props.projectKey, props.number)
   const items = list.data?.items ?? []
@@ -279,7 +370,7 @@ function SuggestedSteps(props: { projectKey: string; number: number; onAdd: (lin
             <Button
               type="button"
               size="sm"
-              disabled={decide.isPending}
+              disabled={decide.isPending || props.wait}
               onClick={() => decide.mutate({ id: g.id, status: 'added' }, { onSuccess: () => props.onAdd(g.steps), onError: (err) => toast.error(errorText(err)) })}
             >
               Add {g.steps.length} {g.steps.length === 1 ? 'step' : 'steps'}
@@ -293,6 +384,7 @@ function SuggestedSteps(props: { projectKey: string; number: number; onAdd: (lin
             >
               Dismiss
             </Button>
+            {props.wait && <span className="self-center text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
           </div>
         </div>
       ))}
@@ -321,6 +413,7 @@ const sharedStep = (number: number, title: string): Step => ({
   expected: '',
   shared_number: number,
   shared: { number, title, version: 0, steps: [], params: [] },
+  image: null,
 })
 
 /** "Insert shared steps" as a menu, for a steps editor inside a dialog. */

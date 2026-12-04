@@ -198,9 +198,14 @@ func cleanStepList(ctx context.Context, q querier, projectID int64, in []api.Ste
 		case api.StepInline, "":
 			st.Kind, st.SharedNumber = api.StepInline, nil
 			st.Action, st.Expected = strings.TrimSpace(st.Action), strings.TrimSpace(st.Expected)
-			if st.Action == "" && st.Expected == "" {
+			if st.Action == "" && st.Expected == "" && st.Image == nil {
 				continue // an empty line in the editor
 			}
+			img, err := cleanImage(ctx, q, projectID, st.Image, field, stepWhere(field, len(steps)))
+			if err != nil {
+				return nil, nil, err
+			}
+			st.Image = img
 			sharedIDs = append(sharedIDs, 0)
 		case api.StepShared:
 			if st.SharedNumber == nil {
@@ -215,7 +220,7 @@ func cleanStepList(ctx context.Context, q querier, projectID int64, in []api.Ste
 			if err != nil {
 				return nil, nil, err
 			}
-			st.Action, st.Expected = "", ""
+			st.Action, st.Expected, st.Image = "", "", nil // a shared step has the screenshots of its lines
 			sharedIDs = append(sharedIDs, id)
 		default:
 			return nil, nil, errField(field, "A step has no valid kind.")
@@ -250,8 +255,8 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 	}
 	b := &pgx.Batch{}
 	for i, st := range c.Steps {
-		b.Queue(`insert into case_version_steps (version_id, position, kind, action, expected, shared_step_id)
-			values ($1, $2, $3, $4, $5, $6)`, vid, i, st.Kind, st.Action, st.Expected, refID(refs.Steps[i]))
+		b.Queue(`insert into case_version_steps (version_id, position, kind, action, expected, shared_step_id, image_id)
+			values ($1, $2, $3, $4, $5, $6, $7)`, vid, i, st.Kind, st.Action, st.Expected, refID(refs.Steps[i]), imageID(st.Image))
 	}
 	queuePreconds(b, caseVersionPreconds, vid, c.Preconditions, refs.Setup)
 	for i, p := range c.Params {
@@ -264,6 +269,9 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 	}
 	b.Queue(`update test_cases set current_version_id = $2 where id = $1`, caseID, vid)
 	if err := tx.SendBatch(ctx, b).Close(); err != nil {
+		return err
+	}
+	if err := markImagesUsed(ctx, tx, append(stepsImageIDs(c.Steps), precondsImageIDs(c.Preconditions)...)); err != nil {
 		return err
 	}
 	// The steps changed: compare them with the code of the test again.
@@ -282,15 +290,19 @@ func loadContent(ctx context.Context, q querier, versionID int64) (api.CaseConte
 		return c, err
 	}
 	rows, err := q.Query(ctx, `
-		select s.kind, s.action, s.expected, x.number
+		select s.kind, s.action, s.expected, x.number, `+imageSelect+`
 		from case_version_steps s left join shared_steps x on x.id = s.shared_step_id
+		left join step_images im on im.id = s.image_id
 		where s.version_id = $1 order by s.position`, versionID)
 	if err != nil {
 		return c, err
 	}
 	if c.Steps, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Step, error) {
 		var st api.Step
-		return st, row.Scan(&st.Kind, &st.Action, &st.Expected, &st.SharedNumber)
+		var img imageCols
+		err := row.Scan(append([]any{&st.Kind, &st.Action, &st.Expected, &st.SharedNumber}, img.dest()...)...)
+		st.Image = img.image()
+		return st, err
 	}); err != nil {
 		return c, err
 	}
@@ -401,16 +413,47 @@ func diffContent(key string, old, cur api.CaseContent, userName func(*int64) str
 			out = append(out, api.FieldChange{Field: field, Old: o, New: n})
 		}
 	}
+	// A step screenshot changes by its ID: two pictures can have one name.
+	addImage := func(field string, o, n *api.StepImage) {
+		if sameImage(o, n) {
+			return
+		}
+		ch := api.FieldChange{Field: field, OldImage: o, NewImage: n}
+		if o != nil {
+			ch.Old = o.Name
+		}
+		if n != nil {
+			ch.New = n.Name
+		}
+		out = append(out, ch)
+	}
 	add("Title", old.Title, cur.Title)
 	for i := 0; i < max(len(old.Preconditions), len(cur.Preconditions)); i++ {
-		var o, n string
+		var o, n api.Precondition
 		if i < len(old.Preconditions) {
-			o = precondText(key, old.Preconditions[i])
+			o = old.Preconditions[i]
 		}
 		if i < len(cur.Preconditions) {
-			n = precondText(key, cur.Preconditions[i])
+			n = cur.Preconditions[i]
 		}
-		add(fmt.Sprintf("Precondition %d", i+1), o, n)
+		var ot, nt string
+		if i < len(old.Preconditions) {
+			ot = precondText(key, o)
+		}
+		if i < len(cur.Preconditions) {
+			nt = precondText(key, n)
+		}
+		add(fmt.Sprintf("Precondition %d", i+1), ot, nt)
+		for j := 0; j < max(len(o.Steps), len(n.Steps)); j++ {
+			var oi, ni *api.StepImage
+			if j < len(o.Steps) {
+				oi = o.Steps[j].Image
+			}
+			if j < len(n.Steps) {
+				ni = n.Steps[j].Image
+			}
+			addImage(fmt.Sprintf("Precondition %d · setup step %d · screenshot", i+1, j+1), oi, ni)
+		}
 	}
 	add("Priority", old.Priority, cur.Priority)
 	add("Owner", userName(old.OwnerID), userName(cur.OwnerID))
@@ -425,6 +468,14 @@ func diffContent(key string, old, cur api.CaseContent, userName func(*int64) str
 			n = stepText(key, cur.Steps[i])
 		}
 		add(fmt.Sprintf("Step %d", i+1), o, n)
+		var oi, ni *api.StepImage
+		if i < len(old.Steps) {
+			oi = old.Steps[i].Image
+		}
+		if i < len(cur.Steps) {
+			ni = cur.Steps[i].Image
+		}
+		addImage(fmt.Sprintf("Step %d · screenshot", i+1), oi, ni)
 	}
 
 	// With a data set, the change is the link. The rows of the data set are
@@ -1053,6 +1104,12 @@ func (s *Server) saveCase(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.mcpUnscrub(ctx, p.ID, &in.CaseContent, func(secrets []string) { unscrubCase(&in.CaseContent, old, secrets) }); err != nil {
 			return err
+		}
+		if fromMCP(ctx) != nil {
+			// An outside AI tool does not handle pictures: a step that keeps
+			// its action keeps its screenshot.
+			in.Steps = keepImages(old.Steps, in.Steps)
+			in.Preconditions = keepPrecondImages(old.Preconditions, in.Preconditions)
 		}
 		if err := keepSecrets(&in.CaseContent, old); err != nil {
 			return err

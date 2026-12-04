@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 
-import { Api, mainMenu, pageAs, sendReport, type T } from './lib'
+import { Api, mainMenu, pageAs, png, sendReport, type T } from './lib'
 
 // Run types and manual runs: results, data rows, close and report, repeat.
 
@@ -598,6 +598,78 @@ test('a tester attaches a screenshot to a result, and a file that a browser can 
   await page.getByRole('button', { name: 'Delete the file checkout.png' }).click()
   await expect(image).toBeHidden()
   await expect(page.getByRole('heading', { name: 'Screenshots and files', exact: true })).toBeVisible()
+})
+
+test('a tester adds screenshots to a step of a run, next to the expected screenshot of the case', async ({ page }) => {
+  await api.project('Run Step Shots', 'RSS')
+  const expected = await api.stepImage('RSS', 'confirmed.png', png)
+  await api.newCase('RSS', 'Pay with a saved card', [], {
+    steps: [
+      { kind: 'inline', action: 'Open the cart.', expected: 'The cart shows 2 items.' },
+      { kind: 'inline', action: 'Select Pay now.', expected: 'The order is confirmed.', image: expected },
+    ],
+  })
+  await startRun('RSS', [1])
+
+  await page.goto('/p/RSS/runs/1')
+  const step1 = page.getByRole('group', { name: 'Step 1' })
+  const step2 = page.getByRole('group', { name: 'Step 2' })
+  // The expected screenshot of the case shows as an icon on the step that has one.
+  await expect(step2.getByRole('button', { name: 'Open the expected screenshot of step 2' })).toBeVisible()
+  await expect(step1.getByRole('button', { name: /expected screenshot/ })).toBeHidden()
+
+  // Two screenshots at one time.
+  const chooser = page.waitForEvent('filechooser')
+  await step2.getByRole('button', { name: 'Add screenshots of what you saw at step 2' }).click()
+  await (
+    await chooser
+  ).setFiles([
+    { name: 'paid-1.png', mimeType: 'image/png', buffer: png },
+    { name: 'paid-2.png', mimeType: 'image/png', buffer: png },
+  ])
+  await expect(step2).toContainText('Actual · 2')
+  // With screenshots, the add button moves to a box after them.
+  await expect(step2.getByRole('button', { name: 'Add screenshots of what you saw at step 2' })).toBeHidden()
+  await expect(step2.getByRole('button', { name: 'Add more screenshots to step 2' })).toBeVisible()
+  // A step screenshot is not a file of the result.
+  await expect(page.getByRole('heading', { name: 'Screenshots and files', exact: true })).toBeVisible()
+
+  // The viewer shows the expected screenshot next to the one of the tester, and pages through them.
+  await step2.getByRole('button', { name: 'Open the screenshot 2 of step 2 at full size' }).click()
+  const viewer = page.getByRole('dialog', { name: 'Step 2' })
+  await expect(viewer.getByRole('img', { name: 'Expected: confirmed.png' })).toBeVisible()
+  // The two uploads ran at the same time, so either file can be the second one.
+  const actual = viewer.getByRole('img', { name: /^Actual: paid-[12]\.png$/ })
+  await expect(actual).toBeVisible()
+  await expect(viewer).toContainText('Actual 2 of 2 · Maya Admin')
+  const second = (await actual.getAttribute('alt'))!
+  await viewer.getByRole('button', { name: 'Previous screenshot' }).click()
+  await expect(viewer).toContainText('Actual 1 of 2')
+  await expect(actual).not.toHaveAttribute('alt', second)
+  await page.keyboard.press('ArrowRight')
+  await expect(viewer).toContainText('Actual 2 of 2')
+  await expect(actual).toHaveAttribute('alt', second)
+  // Remove in the full-size view asks first. A "no" keeps the screenshot.
+  page.once('dialog', (d) => {
+    expect(d.message()).toBe(`Remove the screenshot ${second.replace('Actual: ', '')}?`)
+    void d.dismiss()
+  })
+  await viewer.getByRole('button', { name: 'Remove this screenshot' }).click()
+  await expect(viewer).toContainText('Actual 2 of 2')
+  await page.keyboard.press('Escape')
+
+  // A screenshot stays after a reload, and a tester removes one.
+  await page.reload()
+  await expect(step2).toContainText('Actual · 2')
+  page.once('dialog', (d) => d.accept())
+  await step2.getByRole('button', { name: 'Remove the screenshot 1 of step 2' }).click()
+  await expect(step2).toContainText('Actual · 1')
+
+  // A file that is not a picture is refused on the row of the step.
+  const chooser2 = page.waitForEvent('filechooser')
+  await step1.getByRole('button', { name: 'Add screenshots of what you saw at step 1' }).click()
+  await (await chooser2).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') })
+  await expect(step1.getByRole('alert')).toContainText('PNG, JPEG, GIF or WebP')
 })
 
 test('a viewer reads a run but cannot record results', async ({ browser }) => {

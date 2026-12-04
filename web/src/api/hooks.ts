@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useMatch } from 'react-router'
 
@@ -6,81 +6,82 @@ import { setTimeZone } from '@/lib/helpers'
 
 import { api, ApiError } from './client'
 import type {
+  AISettings,
+  AISettingsUpdate,
+  AIStatus,
   Activity,
   Attachment,
   AuditPage,
-  AISettings,
-  AISettingsUpdate,
-  EmbedSettings,
-  EmbedSettingsUpdate,
-  AIStatus,
   Automation,
   AutomationRating,
   BugDraft,
-  CaseIssue,
-  DraftRequest,
-  GitHubSettings,
-  GitHubSettingsUpdate,
-  Inbox,
-  PickState,
-  Queued,
-  SyncReport,
-  TestResult,
   Case,
-  CaseCounts,
-  CaseCreate,
-  CaseList,
   CaseBulk,
   CaseBulkResult,
   CaseCode,
+  CaseCounts,
+  CaseCreate,
+  CaseIssue,
+  CaseList,
+  CaseMove,
   CaseNeighbors,
   CaseRunResult,
+  CaseSave,
   DataSet,
   DataSetInput,
-  TrendPoint,
-  CaseMove,
-  CaseSave,
+  DraftRequest,
+  EmbedSettings,
+  EmbedSettingsUpdate,
   Folder,
   FolderChange,
   FolderInput,
   FolderUpdate,
-  Precondition,
+  GitHubSettings,
+  GitHubSettingsUpdate,
   Group,
   GroupInput,
+  Inbox,
+  InstallSettings,
+  InstallUpdate,
   KeyCheck,
+  MemberToken,
   Overview,
+  PickState,
+  Precondition,
   ProfileUpdate,
   Project,
+  ProjectAccess,
+  ProjectAccessUpdate,
   ProjectCreate,
   ProjectUpdate,
-  SignedOut,
-  MemberToken,
-  InstallUpdate,
-  InstallSettings,
-  Role,
-  RowSuggestions,
-  ProjectAccessUpdate,
-  ProjectAccess,
+  Queued,
   ResultUpdate,
-  Run,
+  Role,
   RowHistory,
+  RowSuggestions,
+  Run,
   RunCreate,
   RunResult,
   RunSummary,
   RunType,
   RunTypeInput,
   Session,
+  SharedChange,
   SharedContent,
   SharedCreate,
   SharedSave,
   SharedStep,
   SharedSummary,
   SharedUsage,
-  SharedChange,
   SharedVersion,
+  SignedOut,
+  StepImage,
   StepSuggestions,
   SuggestionEdit,
+  SyncReport,
+  TestResult,
   Token,
+  TrendPoint,
   User,
   UserCreate,
   UserUpdate,
@@ -1004,10 +1005,12 @@ export function useAttachmentActions(key: string, run: number) {
   const done = () => qc.invalidateQueries({ queryKey: ['run', key, run] })
   return {
     upload: useMutation({
-      mutationFn: async ({ result, file }: { result: number; file: File }) => {
+      /** step: a screenshot of one step (from 1), or none for a file of the whole result. */
+      mutationFn: async ({ result, file, step }: { result: number; file: File; step?: number }) => {
         const form = new FormData()
         form.append('file', file)
-        const res = await fetch(`/api/projects/${key}/runs/${run}/results/${result}/attachments`, { method: 'POST', body: form })
+        const at = step ? `?step=${step}` : ''
+        const res = await fetch(`/api/projects/${key}/runs/${run}/results/${result}/attachments${at}`, { method: 'POST', body: form })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new ApiError(res.status, data.error ?? 'The file was not saved.')
         return data as Attachment
@@ -1017,6 +1020,25 @@ export function useAttachmentActions(key: string, run: number) {
     remove: useMutation({ mutationFn: (id: string) => api<void>('DELETE', `/attachments/${id}`), onSuccess: done }),
   }
 }
+
+// ---- Step screenshots -------------------------------------------------------
+
+/** Uploads a screenshot for a step of a case or a shared step. It is a part of the case only after a save. */
+export const useStepImageUpload = (key: string) =>
+  useMutation({
+    mutationKey: ['step-image'],
+    mutationFn: async (file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await fetch(`/api/projects/${key}/step-images`, { method: 'POST', body: form })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new ApiError(res.status, data.error ?? 'The screenshot was not saved.')
+      return data as StepImage
+    },
+  })
+
+/** True while a step screenshot uploads: a save waits for it. */
+export const useStepImageUploading = () => useIsMutating({ mutationKey: ['step-image'] }) > 0
 
 // ---- Profile, smart views, issue of a failure ------------------------------
 

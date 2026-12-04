@@ -200,6 +200,21 @@ test('the shards of one CI job go in one run, and the run closes when the last s
   expect(runs).toHaveLength(1)
 })
 
+test('a Playwright result in an open CI run offers no step screenshots of a person', async ({ page }) => {
+  await api.project('Playwright Shots', 'PWSH')
+  await api.newCase('PWSH', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  // One shard of two: the run stays open, so a person could still mark the steps.
+  const receipt = await sendReport('PWSH', token, [{ title: 'pay', tags: ['@PWSH-1'], status: 'failed', error: 'The order is not confirmed.' }], {
+    shard_total: 2,
+  })
+
+  await page.goto(`/p/PWSH/runs/${receipt.run}`)
+  await expect(page.getByText('In progress')).toBeVisible()
+  const step = page.getByRole('group', { name: 'Step 1' })
+  await expect(step.getByRole('button', { name: 'Mark step 1 passed' })).toBeVisible()
+  await expect(step.getByRole('button', { name: 'Add screenshots of what you saw at step 1' })).toBeHidden()
+})
+
 test('the reporter does not send results from a developer machine', async () => {
   await api.project('Playwright Local', 'LOC')
   await fixtureCases('LOC')

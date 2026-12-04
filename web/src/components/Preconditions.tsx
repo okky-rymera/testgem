@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
+import { useStepImageUploading } from '@/api/hooks'
 import type { FolderPrecondition, Precondition, Step } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -389,8 +390,9 @@ export function SetupStepsDialog(props: {
   const [steps, setSteps] = useState<Step[]>(props.steps.length === 0 && editing ? [emptyStep()] : props.steps)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  // Lines with no text go away, as in the steps of a case.
-  const kept = () => steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
+  const uploading = useStepImageUploading()
+  // Lines with no text go away, as in the steps of a case. A line with only a screenshot stays.
+  const kept = () => steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim() || s.image)
 
   async function done() {
     if (!props.onDone) return props.onClose()
@@ -439,18 +441,19 @@ export function SetupStepsDialog(props: {
         <DialogFooter className="items-center gap-2 sm:justify-end">
           {props.mode === 'case' && (
             <>
-              <span className="mr-auto text-xs text-muted-foreground">Saved with the case.</span>
-              <Button type="button" onClick={() => void done()}>
+              <span className="mr-auto text-xs text-muted-foreground">{uploading ? 'Wait for the screenshot to upload.' : 'Saved with the case.'}</span>
+              <Button type="button" disabled={uploading} onClick={() => void done()}>
                 Done
               </Button>
             </>
           )}
           {props.mode === 'folder' && (
             <>
+              {uploading && <span className="mr-auto text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
               <Button type="button" variant="outline" onClick={props.onClose}>
                 Cancel
               </Button>
-              <Button type="button" disabled={busy} onClick={() => void done()}>
+              <Button type="button" disabled={busy || uploading} onClick={() => void done()}>
                 {busy && <Loader2 className="animate-spin" aria-hidden />}
                 Save setup steps
               </Button>

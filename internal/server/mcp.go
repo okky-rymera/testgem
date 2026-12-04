@@ -185,7 +185,7 @@ func (s *Server) runTool(ctx context.Context, auth string, t mcpTool, raw json.R
 			return toolError(`The input "body" is needed.`)
 		}
 		if ok {
-			b = dropSharedContent(b)
+			b = dropIgnored(b)
 			if !t.unscrubs && hasSecretWord(b) {
 				return toolError(`The input has "[secret]". It marks a secret value that testgem hides from the AI. ` +
 					`Do not send it: leave that text as it was, or write it again without "[secret]". A secret test data value shows as "•••": send "•••" to keep it.`)
@@ -263,12 +263,14 @@ func argText(v json.RawMessage) string {
 	return string(bytes.TrimSpace(v))
 }
 
-// dropSharedContent removes the field "shared" from each step of a body. The
-// server fills it in an answer (the content of a shared step), and ignores it
-// in a request. The AI sends a case back as get_case gave it, so this content
-// can come back with "[secret]" in it, and it must not make the save fail.
-// A body that is not valid JSON stays as it is: the route refuses it.
-func dropSharedContent(body json.RawMessage) json.RawMessage {
+// dropIgnored removes the parts of each step of a body that the server fills
+// in an answer and ignores in a request: the content of a shared step
+// ("shared"), and the name, type and size of a screenshot (the server reads
+// only "image.id" and takes the rest from the stored picture). The AI sends a
+// case back as get_case gave it, so these parts can come back with "[secret]"
+// in them (a file name can hold a secret value), and they must not make the
+// save fail. A body that is not valid JSON stays as it is: the route refuses it.
+func dropIgnored(body json.RawMessage) json.RawMessage {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var v any
@@ -285,6 +287,14 @@ func dropSharedContent(body json.RawMessage) json.RawMessage {
 					if _, ok := m["shared"]; ok {
 						delete(m, "shared")
 						found = true
+					}
+					if img, ok := m["image"].(map[string]any); ok {
+						for _, k := range []string{"name", "content_type", "size"} {
+							if _, ok := img[k]; ok {
+								delete(img, k)
+								found = true
+							}
+						}
 					}
 				}
 				walk(field, e)

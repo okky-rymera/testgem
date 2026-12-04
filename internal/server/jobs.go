@@ -81,6 +81,7 @@ func (s *Server) RunWorker(ctx context.Context) {
 			lastSync = time.Now()
 			s.syncAll(ctx)
 			s.QueueWeekSummaries(ctx)
+			s.cleanStepImages(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -942,6 +943,9 @@ ISSUE>>>`, now.String(), p.Text)
 				next.Steps = append(next.Steps, api.Step{Kind: api.StepInline, Action: st.Action, Expected: st.Expected})
 			}
 		}
+		// The model does not see the screenshots: a step that keeps its
+		// action keeps its screenshot.
+		next.Steps = keepImages(content.Steps, next.Steps)
 	} else if stepsDiffer {
 		// The AI kept the steps; the preconditions still change.
 		out.Summary = "Preconditions from the Background"

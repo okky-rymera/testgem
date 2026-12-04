@@ -312,6 +312,19 @@ type Step struct {
 	SharedNumber *int `json:"shared_number,omitempty"`
 	// Filled by the server for kind = shared, so the screen can show the content.
 	Shared *SharedStepRef `json:"shared,omitempty"`
+	// Image is the screenshot of the step: what the tester must see. Only an
+	// inline step has one. A save reads only its ID.
+	Image *StepImage `json:"image,omitempty"`
+}
+
+// StepImage is the screenshot of a step of a case or of a shared step. Its
+// file is at GET /api/projects/{key}/step-images/{id}. A file never changes:
+// a new picture gets a new ID.
+type StepImage struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
 }
 
 // Precondition is a state that must be true before step 1, in one line. Steps
@@ -628,6 +641,9 @@ type FieldChange struct {
 	Field string `json:"field"`
 	Old   string `json:"old"`
 	New   string `json:"new"`
+	// For a change of a step screenshot: the old and the new picture.
+	OldImage *StepImage `json:"old_image,omitempty"`
+	NewImage *StepImage `json:"new_image,omitempty"`
 }
 
 type Version struct {
@@ -681,8 +697,9 @@ type RestoreRequest struct {
 // ---- Shared steps ----------------------------------------------------------
 
 type SharedLine struct {
-	Action   string `json:"action"`
-	Expected string `json:"expected"`
+	Action   string     `json:"action"`
+	Expected string     `json:"expected"`
+	Image    *StepImage `json:"image,omitempty"`
 }
 
 type SharedParam struct {
@@ -856,9 +873,10 @@ type RunPrecondition struct {
 // RunStep is one step of a case as it was when the run started. The steps of
 // a shared step are written out, with the title of the shared step.
 type RunStep struct {
-	Action      string `json:"action"`
-	Expected    string `json:"expected"`
-	SharedTitle string `json:"shared_title"`
+	Action      string     `json:"action"`
+	Expected    string     `json:"expected"`
+	SharedTitle string     `json:"shared_title"`
+	Image       *StepImage `json:"image,omitempty"` // the screenshot of the case
 }
 
 type RunResult struct {
@@ -888,6 +906,11 @@ type Attachment struct {
 	Name        string `json:"name"`
 	ContentType string `json:"content_type"`
 	Size        int64  `json:"size"`
+	// Step is the step (from 1) of a screenshot that a tester added to one
+	// step. Empty for a file of the whole result.
+	Step      *int      `json:"step,omitempty"`
+	CreatedBy *UserRef  `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type RunItem struct {

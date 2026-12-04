@@ -150,7 +150,33 @@ export function paramKey(name: string) {
 }
 
 /** An empty step that the person fills in. */
-export const emptyStep = (): Step => ({ kind: 'inline', action: '', expected: '', shared_number: null, shared: null })
+export const emptyStep = (): Step => ({ kind: 'inline', action: '', expected: '', shared_number: null, shared: null, image: null })
+
+/** The address of the file of a step screenshot of a case or a shared step. */
+export const stepImageURL = (projectKey: string, id: string) => `/api/projects/${projectKey}/step-images/${id}`
+
+/** The picture types of a step screenshot. The server reads the type from the bytes too. */
+export const pictureTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+export const maxPictureBytes = 10 * 1024 * 1024
+
+/** What is wrong with a file for a step screenshot, as the end of a sentence, or null. */
+export function pictureProblem(file: File): string | null {
+  if (!pictureTypes.includes(file.type)) return 'use a PNG, JPEG, GIF or WebP picture.'
+  if (file.size > maxPictureBytes) return `this picture is ${Math.ceil(file.size / 1048576)} MB. Use a picture of 10 MB or less.`
+  return null
+}
+
+/** The picture files of a paste or a drop. */
+export function pictureFiles(data: DataTransfer | null): File[] {
+  if (!data) return []
+  return [...data.files].filter((f) => f.type.startsWith('image/'))
+}
+
+/** A size in KB or MB. */
+export const formatSize = (bytes: number) => (bytes > 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
+
+/** An error message of the server as the end of a sentence after "Step 3: ". */
+export const afterColon = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 /** The {name} placeholders in the text of the steps. */
 export function placeholders(steps: Step[]): string[] {

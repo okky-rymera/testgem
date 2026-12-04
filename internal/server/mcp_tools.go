@@ -20,6 +20,7 @@ Cases:
 - get_case gives the full case with its version. save_case replaces the full content and needs "base_version": the version that get_case gave. testgem refuses the save when the case has a newer version.
 - Each save makes a new version. A save with no change makes no version. restore_case_version adds a version with old content.
 - A step has "kind": "inline" (with "action" and "expected") or "shared" (with "shared_number", a shared step).
+- An inline step can have "image": a screenshot that a person added. You cannot add or read a screenshot. A step that you send with no "image" keeps the screenshot of the old step with the same action.
 - Parameters ("params") have a "key" and a "type": text, list (with "options") or secret. A step uses a parameter as {key}. Each data row ("rows") has "values" (parameter key to value) and a "row_key": keep the row_key of a row that exists. The case runs one time for each row.
 - To archive a case (for example a duplicate), use move_case with "archived": true.
 
@@ -347,4 +348,6 @@ var mcpNotOffered = map[string]string{
 	"DELETE /api/projects/{key}/star":     "personal settings",
 	"POST /api/projects/{key}/playwright": "the Playwright reporter sends it",
 	"POST /api/projects/{key}/runs/{number}/results/{result}/attachments": "file upload",
+	"POST /api/projects/{key}/step-images":                                "file upload",
+	"GET /api/projects/{key}/step-images/{id}":                            "file download",
 }

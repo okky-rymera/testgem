@@ -79,6 +79,7 @@ type backupFile struct {
 	Name        string `json:"name"`
 	ContentType string `json:"content_type"`
 	Size        int64  `json:"size"`
+	Step        *int   `json:"step,omitempty"` // a screenshot of one step
 }
 
 type backupItem struct {
@@ -133,7 +134,7 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	ctx := r.Context()
 	out := backupFile1{Format: "testgem-backup-1", ExportedAt: time.Now().UTC(), Project: p,
-		Note:  "The values of secret parameters show as " + secretMask + ". The files of results are not in this backup, only their names.",
+		Note:  "The values of secret parameters show as " + secretMask + ". The files of results and the screenshots of steps are not in this backup, only their names.",
 		Cases: []backupCase{}, Shared: []backupShared{}, Runs: []backupRun{}}
 	out.Project.Card = nil
 	// One snapshot of the database for the whole file.
@@ -306,7 +307,7 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err = tx.Query(ctx, `
 			select rr.run_item_id, rr.row_position, rr.row_values, rr.status, rr.actual, coalesce(rr.failure_label, ''), rr.source, rr.executed_at, rr.issue_url,
-			       coalesce((select jsonb_agg(jsonb_build_object('name', a.name, 'content_type', a.content_type, 'size', a.size) order by a.created_at)
+			       coalesce((select jsonb_agg(jsonb_build_object('name', a.name, 'content_type', a.content_type, 'size', a.size, 'step', a.step) order by a.created_at)
 			                 from run_attachments a where a.result_id = rr.id), '[]')
 			from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
 			where x.project_id = $1 order by rr.run_item_id, rr.row_position`, p.ID)

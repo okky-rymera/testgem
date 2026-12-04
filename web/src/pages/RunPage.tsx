@@ -1,11 +1,11 @@
 import { Check, ChevronRight, Sparkles, X } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers, useRunTrend } from '@/api/hooks'
-import type { Run, RunItem, RunResult, RunStep } from '@/api/types'
+import type { Attachment, Run, RunItem, RunResult, RunStep, StepImage } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { BugDialog } from '@/components/BugDialog'
 import { Pill } from '@/components/case-bits'
@@ -23,7 +23,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { ago, passRate, priorityName, resultColor, resultName, resultPill, ruleText, toggleMark } from '@/lib/helpers'
+import { afterColon, ago, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, stepImageURL, toggleMark } from '@/lib/helpers'
+import { AddShotsButton, OpenImageButton, RunShotDialog, RunStepShots, StepImageDialog } from '@/components/StepImages'
 
 /** The step text with the values of one data row in place of the {names}. */
 function fill(text: string, values: Record<string, string>): ReactNode[] {
@@ -528,6 +529,7 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
  * testgem does not set the result by itself.
  */
 function RunPreconditions(props: {
+  projectKey: string
   item: RunItem
   result: RunResult
   values: Record<string, string>
@@ -540,6 +542,7 @@ function RunPreconditions(props: {
 }) {
   const { item, result } = props
   const [shown, setShown] = useState<Record<number, boolean>>({})
+  const [viewing, setViewing] = useState<{ title: string; step: RunStep; image: StepImage } | null>(null)
   const marks = result.pre_marks ?? {}
   const pres = item.preconditions
   const met = pres.filter((_, i) => marks[i] === 'met').length
@@ -617,6 +620,13 @@ function RunPreconditions(props: {
                           )}
                           {fill(st.action, props.values)}
                           {st.expected && <span className="text-muted-foreground"> → {fill(st.expected, props.values)}</span>}
+                          {st.image && (
+                            <OpenImageButton
+                              small
+                              label={`Open the screenshot of setup step ${j + 1}`}
+                              onClick={() => st.image && setViewing({ title: `Setup step ${j + 1} · screenshot`, step: st, image: st.image })}
+                            />
+                          )}
                         </li>
                       ))}
                     </ol>
@@ -627,6 +637,16 @@ function RunPreconditions(props: {
           )
         })}
       </ul>
+      {viewing && (
+        <StepImageDialog
+          title={viewing.title}
+          action={fill(viewing.step.action, props.values)}
+          expected={viewing.step.expected ? fill(viewing.step.expected, props.values) : undefined}
+          image={viewing.image}
+          src={stepImageURL(props.projectKey, viewing.image.id)}
+          onClose={() => setViewing(null)}
+        />
+      )}
       {notMet.length > 0 && (
         <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber/30 bg-amber-soft px-3 py-2.5 text-[13px] leading-normal text-amber">
           <span className="flex-[1_1_260px]">
@@ -644,6 +664,9 @@ function RunPreconditions(props: {
     </section>
   )
 }
+
+/** The expected screenshot of a step of a run, for the full size view. */
+const expectedOf = (projectKey: string, image: StepImage | null | undefined) => (image ? { image, src: stepImageURL(projectKey, image.id) } : null)
 
 function ItemPane(props: {
   projectKey: string
@@ -679,6 +702,50 @@ function ItemPane(props: {
     props.onSave({ change: (r) => ({ step_marks: toggleMark(r.step_marks, i, value) }), actual })
   }
 
+  // Screenshots of what the tester saw at a step, for this data row. A result of Playwright has none: its files stay with the result.
+  const canShoot = canEdit && result.source !== 'playwright'
+  const stepFiles = (n: number) => result.attachments.filter((f) => f.step === n)
+  const resultFiles = result.attachments.filter((f) => !f.step)
+  const [upCount, setUpCount] = useState<Record<number, number>>({})
+  const [shotProblem, setShotProblem] = useState<Record<number, string>>({})
+  const [dropStep, setDropStep] = useState<number | null>(null)
+  const [viewing, setViewing] = useState<{ n: number; start: number } | null>(null)
+  const shotInput = useRef<HTMLInputElement>(null)
+  const shotFor = useRef(0)
+  const count = (n: number, by: number) => setUpCount((c) => ({ ...c, [n]: Math.max(0, (c[n] ?? 0) + by) }))
+  /** Uploads pictures as screenshots of step n. A refused file gets a message; the other files still upload. */
+  function addShots(n: number, list: File[]) {
+    const refused: string[] = []
+    for (const file of list) {
+      const problem = pictureProblem(file)
+      if (problem) {
+        refused.push(`“${file.name}”: ${problem}`)
+        continue
+      }
+      count(n, 1)
+      files.upload
+        .mutateAsync({ result: result.id, file, step: n })
+        .catch((err) => setShotProblem((p) => ({ ...p, [n]: `Step ${n}: “${file.name}”: ${afterColon(errorText(err))}` })))
+        .finally(() => count(n, -1))
+    }
+    setShotProblem((p) => {
+      const next = { ...p }
+      if (refused.length > 0) next[n] = `Step ${n}: ${refused.join(' ')}`
+      else delete next[n]
+      return next
+    })
+  }
+  /** Removes a screenshot of the tester after a question, from a thumbnail or from the full-size view. Gives false when the person said no. */
+  function removeShot(f: Attachment) {
+    if (!window.confirm(`Remove the screenshot ${f.name}?`)) return false
+    files.remove.mutate(f.id, { onError: (err) => toast.error(errorText(err)) })
+    return true
+  }
+  const pickShots = (n: number) => {
+    shotFor.current = n
+    shotInput.current?.click()
+  }
+
   return (
     <section aria-label={item.title} className="flex min-w-0 flex-[1_1_520px] flex-wrap content-start">
       <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-5 px-6 py-5">
@@ -699,6 +766,7 @@ function ItemPane(props: {
         )}
         {item.preconditions.length > 0 && (
           <RunPreconditions
+            projectKey={props.projectKey}
             item={item}
             result={result}
             values={values}
@@ -732,45 +800,133 @@ function ItemPane(props: {
 
         <ol className="flex flex-col overflow-hidden rounded-xl border">
           {item.steps.length === 0 && <li className="px-4 py-5 text-sm text-muted-foreground">This case has no steps.</li>}
-          {item.steps.map((st: RunStep, i) => (
-            <li key={i} className="grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-line-soft px-3 py-3 last:border-b-0">
-              <span className="pt-0.5 text-[13px] text-muted-foreground">{i + 1}</span>
-              <div className="flex min-w-0 flex-col gap-1 text-sm">
-                {st.shared_title && (i === 0 || item.steps[i - 1].shared_title !== st.shared_title) && (
-                  <span className="text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
+          {item.steps.map((st: RunStep, i) => {
+            const n = i + 1
+            const shots = stepFiles(n)
+            const expectedIcon = st.image && (
+              <OpenImageButton small label={`Open the expected screenshot of step ${n}`} onClick={() => setViewing({ n, start: 0 })} />
+            )
+            return (
+              <li
+                key={i}
+                role="group"
+                aria-label={`Step ${n}`}
+                onDragOver={(e) => {
+                  if (!canShoot || !e.dataTransfer.types.includes('Files')) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'copy'
+                  if (dropStep !== n) setDropStep(n)
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropStep((d) => (d === n ? null : d))
+                }}
+                onDrop={(e) => {
+                  setDropStep(null)
+                  if (!canShoot || e.dataTransfer.files.length === 0) return
+                  e.preventDefault()
+                  const pics = pictureFiles(e.dataTransfer)
+                  const others = [...e.dataTransfer.files].filter((f) => !pics.includes(f))
+                  addShots(n, [...pics, ...others])
+                }}
+                className={cn(
+                  'grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-line-soft px-3 py-3 last:border-b-0',
+                  dropStep === n && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
                 )}
-                <span>{fill(st.action, values)}</span>
-                {st.expected && <span className="text-[13px] text-muted-foreground">Expected: {fill(st.expected, values)}</span>}
-              </div>
-              {(canEdit || result.step_marks[i]) && (
-                <span className="flex gap-1">
-                  {(['passed', 'failed'] as const).map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      disabled={!canEdit}
-                      aria-pressed={result.step_marks[i] === v}
-                      aria-label={`Mark step ${i + 1} ${v}`}
-                      onClick={() => mark(i, v)}
-                      className={cn(
-                        'h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
-                        result.step_marks[i] === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
-                      )}
-                    >
-                      {v === 'passed' ? 'Pass' : 'Fail'}
-                    </button>
-                  ))}
-                </span>
-              )}
-            </li>
-          ))}
+              >
+                <span className="pt-0.5 text-[13px] text-muted-foreground">{n}</span>
+                <div className="flex min-w-0 flex-col gap-1 text-sm">
+                  {st.shared_title && (i === 0 || item.steps[i - 1].shared_title !== st.shared_title) && (
+                    <span className="text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
+                  )}
+                  <span>
+                    {fill(st.action, values)}
+                    {!st.expected && expectedIcon}
+                  </span>
+                  {st.expected && (
+                    <span className="text-[13px] text-muted-foreground">
+                      Expected: {fill(st.expected, values)}
+                      {expectedIcon}
+                    </span>
+                  )}
+                </div>
+                {(canEdit || result.step_marks[i]) && (
+                  <span className="flex items-center gap-1">
+                    {canShoot && (shots.length === 0 && !upCount[n] ? <AddShotsButton n={n} onClick={() => pickShots(n)} /> : <span className="size-8 shrink-0" />)}
+                    {(['passed', 'failed'] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        disabled={!canEdit}
+                        aria-pressed={result.step_marks[i] === v}
+                        aria-label={`Mark step ${n} ${v}`}
+                        onClick={() => mark(i, v)}
+                        className={cn(
+                          'h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
+                          result.step_marks[i] === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
+                        )}
+                      >
+                        {v === 'passed' ? 'Pass' : 'Fail'}
+                      </button>
+                    ))}
+                  </span>
+                )}
+                {/* The screenshots of the tester also use the width under Pass and Fail, so the add box stays next to them. */}
+                {(shots.length > 0 || (upCount[n] ?? 0) > 0 || dropStep === n || shotProblem[n]) && (
+                  <div className="col-span-2 col-start-2 flex min-w-0 flex-col gap-1">
+                    <RunStepShots
+                      n={n}
+                      row={many ? result.row_position + 1 : null}
+                      files={shots}
+                      uploading={upCount[n] ?? 0}
+                      onOpen={(start) => setViewing({ n, start })}
+                      onAdd={canShoot ? () => pickShots(n) : undefined}
+                      onRemove={canShoot ? removeShot : undefined}
+                    />
+                    {dropStep === n && <span className="text-[13px] font-medium text-blue-dark">Drop to add screenshots to step {n}</span>}
+                    {shotProblem[n] && (
+                      <span role="alert" className="text-[13px] leading-normal text-red">
+                        {shotProblem[n]}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
         </ol>
+        <input
+          ref={shotInput}
+          type="file"
+          multiple
+          accept={pictureTypes.join(',')}
+          className="sr-only"
+          tabIndex={-1}
+          aria-label="Choose screenshots"
+          onChange={(e) => {
+            const list = [...(e.target.files ?? [])]
+            e.target.value = ''
+            if (list.length > 0) addShots(shotFor.current, list)
+          }}
+        />
+        {viewing && item.steps[viewing.n - 1] && (
+          <RunShotDialog
+            key={`${viewing.n}-${result.id}`}
+            title={many ? `Step ${viewing.n} · row ${result.row_position + 1}` : `Step ${viewing.n}`}
+            action={fill(item.steps[viewing.n - 1].action, values)}
+            expected={item.steps[viewing.n - 1].expected ? fill(item.steps[viewing.n - 1].expected, values) : undefined}
+            expectedImage={expectedOf(props.projectKey, item.steps[viewing.n - 1].image)}
+            files={stepFiles(viewing.n)}
+            start={viewing.start}
+            onClose={() => setViewing(null)}
+            onRemove={canShoot ? removeShot : undefined}
+          />
+        )}
 
         <div className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Screenshots and files{result.attachments.length > 0 && ` · ${result.attachments.length}`}</h3>
-          {result.attachments.length > 0 && (
+          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Screenshots and files{resultFiles.length > 0 && ` · ${resultFiles.length}`}</h3>
+          {resultFiles.length > 0 && (
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
-              {result.attachments.map((f) => (
+              {resultFiles.map((f) => (
                 <li key={f.id} className="flex flex-col overflow-hidden rounded-lg border">
                   <a href={`/api/attachments/${f.id}`} target="_blank" rel="noreferrer" className="flex h-28 items-center justify-center bg-surface-soft text-xs text-muted-foreground">
                     {f.content_type.startsWith('image/') ? (
@@ -785,8 +941,8 @@ function ItemPane(props: {
                     <span className="min-w-0 flex-1 truncate" title={f.name}>
                       {f.name}
                     </span>
-                    <span className="text-muted-foreground">{f.size > 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}</span>
-                    {props.mayWrite && (
+                    <span className="text-muted-foreground">{formatSize(f.size)}</span>
+                    {canEdit && (
                       <button type="button" aria-label={`Delete the file ${f.name}`} className="text-muted-foreground hover:text-red" onClick={() => window.confirm(`Delete ${f.name}?`) && files.remove.mutate(f.id)}>
                         ×
                       </button>

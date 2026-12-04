@@ -14,7 +14,7 @@ import (
 	"github.com/testgem/testgem/internal/api"
 )
 
-func cleanShared(ctx context.Context, q querier, c *api.SharedContent) error {
+func cleanShared(ctx context.Context, q querier, projectID int64, c *api.SharedContent) error {
 	c.Title = strings.TrimSpace(c.Title)
 	if c.Title == "" {
 		return errField("title", "Enter a title.")
@@ -31,9 +31,15 @@ func cleanShared(ctx context.Context, q querier, c *api.SharedContent) error {
 	steps := []api.SharedLine{}
 	for _, st := range c.Steps {
 		st.Action, st.Expected = strings.TrimSpace(st.Action), strings.TrimSpace(st.Expected)
-		if st.Action != "" || st.Expected != "" {
-			steps = append(steps, st)
+		if st.Action == "" && st.Expected == "" && st.Image == nil {
+			continue
 		}
+		img, err := cleanImage(ctx, q, projectID, st.Image, "steps", fmt.Sprintf("Step %d", len(steps)+1))
+		if err != nil {
+			return err
+		}
+		st.Image = img
+		steps = append(steps, st)
 	}
 	if len(steps) == 0 {
 		return errField("steps", "Add one step or more.")
@@ -73,11 +79,21 @@ func insertSharedVersion(ctx context.Context, tx pgx.Tx, id int64, version int, 
 	if _, err = tx.Exec(ctx, `update shared_steps set current_version_id = $2 where id = $1`, id, vid); err != nil {
 		return err
 	}
+	if err := markImagesUsed(ctx, tx, linesImageIDs(c.Steps)); err != nil {
+		return err
+	}
 	// Each case that uses the shared step has other steps now.
 	if err := markSharedStale(ctx, tx, id); err != nil {
 		return err
 	}
 	return recheckShared(ctx, tx, id)
+}
+
+// sameLines says if two lists of lines have the same texts and screenshots.
+func sameLines(a, b []api.SharedLine) bool {
+	return slices.EqualFunc(a, b, func(x, y api.SharedLine) bool {
+		return x.Action == y.Action && x.Expected == y.Expected && sameImage(x.Image, y.Image)
+	})
 }
 
 // usedIn counts the cases whose current version uses the shared step, in a
@@ -188,7 +204,7 @@ func (s *Server) createShared(w http.ResponseWriter, r *http.Request) {
 		if err := keepSharedSecrets(in.Params, nil); err != nil {
 			return err // a new shared step has no stored value to keep
 		}
-		if err := cleanShared(ctx, tx, &in.SharedContent); err != nil {
+		if err := cleanShared(ctx, tx, p.ID, &in.SharedContent); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `
@@ -256,18 +272,21 @@ func (s *Server) saveShared(w http.ResponseWriter, r *http.Request) {
 		if err := s.mcpUnscrub(ctx, p.ID, &in.SharedContent, func(secrets []string) { unscrubShared(&in.SharedContent, old, oldTitle, secrets) }); err != nil {
 			return err
 		}
+		if fromMCP(ctx) != nil {
+			in.Steps = keepLineImages(old.Steps, in.Steps) // see saveCase
+		}
 		// A viewer and the MCP server get the mask for a secret default.
 		if err := keepSharedSecrets(in.Params, old.Params); err != nil {
 			return err
 		}
-		if err := cleanShared(ctx, tx, &in.SharedContent); err != nil {
+		if err := cleanShared(ctx, tx, p.ID, &in.SharedContent); err != nil {
 			return err
 		}
 		parts := []string{}
 		if oldTitle != in.Title {
 			parts = append(parts, "title")
 		}
-		if !slices.Equal(old.Steps, in.Steps) {
+		if !sameLines(old.Steps, in.Steps) {
 			parts = append(parts, "steps")
 		}
 		if !slices.EqualFunc(old.Params, in.Params, func(a, b api.SharedParam) bool {

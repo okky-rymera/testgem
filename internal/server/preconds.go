@@ -86,8 +86,8 @@ func queuePreconds(b *pgx.Batch, t precondTables, owner int64, list []api.Precon
 	for i, p := range list {
 		b.Queue(`insert into `+t.list+` (`+t.owner+`, position, text) values ($1, $2, $3)`, owner, i, p.Text)
 		for j, st := range p.Steps {
-			b.Queue(`insert into `+t.steps+` (`+t.owner+`, precond, position, kind, action, expected, shared_step_id)
-				values ($1, $2, $3, $4, $5, $6, $7)`, owner, i, j, st.Kind, st.Action, st.Expected, refID(refs[i][j]))
+			b.Queue(`insert into `+t.steps+` (`+t.owner+`, precond, position, kind, action, expected, shared_step_id, image_id)
+				values ($1, $2, $3, $4, $5, $6, $7, $8)`, owner, i, j, st.Kind, st.Action, st.Expected, refID(refs[i][j]), imageID(st.Image))
 		}
 	}
 }
@@ -111,8 +111,9 @@ func loadPreconds(ctx context.Context, q querier, t precondTables, owner int64) 
 		return out, nil
 	}
 	rows, err = q.Query(ctx, `
-		select s.precond, s.kind, s.action, s.expected, x.number
+		select s.precond, s.kind, s.action, s.expected, x.number, `+imageSelect+`
 		from `+t.steps+` s left join shared_steps x on x.id = s.shared_step_id
+		left join step_images im on im.id = s.image_id
 		where s.`+t.owner+` = $1 order by s.precond, s.position`, owner)
 	if err != nil {
 		return nil, err
@@ -121,9 +122,11 @@ func loadPreconds(ctx context.Context, q querier, t precondTables, owner int64) 
 	for rows.Next() {
 		var i int
 		var st api.Step
-		if err := rows.Scan(&i, &st.Kind, &st.Action, &st.Expected, &st.SharedNumber); err != nil {
+		var img imageCols
+		if err := rows.Scan(append([]any{&i, &st.Kind, &st.Action, &st.Expected, &st.SharedNumber}, img.dest()...)...); err != nil {
 			return nil, err
 		}
+		st.Image = img.image()
 		if i >= 0 && i < len(out) {
 			out[i].Steps = append(out[i].Steps, st)
 		}
@@ -340,6 +343,9 @@ func setFolderPreconds(ctx context.Context, tx pgx.Tx, p api.Project, folderID i
 	if err := tx.SendBatch(ctx, b).Close(); err != nil {
 		return err
 	}
+	if err := markImagesUsed(ctx, tx, precondsImageIDs(list)); err != nil {
+		return err
+	}
 	logActivity(ctx, tx, &p.ID, &author, fmt.Sprintf("Changed the preconditions of the folder %s", folderName))
 	// The compare of a test with its case counts the preconditions of the
 	// folders: compare each case in the folder and in its folders again.
@@ -381,7 +387,7 @@ func precondsEqual(a, b []api.Precondition) bool {
 		}
 		for j := range a[i].Steps {
 			x, y := a[i].Steps[j], b[i].Steps[j]
-			if x.Kind != y.Kind || x.Action != y.Action || x.Expected != y.Expected || !sameInt(x.SharedNumber, y.SharedNumber) {
+			if x.Kind != y.Kind || x.Action != y.Action || x.Expected != y.Expected || !sameInt(x.SharedNumber, y.SharedNumber) || !sameImage(x.Image, y.Image) {
 				return false
 			}
 		}
@@ -400,7 +406,15 @@ func sameInt(a, b *int) bool {
 func precondChangeTexts(key string, list []api.Precondition) []string {
 	out := make([]string, len(list))
 	for i, p := range list {
-		out[i] = precondText(key, p)
+		var b strings.Builder
+		b.WriteString(p.Text)
+		for j, st := range p.Steps {
+			fmt.Fprintf(&b, "\n  Setup %d: %s", j+1, stepText(key, st))
+			if st.Image != nil {
+				b.WriteString(" · screenshot " + st.Image.Name)
+			}
+		}
+		out[i] = b.String()
 	}
 	return out
 }

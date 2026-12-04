@@ -986,6 +986,9 @@ func TestAttachmentsDataRowsAndDefaults(t *testing.T) {
 	}
 	v.must(403, "DELETE", "/api/attachments/"+att.ID, nil, nil)
 
+	// A closed run keeps its files. After a reopen, a member can delete one.
+	a.must(http.StatusConflict, "DELETE", "/api/attachments/"+att.ID, nil, nil)
+	a.must(200, "POST", "/api/projects/CHK/runs/1/reopen", map[string]any{}, nil)
 	a.must(204, "DELETE", "/api/attachments/"+att.ID, nil, nil)
 	if gone, _ := a.http.Get(a.base + "/api/attachments/" + att.ID); gone.StatusCode != 404 {
 		t.Fatalf("after delete: status %d", gone.StatusCode)

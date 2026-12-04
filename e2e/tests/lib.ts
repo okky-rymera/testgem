@@ -85,6 +85,14 @@ export class Api {
     return this.call<T.Queued>('POST', `/projects/${key}/ai/draft`, { text, issue: '', folder_id: null })
   }
 
+  /** Uploads a picture as a step screenshot. Put the answer in the image field of a step. */
+  async stepImage(key: string, name: string, buffer: Buffer, mimeType = 'image/png') {
+    const res = await this.ctx.post(`/api/projects/${key}/step-images`, { multipart: { file: { name, mimeType, buffer } } })
+    const text = await res.text()
+    expect(res.status(), `the step screenshot gave ${res.status()}: ${text}`).toBe(201)
+    return JSON.parse(text) as T.StepImage
+  }
+
   /** Changes the AI settings of the install. */
   aiSettings(patch: Partial<T.AISettingsUpdate>) {
     return this.call<T.AISettings>('PATCH', '/admin/ai', patch)
@@ -103,8 +111,9 @@ let reports = 0
 /**
  * Sends a Playwright report as the reporter package does, with an API token.
  * One call is one CI job with one shard, so testgem closes the run at once.
+ * more changes fields of the report, for example shard_total: 2 to keep the run open.
  */
-export async function sendReport(key: string, token: string, tests: ReportedTest[]): Promise<T.PlaywrightReceipt> {
+export async function sendReport(key: string, token: string, tests: ReportedTest[], more: Partial<T.PlaywrightReport> = {}): Promise<T.PlaywrightReceipt> {
   const res = await fetch(`${baseURL}/api/projects/${key}/playwright`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -128,12 +137,16 @@ export async function sendReport(key: string, token: string, tests: ReportedTest
         retries: 0,
         ...t,
       })),
+      ...more,
     }),
   })
   const text = await res.text()
   expect(res.ok, `the Playwright report gave ${res.status}: ${text}`).toBe(true)
   return JSON.parse(text)
 }
+
+/** The smallest PNG picture: 1 pixel. */
+export const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 
 /** The tests run on PostgreSQL with E2E_DB=postgres (make e2e-postgres), else on SQLite. */
 export const onPostgres = process.env.E2E_DB === 'postgres'

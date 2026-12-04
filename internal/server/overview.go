@@ -292,6 +292,23 @@ func diffShared(id string, old, cur api.SharedContent) []api.FieldChange {
 	}
 	for i := 0; i < max(len(old.Steps), len(cur.Steps)); i++ {
 		add(fmt.Sprintf("%s · step %d", id, i+1), line(old.Steps, i), line(cur.Steps, i))
+		var oi, ni *api.StepImage
+		if i < len(old.Steps) {
+			oi = old.Steps[i].Image
+		}
+		if i < len(cur.Steps) {
+			ni = cur.Steps[i].Image
+		}
+		if !sameImage(oi, ni) {
+			ch := api.FieldChange{Field: fmt.Sprintf("%s · step %d · screenshot", id, i+1), OldImage: oi, NewImage: ni}
+			if oi != nil {
+				ch.Old = oi.Name
+			}
+			if ni != nil {
+				ch.New = ni.Name
+			}
+			out = append(out, ch)
+		}
 	}
 	params := func(ps []api.SharedParam) string {
 		parts := make([]string, len(ps))

@@ -1,5 +1,7 @@
 package server
 
+import "context"
+
 // SetMaxPickCases changes how many cases the model gets in a pick, for a
 // test. It gives the function that puts the old value back.
 func SetMaxPickCases(n int) (restore func()) {
@@ -17,3 +19,9 @@ func MCPRoutes() (tools map[string]string, notOffered map[string]string) {
 	}
 	return tools, mcpNotOffered
 }
+
+// CleanStepImages runs the cleanup of the step screenshots that no save used.
+func (s *Server) CleanStepImages(ctx context.Context) { s.cleanStepImages(ctx) }
+
+// FilePath gives the place of a stored file in the data folder.
+func (s *Server) FilePath(id string) string { return s.attachmentPath(id) }

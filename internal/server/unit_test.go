@@ -714,18 +714,26 @@ func TestArgText(t *testing.T) {
 	}
 }
 
-func TestDropSharedContent(t *testing.T) {
+func TestDropIgnored(t *testing.T) {
 	in := `{"title":"T","n":12.50,"steps":[{"kind":"shared","shared_number":1,"shared":{"title":"Open the [secret] page"}},` +
 		`{"kind":"inline","action":"<a>"}],"rows":[{"values":{"shared":"keep"}}]}`
-	got := string(dropSharedContent(json.RawMessage(in)))
+	got := string(dropIgnored(json.RawMessage(in)))
 	want := `{"n":12.50,"rows":[{"values":{"shared":"keep"}}],"steps":[{"kind":"shared","shared_number":1},{"action":"<a>","kind":"inline"}],"title":"T"}`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
-	// No shared content, or no valid JSON: the body stays byte for byte.
-	for _, body := range []string{`{"title":"T",  "steps":[]}`, `not json`} {
-		if got := string(dropSharedContent(json.RawMessage(body))); got != body {
-			t.Errorf("dropSharedContent(%s) = %s, want no change", body, got)
+	// A screenshot keeps only its ID: its name can hold "[secret]".
+	in = `{"steps":[{"kind":"inline","action":"A","image":{"id":"7f1c","name":"[secret]-login.png","content_type":"image/png","size":5}}],` +
+		`"preconditions":[{"text":"P","steps":[{"kind":"inline","action":"B","image":{"id":"8a2d","name":"x.png"}}]}],"image":{"name":"keep"}}`
+	got = string(dropIgnored(json.RawMessage(in)))
+	want = `{"image":{"name":"keep"},"preconditions":[{"steps":[{"action":"B","image":{"id":"8a2d"},"kind":"inline"}],"text":"P"}],"steps":[{"action":"A","image":{"id":"7f1c"},"kind":"inline"}]}`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	// No shared content and no screenshot details, or no valid JSON: the body stays byte for byte.
+	for _, body := range []string{`{"title":"T",  "steps":[]}`, `{"steps":[{"image":{"id":"7f1c"}}]}`, `not json`} {
+		if got := string(dropIgnored(json.RawMessage(body))); got != body {
+			t.Errorf("dropIgnored(%s) = %s, want no change", body, got)
 		}
 	}
 }
@@ -1283,5 +1291,60 @@ func TestUnscrubPreconds(t *testing.T) {
 	}
 	if in[1].Text != "New [secret]." {
 		t.Errorf("a new precondition has no stored text: %+v", in[1])
+	}
+}
+
+// A rewrite of the steps that does not know the screenshots keeps the
+// screenshot of a step with the same action, once.
+func TestKeepImages(t *testing.T) {
+	a, b := &api.StepImage{ID: "a"}, &api.StepImage{ID: "b"}
+	old := []api.Step{
+		{Kind: api.StepInline, Action: "Open the cart.", Image: a},
+		{Kind: api.StepInline, Action: "Pay.", Image: b},
+	}
+	cur := []api.Step{
+		{Kind: api.StepInline, Action: "Sign in."},
+		{Kind: api.StepInline, Action: "open  the CART.", Expected: "Another result."},
+		{Kind: api.StepInline, Action: "Open the cart."}, // the picture went to the step before
+		{Kind: api.StepShared},
+		{Kind: api.StepInline, Action: "Pay.", Image: a}, // a step with a picture keeps it
+	}
+	got := keepImages(old, cur)
+	ids := []string{}
+	for _, st := range got {
+		id := ""
+		if st.Image != nil {
+			id = st.Image.ID
+		}
+		ids = append(ids, id)
+	}
+	if want := []string{"", "", "", "", "a"}; !slices.Equal(ids, want) {
+		// "a" is in use at step 5, so step 2 does not get it a second time.
+		t.Errorf("with the picture in use: %q, want %q", ids, want)
+	}
+	cur[4].Image = nil
+	ids = ids[:0]
+	for _, st := range keepImages(old, cur) {
+		id := ""
+		if st.Image != nil {
+			id = st.Image.ID
+		}
+		ids = append(ids, id)
+	}
+	if want := []string{"", "a", "", "", "b"}; !slices.Equal(ids, want) {
+		t.Errorf("keepImages: %q, want %q", ids, want)
+	}
+	if cur[1].Image != nil {
+		t.Errorf("keepImages must not change its input")
+	}
+
+	pre := keepPrecondImages([]api.Precondition{{Text: "A card is saved.", Steps: old}},
+		[]api.Precondition{{Text: "a card is  saved.", Steps: []api.Step{{Kind: api.StepInline, Action: "Pay."}}}, {Text: "Other.", Steps: []api.Step{{Kind: api.StepInline, Action: "Pay."}}}})
+	if pre[0].Steps[0].Image != b || pre[1].Steps[0].Image != nil {
+		t.Errorf("keepPrecondImages: %+v", pre)
+	}
+	lines := keepLineImages([]api.SharedLine{{Action: "Pay.", Image: b}}, []api.SharedLine{{Action: "Pay.", Expected: "Paid."}})
+	if lines[0].Image != b || lines[0].Expected != "Paid." {
+		t.Errorf("keepLineImages: %+v", lines)
 	}
 }

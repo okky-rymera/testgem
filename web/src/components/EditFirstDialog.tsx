@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { useDecide } from '@/api/hooks'
+import { useDecide, useStepImageUploading } from '@/api/hooks'
 import type { Suggestion, SuggestionEdit } from '@/api/types'
 import { Field } from '@/components/Field'
 import { Button } from '@/components/ui/button'
@@ -13,10 +13,11 @@ import { GrowText, StepsEditor } from '@/pages/case-editor/Steps'
 /** "Edit first": a person changes the text that the AI proposes for a case, then accepts it. */
 export function EditFirstDialog(props: { projectKey: string; suggestion: Suggestion; start: SuggestionEdit; onClose: () => void }) {
   const decide = useDecide(props.projectKey)
+  const uploading = useStepImageUploading()
   const [draft, setDraft] = useState<SuggestionEdit>(props.start)
   // The text of the field, with the empty lines that the person types. The edit has one precondition for each line with text.
   const [preText, setPreText] = useState(props.start.preconditions.join('\n'))
-  const steps = draft.steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
+  const steps = draft.steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim() || s.image)
   const id = `${props.projectKey}-${props.suggestion.case_number}`
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
@@ -55,12 +56,13 @@ export function EditFirstDialog(props: { projectKey: string; suggestion: Suggest
           </p>
         )}
         <DialogFooter>
+          {uploading && <span className="mr-auto self-center text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
           <Button type="button" variant="outline" onClick={props.onClose}>
             Cancel
           </Button>
           <Button
             type="button"
-            disabled={decide.isPending || draft.title.trim() === '' || steps.length === 0}
+            disabled={decide.isPending || uploading || draft.title.trim() === '' || steps.length === 0}
             onClick={() =>
               decide.mutate(
                 { id: props.suggestion.id, action: 'accept', edit: { ...draft, steps: steps.map((s) => ({ ...s, shared: null })) } },

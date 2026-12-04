@@ -534,17 +534,25 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 	}
 	files := map[int64][]api.Attachment{}
 	arows, err := s.pool.Query(ctx, `
-		select a.result_id, a.id::text, a.name, a.content_type, a.size
+		select a.result_id, a.id::text, a.name, a.content_type, a.size, a.step, a.created_at, u.id, u.name
 		from run_attachments a join run_results rr on rr.id = a.result_id join run_items i on i.id = rr.run_item_id
-		where i.run_id = $1 order by a.created_at`, id)
+		left join users u on u.id = a.created_by
+		where i.run_id = $1 order by a.created_at, a.id`, id)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	var fileOf int64
 	var att api.Attachment
-	if _, err := pgx.ForEachRow(arows, []any{&fileOf, &att.ID, &att.Name, &att.ContentType, &att.Size}, func() error {
+	var byID *int64
+	var byName *string
+	if _, err := pgx.ForEachRow(arows, []any{&fileOf, &att.ID, &att.Name, &att.ContentType, &att.Size, &att.Step, &att.CreatedAt, &byID, &byName}, func() error {
+		att.CreatedBy = nil
+		if byID != nil && byName != nil {
+			att.CreatedBy = &api.UserRef{ID: *byID, Name: *byName}
+		}
 		files[fileOf] = append(files[fileOf], att)
+		att.Step = nil // the next row scans into a new pointer
 		return nil
 	}); err != nil {
 		fail(w, r, err)
@@ -802,11 +810,11 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		out := []api.RunStep{}
 		for _, st := range steps {
 			if st.Shared == nil {
-				out = append(out, api.RunStep{Action: st.Action, Expected: st.Expected})
+				out = append(out, api.RunStep{Action: st.Action, Expected: st.Expected, Image: st.Image})
 				continue
 			}
 			for _, line := range st.Shared.Steps {
-				out = append(out, api.RunStep{Action: line.Action, Expected: line.Expected, SharedTitle: st.Shared.Title})
+				out = append(out, api.RunStep{Action: line.Action, Expected: line.Expected, SharedTitle: st.Shared.Title, Image: line.Image})
 			}
 			for _, prm := range st.Shared.Params {
 				if prm.Default == "" {

@@ -230,6 +230,8 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Delete("/cases/{number}/issues/{issue}", s.unlinkCaseIssue)
 				r.With(write).Post("/cases/{number}/issues/{issue}/check", s.postCriteriaCheck)
 				r.With(write).Post("/runs/{number}/results/{result}/attachments", s.postAttachment)
+				r.With(write).Post("/step-images", s.postStepImage)
+				r.Get("/step-images/{id}", s.getStepImage)
 				r.With(write).Put("/runs/{number}/results/{result}/label", s.putLabel)
 				r.With(write).Post("/runs/{number}/results/{result}/bug-draft", s.postBugDraft)
 				r.With(write).Post("/runs/{number}/results/{result}/bug", s.postBug)

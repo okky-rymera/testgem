@@ -310,6 +310,11 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 			content.Title, content.Preconditions, content.Steps = edit.Title, withTexts(known, edit.Preconditions), edit.Steps
 			content.Params, content.Rows, content.DataSetID = cur.Params, cur.Rows, cur.DataSetID
 			summary += " (a person changed the proposal before the accept)"
+		} else {
+			// A proposal from before the screenshots, or one whose steps the
+			// model rewrote: a step that keeps its action keeps its screenshot.
+			content.Steps = keepImages(cur.Steps, content.Steps)
+			content.Preconditions = keepPrecondImages(cur.Preconditions, content.Preconditions)
 		}
 		sharedIDs, err := cleanContent(ctx, tx, g.ProjectID, &content, cur.Preconditions)
 		if err != nil {
@@ -367,7 +372,25 @@ func applyShared(ctx context.Context, tx pgx.Tx, key string, g suggestion, user 
 	if err := tx.QueryRow(ctx, `insert into shared_steps (project_id, number) values ($1, $2) returning id`, g.ProjectID, number).Scan(&sharedID); err != nil {
 		return 0, err
 	}
-	content := api.SharedContent{Title: p.SharedTitle, Steps: p.Steps, Params: []api.SharedParam{}}
+	content := api.SharedContent{Title: p.SharedTitle, Steps: append([]api.SharedLine{}, p.Steps...), Params: []api.SharedParam{}}
+	// A line gets the screenshot of the same step in the first case that has
+	// one, so the screenshots of the steps do not go away.
+	for _, use := range p.Uses {
+		var vid int64
+		if err := tx.QueryRow(ctx, `select current_version_id from test_cases where project_id = $1 and number = $2`,
+			g.ProjectID, use.CaseNumber).Scan(&vid); err != nil {
+			continue // the check below says that the case changed
+		}
+		c, err := loadContent(ctx, tx, vid)
+		if err != nil {
+			return 0, err
+		}
+		for i := range content.Steps {
+			if j := use.From + i; content.Steps[i].Image == nil && use.From >= 0 && j < len(c.Steps) {
+				content.Steps[i].Image = c.Steps[j].Image
+			}
+		}
+	}
 	m := aiMeta("duplicate", "Created from steps that repeat", "", user)
 	if err := insertSharedVersion(ctx, tx, sharedID, 1, content, m); err != nil {
 		return 0, err
@@ -391,6 +414,13 @@ func applyShared(ctx context.Context, tx pgx.Tx, key string, g suggestion, user 
 			return 0, errStatus(http.StatusConflict, fmt.Sprintf(
 				"%s-%d changed after testgem made this proposal. Reject the proposal. The next sync makes a new one.", key, use.CaseNumber))
 		}
+		// The steps of this case that had a screenshot that the shared step does not have.
+		var lost []string
+		for i := 0; i < use.Count; i++ {
+			if img := c.Steps[use.From+i].Image; img != nil && !sameImage(img, content.Steps[i].Image) {
+				lost = append(lost, strconv.Itoa(use.From+i+1))
+			}
+		}
 		steps := append([]api.Step{}, c.Steps[:use.From]...)
 		steps = append(steps, api.Step{Kind: api.StepShared, SharedNumber: &number})
 		c.Steps = append(steps, c.Steps[use.From+use.Count:]...)
@@ -399,6 +429,14 @@ func applyShared(ctx context.Context, tx pgx.Tx, key string, g suggestion, user 
 			return 0, err
 		}
 		summary := fmt.Sprintf("Steps replaced with the shared step %s-S%d", key, number)
+		switch len(lost) {
+		case 0:
+		case 1:
+			summary += fmt.Sprintf(". The shared step has another screenshot for step %s: the screenshot of this case is in the older versions", lost[0])
+		default:
+			summary += fmt.Sprintf(". The shared step has other screenshots for steps %s and %s: the screenshots of this case are in the older versions",
+				strings.Join(lost[:len(lost)-1], ", "), lost[len(lost)-1])
+		}
 		if err := insertVersion(ctx, tx, id, version+1, c, sharedIDs, aiMeta("shared_step", summary, "", user)); err != nil {
 			return 0, err
 		}

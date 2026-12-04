@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 
-import { Api, mainMenu, pageAs, type T } from './lib'
+import { Api, mainMenu, pageAs, png, type T } from './lib'
 
 // Test cases: the editor, versions, test data, folders, search and filters.
 // Each test makes its own project, so the tests do not depend on each other.
@@ -160,6 +160,98 @@ test('each save makes a version, and a restore adds a new version', async ({ pag
   await expect(page.getByRole('button', { name: /^v3/ })).toContainText('Current')
   await expect(page.getByRole('button', { name: /^v2/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /^v1/ })).toBeVisible()
+})
+
+test('a step gets a screenshot of the expected screen, and the history shows it', async ({ page }) => {
+  await api.project('Step Shots', 'SHOT')
+  await api.newCase('SHOT', 'Pay with a saved card', [
+    ['Open the cart.', 'The cart shows 2 items.'],
+    ['Select Pay now.', 'The order is confirmed.'],
+  ])
+
+  await page.goto('/p/SHOT/cases/1')
+  const save = page.getByRole('button', { name: 'Save as version 2' })
+  // Each step without a screenshot has the add button.
+  await expect(page.getByRole('button', { name: 'Add a screenshot to step 2' })).toBeVisible()
+
+  // A file that is not a picture is refused on the row of the step.
+  let chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Add a screenshot to step 2' }).click()
+  await (await chooser).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') })
+  await expect(page.getByRole('group', { name: 'Step 2' })).toContainText('Step 2: use a PNG, JPEG, GIF or WebP picture.')
+  await expect(save).toBeDisabled()
+
+  chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Add a screenshot to step 1' }).click()
+  await (await chooser).setFiles({ name: 'cart.png', mimeType: 'image/png', buffer: png })
+  const open = page.getByRole('button', { name: 'Open the screenshot of step 1' })
+  await expect(open).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add a screenshot to step 1' })).toBeHidden()
+  await save.click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+
+  // The screenshot stays after a reload, and opens at full size from the server.
+  await page.reload()
+  await open.click()
+  const dialog = page.getByRole('dialog', { name: 'Step 1 · screenshot' })
+  await expect(dialog).toContainText('Open the cart.')
+  const picture = dialog.getByRole('img', { name: 'Screenshot cart.png' })
+  await expect.poll(() => picture.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1)
+
+  // Remove offers Undo. After the Undo the case has no change to save.
+  await dialog.getByRole('button', { name: 'Remove' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Add a screenshot to step 1' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save as version 3' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(open).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save as version 3' })).toBeDisabled()
+
+  // The history names the screenshot, and opens it.
+  await page.getByRole('tab', { name: 'History · 2' }).click()
+  await page.getByRole('button', { name: /^v2/ }).click()
+  const history = page.getByRole('tabpanel')
+  await expect(history).toContainText('Step 1 · screenshot')
+  await expect(history).toContainText('Added')
+  await expect(history).toContainText('cart.png')
+  await history.getByRole('button', { name: 'Open the screenshot of Step 1 · screenshot' }).click()
+  await expect(page.getByRole('dialog').getByRole('img', { name: 'After: cart.png' })).toBeVisible()
+})
+
+test('two screenshots that finish their upload at the same time both stay, and Discard waits for an upload', async ({ page }) => {
+  await api.project('Step Shots Race', 'SHRC')
+  await api.newCase('SHRC', 'Pay with a saved card', [
+    ['Open the cart.', 'The cart shows 2 items.'],
+    ['Select Pay now.', 'The order is confirmed.'],
+  ])
+  await page.goto('/p/SHRC/cases/1')
+  await page.getByLabel('Title').fill('Pay with a saved Visa card')
+
+  // Hold each upload, then give both answers in the same moment.
+  const held: (() => Promise<void>)[] = []
+  await page.route('**/api/projects/SHRC/step-images', async (route) => {
+    const answer = await route.fetch()
+    held.push(() => route.fulfill({ response: answer }))
+  })
+  for (const n of [1, 2]) {
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByRole('button', { name: `Add a screenshot to step ${n}` }).click()
+    await (await chooser).setFiles({ name: `step-${n}.png`, mimeType: 'image/png', buffer: png })
+  }
+  await expect.poll(() => held.length).toBe(2)
+  // While a picture uploads, Discard and Save wait: the picture goes to the step with its number.
+  await expect(page.getByRole('button', { name: 'Discard changes' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Save as version 2' })).toBeDisabled()
+  await Promise.all(held.map((go) => go()))
+
+  await expect(page.getByRole('button', { name: 'Open the screenshot of step 1' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open the screenshot of step 2' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Discard changes' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Open the screenshot of step 1' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open the screenshot of step 2' })).toBeVisible()
 })
 
 test('a save on top of a newer version of another member is refused', async ({ page }) => {

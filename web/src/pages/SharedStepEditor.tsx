@@ -30,9 +30,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ago, folderPath, resultColor, resultName } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
-import { GrowText, IconButton } from './case-editor/Steps'
+import { GrowText, IconButton, ImageView } from './case-editor/Steps'
+import { OpenImageButton, StepImageTool, StepNote } from '@/components/StepImages'
+import { useStepImageEditing } from '@/lib/stepImages'
 
-const blank: SharedContent = { title: '', owner_id: null, steps: [{ action: '', expected: '' }], params: [] }
+const blank: SharedContent = { title: '', owner_id: null, steps: [{ action: '', expected: '', image: null }], params: [] }
 
 /** The page of one shared step (`/p/KEY/shared/n`), or of a new one (`/p/KEY/shared/new`). */
 export function SharedStepEditor() {
@@ -152,6 +154,7 @@ function SharedForm(props: SharedFormProps) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(start)
   const { onDirty } = props
   useEffect(() => onDirty?.(editing && dirty), [onDirty, editing, dirty])
+  const img = useStepImageEditing({ projectKey: key, items: draft.steps, readOnly: !editing, onChange: (steps) => setDraft((d) => ({ ...d, steps })) })
   const setStep = (i: number, patch: Partial<SharedContent['steps'][number]>) =>
     setDraft({ ...draft, steps: draft.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
   const tab = saved ? (search.get('tab') ?? 'steps') : 'steps'
@@ -382,30 +385,54 @@ function SharedForm(props: SharedFormProps) {
             )}
 
             <div className="overflow-hidden rounded-xl border">
-              <div className={cn('hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5', editing ? 'grid-cols-[44px_1fr_1fr_44px]' : 'grid-cols-[44px_1fr_1fr]')}>
+              <div className={cn('hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5', editing ? 'grid-cols-[44px_1fr_1fr_76px]' : 'grid-cols-[44px_1fr_1fr_44px]')}>
                 <span>#</span>
                 <span>Action</span>
                 <span>Expected result</span>
-                {editing && <span />}
+                <span />
               </div>
               {(editing ? draft.steps : (saved?.steps ?? [])).map((st, i) =>
                 editing ? (
-                  <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[44px_1fr_1fr_44px]">
+                  <div
+                    key={i}
+                    role="group"
+                    aria-label={`Step ${i + 1}`}
+                    {...img.dropProps(i)}
+                    className={cn(
+                      'grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[44px_1fr_1fr_76px]',
+                      img.dropAt === i && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
+                    )}
+                  >
                     <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
                     <div className="p-1.5">
-                      <GrowText aria-label={`Step ${i + 1} action`} placeholder="What to do" value={st.action} onChange={(e) => setStep(i, { action: e.target.value })} />
+                      <GrowText aria-label={`Step ${i + 1} action`} placeholder="What to do" value={st.action} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { action: e.target.value })} />
                     </div>
                     <div className="col-start-2 p-1.5 sm:col-start-auto">
-                      <GrowText aria-label={`Step ${i + 1} expected result`} placeholder="What must happen" value={st.expected} onChange={(e) => setStep(i, { expected: e.target.value })} />
+                      <GrowText aria-label={`Step ${i + 1} expected result`} placeholder="What must happen" value={st.expected} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { expected: e.target.value })} />
                     </div>
-                    <div className="col-start-2 flex justify-end p-2 text-muted-foreground sm:col-start-auto">
-                      <IconButton label={`Delete step ${i + 1}`} disabled={draft.steps.length === 1} onClick={() => setDraft({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })}>
+                    <div className="col-start-2 flex justify-end gap-0.5 p-2 text-muted-foreground sm:col-start-auto">
+                      <StepImageTool
+                        n={i + 1}
+                        image={st.image}
+                        uploading={!!img.uploading[i]}
+                        onAdd={() => img.pick(i)}
+                        onOpen={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image, step: i })}
+                      />
+                      <IconButton
+                        label={`Delete step ${i + 1}`}
+                        disabled={draft.steps.length === 1 || img.anyUploading}
+                        onClick={() => {
+                          img.clearProblems()
+                          setDraft({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })
+                        }}
+                      >
                         <Trash2 />
                       </IconButton>
                     </div>
+                    <StepNote n={i + 1} drop={img.dropAt === i} replace={!!st.image} problem={img.problems[i]} />
                   </div>
                 ) : (
-                  <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft text-sm last:border-b-0 sm:grid-cols-[44px_1fr_1fr] [&>span]:px-3 [&>span]:py-3">
+                  <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft text-sm last:border-b-0 sm:grid-cols-[44px_1fr_1fr_44px] [&>span]:px-3 [&>span]:py-3">
                     <span className="text-[13px] text-muted-foreground">{i + 1}</span>
                     <span className="whitespace-pre-wrap">
                       <WithParams text={st.action} />
@@ -413,21 +440,28 @@ function SharedForm(props: SharedFormProps) {
                     <span className="col-start-2 whitespace-pre-wrap text-ink-soft sm:col-start-auto">
                       <WithParams text={st.expected} />
                     </span>
+                    {st.image && (
+                      <div className="col-start-2 flex justify-end p-2 sm:col-start-auto">
+                        <OpenImageButton label={`Open the screenshot of step ${i + 1}`} onClick={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image })} />
+                      </div>
+                    )}
                   </div>
                 ),
               )}
               {editing && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-line-soft p-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { action: '', expected: '' }] })}>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { action: '', expected: '', image: null }] })}>
                     + Add step
                   </Button>
                   <span className="ml-auto pr-2 text-xs text-muted-foreground">
-                    Write <span className="font-mono">{'{name}'}</span> in a step. Each case fills it from its own test data.
+                    Write <span className="font-mono">{'{name}'}</span> in a step. Each case fills it from its own test data. Paste or drop a picture on a step to add its screenshot.
                   </span>
                 </div>
               )}
             </div>
 
+            <input {...img.inputProps} />
+            {img.viewing && <ImageView projectKey={key} viewing={img.viewing} readOnly={!editing} img={img} />}
             {save.error && (
               <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
                 {errorText(save.error)}
@@ -457,10 +491,11 @@ function SharedForm(props: SharedFormProps) {
                     See cases
                   </button>
                 )}
-                <Button type="button" variant="outline" size="sm" onClick={cancel}>
+                <Button type="button" variant="outline" size="sm" disabled={img.anyUploading} onClick={cancel}>
                   Cancel
                 </Button>
-                <Button type="submit" size="sm" disabled={save.isPending || (saved !== null && !dirty) || draft.title.trim() === ''}>
+                {img.anyUploading && <span className="text-muted-foreground">Wait for the screenshot to upload.</span>}
+                <Button type="submit" size="sm" disabled={save.isPending || img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
                   {saved ? `Save as version ${saved.version + 1}` : 'Create shared step'}
                 </Button>
               </div>

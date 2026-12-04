@@ -154,6 +154,23 @@ const sections: { title: string; topics: Topic[] }[] = [
               </li>
               <li>The arrows at the top go to the previous and the next case of the same folder.</li>
             </ul>
+            <H>Step screenshots</H>
+            <p>
+              A step can have one screenshot: a picture of what the tester must see. A line of a shared step and a setup step of a precondition can have one too.
+            </p>
+            <ul>
+              <li>
+                To add one, click the gray picture icon of the step, paste a picture into the action or the expected result, or drop a picture on the step. Use a PNG, JPEG,
+                GIF or WebP picture of 10 MB or less.
+              </li>
+              <li>A green picture icon means that the step has a screenshot. Click it to see the picture, and to replace or remove it while the case is in edit.</li>
+              <li>A new, changed or removed screenshot makes a version when you save the case. The History tab names the step, and opens the old and the new picture.</li>
+              <li>A picture that you add but do not save goes away after one day.</li>
+              <li>
+                The AI does not get the screenshots. When the AI or an AI tool (MCP) changes the steps, a step that keeps its action keeps its screenshot. testgem cannot hide a
+                secret inside a picture: each member who can open the project sees the screenshots.
+              </li>
+            </ul>
             <H>Preconditions</H>
             <p>
               A precondition is a state that must be true before step 1, in one line: "Payment test mode is on". It is not an action. Click "Add a precondition", type the
@@ -337,7 +354,20 @@ CHK-128               (a case by its ID)`}</Block>
 J  K           next and previous case
 [  ]           previous and next data row
 1 to 9         the step with that number passes, or has no mark again`}</Block>
-            <p>You can attach images, videos, text files and ZIP files to a result. A file that a browser can run, such as an HTML file, is refused.</p>
+            <H>Screenshots in a run</H>
+            <ul>
+              <li>A green picture icon after "Expected" opens the screenshot of the case: what the tester must see. It is the screenshot of the case version that the run copied.</li>
+              <li>
+                To add screenshots of what you saw, click the gray picture icon next to Pass and Fail, or drop pictures on the step. A step can have many, and each data row has
+                its own. After the first one, the dashed box after the pictures adds more.
+              </li>
+              <li>Click a picture to see it next to the expected screenshot. The arrows, and the arrow keys, go through the pictures of the step.</li>
+              <li>A closed run, a viewer and a Playwright result show the pictures with no add and no remove.</li>
+            </ul>
+            <p>
+              "Screenshots and files" of a result takes images, videos, text files and ZIP files for the whole result. A file that a browser can run, such as an HTML file, is
+              refused. A closed run keeps its files and screenshots: reopen the run to delete one.
+            </p>
           </>
         ),
       },
@@ -576,8 +606,8 @@ J  K           next and previous case
               <li>Before a text goes to the model, testgem replaces each value of a secret test data parameter of the project with "[secret]". This cannot be turned off.</li>
               <li>Test data rows go to the model in two places only, and never with a secret value: "Fill with AI" gets the rows of its one case, and a bug draft gets the values of one row.</li>
               <li>
-                Screenshots go to the model only when an admin turned on "Send screenshots to the model" in Admin › AI. It is off on a new install. testgem cannot find a secret
-                inside a picture. Videos and other files are never sent.
+                Screenshots of a run go to the model only when an admin turned on "Send screenshots to the model" in Admin › AI. It is off on a new install. testgem cannot find a
+                secret inside a picture. Videos and other files are never sent. The screenshots of the steps of a case never go to the model.
               </li>
             </ul>
             <p>A secret that is not a secret parameter in testgem, for example a password that only the test code holds, is not known to testgem and is not removed.</p>

@@ -2,13 +2,16 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -46,6 +49,10 @@ func (s *Server) postAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "No such result.")
+		return
+	}
+	if q := r.URL.Query().Get("step"); q != "" {
+		s.postStepShot(w, r, resultID, q)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxAttachment+1<<20)
@@ -97,7 +104,60 @@ func (s *Server) postAttachment(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, api.Attachment{ID: id, Name: name, ContentType: ctype, Size: size})
+	me := currentUser(r)
+	writeJSON(w, http.StatusCreated, api.Attachment{ID: id, Name: name, ContentType: ctype, Size: size, CreatedBy: &api.UserRef{ID: me.ID, Name: me.Name}, CreatedAt: time.Now()})
+}
+
+// postStepShot adds a screenshot of what the tester saw at one step of a
+// result (?step=n, from 1). Only a picture of 10 MB or less, in an open run,
+// on a step that the case had when the run started.
+func (s *Server) postStepShot(w http.ResponseWriter, r *http.Request, resultID int64, q string) {
+	step, err := strconv.Atoi(q)
+	if err != nil || step < 1 {
+		writeError(w, http.StatusBadRequest, "The step number is not valid.")
+		return
+	}
+	var open bool
+	var source string
+	var content runContent
+	if err := s.pool.QueryRow(r.Context(), `
+		select x.status = 'open', rr.source, i.content from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
+		where rr.id = $1`, resultID).Scan(&open, &source, &content); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if !open {
+		writeError(w, http.StatusConflict, "This run is closed. Reopen it to add screenshots.")
+		return
+	}
+	// The reporter sends the files of a Playwright result. Nobody did its steps by hand.
+	if source == "playwright" {
+		writeError(w, http.StatusConflict, "This result comes from Playwright. Its screenshots come from the reporter.")
+		return
+	}
+	if step > len(content.Steps) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("This case has no step %d in this run.", step))
+		return
+	}
+	data, name, kind, ok := readPicture(w, r)
+	if !ok {
+		return
+	}
+	id := uuid.NewString()
+	if err := s.writeFile(id, data); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if _, err := s.pool.Exec(r.Context(), `
+		insert into run_attachments (id, result_id, name, content_type, size, created_by, step) values ($1, $2, $3, $4, $5, $6, $7)`,
+		id, resultID, name, kind, len(data), currentUser(r).ID, step); err != nil {
+		os.Remove(s.attachmentPath(id))
+		fail(w, r, err)
+		return
+	}
+	me := currentUser(r)
+	writeJSON(w, http.StatusCreated, api.Attachment{ID: id, Name: name, ContentType: kind, Size: int64(len(data)), Step: &step,
+		CreatedBy: &api.UserRef{ID: me.ID, Name: me.Name}, CreatedAt: time.Now()})
 }
 
 // getAttachment gives the file to a signed-in member.
@@ -122,30 +182,7 @@ func (s *Server) getAttachment(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	f, err := os.Open(s.attachmentPath(id))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "The file is not on the server any more.")
-		return
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-	// A file from a member must never run as a page of testgem.
-	show := "attachment"
-	if strings.HasPrefix(ctype, "image/") || strings.HasPrefix(ctype, "video/") {
-		show = "inline"
-	}
-	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType(show, map[string]string{"filename": name}))
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// "sandbox" stops scripts. The rest lets the viewer of the browser show
-	// the image or the video itself, and nothing else.
-	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	http.ServeContent(w, r, "", st.ModTime(), f)
+	s.serveFile(w, r, id, name, ctype)
 }
 
 func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
@@ -159,10 +196,11 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
 	me := currentUser(r)
 	var projectID int64
 	var visibility string
+	var open bool
 	err := s.pool.QueryRow(r.Context(), `
-		select p.id, p.visibility from run_attachments a
+		select p.id, p.visibility, x.status = 'open' from run_attachments a
 		join run_results rr on rr.id = a.result_id join run_items i on i.id = rr.run_item_id
-		join runs x on x.id = i.run_id join projects p on p.id = x.project_id where a.id = $1`, id).Scan(&projectID, &visibility)
+		join runs x on x.id = i.run_id join projects p on p.id = x.project_id where a.id = $1`, id).Scan(&projectID, &visibility, &open)
 	if errors.Is(err, pgx.ErrNoRows) {
 		w.WriteHeader(http.StatusNoContent) // gone already
 		return
@@ -182,6 +220,11 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	if role == api.RoleViewer {
 		writeError(w, http.StatusForbidden, "Your role does not allow this.")
+		return
+	}
+	// A closed run is the record of what happened: its files stay.
+	if !open {
+		writeError(w, http.StatusConflict, "This run is closed. Reopen it to delete its files.")
 		return
 	}
 	tag, err := s.pool.Exec(r.Context(), `delete from run_attachments where id = $1`, id)

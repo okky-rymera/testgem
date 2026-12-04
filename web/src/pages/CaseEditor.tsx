@@ -19,6 +19,7 @@ import {
   useQuarantine,
   useSaveCase,
   useUsers,
+  useStepImageUploading,
 } from '@/api/hooks'
 import type { Case, CaseContent, Folder, FolderPrecondition, Step } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
@@ -52,11 +53,11 @@ const blank: CaseContent = {
   data_set_name: '',
 }
 
-/** The steps as the server keeps them: no empty lines, no shared content. */
+/** The steps as the server keeps them: no empty lines, no shared content. A screenshot counts by its ID. */
 const stepPrint = (steps: Step[]) =>
   steps
-    .filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim())
-    .map((s) => (s.kind === 'shared' ? { n: s.shared_number } : { a: s.action.trim(), e: s.expected.trim() }))
+    .filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim() || s.image)
+    .map((s) => (s.kind === 'shared' ? { n: s.shared_number } : { a: s.action.trim(), e: s.expected.trim(), i: s.image?.id ?? '' }))
 
 /** The content with no server-only parts, to see if the person changed something. */
 function fingerprint(c: CaseContent) {
@@ -228,6 +229,7 @@ function Editor(props: {
 
   const dirty = fingerprint(draft) !== fingerprint(start)
   const busy = create.isPending || save.isPending
+  const uploading = useStepImageUploading()
   const { onDirty } = props
   useEffect(() => onDirty(dirty), [dirty, onDirty])
   const error = (create.error ?? save.error) as ApiError | Error | null
@@ -328,11 +330,12 @@ function Editor(props: {
         {!readOnly && (
           <>
             {dirty && saved && (
-              <Button type="button" variant="outline" onClick={() => setDraft(start)}>
+              <Button type="button" variant="outline" disabled={uploading} onClick={() => setDraft(start)}>
                 Discard changes
               </Button>
             )}
-            <Button type="submit" disabled={busy || (saved !== null && !dirty) || draft.title.trim() === ''}>
+            {uploading && <span className="text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
+            <Button type="submit" disabled={busy || uploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
               {saved ? `Save as version ${saved.version + 1}` : 'Create case'}
             </Button>
           </>

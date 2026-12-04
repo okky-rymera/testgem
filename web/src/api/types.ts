@@ -349,6 +349,22 @@ export interface Step {
    * Filled by the server for kind = shared, so the screen can show the content.
    */
   shared: SharedStepRef | null;
+  /**
+   * Image is the screenshot of the step: what the tester must see. Only an
+   * inline step has one. A save reads only its ID.
+   */
+  image: StepImage | null;
+}
+/**
+ * StepImage is the screenshot of a step of a case or of a shared step. Its
+ * file is at GET /api/projects/{key}/step-images/{id}. A file never changes:
+ * a new picture gets a new ID.
+ */
+export interface StepImage {
+  id: string;
+  name: string;
+  content_type: string;
+  size: number /* int64 */;
 }
 /**
  * Precondition is a state that must be true before step 1, in one line. Steps
@@ -716,6 +732,11 @@ export interface FieldChange {
   field: string;
   old: string;
   new: string;
+  /**
+   * For a change of a step screenshot: the old and the new picture.
+   */
+  old_image: StepImage | null;
+  new_image: StepImage | null;
 }
 export interface Version {
   version: number /* int */;
@@ -770,6 +791,7 @@ export interface RestoreRequest {
 export interface SharedLine {
   action: string;
   expected: string;
+  image: StepImage | null;
 }
 export interface SharedParam {
   key: string;
@@ -964,6 +986,7 @@ export interface RunStep {
   action: string;
   expected: string;
   shared_title: string;
+  image: StepImage | null; // the screenshot of the case
 }
 export interface RunResult {
   id: number /* int64 */;
@@ -997,6 +1020,13 @@ export interface Attachment {
   name: string;
   content_type: string;
   size: number /* int64 */;
+  /**
+   * Step is the step (from 1) of a screenshot that a tester added to one
+   * step. Empty for a file of the whole result.
+   */
+  step: number /* int */ | null;
+  created_by: UserRef | null;
+  created_at: string;
 }
 export interface RunItem {
   id: number /* int64 */;

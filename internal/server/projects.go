@@ -670,6 +670,16 @@ func purgeProject(ctx context.Context, tx pgx.Tx, projectID int64) ([]string, er
 	if err != nil {
 		return nil, err
 	}
+	// The step screenshots of the cases and shared steps go with the project.
+	rows, err = tx.Query(ctx, `select id::text from step_images where project_id = $1`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	imageIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	fileIDs = append(fileIDs, imageIDs...)
 	// Steps of other projects' cases do not point here: a shared step is
 	// used only inside its project. Remove the cases first, because a
 	// case step (and a setup step of a folder) blocks the removal of the
@@ -854,6 +864,11 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 			}
 		}); err != nil {
 			return err
+		}
+		if fromMCP(ctx) != nil && in.Preconditions != nil {
+			// An outside AI tool does not handle pictures: a setup step that
+			// keeps its action keeps its screenshot.
+			*in.Preconditions = keepPrecondImages(old, *in.Preconditions)
 		}
 		desc, err := folderDescription(in.Description)
 		if err != nil {

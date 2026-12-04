@@ -101,7 +101,7 @@ func (s *Server) restoreShared(w http.ResponseWriter, r *http.Request) {
 		if in.Version == current {
 			return errStatus(http.StatusConflict, "This is the current version already.")
 		}
-		if err := cleanShared(ctx, tx, &c); err != nil {
+		if err := cleanShared(ctx, tx, p.ID, &c); err != nil {
 			return err
 		}
 		m := userEdit(currentUser(r).ID, fmt.Sprintf("Restored version %d", in.Version))
@@ -134,7 +134,7 @@ func (s *Server) duplicateShared(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		c := src.SharedContent
 		c.Title = "Copy of " + c.Title
-		if err := cleanShared(ctx, tx, &c); err != nil {
+		if err := cleanShared(ctx, tx, p.ID, &c); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `
@@ -180,7 +180,7 @@ func writeOut(x api.SharedStep, caseParams []api.Param) []api.Step {
 	fill := strings.NewReplacer(pairs...)
 	out := make([]api.Step, 0, len(x.Steps))
 	for _, line := range x.Steps {
-		out = append(out, api.Step{Kind: api.StepInline, Action: fill.Replace(line.Action), Expected: fill.Replace(line.Expected)})
+		out = append(out, api.Step{Kind: api.StepInline, Action: fill.Replace(line.Action), Expected: fill.Replace(line.Expected), Image: line.Image})
 	}
 	return out
 }

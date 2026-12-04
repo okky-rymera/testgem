@@ -7,6 +7,7 @@ import { errorText } from '@/api/client'
 import { useCaseFolderChanges, useCaseSharedChanges, useCaseVersions, useRestoreCase, useUndoVersion } from '@/api/hooks'
 import type { FieldChange, FolderChange, SharedChange, Version } from '@/api/types'
 import { Avatar, Pill } from '@/components/case-bits'
+import { CompareImagesDialog, OpenImageButton } from '@/components/StepImages'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,7 +20,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { ago, daysLeft, formatDateTime } from '@/lib/helpers'
+import { ago, daysLeft, formatDateTime, stepImageURL } from '@/lib/helpers'
 
 const sourceName: Record<string, string> = {
   edit: 'Edit',
@@ -159,7 +160,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
                   {v.changes.length === 0 ? (
                     <p className="text-[13px] text-muted-foreground">{v.version === 1 ? 'The first version of the case.' : 'The content is the same as the version before.'}</p>
                   ) : (
-                    <Changes changes={v.changes} />
+                    <Changes projectKey={props.projectKey} changes={v.changes} />
                   )}
                   {props.canRestore && v.current && v.author_kind === 'ai' && v.undo_until && daysLeft(v.undo_until) > 0 && (
                     <div className="flex flex-wrap items-center gap-3">
@@ -226,18 +227,59 @@ export function History(props: { projectKey: string; number: number; canRestore:
   )
 }
 
-function Changes({ changes }: { changes: FieldChange[] }) {
+function Changes({ projectKey, changes }: { projectKey: string; changes: FieldChange[] }) {
+  const [shown, setShown] = useState<FieldChange | null>(null)
   return (
     <dl className="flex flex-col gap-2 rounded-lg border bg-surface-soft p-3 text-[13px]">
       {changes.map((ch, i) => (
         <div key={i} className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[130px_1fr]">
           <dt className="font-medium text-muted-foreground">{ch.field}</dt>
-          <dd className="flex min-w-0 flex-col gap-0.5">
-            {ch.old && <span className={cn('break-words text-red', 'line-through decoration-red/50')}>{ch.old}</span>}
-            {ch.new && <span className="break-words text-green">{ch.new}</span>}
-          </dd>
+          {ch.old_image || ch.new_image ? (
+            <dd className="flex min-w-0 flex-wrap items-center gap-2">
+              {/* A screenshot shows by its name; the picture opens on a click. The buttons are inside the form of the case: type="button". */}
+              {!ch.old_image ? (
+                <>
+                  <Pill className="bg-green-soft text-green">Added</Pill>
+                  <span className="break-words">{ch.new}</span>
+                  <OpenImageButton small label={`Open the screenshot of ${ch.field}`} onClick={() => setShown(ch)} />
+                </>
+              ) : !ch.new_image ? (
+                <>
+                  <Pill className="bg-red-soft text-red">Removed</Pill>
+                  <span className="break-words">{ch.old}</span>
+                  <button type="button" className="font-medium text-blue hover:underline" onClick={() => setShown(ch)}>
+                    See the old one
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Pill className="bg-blue-soft text-blue-dark">Changed</Pill>
+                  <span className="break-words">
+                    {ch.old === ch.new ? ch.new : `${ch.old} → ${ch.new}`}
+                  </span>
+                  <button type="button" className="font-medium text-blue hover:underline" onClick={() => setShown(ch)}>
+                    Compare
+                  </button>
+                </>
+              )}
+            </dd>
+          ) : (
+            <dd className="flex min-w-0 flex-col gap-0.5">
+              {ch.old && <span className={cn('break-words text-red', 'line-through decoration-red/50')}>{ch.old}</span>}
+              {ch.new && <span className="break-words text-green">{ch.new}</span>}
+            </dd>
+          )}
         </div>
       ))}
+      {shown && (
+        <CompareImagesDialog
+          title={shown.field}
+          old={shown.old_image ?? null}
+          cur={shown.new_image ?? null}
+          srcOf={(img) => stepImageURL(projectKey, img.id)}
+          onClose={() => setShown(null)}
+        />
+      )}
     </dl>
   )
 }
@@ -264,7 +306,7 @@ function FolderLine(props: { projectKey: string; change: FolderChange; expanded:
             Each case in the folder {c.folder_name} starts with the preconditions of the folder. A change to them makes no version of the case. Open runs
             keep the preconditions that they started with.
           </p>
-          <Changes changes={c.changes} />
+          <Changes projectKey={props.projectKey} changes={c.changes} />
           <div>
             <Button variant="outline" size="sm" asChild>
               <Link to={`/p/${props.projectKey}/cases?folder=${c.folder_id}`}>Open the folder {c.folder_name}</Link>
@@ -313,7 +355,7 @@ function SharedLine(props: { projectKey: string; change: SharedChange; expanded:
               it, restore an older version of {id}.
             </p>
           )}
-          {c.changes.length > 0 ? <Changes changes={c.changes} /> : <p className="text-[13px] text-muted-foreground">{c.summary || 'The default values of the parameters changed.'}</p>}
+          {c.changes.length > 0 ? <Changes projectKey={props.projectKey} changes={c.changes} /> : <p className="text-[13px] text-muted-foreground">{c.summary || 'The default values of the parameters changed.'}</p>}
           {!c.gone && (
             <div>
               <Button variant="outline" size="sm" asChild>
