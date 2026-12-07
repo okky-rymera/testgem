@@ -744,10 +744,24 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		num = strings.TrimPrefix(num, "TC")
-		if n, err := strconv.Atoi(num); err == nil {
-			where = append(where, "(c.number = "+arg(n)+" or v.title ilike "+arg("%"+likeEscape(text)+"%")+")")
+		var titleMatch string
+		if fromMCP(r.Context()) == nil {
+			titleMatch = "v.title ilike " + arg("%"+likeEscape(text)+"%")
 		} else {
-			where = append(where, "v.title ilike "+arg("%"+likeEscape(text)+"%"))
+			// Over MCP a title has "[secret]" in place of each secret value
+			// (scrubJSON), so the search reads that title: a tool must not
+			// test a guess of a secret value.
+			ids, err := s.casesTitled(r.Context(), p.ID, text)
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			titleMatch = "c.id = any(" + arg(ids) + ")"
+		}
+		if n, err := strconv.Atoi(num); err == nil {
+			where = append(where, "(c.number = "+arg(n)+" or "+titleMatch+")")
+		} else {
+			where = append(where, titleMatch)
 		}
 	}
 	limit, offset := 50, 0
@@ -795,6 +809,32 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// casesTitled gives the cases of a project whose title holds text, in any
+// letter case, after the secret values of the project are "[secret]".
+func (s *Server) casesTitled(ctx context.Context, projectID int64, text string) ([]int64, error) {
+	secrets, err := s.secretValues(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		select c.id, v.title from test_cases c join case_versions v on v.id = c.current_version_id
+		where c.project_id = $1`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	find := strings.ToLower(text)
+	ids := []int64{}
+	var id int64
+	var title string
+	_, err = pgx.ForEachRow(rows, []any{&id, &title}, func() error {
+		if strings.Contains(strings.ToLower(scrub(title, secrets)), find) {
+			ids = append(ids, id)
+		}
+		return nil
+	})
+	return ids, err
 }
 
 // flakyCase is the SQL test for a flaky case (table alias c). A case is flaky

@@ -453,6 +453,63 @@ func TestMCPFolderDescriptionHidesSecrets(t *testing.T) {
 	}
 }
 
+// A search over MCP reads the text that the tool gets, with "[secret]" in
+// place of each secret value: a tool must not test a guess of a secret value
+// with the count of the results.
+func TestMCPSearchHidesSecrets(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{
+		Title: "Sign in with hunter22",
+		Steps: []api.SharedLine{{Action: "Open the sign-in page."}, {Action: "Type hunter22 in the password field."}},
+		Params: []api.SharedParam{{Key: "password", Type: api.ParamSecret, Default: "hunter22"}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{
+		Title: "Leave the shop", Steps: []api.SharedLine{{Action: "Type hunter22 at the end."}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Log in as hunter22"}}, nil)
+
+	// A member in the browser reads the text, so the search finds it.
+	var picks api.SharedPickList
+	a.must(200, "GET", "/api/projects/CHK/shared-steps/search?q=hunter22", nil, &picks)
+	if picks.Total != 2 {
+		t.Fatalf("the search of a member: %+v", picks)
+	}
+	var cases api.CaseList
+	a.must(200, "GET", "/api/projects/CHK/cases?q=hunter22", nil, &cases)
+	if cases.Total != 1 {
+		t.Fatalf("the case search of a member: %+v", cases)
+	}
+
+	m := connectMCP(t, a.base, a.newToken())
+	for _, q := range []string{"hunter22", "hunter", "HUNT", "22 in the"} {
+		text := m.must("search_shared_steps", map[string]any{"project": "CHK", "q": q}, &picks)
+		if picks.Total != 0 {
+			t.Fatalf("search_shared_steps %q over MCP found a secret value: %s", q, text)
+		}
+		text = m.must("list_cases", map[string]any{"project": "CHK", "q": q}, &cases)
+		if cases.Total != 0 {
+			t.Fatalf("list_cases %q over MCP found a secret value: %s", q, text)
+		}
+	}
+	// The other words still match, in the title and in the lines.
+	m.must("search_shared_steps", map[string]any{"project": "CHK", "q": "password field"}, &picks)
+	if picks.Total != 1 || picks.Shared[0].MatchStep != 2 {
+		t.Fatalf("search_shared_steps over MCP: %+v", picks)
+	}
+	m.must("search_shared_steps", map[string]any{"project": "CHK", "q": "sign in with"}, &picks)
+	if picks.Total != 1 || picks.Shared[0].Title != "Sign in with [secret]" {
+		t.Fatalf("search_shared_steps over MCP: %+v", picks)
+	}
+	m.must("list_cases", map[string]any{"project": "CHK", "q": "log in"}, &cases)
+	if cases.Total != 1 {
+		t.Fatalf("list_cases over MCP: %+v", cases)
+	}
+	m.must("list_cases", map[string]any{"project": "CHK", "q": "CHK-TC1"}, &cases)
+	if cases.Total != 1 {
+		t.Fatalf("list_cases by ID over MCP: %+v", cases)
+	}
+}
+
 // The tools of the AI of testgem queue a task. The proposals come to the AI
 // inbox, and a tool decides them.
 func TestMCPUsesTheAIOfTestgem(t *testing.T) {

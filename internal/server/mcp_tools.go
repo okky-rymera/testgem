@@ -226,6 +226,14 @@ var mcpTools = []mcpTool{
 	// ---- shared steps ------------------------------------------------------
 	{name: "list_shared_steps", method: mGet, path: "/projects/{key}/shared-steps",
 		desc: "List the shared steps of a project, with how many cases use each one."},
+	{name: "search_shared_steps", method: mGet, path: "/projects/{key}/shared-steps/search",
+		query: []mcpQuery{
+			{name: "q", desc: "Search text. It finds the ID (CHK-S4, S4 or 4), the title and the text of the lines, in any letter case. Punctuation does not count: \"sign in\" finds \"sign-in\". It does not search parameter defaults, and it does not find a secret value in the text."},
+			{name: "folder", desc: `A folder ID of shared steps (list_folders with kind "shared"), or "none" for shared steps with no folder.`},
+			{name: "limit", desc: "How many shared steps (1 to 100, default 25; a larger value gives 100)."},
+			{name: "offset", desc: "How many shared steps to skip, for the next part."},
+		},
+		desc: "Search the shared steps of a project, with the lines and parameters of each one and the total. The ID match comes first, then the title matches, then the line matches. match_step is the place of the first line that matches, when only a line matches."},
 	{name: "get_shared_step", method: mGet, path: "/projects/{key}/shared-steps/{number}",
 		desc: "Get a shared step: its version, title, lines and parameters."},
 	{name: "create_shared_step", method: mPost, path: "/projects/{key}/shared-steps", body: api.SharedCreate{},

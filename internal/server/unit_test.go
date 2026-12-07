@@ -1446,3 +1446,31 @@ func TestKeepImages(t *testing.T) {
 		t.Errorf("keepLineImages: %+v", lines)
 	}
 }
+
+func TestPlainWords(t *testing.T) {
+	for in, want := range map[string]string{
+		"Sign in":                 "sign in",
+		"the sign-in form":        "the sign in form",
+		"Enter {password}, then.": "enter password then",
+		"  --  ":                  "",
+		"Résumé  Ünïcode":         "résumé ünïcode",
+	} {
+		if got := plainWords(in); got != want {
+			t.Errorf("plainWords(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSharedNumberIn(t *testing.T) {
+	keys := []string{"CHK", "SHOP"}
+	for in, want := range map[string]int{
+		"CHK-S4": 4, "chk-s4": 4, " S4 ": 4, "s12": 12, "4": 4, "SHOP-S7": 7,
+		"OTHER-S4": 0, "CHK-TC4": 0, "S": 0, "0": 0, "-3": 0, "sign in": 0, "": 0,
+		// "CHK-4" is the old form of a case ID, not a shared step.
+		"CHK-4": 0, "+4": 0, "S+4": 0, "S-4": 0, "chk-s+4": 0, "4 4": 0,
+	} {
+		if got := sharedNumberIn(in, keys); got != want {
+			t.Errorf("sharedNumberIn(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

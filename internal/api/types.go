@@ -757,6 +757,28 @@ type SharedSummary struct {
 	ByAI      bool      `json:"by_ai"`
 }
 
+// SharedPick is a shared step in the list of the picker "Insert shared steps":
+// its current version with the lines, so the screen shows them before the insert.
+type SharedPick struct {
+	Number   int           `json:"number"`
+	Title    string        `json:"title"`
+	FolderID *int64        `json:"folder_id"`
+	Version  int           `json:"version"`
+	UsedIn   int           `json:"used_in"`
+	Steps    []SharedLine  `json:"steps"`
+	Params   []SharedParam `json:"params"`
+	// MatchStep is the place (from 1) of the first line that matches the
+	// search, when the title and the ID do not match. 0: no such line.
+	MatchStep int `json:"match_step"`
+}
+
+// SharedPickList is one part of the search of the picker, with the count of
+// all the shared steps that match.
+type SharedPickList struct {
+	Shared []SharedPick `json:"shared"`
+	Total  int          `json:"total"`
+}
+
 type SharedCreate struct {
 	FolderID      *int64 `json:"folder_id"`
 	SharedContent `tstype:",extends"`

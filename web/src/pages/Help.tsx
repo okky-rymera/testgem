@@ -263,6 +263,13 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               The list shows the shared steps of a folder, with their steps, the cases that use them, their parameters and the last change. Open a shared step to see it on its
               own page. Choose "Edit" to change it. The page has three tabs: the steps, the cases that use it (with the last run of each case), and the history.
             </p>
+            <p>
+              To put a shared step in a case, choose "+ Insert shared steps" below the steps. The picker shows 25 shared steps at a time ("Show 25 more" adds the next ones), and
+              the steps of the highlighted one on the right. The search finds the ID (<Code>CHK-S4</Code>, <Code>S4</Code> or <Code>4</Code>), the title and the text of the
+              steps, but not the default of a parameter. A click or an arrow key only highlights a shared step. Enter, a double click or "Insert shared step" puts it at the end of
+              the steps. Esc clears the search; with an empty search, Esc closes the picker. The setup steps of a precondition and "Edit first" in the AI inbox show the
+              same picker in their popup; "Back" or Esc goes back.
+            </p>
             <ul>
               <li>
                 A <Code>{'{name}'}</Code> in a shared step is a parameter. Each case fills it from its own test data. A value that a case leaves empty uses the default of the shared

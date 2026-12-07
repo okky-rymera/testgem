@@ -380,6 +380,7 @@ test('update from the code with the rule of a new install: the update is done at
 test('"Edit first": a lead changes the text of an update from the code, then accepts it', async ({ page }) => {
   await api.project('GitHub Edit First', 'GHE', { repo_url: 'acme/shop' })
   await api.newCase('GHE', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  await api.call('POST', '/projects/GHE/shared-steps', { title: 'Sign in', steps: [{ action: 'Sign in as a customer.', expected: 'The account page shows.' }], params: [] })
   await api.aiSettings({ rules: { drift: { mode: 'ask', min_confidence: 0, locked: false } } })
   await api.call('PATCH', '/projects/GHE', { playwright_dirs: ['tests'] })
   // The test has two step names. The case has one step.
@@ -399,6 +400,17 @@ test('"Edit first": a lead changes the text of an update from the code, then acc
   await dialog.getByRole('button', { name: '+ Add step' }).click()
   await dialog.getByLabel('Step 2 action').fill('Wait for the confirmation.')
   await dialog.getByLabel('Step 2 expected result').fill('The order is confirmed.')
+  // The picker of shared steps takes the place of the proposal in the same popup. Esc goes back, and the text stays.
+  await dialog.getByRole('button', { name: '+ Insert shared steps' }).click()
+  const picker = page.getByRole('dialog', { name: 'Insert shared steps' })
+  await expect(picker).toContainText('Into the steps of the proposal for GHE-TC1.')
+  await expect(picker.getByRole('option', { name: /GHE-S1.*Sign in/ })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByLabel('Step 2 action')).toHaveValue('Wait for the confirmation.')
+  await dialog.getByRole('button', { name: '+ Insert shared steps' }).click()
+  await picker.getByRole('button', { name: 'Insert shared step' }).click()
+  await expect(dialog.getByRole('group', { name: 'Step 3' })).toContainText('GHE-S1 · version 1')
+  await dialog.getByRole('button', { name: 'Delete step 3' }).click()
   await dialog.getByRole('button', { name: 'Accept with these changes' }).click()
   await expect(page.getByText('Updated GHE-TC1 with your changes')).toBeVisible()
   await expect(drift).toBeHidden()

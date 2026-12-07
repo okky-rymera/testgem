@@ -3002,3 +3002,124 @@ func TestSharedUsageLastRun(t *testing.T) {
 		t.Fatalf("after a passed run: %s", got)
 	}
 }
+
+func TestSearchSharedSteps(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	var cart api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Cart", Kind: api.FolderShared}, &cart)
+	mk := func(title string, folder *int64, lines []api.SharedLine, params []api.SharedParam) {
+		t.Helper()
+		a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{FolderID: folder, SharedContent: api.SharedContent{
+			Title: title, Steps: lines, Params: params}}, nil)
+	}
+	mk("Sign in as returning customer", nil, []api.SharedLine{
+		{Action: "Open {base_url}/login.", Expected: "The form shows."},
+		{Action: "Enter {email} and {password}, then select Sign in.", Expected: "The account page shows."},
+	}, []api.SharedParam{{Key: "base_url", Type: api.ParamText, Default: "https://shop.test"}, {Key: "password", Type: api.ParamSecret, Default: "hunter22"}})
+	mk("Reset the password", nil, []api.SharedLine{{Action: "Open the reset page."}}, nil)
+	mk("Apply a coupon", &cart.ID, []api.SharedLine{{Action: "Open the cart."}, {Action: "Go back to the sign-in page.", Expected: "The form shows."}}, nil)
+	for i := 4; i <= 30; i++ {
+		mk(fmt.Sprintf("Filler %d", i), nil, []api.SharedLine{{Action: "Wait."}}, nil)
+	}
+	// A case uses the first one, so "used in" counts it.
+	one := 1
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &one}}}}, nil)
+
+	search := func(c *client, query string) api.SharedPickList {
+		t.Helper()
+		var out api.SharedPickList
+		c.must(200, "GET", "/api/projects/CHK/shared-steps/search?"+query, nil, &out)
+		return out
+	}
+	numbers := func(l api.SharedPickList) string {
+		var parts []string
+		for _, x := range l.Shared {
+			parts = append(parts, fmt.Sprintf("%d:%d", x.Number, x.MatchStep))
+		}
+		return strings.Join(parts, ",")
+	}
+
+	// No search: 25 at a time, in the order of the numbers, with the lines.
+	first := search(a.client, "")
+	if first.Total != 30 || len(first.Shared) != 25 || first.Shared[0].Number != 1 || first.Shared[24].Number != 25 {
+		t.Fatalf("the first part: total %d, %s", first.Total, numbers(first))
+	}
+	s1 := first.Shared[0]
+	if s1.Version != 1 || s1.UsedIn != 1 || len(s1.Steps) != 2 || s1.Steps[1].Expected != "The account page shows." || s1.Params[1].Default != "hunter22" {
+		t.Fatalf("the first shared step: %+v", s1)
+	}
+	if got := numbers(search(a.client, "offset=25")); got != "26:0,27:0,28:0,29:0,30:0" {
+		t.Fatalf("the next part: %s", got)
+	}
+	// A limit over 100 gives 100, not the default.
+	if got := search(a.client, "limit=500"); got.Total != 30 || len(got.Shared) != 30 {
+		t.Fatalf("limit=500: total %d, %d shared steps", got.Total, len(got.Shared))
+	}
+	// A folder that is not an ID is refused: it must not give all folders.
+	a.must(422, "GET", "/api/projects/CHK/shared-steps/search?folder=Cart", nil, nil)
+
+	// The title matches come first, then the line matches with the place of the line.
+	if got := numbers(search(a.client, "q=password")); got != "2:0,1:2" {
+		t.Fatalf("password: %s", got)
+	}
+	// Punctuation does not count, and the letter case does not count.
+	if got := numbers(search(a.client, "q=SIGN+in")); got != "1:0,3:2" {
+		t.Fatalf("sign in: %s", got)
+	}
+	// A parameter default is never searched: it can be secret.
+	if got := search(a.client, "q=hunter22"); got.Total != 0 || len(got.Shared) != 0 {
+		t.Fatalf("a default must not match: %+v", got)
+	}
+	if got := numbers(search(a.client, "q=shop.test")); got != "" {
+		t.Fatalf("a default must not match: %s", got)
+	}
+	// The ID, in each form, comes first. "3" also finds the titles with a 3.
+	for _, q := range []string{"CHK-S3", "chk-s3", "S3", "3"} {
+		got := search(a.client, "q="+q)
+		if len(got.Shared) == 0 || got.Shared[0].Number != 3 {
+			t.Fatalf("%s: %s", q, numbers(got))
+		}
+	}
+	if got := numbers(search(a.client, "q=3")); got != "3:0,13:0,23:0,30:0" {
+		t.Fatalf("3: %s", got)
+	}
+	// "CHK-3" is the old form of a case ID: it finds no shared step by its ID.
+	if got := numbers(search(a.client, "q=CHK-3")); got != "" {
+		t.Fatalf("CHK-3: %s", got)
+	}
+
+	// The folder filter.
+	if got := numbers(search(a.client, fmt.Sprintf("folder=%d", cart.ID))); got != "3:0" {
+		t.Fatalf("the folder Cart: %s", got)
+	}
+	if got := search(a.client, "folder=none&q=coupon"); got.Total != 0 {
+		t.Fatalf("no folder: %+v", got)
+	}
+
+	// The old key of the project still finds the ID.
+	newKey := "SHOP"
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{Key: &newKey}, nil)
+	var moved api.SharedPickList
+	a.must(200, "GET", "/api/projects/SHOP/shared-steps/search?q=chk-s2", nil, &moved)
+	if len(moved.Shared) == 0 || moved.Shared[0].Number != 2 {
+		t.Fatalf("the old key: %+v", moved)
+	}
+	a.must(200, "PATCH", "/api/projects/SHOP", api.ProjectUpdate{Key: ptr("CHK")}, nil)
+
+	// A deleted shared step is not in the list.
+	a.must(204, "DELETE", "/api/projects/CHK/shared-steps/30", nil, nil)
+	if got := search(a.client, ""); got.Total != 29 {
+		t.Fatalf("after a delete: %d", got.Total)
+	}
+
+	// A viewer gets the mask for a secret default.
+	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Vic", Email: "vic@example.test", Role: api.RoleViewer, Password: "viewer pass 1"}, nil)
+	vic := newClient(t, a.base)
+	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
+	if got := search(vic, "q=S1").Shared[0].Params; got[1].Default == "hunter22" || got[0].Default != "https://shop.test" {
+		t.Fatalf("a viewer must get the mask: %+v", got)
+	}
+}

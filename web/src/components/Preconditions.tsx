@@ -5,11 +5,12 @@ import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { useStepImageUploading } from '@/api/hooks'
-import type { FolderPrecondition, Precondition, Step } from '@/api/types'
+import type { FolderPrecondition, Precondition, SharedPick, Step } from '@/api/types'
+import { SharedPickerView } from '@/components/SharedPicker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
-import { emptyStep } from '@/lib/helpers'
+import { emptyStep, pickerFrame } from '@/lib/helpers'
 import { StepsEditor } from '@/pages/case-editor/Steps'
 
 /** The text with each {name} as a small code chip. */
@@ -390,6 +391,10 @@ export function SetupStepsDialog(props: {
   const [steps, setSteps] = useState<Step[]>(props.steps.length === 0 && editing ? [emptyStep()] : props.steps)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // The picker "Insert shared steps" shows in the place of the setup steps.
+  const [picking, setPicking] = useState(false)
+  // The steps editor puts its insert here: it knows which step has a screenshot that uploads.
+  const insertShared = useRef<((x: SharedPick) => void) | null>(null)
   const uploading = useStepImageUploading()
   // Lines with no text go away, as in the steps of a case. A line with only a screenshot stays.
   const kept = () => steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim() || s.image)
@@ -418,60 +423,92 @@ export function SetupStepsDialog(props: {
 
   return (
     <Dialog open onOpenChange={(o) => !o && props.onClose()}>
-      <DialogContent className="max-h-[min(720px,calc(100vh-64px))] gap-3 overflow-y-auto sm:max-w-[680px]">
-        <DialogHeader>
-          <DialogTitle>Setup steps</DialogTitle>
-          <DialogDescription>How a tester makes this precondition true:</DialogDescription>
-          <p className="flex items-start gap-2 text-sm leading-normal font-medium">
-            <span className={dot} aria-hidden />
-            <span className="min-w-0 wrap-anywhere">{withParams(props.text)}</span>
-          </p>
-        </DialogHeader>
-        {steps.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No setup steps.</p>
-        ) : (
-          <StepsEditor projectKey={props.projectKey} steps={steps} readOnly={!editing} onChange={setSteps} inDialog />
+      <DialogContent
+        className={cn('max-h-[min(720px,calc(100vh-64px))] gap-3 overflow-y-auto sm:max-w-[680px]', picking && pickerFrame)}
+        onEscapeKeyDown={(e) => {
+          // Esc in the picker goes back to the setup steps.
+          if (picking) {
+            e.preventDefault()
+            setPicking(false)
+          }
+        }}
+      >
+        {picking && (
+          <SharedPickerView
+            projectKey={props.projectKey}
+            description={`Into the setup steps of “${props.text.replace(/[.!?]+$/, '')}”.`}
+            backLabel="Back to the setup steps"
+            onBack={() => setPicking(false)}
+            onInsert={(x) => {
+              insertShared.current?.(x)
+              setPicking(false)
+            }}
+          />
         )}
-        <p className="text-xs text-muted-foreground">{note}</p>
-        {error && (
-          <p role="alert" className="text-[13px] text-red">
-            {error}
-          </p>
-        )}
-        <DialogFooter className="items-center gap-2 sm:justify-end">
-          {props.mode === 'case' && (
-            <>
-              <span className="mr-auto text-xs text-muted-foreground">{uploading ? 'Wait for the screenshot to upload.' : 'Saved with the case.'}</span>
-              <Button type="button" disabled={uploading} onClick={() => void done()}>
-                Done
-              </Button>
-            </>
+        {/* The setup steps stay while the picker shows, so a screenshot that uploads goes on. */}
+        <div className={picking ? 'hidden' : 'contents'}>
+          {!picking && (
+            <DialogHeader>
+              <DialogTitle>Setup steps</DialogTitle>
+              <DialogDescription>How a tester makes this precondition true:</DialogDescription>
+              <p className="flex items-start gap-2 text-sm leading-normal font-medium">
+                <span className={dot} aria-hidden />
+                <span className="min-w-0 wrap-anywhere">{withParams(props.text)}</span>
+              </p>
+            </DialogHeader>
           )}
-          {props.mode === 'folder' && (
-            <>
-              {uploading && <span className="mr-auto text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
-              <Button type="button" variant="outline" onClick={props.onClose}>
-                Cancel
-              </Button>
-              <Button type="button" disabled={busy || uploading} onClick={() => void done()}>
-                {busy && <Loader2 className="animate-spin" aria-hidden />}
-                Save setup steps
-              </Button>
-            </>
+          {steps.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No setup steps.</p>
+          ) : (
+            <StepsEditor
+              projectKey={props.projectKey}
+              steps={steps}
+              readOnly={!editing}
+              onChange={setSteps}
+              sharedView={{ picking, open: () => setPicking(true), insert: insertShared }}
+            />
           )}
-          {props.mode === 'read' && (
-            <>
-              {props.folder && (
-                <Link to={`/p/${props.projectKey}/cases?folder=${props.folder.id}`} className="mr-auto text-[13px] text-blue hover:underline">
-                  Open the folder {props.folder.name}
-                </Link>
-              )}
-              <Button type="button" variant="outline" onClick={props.onClose}>
-                Close
-              </Button>
-            </>
+          <p className="text-xs text-muted-foreground">{note}</p>
+          {error && (
+            <p role="alert" className="text-[13px] text-red">
+              {error}
+            </p>
           )}
-        </DialogFooter>
+          <DialogFooter className="items-center gap-2 sm:justify-end">
+            {props.mode === 'case' && (
+              <>
+                <span className="mr-auto text-xs text-muted-foreground">{uploading ? 'Wait for the screenshot to upload.' : 'Saved with the case.'}</span>
+                <Button type="button" disabled={uploading} onClick={() => void done()}>
+                  Done
+                </Button>
+              </>
+            )}
+            {props.mode === 'folder' && (
+              <>
+                {uploading && <span className="mr-auto text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
+                <Button type="button" variant="outline" onClick={props.onClose}>
+                  Cancel
+                </Button>
+                <Button type="button" disabled={busy || uploading} onClick={() => void done()}>
+                  {busy && <Loader2 className="animate-spin" aria-hidden />}
+                  Save setup steps
+                </Button>
+              </>
+            )}
+            {props.mode === 'read' && (
+              <>
+                {props.folder && (
+                  <Link to={`/p/${props.projectKey}/cases?folder=${props.folder.id}`} className="mr-auto text-[13px] text-blue hover:underline">
+                    Open the folder {props.folder.name}
+                  </Link>
+                )}
+                <Button type="button" variant="outline" onClick={props.onClose}>
+                  Close
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
   )

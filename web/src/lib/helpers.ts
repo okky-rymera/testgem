@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 
-import type { Folder, KeyCheck, Param, RunCounts, Step } from '@/api/types'
+import type { Folder, KeyCheck, Param, RunCounts, SharedPick, Step } from '@/api/types'
 
 export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string }
 
@@ -159,6 +159,42 @@ export function paramKey(name: string) {
 
 /** An empty step that the person fills in. */
 export const emptyStep = (): Step => ({ kind: 'inline', action: '', expected: '', shared_number: null, shared: null, image: null })
+
+/** The classes of a dialog while it shows the picker "Insert shared steps" (SharedPicker.tsx). */
+export const pickerFrame = 'max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-[860px]'
+
+/** A step that uses a shared step, from the picker. It has the lines of the shared step, so the row shows them before the save. */
+export const sharedStepOf = (x: SharedPick): Step => ({
+  kind: 'shared',
+  action: '',
+  expected: '',
+  shared_number: x.number,
+  shared: { number: x.number, title: x.title, version: x.version, steps: x.steps, params: x.params },
+  image: null,
+})
+
+/**
+ * Adds a step at the end. It takes the place of an empty last step (no text and no screenshot), as the steps of the
+ * AI do, unless keepLast: a screenshot uploads for that step.
+ */
+export function addAtEnd(cur: Step[], step: Step, keepLast = false): Step[] {
+  const last = cur[cur.length - 1]
+  const empty = last?.kind === 'inline' && last.action.trim() === '' && last.expected.trim() === '' && !last.image
+  return empty && !keepLast ? [...cur.slice(0, -1), step] : [...cur, step]
+}
+
+/**
+ * Finds the words of a search of shared steps in a text, as the server finds them: any letter case, and any
+ * run of characters that are not a letter or a digit between two words ("sign in" finds "sign-in").
+ * null: the search has no words.
+ */
+export function searchPattern(q: string): RegExp | null {
+  // \p{Nd}, not \p{N}: the server counts the digits only (unicode.IsDigit), not "²" or "½".
+  const words = q.toLowerCase().split(/[^\p{L}\p{Nd}]+/u).filter(Boolean)
+  if (words.length === 0) return null
+  // A word holds letters and digits only, so it needs no escape.
+  return new RegExp(words.join('[^\\p{L}\\p{Nd}]+'), 'giu')
+}
 
 /** The address of the file of a step screenshot of a case or a shared step. */
 export const stepImageURL = (projectKey: string, id: string) => `/api/projects/${projectKey}/step-images/${id}`

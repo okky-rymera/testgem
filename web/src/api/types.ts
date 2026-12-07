@@ -850,6 +850,32 @@ export interface SharedSummary {
   updated_by: UserRef | null;
   by_ai: boolean;
 }
+/**
+ * SharedPick is a shared step in the list of the picker "Insert shared steps":
+ * its current version with the lines, so the screen shows them before the insert.
+ */
+export interface SharedPick {
+  number: number /* int */;
+  title: string;
+  folder_id: number /* int64 */ | null;
+  version: number /* int */;
+  used_in: number /* int */;
+  steps: SharedLine[];
+  params: SharedParam[];
+  /**
+   * MatchStep is the place (from 1) of the first line that matches the
+   * search, when the title and the ID do not match. 0: no such line.
+   */
+  match_step: number /* int */;
+}
+/**
+ * SharedPickList is one part of the search of the picker, with the count of
+ * all the shared steps that match.
+ */
+export interface SharedPickList {
+  shared: SharedPick[];
+  total: number /* int */;
+}
 export interface SharedCreate extends SharedContent {
   folder_id: number /* int64 */ | null;
 }

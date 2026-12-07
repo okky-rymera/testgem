@@ -243,6 +243,7 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Post("/playwright", s.receivePlaywright)
 
 				r.Get("/shared-steps", s.listShared)
+				r.Get("/shared-steps/search", s.searchShared)
 				r.With(write).Post("/shared-steps", s.createShared)
 				r.Get("/shared-steps/{number}", s.getShared)
 				r.With(write).Put("/shared-steps/{number}", s.saveShared)

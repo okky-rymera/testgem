@@ -70,6 +70,7 @@ import type {
   SharedContent,
   SharedCreate,
   SharedSave,
+  SharedPickList,
   SharedStep,
   SharedSummary,
   SharedUsage,
@@ -529,6 +530,26 @@ export const useSharedList = (key: string) =>
   useQuery({
     queryKey: ['shared', key],
     queryFn: () => api<SharedSummary[]>('GET', `/projects/${key}/shared-steps`),
+  })
+
+/**
+ * The search of the picker "Insert shared steps": 25 shared steps at a time, with their lines.
+ * folder: '' for all folders, 'none', or a folder ID. The old results stay on the screen while a new search loads.
+ */
+export const useSharedSearch = (key: string, q: string, folder: string) =>
+  useInfiniteQuery({
+    queryKey: ['shared', key, 'search', q, folder],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => {
+      const p = new URLSearchParams({ q, offset: String(pageParam) })
+      if (folder) p.set('folder', folder)
+      return api<SharedPickList>('GET', `/projects/${key}/shared-steps/search?${p}`)
+    },
+    getNextPageParam: (last, all) => {
+      const n = all.reduce((sum, page) => sum + page.shared.length, 0)
+      return n < last.total ? n : undefined
+    },
+    placeholderData: (prev) => prev,
   })
 
 export const useShared = (key: string, number: number | null) =>

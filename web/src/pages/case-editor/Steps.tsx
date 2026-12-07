@@ -1,17 +1,17 @@
 import { ArrowDown, ArrowUp, Repeat2, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, type RefObject, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { useAIStatus, useSharedList, useStepSuggestionActions, useStepSuggestions } from '@/api/hooks'
-import type { SharedLine, Step } from '@/api/types'
+import { useAIStatus, useStepSuggestionActions, useStepSuggestions } from '@/api/hooks'
+import type { SharedLine, SharedPick, Step } from '@/api/types'
+import { SharedPickerDialog } from '@/components/SharedPicker'
 import { OpenImageButton, StepImageDialog, StepImageTool, StepNote } from '@/components/StepImages'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
-import { emptyStep, type ListChange, stepImageURL } from '@/lib/helpers'
+import { addAtEnd, emptyStep, type ListChange, sharedStepOf, stepImageURL } from '@/lib/helpers'
 import { type useStepImageEditing as UseEditing, useStepImageEditing, type Viewing } from '@/lib/stepImages'
 
 /** A text box that grows with its text. */
@@ -38,8 +38,12 @@ export function StepsEditor(props: {
   onChange: (next: ListChange<Step>) => void
   /** "Ask AI for steps" for a saved case. unsaved: the case has changes that the AI cannot see yet. */
   ask?: { number: number; unsaved: boolean }
-  /** Inside a dialog: "Insert shared steps" is a menu, because a dialog does not open a second dialog. */
-  inDialog?: boolean
+  /**
+   * Inside a dialog: the dialog shows the picker "Insert shared steps" in the place of its content and inserts the
+   * shared step, because a dialog does not open a second dialog. picking: the picker shows now. insert: the editor
+   * puts its insert here, because only the editor knows which step has a screenshot that uploads.
+   */
+  sharedView?: { picking: boolean; open: () => void; insert: RefObject<((x: SharedPick) => void) | null> }
 }) {
   const { steps, onChange, readOnly } = props
   const [picking, setPicking] = useState(false)
@@ -47,8 +51,24 @@ export function StepsEditor(props: {
   const aiOn = useAIStatus().data?.state !== 'off'
   const canAsk = !readOnly && props.ask !== undefined && aiOn
 
+  // After the picker closes: the focus goes back to "+ Insert shared steps", and a new last step comes into view.
+  const listRef = useRef<HTMLDivElement>(null)
+  const insertRef = useRef<HTMLButtonElement>(null)
+  const viewPicking = props.sharedView?.picking ?? false
+  const wasPicking = useRef(viewPicking)
+  useEffect(() => {
+    if (wasPicking.current && !viewPicking) revealEnd(listRef.current, insertRef.current)
+    wasPicking.current = viewPicking
+  }, [viewPicking])
+
   const img = useStepImageEditing({ projectKey: props.projectKey, items: steps, readOnly, onChange })
   const { problems, dropAt, anyUploading } = img
+  // The shared step takes the place of an empty last step, but not of one whose screenshot uploads.
+  const insertShared = (x: SharedPick) => {
+    const busy = img.uploadingNow()
+    onChange((cur) => addAtEnd(cur, sharedStepOf(x), busy.has(cur.length - 1)))
+  }
+  useImperativeHandle(props.sharedView?.insert, () => insertShared)
   const update = (i: number, patch: Partial<Step>) => {
     if (problems[i] && ('action' in patch || 'expected' in patch)) img.setProblem(i, null)
     onChange(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)))
@@ -71,7 +91,7 @@ export function StepsEditor(props: {
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-hidden rounded-xl border">
+      <div ref={listRef} className="overflow-hidden rounded-xl border">
         <div
           className={cn(
             'hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5',
@@ -201,13 +221,9 @@ export function StepsEditor(props: {
           <Button type="button" variant="outline" size="sm" onClick={() => onChange([...steps, emptyStep()])}>
             + Add step
           </Button>
-          {props.inDialog ? (
-            <SharedMenu projectKey={props.projectKey} onPick={(number, title) => onChange([...steps, sharedStep(number, title)])} />
-          ) : (
-            <Button type="button" variant="outline" size="sm" onClick={() => setPicking(true)}>
-              + Insert shared steps
-            </Button>
-          )}
+          <Button ref={insertRef} type="button" variant="outline" size="sm" onClick={props.sharedView?.open ?? (() => setPicking(true))}>
+            + Insert shared steps
+          </Button>
           {canAsk && (
             <Button
               type="button"
@@ -253,17 +269,25 @@ export function StepsEditor(props: {
       {img.viewing && <ImageView projectKey={props.projectKey} viewing={img.viewing} readOnly={readOnly} img={img} />}
 
       {picking && (
-        <SharedPicker
+        <SharedPickerDialog
           projectKey={props.projectKey}
           onClose={() => setPicking(false)}
-          onPick={(number, title) => {
-            onChange([...steps, sharedStep(number, title)])
+          onInsert={(x) => {
+            insertShared(x)
             setPicking(false)
+            // After the dialog gives the focus back.
+            requestAnimationFrame(() => revealEnd(listRef.current, insertRef.current))
           }}
         />
       )}
     </div>
   )
+}
+
+/** Puts the focus on "+ Insert shared steps", and brings the last step into view. */
+function revealEnd(list: HTMLDivElement | null, insert: HTMLButtonElement | null) {
+  insert?.focus({ preventScroll: true })
+  list?.lastElementChild?.scrollIntoView({ block: 'nearest' })
 }
 
 /** The screenshot of a step at full size. Replace and Remove are there while the steps are in edit. */
@@ -412,85 +436,5 @@ export function IconButton(props: { label: string; disabled?: boolean; onClick: 
     >
       {props.children}
     </button>
-  )
-}
-
-const sharedStep = (number: number, title: string): Step => ({
-  kind: 'shared',
-  action: '',
-  expected: '',
-  shared_number: number,
-  shared: { number, title, version: 0, steps: [], params: [] },
-  image: null,
-})
-
-/** "Insert shared steps" as a menu, for a steps editor inside a dialog. */
-function SharedMenu(props: { projectKey: string; onPick: (number: number, title: string) => void }) {
-  const list = useSharedList(props.projectKey)
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
-          + Insert shared steps
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-72 w-80 overflow-y-auto">
-        {list.isPending && <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading…</p>}
-        {list.data?.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">This project has no shared steps yet.</p>}
-        {list.data?.map((x) => (
-          <DropdownMenuItem key={x.number} onSelect={() => props.onPick(x.number, x.title)} className="gap-3">
-            <span className="font-mono text-xs text-muted-foreground">
-              {props.projectKey}-S{x.number}
-            </span>
-            <span className="min-w-0 flex-1 truncate">{x.title}</span>
-            <span className="text-xs text-muted-foreground">
-              {x.step_count} {x.step_count === 1 ? 'step' : 'steps'}
-            </span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function SharedPicker(props: { projectKey: string; onPick: (number: number, title: string) => void; onClose: () => void }) {
-  const list = useSharedList(props.projectKey)
-  return (
-    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Insert shared steps</DialogTitle>
-          <DialogDescription>
-            The case keeps a link to the shared step. When the shared step changes, this case changes too.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex max-h-80 flex-col gap-1 overflow-y-auto">
-          {list.data?.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              This project has no shared steps yet.{' '}
-              <Link className="text-blue hover:underline" to={`/p/${props.projectKey}/shared`}>
-                Create one
-              </Link>
-            </p>
-          )}
-          {list.data?.map((x) => (
-            <button
-              key={x.number}
-              type="button"
-              onClick={() => props.onPick(x.number, x.title)}
-              className="flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm hover:bg-accent/60"
-            >
-              <span className="font-mono text-xs text-muted-foreground">
-                {props.projectKey}-S{x.number}
-              </span>
-              <span className="flex-1 font-medium">{x.title}</span>
-              <span className="text-xs text-muted-foreground">
-                {x.step_count} {x.step_count === 1 ? 'step' : 'steps'}
-              </span>
-            </button>
-          ))}
-        </div>
-      </DialogContent>
-    </Dialog>
   )
 }

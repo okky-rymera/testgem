@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { Api, pageAs, type T } from './lib'
+import { Api, pageAs, png, type T } from './lib'
 
 // Shared steps: steps that many cases use.
 
@@ -42,7 +42,14 @@ test('a shared step is written one time, used in a case, and a change reaches th
   await page.goto('/p/SHR/cases/1')
   await page.getByRole('button', { name: '+ Insert shared steps' }).click()
   const picker = page.getByRole('dialog', { name: 'Insert shared steps' })
-  await picker.getByRole('button', { name: /SHR-S1.*Sign in.*2 steps/ }).click()
+  // The picker opens with the first shared step highlighted, and shows its steps.
+  await expect(picker.getByRole('option', { name: /SHR-S1.*Sign in.*2 steps/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(picker.getByRole('region', { name: 'Steps of SHR-S1' })).toContainText('Open the sign-in page.')
+  await picker.getByRole('button', { name: 'Insert shared step' }).click()
+  await expect(picker).toBeHidden()
+  // The new row shows the lines of the shared step before the save.
+  await expect(page.getByRole('group', { name: 'Step 2' })).toContainText('SHR-S1 · version 1')
+  await expect(page.getByRole('group', { name: 'Step 2' })).toContainText('Open the sign-in page. → The form shows.')
   await page.getByRole('button', { name: 'Move step 2 up' }).click()
   await page.getByRole('button', { name: 'Save as version 2' }).click()
   await expect(page.getByText('Saved as version 2')).toBeVisible()
@@ -395,4 +402,161 @@ test('a tester cannot convert a shared step back to steps', async ({ browser }) 
   await expect(page.getByRole('menuitem', { name: 'Duplicate' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Convert back to steps' })).toBeHidden()
   await page.context().close()
+})
+
+test('the shared step picker searches, shows 25 more, and works inside the setup steps', async ({ page }) => {
+  await api.project('Shared Picker', 'SPK')
+  const folder = await api.call<T.Folder>('POST', '/projects/SPK/folders', { name: 'Accounts', kind: 'shared' })
+  const shared = (title: string, steps: [string, string][], folder_id: number | null = null) =>
+    api.call('POST', '/projects/SPK/shared-steps', { title, folder_id, steps: steps.map(([action, expected]) => ({ action, expected })), params: [] })
+  await shared('Sign in as returning customer', [['Open the sign-in page.', 'The form shows.'], ['Enter the {password}.', 'The account page shows.']], folder.id)
+  await shared('Reset the password', [['Open the reset page.', 'The form shows.']], folder.id)
+  for (let i = 3; i <= 30; i++) await shared(`Check invoice ${i}`, [[`Open invoice ${i}.`, 'The lines show.']])
+  await api.newCase('SPK', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']], {
+    preconditions: [{ text: 'The customer is signed in.', steps: [] }],
+  })
+
+  await page.goto('/p/SPK/cases/1')
+  await page.getByRole('button', { name: '+ Insert shared steps' }).click()
+  const picker = page.getByRole('dialog', { name: 'Insert shared steps' })
+  const search = picker.getByRole('combobox', { name: 'Search shared steps' })
+  await expect(search).toBeFocused()
+
+  // 25 at a time, and "Show 25 more" adds the rest below.
+  await expect(picker.getByRole('option', { name: /^SPK-S\d+/ })).toHaveCount(25)
+  await picker.getByRole('option', { name: /25 of 30.*Show 25 more/ }).click()
+  await expect(picker.getByRole('option', { name: /^SPK-S\d+/ })).toHaveCount(30)
+  await expect(picker.getByRole('option', { name: /Show 25 more/ })).toHaveCount(0)
+
+  // The search finds the title first, then the text of a step, with the step that matches.
+  await search.fill('password')
+  await expect(picker.getByRole('option')).toHaveCount(2)
+  await expect(picker.getByRole('option').nth(0)).toContainText('SPK-S2')
+  await expect(picker.getByRole('option').nth(1)).toContainText('Step 2: Enter the {password}.')
+  // The arrow keys move the highlight while the focus stays in the search field.
+  await search.press('ArrowDown')
+  await expect(picker.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true')
+  await expect(picker.getByRole('region', { name: 'Steps of SPK-S1' })).toContainText('Enter the {password}.')
+  await expect(search).toBeFocused()
+
+  // A fast Enter does nothing until the new search answers: it never inserts a row of the old list.
+  const late = (url: URL) => url.pathname.endsWith('/shared-steps/search') && url.searchParams.get('q') === 'invoice 9'
+  await page.route(late, async (r) => {
+    await new Promise((ok) => setTimeout(ok, 1500))
+    await r.continue()
+  })
+  await search.fill('invoice 9')
+  await search.press('Enter')
+  await expect(picker.getByRole('button', { name: 'Insert shared step' })).toBeDisabled()
+  await expect(picker.getByRole('option', { name: /SPK-S9.*Check invoice 9/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('group', { name: 'Step 2' })).toHaveCount(0)
+  await page.unroute(late)
+  // Esc clears the search first, and the picker stays.
+  await search.press('Escape')
+  await expect(search).toHaveValue('')
+  await expect(picker).toBeVisible()
+  await expect(search).toBeFocused()
+
+  // No match in a folder: "Look in all folders" keeps the search.
+  await picker.getByRole('combobox', { name: 'Folder' }).click()
+  await page.getByRole('option', { name: 'Accounts', exact: true }).click()
+  await search.fill('invoice 7')
+  await expect(picker.getByText('No shared step in Accounts matches “invoice 7”.')).toBeVisible()
+  await expect(picker.getByRole('button', { name: 'Insert shared step' })).toBeDisabled()
+  await picker.getByRole('button', { name: 'Look in all folders' }).click()
+  await expect(picker.getByRole('option', { name: /SPK-S7.*Check invoice 7/ })).toHaveAttribute('aria-selected', 'true')
+  // Enter inserts the highlighted shared step.
+  await search.press('Enter')
+  await expect(picker).toBeHidden()
+  await expect(page.getByRole('group', { name: 'Step 2' })).toContainText('Open invoice 7. → The lines show.')
+
+  // In the setup steps popup, the picker takes the place of the setup steps.
+  await page.getByRole('button', { name: 'Add setup steps to “The customer is signed in.”' }).click()
+  const setup = page.getByRole('dialog', { name: 'Setup steps' })
+  await setup.getByLabel('Step 1 action').fill('Open the shop.')
+  await setup.getByRole('button', { name: '+ Add step' }).click()
+  // A screenshot of step 1 uploads while the picker shows.
+  const held: (() => Promise<void>)[] = []
+  await page.route('**/api/projects/SPK/step-images', async (route) => {
+    const answer = await route.fetch()
+    held.push(() => route.fulfill({ response: answer }))
+  })
+  const chooser = page.waitForEvent('filechooser')
+  await setup.getByRole('button', { name: 'Add a screenshot to step 1' }).click()
+  await (await chooser).setFiles({ name: 'shop.png', mimeType: 'image/png', buffer: png })
+  await expect.poll(() => held.length).toBe(1)
+
+  await setup.getByRole('button', { name: '+ Insert shared steps' }).click()
+  const view = page.getByRole('dialog', { name: 'Insert shared steps' })
+  const viewSearch = view.getByRole('combobox', { name: 'Search shared steps' })
+  await expect(view).toContainText('Into the setup steps of “The customer is signed in”.')
+  // The first Esc clears the search, the second one goes back.
+  await viewSearch.fill('nothing like this')
+  await page.keyboard.press('Escape')
+  await expect(viewSearch).toHaveValue('')
+  await expect(viewSearch).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(setup.getByRole('button', { name: '+ Insert shared steps' })).toBeFocused()
+  await setup.getByRole('button', { name: '+ Insert shared steps' }).click()
+  await viewSearch.fill('S1')
+  await view.getByRole('option', { name: /SPK-S1.*Sign in as returning customer/ }).dblclick()
+  // The shared step takes the place of the empty last setup step: the upload is for step 1, not for it.
+  await expect(setup.getByRole('group', { name: 'Step 2' })).toContainText('SPK-S1 · version 1')
+  await expect(setup.getByRole('group', { name: 'Step 3' })).toHaveCount(0)
+  await Promise.all(held.map((go) => go()))
+  await page.unroute('**/api/projects/SPK/step-images')
+  await expect(setup.getByRole('button', { name: 'Open the screenshot of step 1' })).toBeVisible()
+  await setup.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await expect(page.getByRole('button', { name: '2 setup steps for “The customer is signed in.”' })).toBeVisible()
+})
+
+test('the shared step picker keeps its list when a reload fails, and marks the words as the server finds them', async ({ page }) => {
+  await api.project('Shared Reload', 'SRL')
+  await api.call('POST', '/projects/SRL/shared-steps', {
+    title: 'Measure the box in m²',
+    folder_id: null,
+    steps: [{ action: 'Open the box page.', expected: 'The size shows.' }],
+    params: [],
+  })
+  await api.newCase('SRL', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+
+  // The test moves the clock of the page, so that the list gets old.
+  await page.clock.install()
+  await page.goto('/p/SRL/cases/1')
+  await page.getByRole('button', { name: '+ Insert shared steps' }).click()
+  const picker = page.getByRole('dialog', { name: 'Insert shared steps' })
+  const option = picker.getByRole('option', { name: /SRL-S1/ })
+  await expect(option).toHaveAttribute('aria-selected', 'true')
+
+  // The server counts the digits 0 to 9 only, so "m²" searches "m". The marks follow the same rule.
+  await picker.getByRole('combobox', { name: 'Search shared steps' }).fill('m²')
+  await expect(option.locator('mark', { hasText: 'm' }).first()).toBeVisible()
+  await expect(option.locator('mark', { hasText: '²' })).toHaveCount(0)
+
+  // The window gets the focus again after the list got old, and each reload fails.
+  let tries = 0
+  await page.route(
+    (url) => url.pathname.endsWith('/shared-steps/search'),
+    (route) => {
+      tries++
+      return route.fulfill({ status: 500, json: { error: 'down' } })
+    },
+  )
+  await page.clock.fastForward('00:30')
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect.poll(() => tries, { timeout: 10_000 }).toBe(3)
+  await page.clock.fastForward('00:05')
+  // The list and the steps stay, and the shared step can still be inserted.
+  await expect(picker.getByText('The shared steps did not load')).toHaveCount(0)
+  await expect(option).toBeVisible()
+  await expect(picker.getByRole('region', { name: 'Steps of SRL-S1' })).toContainText('Open the box page.')
+  await expect(picker.getByRole('button', { name: 'Insert shared step' })).toBeEnabled()
+
+  // A new search that does not load shows the error: the old list does not stay.
+  await picker.getByRole('combobox', { name: 'Search shared steps' }).fill('box')
+  await expect(picker.getByText('The shared steps did not load. Check the connection and try again.')).toBeVisible({ timeout: 10_000 })
+  await expect(option).toHaveCount(0)
+  await expect(picker.getByRole('button', { name: 'Insert shared step' })).toBeDisabled()
 })
