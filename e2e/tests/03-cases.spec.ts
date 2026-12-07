@@ -49,7 +49,7 @@ test('a member writes a case with steps, and the case list shows it', async ({ p
   await page.getByLabel('Step 2 expected result').fill('The order is confirmed.')
 
   await page.getByRole('button', { name: 'Create case' }).click()
-  await expect(page.getByText('Created WRT-1')).toBeVisible()
+  await expect(page.getByText('Created WRT-TC1')).toBeVisible()
   await expect(page).toHaveURL(/\/p\/WRT\/cases\/1$/)
   await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
   // A saved case has no changes, so there is nothing to save.
@@ -71,7 +71,7 @@ test('a member writes a case with steps, and the case list shows it', async ({ p
   await expect(page.getByRole('button', { name: 'Remove tag checkout' })).toBeVisible()
 
   await mainMenu(page).getByRole('link', { name: /Test cases/ }).click()
-  const row = caseRow(page, 'WRT-1')
+  const row = caseRow(page, 'WRT-TC1')
   await expect(row).toContainText('Pay with a saved card')
   await expect(row).toContainText('Manual')
   await expect(row).toContainText('High')
@@ -439,7 +439,7 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await expect(page.getByRole('combobox', { name: 'Folder' })).toHaveText('Checkout › Cards')
   await page.getByLabel('Title').fill('Pay with a saved card')
   await page.getByRole('button', { name: 'Create case' }).click()
-  await expect(page.getByText('Created FOLD-2')).toBeVisible()
+  await expect(page.getByText('Created FOLD-TC2')).toBeVisible()
 
   // Move the other case to the top folder. A move is saved at once, with no new version.
   await page.goto('/p/FOLD/cases/1')
@@ -451,7 +451,7 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await page.goto('/p/FOLD/cases')
   // A folder shows its own cases, and the folder inside it as a row, not the cases of that folder.
   await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
-  await expect(caseRow(page, 'FOLD-1')).toBeVisible()
+  await expect(caseRow(page, 'FOLD-TC1')).toBeVisible()
   // Add a description in place, below the name of the folder. Enter saves it, and "Saved" shows.
   const section = page.getByRole('region', { name: 'Checkout' })
   await section.getByRole('button', { name: 'Add a description' }).click()
@@ -473,20 +473,20 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await expect(page.getByText('1 folder · 1 case', { exact: true })).toBeVisible()
   const cardsRow = page.getByRole('button', { name: 'Folder Cards', exact: true })
   await expect(cardsRow).toBeVisible()
-  await expect(caseRow(page, 'FOLD-2')).toHaveCount(0)
+  await expect(caseRow(page, 'FOLD-TC2')).toHaveCount(0)
 
   // A search in a folder looks in that folder only, and offers a search of all cases.
   await page.getByLabel('Search cases').fill('saved card')
   await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
   await page.getByRole('button', { name: 'Look in all folders' }).click()
-  await expect(caseRow(page, 'FOLD-2')).toBeVisible()
+  await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
   await page.getByLabel('Search cases').fill('')
   await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
   await cardsRow.click()
   await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
   await expect(page.getByText('The cases of the checkout pages.')).toHaveCount(0)
-  await expect(caseRow(page, 'FOLD-2')).toBeVisible()
-  await expect(caseRow(page, 'FOLD-1')).toHaveCount(0)
+  await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
+  await expect(caseRow(page, 'FOLD-TC1')).toHaveCount(0)
   await folders.getByRole('button', { name: 'No folder' }).click()
   await expect(page.getByRole('heading', { name: 'No test cases here yet' })).toBeVisible()
 
@@ -524,8 +524,8 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await page.getByRole('menuitem', { name: 'Delete folder' }).click()
   await expect(folders.getByText('No folders yet.')).toBeVisible()
   await folders.getByRole('button', { name: 'No folder' }).click()
-  await expect(caseRow(page, 'FOLD-1')).toBeVisible()
-  await expect(caseRow(page, 'FOLD-2')).toBeVisible()
+  await expect(caseRow(page, 'FOLD-TC1')).toBeVisible()
+  await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
 })
 
 test('the folder heading saves each field on its own, a click does not move the page, and a failed save opens the field again', async ({ page }) => {
@@ -806,44 +806,44 @@ test('the search and the filters choose which cases show', async ({ page }) => {
 
   // By words in the title.
   await page.getByLabel('Search cases').fill('gift')
-  await expect(caseRow(page, 'FIND-2')).toBeVisible()
-  await expect(caseRow(page, 'FIND-1')).toBeHidden()
+  await expect(caseRow(page, 'FIND-TC2')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC1')).toBeHidden()
   await expect(page.getByText('1 case', { exact: true })).toBeVisible()
   // By ID.
-  await page.getByLabel('Search cases').fill('FIND-3')
-  await expect(caseRow(page, 'FIND-3')).toBeVisible()
-  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  await page.getByLabel('Search cases').fill('FIND-TC3')
+  await expect(caseRow(page, 'FIND-TC3')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
   await page.getByLabel('Search cases').fill('no such words')
   await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
   // Filters in the search text, together with words.
   await page.getByLabel('Search cases').fill('priority:low automated:no pay')
-  await expect(caseRow(page, 'FIND-2')).toBeVisible()
-  await expect(caseRow(page, 'FIND-1')).toBeHidden()
+  await expect(caseRow(page, 'FIND-TC2')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC1')).toBeHidden()
   await page.getByLabel('Search cases').fill('tag:smoke owner:none')
-  await expect(caseRow(page, 'FIND-1')).toBeVisible()
-  await expect(caseRow(page, 'FIND-3')).toBeVisible()
-  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  await expect(caseRow(page, 'FIND-TC1')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC3')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
   await page.getByLabel('Search cases').fill('owner:me')
   await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
   await page.getByLabel('Search cases').fill('')
 
   await page.getByRole('combobox', { name: 'Priority' }).click()
   await page.getByRole('option', { name: 'High' }).click()
-  await expect(caseRow(page, 'FIND-1')).toBeVisible()
-  await expect(caseRow(page, 'FIND-2')).toBeHidden()
-  await expect(caseRow(page, 'FIND-3')).toBeHidden()
+  await expect(caseRow(page, 'FIND-TC1')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
+  await expect(caseRow(page, 'FIND-TC3')).toBeHidden()
   await page.getByRole('combobox', { name: 'Priority' }).click()
   await page.getByRole('option', { name: 'Priority: all' }).click()
 
   await page.getByRole('combobox', { name: 'Tag' }).click()
   await page.getByRole('option', { name: 'smoke' }).click()
-  await expect(caseRow(page, 'FIND-1')).toBeVisible()
-  await expect(caseRow(page, 'FIND-3')).toBeVisible()
-  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  await expect(caseRow(page, 'FIND-TC1')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC3')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
   // The filter is in the address, so a reload keeps it.
   await page.reload()
-  await expect(caseRow(page, 'FIND-3')).toBeVisible()
-  await expect(caseRow(page, 'FIND-2')).toBeHidden()
+  await expect(caseRow(page, 'FIND-TC3')).toBeVisible()
+  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
   await page.getByRole('combobox', { name: 'Tag' }).click()
   await page.getByRole('option', { name: 'Tag: all' }).click()
 
@@ -866,17 +866,17 @@ test('a member changes many cases at one time from the case list', async ({ page
   await page.goto('/p/BULK/cases')
   const bar = page.getByRole('toolbar', { name: 'Actions for the selected cases' })
   await expect(bar).toBeHidden()
-  await page.getByRole('checkbox', { name: 'Select BULK-1' }).click()
-  await page.getByRole('checkbox', { name: 'Select BULK-2' }).click()
+  await page.getByRole('checkbox', { name: 'Select BULK-TC1' }).click()
+  await page.getByRole('checkbox', { name: 'Select BULK-TC2' }).click()
   await expect(bar).toContainText('2 selected')
 
   // Priority: the two cases change, the third does not.
   await bar.getByRole('button', { name: 'Set priority' }).click()
   await page.getByRole('menuitem', { name: 'High' }).click()
   await expect(page.getByText('Changed 2 cases')).toBeVisible()
-  await expect(caseRow(page, 'BULK-1')).toContainText('High')
-  await expect(caseRow(page, 'BULK-2')).toContainText('High')
-  await expect(caseRow(page, 'BULK-3')).toContainText('Medium')
+  await expect(caseRow(page, 'BULK-TC1')).toContainText('High')
+  await expect(caseRow(page, 'BULK-TC2')).toContainText('High')
+  await expect(caseRow(page, 'BULK-TC3')).toContainText('Medium')
   // The selection is empty after a change.
   await expect(bar).toBeHidden()
 
@@ -885,32 +885,32 @@ test('a member changes many cases at one time from the case list', async ({ page
   await expect(bar).toContainText('3 selected')
   await bar.getByRole('button', { name: 'Set owner' }).click()
   await page.getByRole('menuitem', { name: 'Maya Admin' }).click()
-  await expect(caseRow(page, 'BULK-3')).toContainText('Maya Admin')
+  await expect(caseRow(page, 'BULK-TC3')).toContainText('Maya Admin')
   await page.getByRole('checkbox', { name: 'Select all cases' }).click()
   await bar.getByRole('button', { name: 'Add tag' }).click()
   await page.getByRole('dialog').getByLabel('Tag').fill('Regression')
   await page.getByRole('dialog').getByRole('button', { name: 'Add tag' }).click()
-  await expect(caseRow(page, 'BULK-3')).toContainText('regression')
-  await page.getByRole('checkbox', { name: 'Select BULK-1' }).click()
+  await expect(caseRow(page, 'BULK-TC3')).toContainText('regression')
+  await page.getByRole('checkbox', { name: 'Select BULK-TC1' }).click()
   await bar.getByRole('button', { name: 'Remove tag' }).click()
   await page.getByRole('menuitem', { name: 'smoke' }).click()
-  await expect(caseRow(page, 'BULK-1')).not.toContainText('smoke')
-  await expect(caseRow(page, 'BULK-2')).toContainText('smoke')
+  await expect(caseRow(page, 'BULK-TC1')).not.toContainText('smoke')
+  await expect(caseRow(page, 'BULK-TC2')).toContainText('smoke')
 
   // The change is a version of the case, with the member as its author.
   const one = await api.call<T.Case>('GET', '/projects/BULK/cases/1')
   expect(one.version).toBe(5)
 
   // Move to a folder.
-  await page.getByRole('checkbox', { name: 'Select BULK-1' }).click()
-  await page.getByRole('checkbox', { name: 'Select BULK-3' }).click()
+  await page.getByRole('checkbox', { name: 'Select BULK-TC1' }).click()
+  await page.getByRole('checkbox', { name: 'Select BULK-TC3' }).click()
   await bar.getByRole('button', { name: 'Move to folder' }).click()
   await page.getByRole('menuitem', { name: 'Payment' }).click()
   await expect(page.getByText('Moved 2 cases')).toBeVisible()
   const folders = page.getByRole('complementary', { name: 'Folders' })
   await folders.getByRole('button', { name: 'Payment', exact: true }).click()
   await expect(page.getByText('2 cases', { exact: true })).toBeVisible()
-  await expect(caseRow(page, 'BULK-2')).toBeHidden()
+  await expect(caseRow(page, 'BULK-TC2')).toBeHidden()
 
   // Archive: the cases leave the list.
   await page.getByRole('checkbox', { name: 'Select all cases' }).click()
@@ -926,7 +926,7 @@ test('a member changes many cases at one time from the case list', async ({ page
   await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
   await page.getByRole('combobox', { name: 'Owner' }).click()
   await page.getByRole('option', { name: 'Maya Admin' }).click()
-  await expect(caseRow(page, 'BULK-2')).toBeVisible()
+  await expect(caseRow(page, 'BULK-TC2')).toBeVisible()
 })
 
 test('a viewer has no checkboxes in the case list', async ({ browser }) => {
@@ -935,7 +935,7 @@ test('a viewer has no checkboxes in the case list', async ({ browser }) => {
   await api.member('Vera Bulk', 'vera.bulk@example.test', 'viewer', 'viewer pass 123')
   const page = await pageAs(browser, 'vera.bulk@example.test', 'viewer pass 123')
   await page.goto('/p/BVIEW/cases')
-  await expect(caseRow(page, 'BVIEW-1')).toBeVisible()
+  await expect(caseRow(page, 'BVIEW-TC1')).toBeVisible()
   await expect(page.getByRole('checkbox')).toHaveCount(0)
   await page.context().close()
 })
@@ -956,21 +956,21 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await page.goto('/p/TABS/cases/2')
   const nav = page.getByRole('navigation', { name: 'Cases of this folder' })
   await expect(nav).toContainText('2 of 3')
-  await nav.getByRole('link', { name: 'Previous case: TABS-1' }).click()
+  await nav.getByRole('link', { name: 'Previous case: TABS-TC1' }).click()
   await expect(page.getByLabel('Title')).toHaveValue('First case')
   await expect(nav).toContainText('1 of 3')
   // The first case has no previous case.
   await expect(nav.getByRole('button', { name: 'Previous case: none' })).toBeDisabled()
-  await nav.getByRole('link', { name: 'Next case: TABS-2' }).click()
-  await nav.getByRole('link', { name: 'Next case: TABS-3' }).click()
+  await nav.getByRole('link', { name: 'Next case: TABS-TC2' }).click()
+  await nav.getByRole('link', { name: 'Next case: TABS-TC3' }).click()
   await expect(page.getByLabel('Title')).toHaveValue('Third case')
   await expect(nav.getByRole('button', { name: 'Next case: none' })).toBeDisabled()
 
   // A manual case: the Automation tab says how a test gets linked.
   await page.getByRole('tab', { name: 'Automation' }).click()
   await expect(page.getByText('No automated test is linked to this case.')).toBeVisible()
-  await expect(page.getByLabel('Example of a Playwright test with the tag')).toContainText("tag: '@TABS-3'")
-  await expect(page.getByLabel('Example of a Gherkin scenario with the tag')).toContainText('@TABS-3')
+  await expect(page.getByLabel('Example of a Playwright test with the tag')).toContainText("tag: '@TABS-TC3'")
+  await expect(page.getByLabel('Example of a Gherkin scenario with the tag')).toContainText('@TABS-TC3')
   // A case that no run has.
   await page.getByRole('tab', { name: 'Results' }).click()
   await expect(page.getByText('No run has this case yet.')).toBeVisible()
@@ -1155,7 +1155,7 @@ test('a case can be duplicated and archived', async ({ page }) => {
   await page.goto('/p/COPY/cases/1')
   await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('menuitem', { name: 'Duplicate' }).click()
-  await expect(page.getByText('Made the copy COPY-2')).toBeVisible()
+  await expect(page.getByText('Made the copy COPY-TC2')).toBeVisible()
   await expect(page).toHaveURL(/\/cases\/2$/)
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now.')
   await expect(page.getByRole('button', { name: 'Remove tag smoke' })).toBeVisible()
@@ -1168,8 +1168,8 @@ test('a case can be duplicated and archived', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Save as version/ })).toBeHidden()
 
   await page.goto('/p/COPY/cases')
-  await expect(caseRow(page, 'COPY-1')).toBeVisible()
-  await expect(caseRow(page, 'COPY-2')).toBeHidden()
+  await expect(caseRow(page, 'COPY-TC1')).toBeVisible()
+  await expect(caseRow(page, 'COPY-TC2')).toBeHidden()
 
   // Out of the archive, the case can be changed again.
   await page.goto('/p/COPY/cases/2')
@@ -1177,7 +1177,7 @@ test('a case can be duplicated and archived', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Take out of the archive' }).click()
   await expect(page.getByLabel('Title')).toBeEnabled()
   await page.goto('/p/COPY/cases')
-  await expect(caseRow(page, 'COPY-2')).toBeVisible()
+  await expect(caseRow(page, 'COPY-TC2')).toBeVisible()
 })
 
 test('an address of a case that does not exist shows a clear message', async ({ page }) => {

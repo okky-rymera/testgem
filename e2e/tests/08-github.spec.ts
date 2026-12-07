@@ -47,10 +47,10 @@ async function syncNow(page: Page, key: string) {
 
 const proposal = (page: Page, title: string | RegExp) => page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: title }) })
 
-/** A Playwright test file with one test for the case KEY-1. */
+/** A Playwright test file with one test for the case KEY-TC1. */
 const spec = (key: string, body: string) => `import { test } from '@playwright/test'
 
-test('pays with a saved card', { tag: '@${key}-1' }, async ({ page }) => {
+test('pays with a saved card', { tag: '@${key}-TC1' }, async ({ page }) => {
 ${body}
 })
 `
@@ -137,7 +137,7 @@ test('the AI checks the acceptance criteria of a linked issue against the steps 
   // The model got the text of the issue and the steps of the case.
   const [request] = (await fakeAI.requests()).filter((r) => r.required.includes('criteria'))
   expect(request.user).toContain('The issue #12')
-  expect(request.user).toContain('The test case GHL-1')
+  expect(request.user).toContain('The test case GHL-TC1')
   // The check is not a change: the case has no new version, and the AI inbox has no proposal.
   await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
   expect((await api.inbox('GHL')).items).toHaveLength(0)
@@ -210,7 +210,7 @@ test('the sync drafts cases for the issues with the story label that have no cas
   await waiting('GHS', 2)
 })
 
-/** A Playwright test file for the case KEY-1, with one test.step() for each step name. */
+/** A Playwright test file for the case KEY-TC1, with one test.step() for each step name. */
 const stepSpec = (key: string, ...steps: string[]) =>
   spec(key, steps.map((name) => `  await test.step('${name}', async () => {\n  ${payNow}\n  })`).join('\n'))
 
@@ -249,7 +249,7 @@ test('the code does not follow the steps: the Automation tab shows it, and a lea
   await expect(page.getByRole('button', { name: /^Hide the code/ })).toHaveAttribute('aria-expanded', 'true')
   // The case list shows the mark too.
   await page.goto('/p/GHC/cases')
-  await expect(page.getByRole('link', { name: /^GHC-1\b/ })).toContainText('Follows steps')
+  await expect(page.getByRole('link', { name: /^GHC-TC1\b/ })).toContainText('Follows steps')
 
   // Someone changes the step of the test in the repository. The sync asks no model.
   await fakeGitHub.files({ 'tests/ghc.spec.ts': stepSpec('GHC', 'Select Pay now and wait for the payment frame') })
@@ -260,9 +260,9 @@ test('the code does not follow the steps: the Automation tab shows it, and a lea
 
   // The case shows that its code does not follow it.
   await page.goto('/p/GHC/cases')
-  await expect(page.getByRole('link', { name: /^GHC-1\b/ })).toContainText('Drifted')
+  await expect(page.getByRole('link', { name: /^GHC-TC1\b/ })).toContainText('Drifted')
   await expect(page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'Drifted from code' }).locator('..')).toContainText('1')
-  await page.getByRole('link', { name: /^GHC-1\b/ }).click()
+  await page.getByRole('link', { name: /^GHC-TC1\b/ }).click()
   await expect(page.getByText('The automated test of this case does not follow its steps, or testgem cannot find the test.')).toBeVisible()
   await page.getByRole('tab', { name: 'Automation' }).click()
   // The tab shows the steps of the code with no marks. The flag opens the differences.
@@ -300,7 +300,7 @@ test('the code does not follow the steps: the Automation tab shows it, and a lea
   await expect(drift).toContainText('Select Pay now.')
   await expect(drift).toContainText('Added: ')
   await expect(drift).toContainText('Select Pay now and wait for the payment frame.')
-  await expect(drift).toContainText('Updates GHC-1. The old version stays in the case history.')
+  await expect(drift).toContainText('Updates GHC-TC1. The old version stays in the case history.')
   await drift.getByRole('button', { name: 'Update case' }).click()
   await expect(page.getByText(/^Accepted: /)).toBeVisible()
 
@@ -391,7 +391,7 @@ test('"Edit first": a lead changes the text of an update from the code, then acc
   await page.goto('/p/GHE/inbox')
   const drift = page.getByRole('listitem').filter({ hasText: 'Test code' })
   await drift.getByRole('button', { name: /^Edit first/ }).click()
-  const dialog = page.getByRole('dialog', { name: 'Edit the proposal for GHE-1' })
+  const dialog = page.getByRole('dialog', { name: 'Edit the proposal for GHE-TC1' })
   // The dialog starts with the text of the AI.
   await expect(dialog.getByLabel('Step 1 action')).toHaveValue('Select Pay now and wait for the payment frame.')
   await dialog.getByLabel('Step 1 action').fill('Select Pay now.')
@@ -400,7 +400,7 @@ test('"Edit first": a lead changes the text of an update from the code, then acc
   await dialog.getByLabel('Step 2 action').fill('Wait for the confirmation.')
   await dialog.getByLabel('Step 2 expected result').fill('The order is confirmed.')
   await dialog.getByRole('button', { name: 'Accept with these changes' }).click()
-  await expect(page.getByText('Updated GHE-1 with your changes')).toBeVisible()
+  await expect(page.getByText('Updated GHE-TC1 with your changes')).toBeVisible()
   await expect(drift).toBeHidden()
 
   // The case has the text of the person, as one new version. Its code follows it now.
@@ -435,7 +435,7 @@ test('a Gherkin scenario: the Background is compared with the preconditions, and
     Given the customer is signed in
     And the shop has an item in stock
 
-  @GHG-1
+  @GHG-TC1
   Scenario: Pay with a saved card
     When I select Pay now
     Then the order is confirmed
@@ -476,15 +476,15 @@ test('a Gherkin scenario: the Background is compared with the preconditions, and
 })
 
 test('when the test is gone from the code, a person decides if the case is manual again', async ({ page }) => {
-  // GHA-1 is automated, and its test is in tests/gha.spec.ts.
+  // GHA-TC1 is automated, and its test is in tests/gha.spec.ts.
   await fakeGitHub.files({ 'tests/gha.spec.ts': `import { test } from '@playwright/test'\n\ntest('another test', async () => {})\n` })
   const before = (await api.inbox('GHA')).items.length
   const done = await syncNow(page, 'GHA')
   await expect(done).toContainText('1 test is not in the code any more. See the AI inbox.')
 
   await page.goto('/p/GHA/inbox')
-  const gone = proposal(page, 'The test of GHA-1 is not in the code any more')
-  await expect(gone).toContainText('testgem cannot find a test with the tag @GHA-1')
+  const gone = proposal(page, 'The test of GHA-TC1 is not in the code any more')
+  await expect(gone).toContainText('testgem cannot find a test with the tag @GHA-TC1')
   await expect(gone).toContainText('Removed: tests/gha.spec.ts')
   await expect(gone).toContainText('Marks the case as Manual.')
   expect((await api.inbox('GHA')).items.length).toBe(before + 1)
@@ -492,11 +492,11 @@ test('when the test is gone from the code, a person decides if the case is manua
   await gone.getByRole('button', { name: 'Mark manual' }).click()
   await expect(page.getByText(/^Accepted: /)).toBeVisible()
   await page.goto('/p/GHA/cases')
-  await expect(page.getByRole('link', { name: /^GHA-1\b/ })).toContainText('Manual')
+  await expect(page.getByRole('link', { name: /^GHA-TC1\b/ })).toContainText('Manual')
 })
 
 test('when the text of a linked issue changes, the AI proposes an update of the case', async ({ page }) => {
-  // GHL-1 is linked to issue 12.
+  // GHL-TC1 is linked to issue 12.
   let done = await syncNow(page, 'GHL')
   await expect(done).toContainText('testgem checked 1 linked issues')
 
@@ -510,7 +510,7 @@ test('when the text of a linked issue changes, the AI proposes an update of the 
   await done.getByRole('link', { name: 'Open the AI inbox' }).click()
   const change = page.getByRole('listitem').filter({ hasText: 'Story changed' })
   await expect(change.getByRole('link', { name: /#12/ })).toBeVisible()
-  await expect(change).toContainText('Updates GHL-1. The old version stays in the case history.')
+  await expect(change).toContainText('Updates GHL-TC1. The old version stays in the case history.')
   await change.getByRole('button', { name: 'Update case' }).click()
   await expect(page.getByText(/^Accepted: /)).toBeVisible()
 

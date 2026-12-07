@@ -125,7 +125,7 @@ test('the AI drafts cases from a text, and a member accepts one and rejects one'
   const second = proposal(page, 'Klarna is hidden below $35')
   await expect(first).toContainText('Case draft')
   await expect(first).toContainText('It covers the text.')
-  await expect(first).toContainText('New case AID-1 · medium priority · ai')
+  await expect(first).toContainText('New case AID-TC1 · medium priority · ai')
   await expect(first).toContainText('Do the thing.')
   await expect(first).toContainText('Adds the case as Manual. You can automate it later.')
   // The menu shows the number of waiting proposals.
@@ -133,9 +133,9 @@ test('the AI drafts cases from a text, and a member accepts one and rejects one'
 
   // ---- A draft is a real case, but it is not in runs until someone accepts it ----
   await page.goto('/p/AID/cases')
-  await expect(page.getByRole('link', { name: /^AID-1\b/ })).toContainText('AI draft')
+  await expect(page.getByRole('link', { name: /^AID-TC1\b/ })).toContainText('AI draft')
   await expect(page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'AI drafts to review' }).locator('..')).toContainText('2')
-  await page.getByRole('link', { name: /^AID-1\b/ }).click()
+  await page.getByRole('link', { name: /^AID-TC1\b/ }).click()
   await expect(page.getByText('The AI wrote this case.')).toBeVisible()
   await page.goto('/p/AID/runs')
   await page.getByRole('button', { name: 'Start a run' }).click()
@@ -157,10 +157,10 @@ test('the AI drafts cases from a text, and a member accepts one and rejects one'
 
   // The accepted case is a normal case now. The rejected draft is gone from the list.
   await page.goto('/p/AID/cases')
-  await expect(page.getByRole('link', { name: /^AID-1\b/ })).toContainText('Manual')
-  await expect(page.getByRole('link', { name: /^AID-2\b/ })).toBeHidden()
+  await expect(page.getByRole('link', { name: /^AID-TC1\b/ })).toContainText('Manual')
+  await expect(page.getByRole('link', { name: /^AID-TC2\b/ })).toBeHidden()
   // The history of the case says who wrote it and who accepted it.
-  await page.getByRole('link', { name: /^AID-1\b/ }).click()
+  await page.getByRole('link', { name: /^AID-TC1\b/ }).click()
   await page.getByRole('tab', { name: /History/ }).click()
   await expect(page.getByRole('button', { name: /^v1/ })).toContainText('AI suggestion · accepted by Maya Admin')
 
@@ -171,7 +171,7 @@ test('the AI drafts cases from a text, and a member accepts one and rejects one'
   await expect(page.getByText('Undone: Klarna shows for orders of $35 or more')).toBeVisible()
   await expect(first).toContainText('Undone')
   await page.goto('/p/AID/cases')
-  await expect(page.getByRole('link', { name: /^AID-1\b/ })).toBeHidden()
+  await expect(page.getByRole('link', { name: /^AID-TC1\b/ })).toBeHidden()
 })
 
 test('the AI panel of a case shows its waiting proposal, and a member accepts it there', async ({ page }) => {
@@ -250,9 +250,9 @@ test('the AI sorts the failures of a closed CI run, and a person applies a label
   const token = await api.token('triage')
   await fakeAI.clear()
   await sendReport('AIT', token, [
-    { title: 'checkout.spec.ts › pays with a saved card', tags: ['@AIT-1'], status: 'failed', error: 'connect ECONNREFUSED 10.0.0.5:443' },
-    { title: 'checkout.spec.ts › pays with a gift card', tags: ['@AIT-2'], status: 'failed', error: 'expected "25.00", received ""' },
-    { title: 'checkout.spec.ts › refunds an order', tags: ['@AIT-3'], status: 'failed', error: 'unclear: the page did not answer' },
+    { title: 'checkout.spec.ts › pays with a saved card', tags: ['@AIT-TC1'], status: 'failed', error: 'connect ECONNREFUSED 10.0.0.5:443' },
+    { title: 'checkout.spec.ts › pays with a gift card', tags: ['@AIT-TC2'], status: 'failed', error: 'expected "25.00", received ""' },
+    { title: 'checkout.spec.ts › refunds an order', tags: ['@AIT-TC3'], status: 'failed', error: 'unclear: the page did not answer' },
   ])
   // One proposal for each group of failures with the same cause.
   await waiting('AIT', 3)
@@ -285,8 +285,8 @@ test('the AI sorts the failures of a closed CI run, and a person applies a label
   // The run shows the label on the result.
   await page.goto('/p/AIT/runs/1')
   const report = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Failures, grouped by cause' }) })
-  await expect(report.getByRole('listitem').filter({ hasText: 'does not count against the pass rule' })).toContainText('AIT-1 Pay with a saved card')
-  await report.getByRole('button', { name: /AIT-1 Pay with a saved card/ }).click()
+  await expect(report.getByRole('listitem').filter({ hasText: 'does not count against the pass rule' })).toContainText('AIT-TC1 Pay with a saved card')
+  await report.getByRole('button', { name: /AIT-TC1 Pay with a saved card/ }).click()
   await expect(page.getByRole('combobox', { name: 'Cause of the failure' })).toHaveText('Environment')
 })
 
@@ -307,8 +307,8 @@ test('auto-accept rules: "accept and notify" keeps a notice, "accept automatical
   const token = await api.token('rules')
   const failures = (key: string) =>
     sendReport(key, token, [
-      { title: 'checkout.spec.ts › pays with a saved card', tags: [`@${key}-1`], status: 'failed', error: 'connect ECONNREFUSED 10.0.0.5:443' },
-      { title: 'checkout.spec.ts › refunds an order', tags: [`@${key}-2`], status: 'failed', error: 'unclear: the page did not answer' },
+      { title: 'checkout.spec.ts › pays with a saved card', tags: [`@${key}-TC1`], status: 'failed', error: 'connect ECONNREFUSED 10.0.0.5:443' },
+      { title: 'checkout.spec.ts › refunds an order', tags: [`@${key}-TC2`], status: 'failed', error: 'unclear: the page did not answer' },
     ])
   await failures('AIR')
   // The label with 95% is applied and stays as a notice. The label with 40% waits for a person.
@@ -383,12 +383,12 @@ test('the AI drafts a case for a CI test that has no case', async ({ page }) => 
   const draft = proposal(page, 'Create a case for the test "checks a gift card balance"')
   await expect(draft).toContainText('tests/gift.spec.ts:3 · a Playwright test with no case')
   // The case is automated from the start. The person must add its tag to the test.
-  await expect(draft).toContainText('Adds the case as Automated. Add the tag @AIU-1 to the test, so that its results go to this case.')
+  await expect(draft).toContainText('Adds the case as Automated. Add the tag @AIU-TC1 to the test, so that its results go to this case.')
   await draft.getByRole('button', { name: 'Accept case' }).click()
   await expect(page.getByText(/^Accepted: /)).toBeVisible()
 
   await page.goto('/p/AIU/cases')
-  const row = page.getByRole('link', { name: /^AIU-1\b/ })
+  const row = page.getByRole('link', { name: /^AIU-TC1\b/ })
   await expect(row).toContainText('Check a gift card balance')
   await expect(row).toContainText('Automated')
   // The same test in the next report makes no second draft.
@@ -724,7 +724,7 @@ test('a lead asks the AI which manual cases are ready to automate', async ({ pag
   await expect(page.getByText('The AI rates 2 manual cases now.')).toBeVisible()
   await expect(ready).toContainText('1 ready · 1 not ready · 0 with no rating', { timeout: 20_000 })
   const list = ready.getByRole('list', { name: 'Cases that are ready to automate' })
-  await expect(list.getByRole('listitem')).toHaveText([/AIRAT-1 Apply a discount code.*Each step is exact/])
+  await expect(list.getByRole('listitem')).toHaveText([/AIRAT-TC1 Apply a discount code.*Each step is exact/])
   await expect(ready.getByRole('button', { name: 'All manual cases have a rating' })).toBeDisabled()
 
   // The overview counts the ready cases, and the case list has a filter for them.
@@ -734,8 +734,8 @@ test('a lead asks the AI which manual cases are ready to automate', async ({ pag
   await page.goto('/p/AIRAT/cases')
   await page.getByRole('combobox', { name: 'Status' }).click()
   await page.getByRole('option', { name: 'Ready to automate' }).click()
-  await expect(page.getByRole('link', { name: /^AIRAT-1/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /^AIRAT-2/ })).toBeHidden()
+  await expect(page.getByRole('link', { name: /^AIRAT-TC1/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^AIRAT-TC2/ })).toBeHidden()
 })
 
 test('a key that stops to work pauses the AI, and the waiting work runs after the fix', async ({ page, browser }) => {
@@ -768,7 +768,7 @@ test('a key that stops to work pauses the AI, and the waiting work runs after th
   await tester.goto('/p/AIK/cases/new')
   await tester.getByLabel('Title').fill('A case that a person wrote')
   await tester.getByRole('button', { name: 'Create case' }).click()
-  await expect(tester.getByText(/Created AIK-\d+/)).toBeVisible()
+  await expect(tester.getByText(/Created AIK-TC\d+/)).toBeVisible()
   await tester.context().close()
 
   // ---- The admin page says why, and what waits ----
@@ -893,7 +893,7 @@ test('a secret test data value never goes to the model', async () => {
   await fakeAI.clear()
   // The error text of the test holds the secret value, as a real log can.
   await sendReport('AIX', token, [
-    { title: 'login.spec.ts › signs in', tags: ['@AIX-1'], status: 'failed', error: `expected the home page after a sign-in with "${secret}"` },
+    { title: 'login.spec.ts › signs in', tags: ['@AIX-TC1'], status: 'failed', error: `expected the home page after a sign-in with "${secret}"` },
   ])
   await expect.poll(async () => (await modelRequests('groups')).length, { timeout: 20_000 }).toBe(1)
 
@@ -918,7 +918,7 @@ test('an admin chooses the model for a kind of task', async ({ page }) => {
   await api.newCase('AIM', 'Pay with a saved card')
   const token = await api.token('models')
   await fakeAI.clear()
-  await sendReport('AIM', token, [{ title: 'checkout.spec.ts › pays', tags: ['@AIM-1'], status: 'failed', error: 'boom' }])
+  await sendReport('AIM', token, [{ title: 'checkout.spec.ts › pays', tags: ['@AIM-TC1'], status: 'failed', error: 'boom' }])
   await expect.poll(async () => (await modelRequests('groups')).length, { timeout: 20_000 }).toBe(1)
   expect((await modelRequests('groups')).at(-1)!.model).toBe('claude-opus-5-5')
 
@@ -1006,7 +1006,7 @@ test('an admin removes the key, and the AI is off again', async ({ page }) => {
   await fakeAI.clear()
   const token = await api.token('off')
   await api.newCase('AIO', 'Pay with a saved card')
-  await sendReport('AIO', token, [{ title: 'checkout.spec.ts › pays', tags: ['@AIO-1'], status: 'failed', error: 'boom' }])
+  await sendReport('AIO', token, [{ title: 'checkout.spec.ts › pays', tags: ['@AIO-TC1'], status: 'failed', error: 'boom' }])
   await page.waitForTimeout(1500)
   expect(await fakeAI.requests()).toHaveLength(0)
 })

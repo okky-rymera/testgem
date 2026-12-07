@@ -16,9 +16,9 @@ test('a new project gets a suggested key, a group, and opens on its case list', 
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
   await dialog.getByLabel('Project name').fill('Shop Frontend')
-  // testgem suggests a key from the name.
+  // testgem suggests a key from the name: the first letter of each word.
   await expect(dialog.getByText('Suggested from the name. You can change it.')).toBeVisible()
-  await expect(dialog.getByLabel('Key')).not.toHaveValue('')
+  await expect(dialog.getByLabel('Key')).toHaveValue('SF')
 
   // A key that does not follow the rule is refused before the save.
   await dialog.getByLabel('Key').fill('1A')
@@ -29,7 +29,8 @@ test('a new project gets a suggested key, a group, and opens on its case list', 
   await dialog.getByLabel('Key').fill('shop')
   await expect(dialog.getByLabel('Key')).toHaveValue('SHOP')
   await expect(dialog.getByText('Available')).toBeVisible()
-  await expect(dialog.getByText('Cases get IDs like SHOP-1')).toBeVisible()
+  // The dialog shows no example IDs (owner, 2026-12-07).
+  await expect(dialog.getByText(/Cases get IDs like/)).toHaveCount(0)
 
   await dialog.getByLabel('Project group').click()
   await page.getByRole('option', { name: 'Web' }).click()
@@ -152,7 +153,7 @@ test('after a key change the old IDs and addresses keep working', async ({ page 
   await expect(dialog.getByText("That's the current key.")).toBeVisible()
   await dialog.getByLabel('New key').fill('NEWK')
   await expect(dialog.getByText('Available')).toBeVisible()
-  await expect(dialog).toContainText('OLDK-1 becomes NEWK-1')
+  await expect(dialog).toContainText('OLDK-TC1 becomes NEWK-TC1')
   await dialog.getByRole('button', { name: 'Change key' }).click()
 
   await expect(page.getByText('The key is now NEWK')).toBeVisible()
@@ -162,7 +163,7 @@ test('after a key change the old IDs and addresses keep working', async ({ page 
 
   // The case list shows the new ID.
   await page.goto('/p/NEWK/cases')
-  await expect(page.getByRole('link', { name: /NEWK-1.*Pay with a saved card/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /NEWK-TC1.*Pay with a saved card/ })).toBeVisible()
   // An old link still opens the case.
   await page.goto('/p/OLDK/cases/1')
   await expect(page.getByLabel('Title')).toHaveValue('Pay with a saved card')
@@ -339,7 +340,7 @@ test('a project is for its members only, and a member has another role in the pr
   await vera.getByRole('link', { name: 'New case' }).click()
   await vera.getByLabel('Title').fill('A case by Vera')
   await vera.getByRole('button', { name: 'Create case' }).click()
-  await expect(vera.getByText('Created MEMB-2')).toBeVisible()
+  await expect(vera.getByText('Created MEMB-TC2')).toBeVisible()
   // She is a tester of the project, not a lead: the settings are read only for her.
   await vera.goto('/p/MEMB/settings')
   await expect(vera.getByLabel('Project name')).toBeDisabled()
@@ -365,7 +366,7 @@ test('a project is for its members only, and a member has another role in the pr
   await members.getByRole('button', { name: 'Save members' }).click()
   await expect(page.getByText('Saved the members')).toBeVisible()
   await otto.goto('/p/MEMB/cases')
-  await expect(otto.getByRole('link', { name: /MEMB-1/ })).toBeVisible()
+  await expect(otto.getByRole('link', { name: /MEMB-TC1/ })).toBeVisible()
   await expect(otto.getByRole('link', { name: 'New case' })).toBeHidden()
   await expect(otto.getByRole('checkbox')).toHaveCount(0)
   // In a project where he has no project role, he is a lead as before.
@@ -419,7 +420,7 @@ test('a new project shows a setup list, and the sample project shows the pages w
   await expect(page.getByRole('link', { name: /^Full Passed/ })).toBeVisible()
   await expect(page.getByRole('img', { name: /^Pass rate of the last 2 closed runs/ })).toBeVisible()
   await mainMenu(page).getByRole('link', { name: /Test cases/ }).click()
-  await expect(page.getByRole('link', { name: /^DEMO-1 Pay with a saved card/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^DEMO-TC1 Pay with a saved card/ })).toBeVisible()
   await expect(page.getByText('6 cases')).toBeVisible()
 
   // The sample is a normal project: the admin deletes it.

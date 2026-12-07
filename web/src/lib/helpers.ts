@@ -130,6 +130,14 @@ export function useDebounced<T>(value: T, ms = 250): T {
   return v
 }
 
+/**
+ * The ID of a case that people see: CHK-TC128. "TC" (test case) tells a case apart from an issue
+ * key of the same look (CHK-128 in Jira). The tag in test code is this ID with an "@".
+ */
+export function caseId(key: string, n: number) {
+  return `${key}-TC${n}`
+}
+
 /** The key field text below the input, as in the design. */
 export function keyStatus(key: string, check: KeyCheck | undefined, suggested: boolean) {
   if (key === '') return { ok: false, text: 'Enter a key, or type a name to get a suggestion.' }

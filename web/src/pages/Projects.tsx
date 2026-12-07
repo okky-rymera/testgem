@@ -359,13 +359,6 @@ function NewProjectDialog({ groups, onClose }: { groups: Group[]; onClose: () =>
               onChange={(e) => setTypedKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
             />
           </Field>
-          {status.ok && (
-            <p className="-mt-2 rounded-lg bg-muted px-3 py-2 text-[13px] text-ink-soft">
-              Cases get IDs like <span className="font-mono">{key}-1</span>, shared steps{' '}
-              <span className="font-mono">{key}-S1</span>, and the Playwright tag is{' '}
-              <span className="font-mono">@{key}-1</span>.
-            </p>
-          )}
 
           <Field id="pgroup" label="Project group">
             <Select value={groupId} onValueChange={setGroupId}>

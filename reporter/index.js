@@ -144,7 +144,7 @@ class TestgemReporter {
       if (this.options.attachments !== 'off') await this.sendFiles(tests, body, key)
       console.log(
         `testgem: ${body.linked} cases updated in ${this.url}/p/${key}/runs/${body.run}` +
-          (body.unlinked ? ` · ${body.unlinked} tests have no @${key}-n tag` : ''),
+          (body.unlinked ? ` · ${body.unlinked} tests have no @${key}-TCn tag` : ''),
       )
     } catch (err) {
       console.log(`testgem: the results were not sent: ${err.message}`)
@@ -152,11 +152,18 @@ class TestgemReporter {
   }
 }
 
-/** The cases that the tags and the title of a test name: "128" for "@CHK-128", "128:2" for "@CHK-128:2" (data row 2). */
-function casesOf(test, key) {
+/**
+ * The cases that the tags and the title of a test name: "128" for "@CHK-TC128", "128:2" for "@CHK-TC128:2" (data row 2).
+ * The old form "@CHK-128" works too, and the letter case does not count, as in testgem. `keys` are the key of the
+ * project and its old keys. A letter, a digit or "_" before the "@" makes it part of another word, such as the email
+ * address qa@chk-2.test, so it is no tag.
+ */
+function casesOf(test, keys) {
   const found = new Set()
   for (const text of [...test.tags, test.title]) {
-    for (const m of text.matchAll(/@([A-Z][A-Z0-9]{1,5})-(\d+)(?::(\d+))?/g)) if (m[1] === key) found.add(m[3] ? `${m[2]}:${m[3]}` : m[2])
+    for (const m of text.matchAll(/(?<![A-Z0-9_])@([A-Z][A-Z0-9]{1,5})-(?:TC)?(\d+)(?::(\d+))?/gi)) {
+      if (keys.includes(m[1].toUpperCase())) found.add(m[3] ? `${m[2]}:${m[3]}` : m[2])
+    }
   }
   return [...found]
 }
@@ -164,8 +171,10 @@ function casesOf(test, key) {
 /** Adds the files of the failed tests to their results in testgem. 100 MB for each file is the limit. */
 TestgemReporter.prototype.sendFiles = async function (tests, receipt, key) {
   let sent = 0
+  // testgem says which keys the project has: a tag with an old key counts too, and the option can hold an old key.
+  const keys = Array.isArray(receipt.keys) && receipt.keys.length ? receipt.keys.map((k) => String(k).toUpperCase()) : [key]
   for (const test of tests) {
-    for (const n of casesOf(test, key)) {
+    for (const n of casesOf(test, keys)) {
       // The result of the data row, or of the case when the tag has no row or the case has no such row.
       const result = receipt.results && (receipt.results[n] || receipt.results[n.split(':')[0]])
       if (!result) continue

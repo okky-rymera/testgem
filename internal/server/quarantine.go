@@ -49,11 +49,11 @@ func (s *Server) putQuarantine(w http.ResponseWriter, r *http.Request) {
 		if err := setQuarantine(ctx, tx, id, in.On, "Set by a member"); err != nil {
 			return err
 		}
-		text := "Took %s-%d out of quarantine"
+		text := "Took %s out of quarantine"
 		if in.On {
-			text = "Put %s-%d in quarantine"
+			text = "Put %s in quarantine"
 		}
-		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf(text, p.Key, number))
+		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf(text, caseKey(p.Key, number)))
 		return nil
 	})
 	if err != nil {
@@ -99,7 +99,7 @@ func (s *Server) autoQuarantine(ctx context.Context, projectID int64) {
 			if err := setQuarantine(ctx, tx, c.ID, true, "Flaky in its last 10 runs (automatic)"); err != nil {
 				return err
 			}
-			logActivity(ctx, tx, &projectID, nil, fmt.Sprintf("Put %s-%d in quarantine: it is flaky", key, c.Number))
+			logActivity(ctx, tx, &projectID, nil, fmt.Sprintf("Put %s in quarantine: it is flaky", caseKey(key, c.Number)))
 		}
 		return nil
 	})

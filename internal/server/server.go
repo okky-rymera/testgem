@@ -95,6 +95,8 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/logout", s.postLogout)
 		r.Get("/auth/github/start", s.githubStart)
 		r.Get("/auth/github/callback", s.githubCallback)
+		// The link is the sign-in of this route (step_images.go).
+		r.Post("/step-image-uploads/{token}", s.postStepImageUpload)
 
 		r.Group(func(r chi.Router) {
 			r.Use(requireUser)
@@ -231,6 +233,7 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Post("/cases/{number}/issues/{issue}/check", s.postCriteriaCheck)
 				r.With(write).Post("/runs/{number}/results/{result}/attachments", s.postAttachment)
 				r.With(write).Post("/step-images", s.postStepImage)
+				r.With(write).Post("/step-images/links", s.postStepImageLink)
 				r.Get("/step-images/{id}", s.getStepImage)
 				r.With(write).Put("/runs/{number}/results/{result}/label", s.putLabel)
 				r.With(write).Post("/runs/{number}/results/{result}/bug-draft", s.postBugDraft)

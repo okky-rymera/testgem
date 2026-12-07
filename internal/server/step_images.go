@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -102,24 +105,166 @@ func (s *Server) writeFile(id string, data []byte) error {
 // postStepImage stores a screenshot for a step of a case or of a shared step.
 // It is not a part of a case until a save uses it.
 func (s *Server) postStepImage(w http.ResponseWriter, r *http.Request) {
-	p := currentProject(r)
+	s.storeStepImage(w, r, currentProject(r).ID, currentUser(r).ID, uuid.NewString())
+}
+
+// storeStepImage reads the picture of the form and stores it with the ID id.
+// A file with that ID already there is a link that was used (409).
+func (s *Server) storeStepImage(w http.ResponseWriter, r *http.Request, projectID, userID int64, id string) {
 	data, name, kind, ok := readPicture(w, r)
 	if !ok {
 		return
 	}
-	id := uuid.NewString()
 	if err := s.writeFile(id, data); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			writeError(w, http.StatusConflict, linkUsed)
+			return
+		}
 		fail(w, r, err)
 		return
 	}
 	if _, err := s.pool.Exec(r.Context(), `
 		insert into step_images (id, project_id, name, content_type, size, created_by) values ($1, $2, $3, $4, $5, $6)`,
-		id, p.ID, name, kind, len(data), currentUser(r).ID); err != nil {
+		id, projectID, name, kind, len(data), userID); err != nil {
 		os.Remove(s.attachmentPath(id))
 		fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, api.StepImage{ID: id, Name: name, ContentType: kind, Size: int64(len(data))})
+}
+
+// ---- Upload links for AI tools ----------------------------------------------
+//
+// An AI tool that connects over MCP sends JSON only, and a picture as text
+// costs it a lot. So the tool get_screenshot_upload_link gives a one-time
+// address, and the AI tool sends the file there with a command (curl). The
+// API token never leaves the MCP connection, and the picture never goes
+// through the text of the AI.
+//
+// The link holds a sealed claim (secret.Box, AES-GCM, so nobody can make or
+// change one): the project, the member, the ID of the new picture and the
+// end. The ID makes the link single-use: the second upload finds the file or
+// the row of that ID. testgem stores nothing for a link that is not used.
+
+// uploadLinkLife is how long an upload link works. A test changes it.
+var uploadLinkLife = 15 * time.Minute
+
+// uploadLinkPurpose marks a sealed claim as an upload link, so that no other
+// sealed value of testgem passes as one.
+const uploadLinkPurpose = "step-image-upload"
+
+const (
+	linkNotValid = "This upload link is not valid. Ask for a new link with get_screenshot_upload_link."
+	linkExpired  = "This upload link has expired. Ask for a new link with get_screenshot_upload_link."
+	linkUsed     = "This upload link was used already. Each link takes one picture: ask for a new link."
+	linkNoAccess = "The member of this upload link cannot add screenshots to this project any more."
+)
+
+type uploadClaim struct {
+	For     string `json:"for"`
+	Project int64  `json:"p"`
+	User    int64  `json:"u"`
+	Image   string `json:"i"`
+	Expires int64  `json:"e"` // Unix seconds
+}
+
+// postStepImageLink gives a one-time upload link for one step screenshot.
+func (s *Server) postStepImageLink(w http.ResponseWriter, r *http.Request) {
+	if s.box == nil {
+		fail(w, r, errors.New("upload link: the server has no secret key"))
+		return
+	}
+	end := time.Now().Add(uploadLinkLife).Truncate(time.Second)
+	claim, err := json.Marshal(uploadClaim{For: uploadLinkPurpose, Project: currentProject(r).ID, User: currentUser(r).ID,
+		Image: uuid.NewString(), Expires: end.Unix()})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	sealed, err := s.box.Seal(string(claim))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(sealed)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	// URL-safe base64: the standard one has "+", "/" and "=".
+	link := s.cfg.PublicURL + "/api/step-image-uploads/" + base64.RawURLEncoding.EncodeToString(raw)
+	writeJSON(w, http.StatusCreated, api.StepImageLink{
+		URL: link, ExpiresAt: end.UTC(), MaxBytes: maxStepImage,
+		Command: `curl -sS -F "file=@/path/to/picture.png" '` + link + `'`,
+	})
+}
+
+// readUploadLink opens the claim of an upload link. It gives the message for
+// the person when the link does not work.
+func (s *Server) readUploadLink(token string) (uploadClaim, int, string) {
+	var c uploadClaim
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || s.box == nil {
+		return c, http.StatusNotFound, linkNotValid
+	}
+	plain, err := s.box.Unseal(base64.StdEncoding.EncodeToString(raw))
+	if err != nil || json.Unmarshal([]byte(plain), &c) != nil || c.For != uploadLinkPurpose {
+		return c, http.StatusNotFound, linkNotValid
+	}
+	if _, err := uuid.Parse(c.Image); err != nil {
+		return c, http.StatusNotFound, linkNotValid
+	}
+	if time.Now().Unix() >= c.Expires {
+		return c, http.StatusGone, linkExpired
+	}
+	return c, 0, ""
+}
+
+// postStepImageUpload takes the picture of an upload link. The link is the
+// sign-in: the request has no session and no API token.
+func (s *Server) postStepImageUpload(w http.ResponseWriter, r *http.Request) {
+	// The checks of the link come before the read of the file, so a caller
+	// with no valid link cannot make the server read 10 MB.
+	c, status, msg := s.readUploadLink(chi.URLParam(r, "token"))
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	ctx := r.Context()
+	// The member must still be able to add a screenshot: the role or the
+	// access can change after the link was made.
+	var u api.User
+	var visibility string
+	err := s.pool.QueryRow(ctx, `
+		select u.id, u.role, p.visibility from users u, projects p
+		where u.id = $1 and u.disabled_at is null and p.id = $2`, c.User, c.Project).Scan(&u.ID, &u.Role, &visibility)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusForbidden, linkNoAccess)
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	role, ok, err := roleIn(ctx, s.pool, &u, c.Project, visibility)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if !ok || !slices.Contains([]api.Role{api.RoleAdmin, api.RoleLead, api.RoleTester}, role) {
+		writeError(w, http.StatusForbidden, linkNoAccess)
+		return
+	}
+	var used bool
+	if err := s.pool.QueryRow(ctx, `select exists (select 1 from step_images where id = $1)`, c.Image).Scan(&used); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if used {
+		writeError(w, http.StatusConflict, linkUsed)
+		return
+	}
+	s.storeStepImage(w, r, c.Project, c.User, c.Image)
 }
 
 // getStepImage gives the file of a step screenshot of the project.

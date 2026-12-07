@@ -16,7 +16,9 @@ import (
 )
 
 // A Playwright file with step names, for CHK-1 (step names that follow the
-// case) and for CHK-2 (a manual case, linked by its tag only).
+// case) and for CHK-2 (a manual case, linked by its tag only). CHK-1 has the
+// old form of the tag (@CHK-1), CHK-2 the new form in lower case (@chk-tc2).
+// Both link.
 const stepsSpec = `import { test } from '@playwright/test'
 
 test(
@@ -28,7 +30,7 @@ test(
   },
 )
 
-test('adds a coupon', { tag: '@CHK-2' }, async ({ page }) => {
+test('adds a coupon', { tag: '@chk-tc2' }, async ({ page }) => {
   await test.step('Type the code', async () => {})
 })
 `
@@ -39,7 +41,7 @@ Feature: Pay
   Background:
     Given the shopper logs in
 
-  @CHK-3
+  @CHK-TC3
   Scenario: Pay with a gift card
     When the shopper opens the cart
     And the shopper pays with a gift card
@@ -222,7 +224,7 @@ func TestCodeSteps(t *testing.T) {
 	gh.set("features/Pay & go.feature", strings.Replace(payFeature, "  Scenario: No tag", "  @CHK-3\n  Scenario: No tag", 1))
 	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-1:1' }, () => {})\ntest('row 2', { tag: '@CHK-1:2' }, () => {})\n")
 	a.sync(t)
-	if _, code = a.caseState(t, 3); !strings.Contains(code.Warning, "is in 2 tests") || *code.Line != 8 {
+	if _, code = a.caseState(t, 3); !strings.Contains(code.Warning, "The tag of CHK-TC3 is in 2 tests") || *code.Line != 8 {
 		t.Fatalf("the warning: %+v", code)
 	}
 	gh.set("e2e/rows.spec.ts", "")

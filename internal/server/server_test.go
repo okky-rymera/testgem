@@ -391,16 +391,26 @@ func TestProjectKeys(t *testing.T) {
 	c.setup()
 
 	var kc api.KeyCheck
-	c.must(200, "GET", "/api/key-check?name=Checkout+Web&key=CHK", nil, &kc)
+	c.must(200, "GET", "/api/key-check?name=Checkout&key=CHK", nil, &kc)
 	if kc.Suggestion != "CHK" || !kc.Available {
 		t.Fatalf("key check on empty server: %+v, want suggestion CHK", kc)
 	}
+	// A name of more words gives the first letter of each word.
+	c.must(200, "GET", "/api/key-check?name=woocommerce+wholesale+price", nil, &kc)
+	if kc.Suggestion != "WWP" {
+		t.Fatalf("key check for a name of 3 words: %+v, want suggestion WWP", kc)
+	}
 	c.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "chk"}, nil)
+	c.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Wholesale", Key: "WWP"}, nil)
 	c.must(422, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Mobile", Key: "CHK"}, nil)
 	c.must(422, "POST", "/api/projects", api.ProjectCreate{Name: "Bad", Key: "1AB"}, nil)
-	c.must(200, "GET", "/api/key-check?name=Checkout+Mobile&key=CHK", nil, &kc)
-	if kc.Available || kc.UsedBy != "Checkout Web" || kc.Suggestion != "CHKM" {
-		t.Fatalf("key check with CHK taken: %+v, want suggestion CHKM", kc)
+	c.must(200, "GET", "/api/key-check?name=Checkout&key=CHK", nil, &kc)
+	if kc.Available || kc.UsedBy != "Checkout Web" || kc.Suggestion != "CHK2" {
+		t.Fatalf("key check with CHK taken: %+v, want suggestion CHK2", kc)
+	}
+	c.must(200, "GET", "/api/key-check?name=WooCommerce+Wholesale+Prices", nil, &kc)
+	if kc.Suggestion != "WWP2" {
+		t.Fatalf("key check with WWP taken: %+v, want suggestion WWP2", kc)
 	}
 
 	c.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay with a saved card"}}, nil)
@@ -534,6 +544,34 @@ func TestCaseVersions(t *testing.T) {
 	c.must(200, "GET", "/api/projects/CHK/cases?q=chk-1&tag=smoke&priority=high", nil, &list)
 	if list.Total != 1 || list.Cases[0].StepCount != 2 || list.Cases[0].RowCount != 2 {
 		t.Fatalf("list: %+v", list)
+	}
+}
+
+// The search finds a case by its ID in each form: the new one (CHK-TC2), the
+// tag, the old one (CHK-2) and the number alone, in any letter case.
+func TestCaseSearchByID(t *testing.T) {
+	c, _ := newApp(t)
+	c.setup()
+	c.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	for _, title := range []string{"Pay with a card", "Pay with a voucher"} {
+		c.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title}}, nil)
+	}
+	for _, q := range []string{"CHK-TC2", "chk-tc2", "%40CHK-TC2", "TC2", "tc2", "CHK-2", "2", "+CHK-TC2+"} {
+		var list api.CaseList
+		c.must(200, "GET", "/api/projects/CHK/cases?q="+q, nil, &list)
+		if list.Total != 1 || list.Cases[0].Number != 2 {
+			t.Errorf("search %q: %+v, want only case 2", q, list.Cases)
+		}
+	}
+	// After a key change, the IDs with the old key find the case too.
+	newKey := "PAY"
+	c.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{Key: &newKey}, nil)
+	for _, q := range []string{"PAY-TC2", "CHK-TC2", "chk-2", "%40CHK-TC2"} {
+		var list api.CaseList
+		c.must(200, "GET", "/api/projects/PAY/cases?q="+q, nil, &list)
+		if list.Total != 1 || list.Cases[0].Number != 2 {
+			t.Errorf("search %q after the key change: %+v, want only case 2", q, list.Cases)
+		}
 	}
 }
 
@@ -788,9 +826,14 @@ func TestPlaywrightReport(t *testing.T) {
 	if st != 200 || rec.Run != 1 || rec.Linked != 1 || rec.Unlinked != 1 || rec.Closed {
 		t.Fatalf("shard 1: status %d, %+v", st, rec)
 	}
+	// The receipt names the keys of the project, so the reporter finds the tags of the old key too.
+	if !slices.Equal(rec.Keys, []string{"PAY", "CHK"}) {
+		t.Fatalf("keys in the receipt: %v, want [PAY CHK]", rec.Keys)
+	}
 	// Shard 2 goes in the same run. Then all shards are in and the run closes.
+	// The tag of case 2 has the new form (@PAY-TC2) in lower case: it counts.
 	st, rec = post(tok.Secret, shard(2,
-		api.PlaywrightTest{Title: "apple pay @PAY-2", File: "tests/applepay.spec.ts", Line: 9, Browser: "chromium", Status: "flaky", Retries: 1},
+		api.PlaywrightTest{Title: "apple pay @pay-tc2", File: "tests/applepay.spec.ts", Line: 9, Browser: "chromium", Status: "flaky", Retries: 1},
 		api.PlaywrightTest{Title: "missing case", Tags: []string{"@PAY-99"}, Status: "passed"},
 	))
 	if st != 200 || rec.Run != 1 || rec.Linked != 1 || rec.Unlinked != 1 || !rec.Closed {

@@ -30,7 +30,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, applyChange, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder, suggestedValues } from '@/lib/helpers'
+import { ago, applyChange, caseId, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder, suggestedValues } from '@/lib/helpers'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
@@ -280,7 +280,7 @@ function Editor(props: {
         { folder_id: folderId, ...draft },
         {
           onSuccess: (c) => {
-            toast.success(`Created ${key}-${c.number}`)
+            toast.success(`Created ${caseId(key, c.number)}`)
             navigate(`/p/${key}/cases/${c.number}`, { replace: true })
           },
         },
@@ -302,7 +302,7 @@ function Editor(props: {
     }
   }
 
-  const id = saved ? `${key}-${saved.number}` : 'New case'
+  const id = saved ? caseId(key, saved.number) : 'New case'
 
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
@@ -352,7 +352,7 @@ function Editor(props: {
                 onSelect={() =>
                   duplicate.mutate(undefined, {
                     onSuccess: (c) => {
-                      toast.success(`Made the copy ${key}-${c.number}`)
+                      toast.success(`Made the copy ${caseId(key, c.number)}`)
                       navigate(`/p/${key}/cases/${c.number}`)
                     },
                     onError: (err) => toast.error(errorText(err)),
@@ -693,7 +693,7 @@ function Neighbor(props: { projectKey: string; number: number | null; label: str
         {props.children}
       </Button>
     )
-  const id = `${props.projectKey}-${props.number}`
+  const id = caseId(props.projectKey, props.number)
   return (
     <Button asChild variant="outline" size="icon">
       <Link to={`/p/${props.projectKey}/cases/${props.number}`} aria-label={`${props.label}: ${id}`} title={`${props.label}: ${id}`}>

@@ -327,6 +327,18 @@ type StepImage struct {
 	Size        int64  `json:"size"`
 }
 
+// StepImageLink is a one-time address that takes one step screenshot with no
+// sign-in, for an AI tool that connects over MCP. A POST of a form with the
+// field "file" to URL gives the StepImage. The link works one time, until
+// ExpiresAt, for the member and the project that asked for it.
+type StepImageLink struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+	MaxBytes  int64     `json:"max_bytes"`
+	// Command is a curl command that sends a picture to URL.
+	Command string `json:"command"`
+}
+
 // Precondition is a state that must be true before step 1, in one line. Steps
 // are optional setup steps: how a tester makes it true.
 type Precondition struct {
@@ -993,7 +1005,7 @@ type PlaywrightTest struct {
 	Title      string   `json:"title"` // "checkout.spec.ts › pays with a saved card"
 	File       string   `json:"file"`
 	Line       int      `json:"line"`
-	Tags       []string `json:"tags"`    // "@CHK-128", or "@CHK-128:2" for data row 2 of the case
+	Tags       []string `json:"tags"`    // "@CHK-TC128", or "@CHK-TC128:2" for data row 2 of the case (the old form "@CHK-128" works too)
 	Browser    string   `json:"browser"` // the Playwright project name
 	Status     string   `json:"status"`  // passed | failed | skipped | flaky
 	DurationMS int      `json:"duration_ms"`
@@ -1010,6 +1022,10 @@ type PlaywrightReceipt struct {
 	Linked   int              `json:"linked"`
 	Unlinked int              `json:"unlinked"`
 	Closed   bool             `json:"closed"` // all shards reported, the run is judged
+	// Keys are the key of the project and its old keys, upper case. A tag
+	// with any of them points to a case of the project, so the reporter
+	// uses them to find the result of a test for its files.
+	Keys []string `json:"keys"`
 }
 
 // Automation is the Playwright view of a project.

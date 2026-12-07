@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import { ago, formatDateTime, formatDay, passRate, ruleText } from '@/lib/helpers'
+import { ago, caseId, formatDateTime, formatDay, passRate, ruleText } from '@/lib/helpers'
 
 const cols = 'grid grid-cols-[minmax(240px,1fr)_120px_120px_220px_130px_170px]'
 
@@ -188,7 +188,7 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
       ? []
       : (allCases.data?.cases ?? [])
           .filter((c) => !pickedNumbers.has(c.number) && !aiNumbers.includes(c.number))
-          .filter((c) => `${key}-${c.number} ${c.title} ${c.tags.join(' ')}`.toLowerCase().includes(addFind.trim().toLowerCase()))
+          .filter((c) => `${caseId(key, c.number)} ${key}-${c.number} ${c.title} ${c.tags.join(' ')}`.toLowerCase().includes(addFind.trim().toLowerCase()))
           .slice(0, 6)
   const [today] = useState(() => formatDay(new Date()))
   const defaultName = type ? `${type.name} · ${today}` : byHand ? `Custom · ${today}` : repeatRun ? `${repeatRun.name} (again)` : ''
@@ -291,8 +291,8 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
                             onCheckedChange={(on) => setAINumbers(on ? [...aiNumbers, c.number] : aiNumbers.filter((n) => n !== c.number))}
                           />
                           <span className="min-w-0 flex-1">
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {key}-{c.number}
+                            <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                              {caseId(key, c.number)}
                             </span>{' '}
                             {c.title}
                             <span className="block text-[13px] text-muted-foreground">{c.why}</span>
@@ -305,8 +305,8 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
                         <label className="flex items-start gap-2.5 px-3 py-2 text-sm">
                           <Checkbox className="mt-0.5" checked onCheckedChange={() => setAINumbers(aiNumbers.filter((n) => n !== c.number))} />
                           <span className="min-w-0 flex-1">
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {key}-{c.number}
+                            <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                              {caseId(key, c.number)}
                             </span>{' '}
                             {c.title}
                             <span className="block text-[13px] text-muted-foreground">You added this case.</span>
@@ -329,8 +329,8 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
                             setAddFind('')
                           }}
                         >
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {key}-{c.number}
+                          <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                            {caseId(key, c.number)}
                           </span>
                           <span className="min-w-0 flex-1 truncate">Add {c.title}</span>
                         </button>
@@ -348,12 +348,12 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
               <Input type="search" aria-label="Search cases" placeholder="Search cases by title or ID" className="h-9" value={find} onChange={(e) => setFind(e.target.value)} />
               <div className="flex max-h-56 flex-col overflow-y-auto rounded-lg border">
                 {allCases.data?.cases
-                  .filter((c) => find === '' || `${key}-${c.number} ${c.title} ${c.tags.join(' ')}`.toLowerCase().includes(find.toLowerCase()))
+                  .filter((c) => find === '' || `${caseId(key, c.number)} ${key}-${c.number} ${c.title} ${c.tags.join(' ')}`.toLowerCase().includes(find.toLowerCase()))
                   .map((c) => (
                     <label key={c.number} className="flex items-center gap-2.5 border-b border-line-soft px-3 py-2 text-sm last:border-b-0">
                       <Checkbox checked={picked_.includes(c.number)} onCheckedChange={(on) => setPicked(on ? [...picked_, c.number] : picked_.filter((n) => n !== c.number))} />
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {key}-{c.number}
+                      <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                        {caseId(key, c.number)}
                       </span>
                       <span className="min-w-0 flex-1 truncate">{c.title}</span>
                     </label>

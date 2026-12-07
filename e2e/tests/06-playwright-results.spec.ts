@@ -88,14 +88,14 @@ test('the Automation page says how to connect Playwright before the first report
   await expect(page.getByRole('heading', { name: 'Connect Playwright' })).toBeVisible()
   await expect(page.getByText("reporter: [['list'], ['@testgem/playwright', { project: 'PW' }]],")).toBeVisible()
   await expect(page.getByText(`TESTGEM_URL=${baseURL}`)).toBeVisible()
-  await expect(page.getByText("{ tag: '@PW-1' }")).toBeVisible()
+  await expect(page.getByText("{ tag: '@PW-TC1' }")).toBeVisible()
   await expect(page.getByText('0% of the 4 test cases are automated.')).toBeVisible()
 })
 
 test('the reporter sends a CI run, and testgem shows its results on each case', async ({ page }) => {
   const out = await runFixture({ TESTGEM_TOKEN: token, TESTGEM_PROJECT: 'PW', TESTGEM_RUN_KEY: 'ci-job-1', TESTGEM_RUN_TYPE: 'smoke', TESTGEM_BRANCH: 'main', TESTGEM_COMMIT: '9c41e07' })
   // The reporter prints one line with the link to the run, and one line for the files.
-  expect(out).toContain(`testgem: 4 cases updated in ${baseURL}/p/PW/runs/1 · 1 tests have no @PW-n tag`)
+  expect(out).toContain(`testgem: 4 cases updated in ${baseURL}/p/PW/runs/1 · 1 tests have no @PW-TCn tag`)
   // Each try of a failed test has its own files (the file of the test, and the error notes of Playwright).
   expect(out).toMatch(/testgem: \d+ files of failed tests added/)
 
@@ -159,12 +159,12 @@ test('the reporter sends a CI run, and testgem shows its results on each case', 
 
   // ---- The case list: the cases are automated now, and one is flaky ----
   await page.goto('/p/PW/cases')
-  for (const n of [1, 2, 3, 4]) await expect(page.getByRole('link', { name: new RegExp(`^PW-${n}\\b`) })).toContainText('Automated')
+  for (const n of [1, 2, 3, 4]) await expect(page.getByRole('link', { name: new RegExp(`^PW-TC${n}\\b`) })).toContainText('Automated')
   const flakyView = page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'Flaky' })
   await expect(flakyView.locator('..')).toContainText('1')
   await flakyView.click()
-  await expect(page.getByRole('link', { name: /^PW-4\b/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /^PW-1\b/ })).toBeHidden()
+  await expect(page.getByRole('link', { name: /^PW-TC4\b/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^PW-TC1\b/ })).toBeHidden()
 
   // The case shows the test file that reports for it.
   await page.goto('/p/PW/cases/1')
@@ -204,7 +204,7 @@ test('a Playwright result in an open CI run offers no step screenshots of a pers
   await api.project('Playwright Shots', 'PWSH')
   await api.newCase('PWSH', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
   // One shard of two: the run stays open, so a person could still mark the steps.
-  const receipt = await sendReport('PWSH', token, [{ title: 'pay', tags: ['@PWSH-1'], status: 'failed', error: 'The order is not confirmed.' }], {
+  const receipt = await sendReport('PWSH', token, [{ title: 'pay', tags: ['@PWSH-TC1'], status: 'failed', error: 'The order is not confirmed.' }], {
     shard_total: 2,
   })
 
@@ -239,7 +239,7 @@ test('a tag with the old key of a project still reports for its case', async ({ 
   await expect(page.getByText('1 passed', { exact: true })).toBeVisible()
   await expect(openCase(page)).toHaveText('Pay with a saved card')
   await page.goto('/p/NEWT/cases')
-  await expect(page.getByRole('link', { name: /^NEWT-1\b/ })).toContainText('Automated')
+  await expect(page.getByRole('link', { name: /^NEWT-TC1\b/ })).toContainText('Automated')
 })
 
 test('a revoked token stops to work, and the test run of the team still ends normally', async ({ page }) => {
@@ -263,8 +263,8 @@ test('the Automation page lists the CI pipelines, and a flaky case goes into qua
   const token = await api.token('quarantine')
   const report = (flaky: 'passed' | 'failed') =>
     sendReport('QUAR', token, [
-      { title: 'stable', tags: ['@QUAR-1'], status: 'passed' },
-      { title: 'flaky', tags: ['@QUAR-2'], status: flaky, error: flaky === 'failed' ? 'Timeout 5000ms exceeded.' : '' },
+      { title: 'stable', tags: ['@QUAR-TC1'], status: 'passed' },
+      { title: 'flaky', tags: ['@QUAR-TC2'], status: flaky, error: flaky === 'failed' ? 'Timeout 5000ms exceeded.' : '' },
     ])
   // The result of case 2 changes 3 times: the case is flaky.
   for (const status of ['failed', 'passed', 'failed', 'passed'] as const) await report(status)
@@ -294,11 +294,11 @@ test('the Automation page lists the CI pipelines, and a flaky case goes into qua
   await expect(page.getByText('Quarantined', { exact: true })).toBeVisible()
   // The case list shows it, and has a filter for it.
   await page.goto('/p/QUAR/cases')
-  await expect(page.getByRole('link', { name: /^QUAR-2/ })).toContainText('Quarantined')
+  await expect(page.getByRole('link', { name: /^QUAR-TC2/ })).toContainText('Quarantined')
   await page.getByRole('combobox', { name: 'Status' }).click()
   await page.getByRole('option', { name: 'Quarantined' }).click()
-  await expect(page.getByRole('link', { name: /^QUAR-2/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /^QUAR-1/ })).toBeHidden()
+  await expect(page.getByRole('link', { name: /^QUAR-TC2/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^QUAR-TC1/ })).toBeHidden()
 
   // The next run still shows the failure, and meets its rule.
   await report('failed')
@@ -310,9 +310,9 @@ test('the Automation page lists the CI pipelines, and a flaky case goes into qua
   // The Automation page lists the case, and takes it out again.
   await page.goto('/p/QUAR/automation')
   const inQuarantine = policy.getByRole('list', { name: 'Cases in quarantine' })
-  await expect(inQuarantine.getByRole('listitem')).toContainText('QUAR-2 Flaky case')
-  await inQuarantine.getByRole('button', { name: 'Take QUAR-2 out of quarantine' }).click()
-  await expect(page.getByText('QUAR-2 counts again')).toBeVisible()
+  await expect(inQuarantine.getByRole('listitem')).toContainText('QUAR-TC2 Flaky case')
+  await inQuarantine.getByRole('button', { name: 'Take QUAR-TC2 out of quarantine' }).click()
+  await expect(page.getByText('QUAR-TC2 counts again')).toBeVisible()
   await expect(policy).toContainText('In quarantine: 0')
 
   // Automatic: with the switch on, the next run that closes puts the flaky case back.

@@ -1,6 +1,9 @@
 package server
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // SetMaxPickCases changes how many cases the model gets in a pick, for a
 // test. It gives the function that puts the old value back.
@@ -25,3 +28,11 @@ func (s *Server) CleanStepImages(ctx context.Context) { s.cleanStepImages(ctx) }
 
 // FilePath gives the place of a stored file in the data folder.
 func (s *Server) FilePath(id string) string { return s.attachmentPath(id) }
+
+// SetUploadLinkLife changes how long a screenshot upload link works, for a
+// test. It gives the function that puts the old value back.
+func SetUploadLinkLife(d time.Duration) (restore func()) {
+	old := uploadLinkLife
+	uploadLinkLife = d
+	return func() { uploadLinkLife = old }
+}

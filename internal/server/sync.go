@@ -58,7 +58,7 @@ func testCode(file string, line int) string {
 }
 
 // findTest gives the line (1-based) where the test of a case starts in the
-// file. It looks for one of the @KEY-n tags first, then for the test title.
+// file. It looks for one of the tags of the case first, then for the test title.
 // The stored line is used only for old data that has no title.
 func findTest(file string, tags []string, title string, line int) (int, bool) {
 	lines := strings.Split(file, "\n")
@@ -120,20 +120,27 @@ func firstTestIn(file string, line int) int {
 	return line
 }
 
-// hasTag says if the text holds the tag (for example @CHK-1). @CHK-1 is not
-// in "@CHK-12", but it is in "@CHK-1:2" (a tag for data row 2).
+// hasTag says if the text holds the tag (for example @CHK-TC1), in any letter
+// case. @CHK-TC1 is not in "@CHK-TC12", but it is in "@CHK-TC1:2" (a tag for
+// data row 2). It is not in the email address "qa@chk-tc1.test": a letter, a
+// digit or "_" before the tag makes it part of another word. A tag is ASCII,
+// so a byte compare is enough.
 func hasTag(text, tag string) bool {
-	for from := 0; ; {
-		at := strings.Index(text[from:], tag)
-		if at < 0 {
-			return false
+	for at := 0; at+len(tag) <= len(text); at++ {
+		if !strings.EqualFold(text[at:at+len(tag)], tag) || (at > 0 && isWordByte(text[at-1])) {
+			continue
 		}
-		rest := text[from+at+len(tag):]
+		rest := text[at+len(tag):]
 		if rest == "" || rest[0] < '0' || rest[0] > '9' {
 			return true
 		}
-		from += at + len(tag)
 	}
+	return false
+}
+
+// isWordByte says if the byte is an ASCII letter, a digit or "_".
+func isWordByte(b byte) bool {
+	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 // lastTitle gives the name of the test itself from "file › group › name".
@@ -814,7 +821,7 @@ func (s *Server) failureText(ctx context.Context, p api.Project, runNumber int, 
 		return "", "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Test case: %s-%d %s\nRun: RUN-%d %s\n", p.Key, caseNumber, title, runNumber, runName)
+	fmt.Fprintf(&b, "Test case: %s %s\nRun: RUN-%d %s\n", caseKey(p.Key, caseNumber), title, runNumber, runName)
 	if env != "" {
 		fmt.Fprintf(&b, "Environment: %s\n", env)
 	}

@@ -62,7 +62,12 @@ const sections: { title: string; topics: Topic[] }[] = [
           <>
             <p>
               A project holds the cases and runs of one product or one code repository. Each project has a key of 2 to 6 characters, for example <Code>CHK</Code>. The key is in each
-              ID: the case <Code>CHK-12</Code>, the shared step <Code>CHK-S3</Code> and the Playwright tag <Code>@CHK-12</Code>.
+              ID: the case <Code>CHK-TC12</Code>, the shared step <Code>CHK-S3</Code> and the Playwright tag <Code>@CHK-TC12</Code>. "TC" (test case) tells a case apart from an
+              issue with the same key, such as <Code>CHK-12</Code> in Jira.
+            </p>
+            <p>
+              testgem suggests a key from the name: the first letter of each word ("WooCommerce Wholesale Prices" gives <Code>WWP</Code>), or for one word its first letters
+              without the vowels ("Checkout" gives <Code>CHK</Code>). When the key is in use, it adds a number (<Code>WWP2</Code>).
             </p>
             <p>You can change the key in the project settings. The old IDs, addresses and tags keep working.</p>
             <H>The list of projects</H>
@@ -167,7 +172,7 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>A new, changed or removed screenshot makes a version when you save the case. The History tab names the step, and opens the old and the new picture.</li>
               <li>A picture that you add but do not save goes away after one day.</li>
               <li>
-                The AI does not get the screenshots. When the AI or an AI tool (MCP) changes the steps, a step that keeps its action keeps its screenshot. testgem cannot hide a
+                The AI does not get the screenshots. An AI tool (MCP) can add one, but it cannot see one. When the AI or an AI tool changes the steps, a step that keeps its action keeps its screenshot. testgem cannot hide a
                 secret inside a picture: each member who can open the project sees the screenshots.
               </li>
             </ul>
@@ -197,7 +202,7 @@ const sections: { title: string; topics: Topic[] }[] = [
             <Block label="Examples of searches">{`priority:high automated:no saved card
 status:draft          (also: manual, automated, drifted, flaky)
 tag:smoke owner:me    (also: owner:none, owner:"Maya Reyes")
-CHK-128               (a case by its ID)`}</Block>
+CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <p>
               A folder shows its own cases. The folders inside it show as rows above the cases: open one to see its cases. "All test cases" shows the cases of all
               folders. A search or a filter in a folder looks at the cases of that folder only.
@@ -443,12 +448,18 @@ J  K           next and previous case
               Give a test the tag of its case. The next sync finds the tag in the test folders of the project settings, and the case becomes "Automated". A Playwright report
               links the test too.
             </p>
-            <Block label="A test with the tag of a case">{`test('pays with a saved card', { tag: '@CHK-128' }, async ({ page }) => {
+            <Block label="A test with the tag of a case">{`test('pays with a saved card', { tag: '@CHK-TC128' }, async ({ page }) => {
   // …
 })`}</Block>
             <ul>
               <li>
-                <Code>@CHK-128:2</Code> reports for data row 2 of the case. <Code>@CHK-128</Code> reports for each row.
+                <Code>@CHK-TC128:2</Code> reports for data row 2 of the case. <Code>@CHK-TC128</Code> reports for each row.
+              </li>
+              <li>
+                The letter case does not count: <Code>@chk-tc128</Code> works too. The old form <Code>@CHK-128</Code>, from before the IDs had "TC", still works. So does a tag with an old key of the project.
+              </li>
+              <li>
+                A tag needs a space or a sign before the <Code>@</Code>. An email address such as <Code>qa@chk-tc3.test</Code> is not a tag.
               </li>
               <li>One test can have tags for more than one case or row.</li>
               <li>
@@ -461,7 +472,7 @@ J  K           next and previous case
               </li>
               <li>
                 Keep the tag of a case in one test. When it is in more than one test, the case shows a warning, and testgem uses the first test by file name and line. Tags for
-                data rows (<Code>@CHK-128:1</Code>, <Code>@CHK-128:2</Code>) are no problem.
+                data rows (<Code>@CHK-TC128:1</Code>, <Code>@CHK-TC128:2</Code>) are no problem.
               </li>
               <li>A test with no tag shows on the Automation page as "a test with no case". The AI drafts a case for it when it has a key.</li>
               <li>A case is "flaky" when, in its last 10 runs, a test passed only after a retry, or the result changed between passed and failed 3 times or more.</li>
@@ -685,7 +696,12 @@ J  K           next and previous case
               <li>The AI tool acts as the member of the token, with the role of that member in each project. A viewer token can only read. Each change is in the history of the case and in the audit log, by that member.</li>
               <li>
                 The AI tool gets the work on tests: projects, folders, cases, shared steps, test data, run types, runs, the AI inbox, and the tasks of the AI of testgem. It does not get
-                admin work (members, the AI key, the GitHub token, security, the audit log, API tokens), file uploads, or the delete of a project.
+                admin work (members, the AI key, the GitHub token, security, the audit log, API tokens), the files of results, or the delete of a project.
+              </li>
+              <li>
+                The AI tool can add the screenshot of a step. It asks for a one-time upload link, sends the picture there with a command (curl), and saves the step with the
+                screenshot. A link takes one picture and works for 15 minutes, for the member of the token. The token stays in the AI tool, and the picture does not go through
+                the text of the AI. The AI tool cannot see a screenshot.
               </li>
               <li>
                 The AI tool never gets a secret test data value, also with a tester or lead token. A secret value in a data row shows as "•••", and a save keeps the real value. A secret

@@ -8,7 +8,7 @@ import { Field } from '@/components/Field'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { applyChange } from '@/lib/helpers'
+import { applyChange, caseId } from '@/lib/helpers'
 import { GrowText, StepsEditor } from '@/pages/case-editor/Steps'
 
 /** "Edit first": a person changes the text that the AI proposes for a case, then accepts it. */
@@ -19,7 +19,8 @@ export function EditFirstDialog(props: { projectKey: string; suggestion: Suggest
   // The text of the field, with the empty lines that the person types. The edit has one precondition for each line with text.
   const [preText, setPreText] = useState(props.start.preconditions.join('\n'))
   const steps = draft.steps.filter((s) => s.kind === 'shared' || s.action.trim() || s.expected.trim() || s.image)
-  const id = `${props.projectKey}-${props.suggestion.case_number}`
+  // Only a proposal that updates a case opens this dialog, so it has a case number.
+  const id = props.suggestion.case_number === null ? 'the case' : caseId(props.projectKey, props.suggestion.case_number)
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">

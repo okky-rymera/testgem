@@ -23,7 +23,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { afterColon, ago, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, stepImageURL, toggleMark } from '@/lib/helpers'
+import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, stepImageURL, toggleMark } from '@/lib/helpers'
 import { AddShotsButton, OpenImageButton, RunShotDialog, RunStepShots, StepImageDialog } from '@/components/StepImages'
 
 /** The step text with the values of one data row in place of the {names}. */
@@ -274,7 +274,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
                     <span className="truncate text-sm font-medium">{i.title}</span>
                     <span className="truncate text-xs text-muted-foreground">
                       <span className="font-mono">
-                        {key}-{i.case_number}
+                        {caseId(key, i.case_number)}
                       </span>
                       {i.results.length > 1 && ` · ${i.results.length} rows`}
                       {i.results.some((r) => r.source === 'playwright') && ' · Playwright'}
@@ -361,7 +361,7 @@ function PrintedCases({ run, projectKey }: { run: Run; projectKey: string }) {
           {run.items.map((item) => (
             <tr key={item.id} className="border-b border-border align-top [&>td]:py-1.5 [&>td]:pr-3">
               <td className="font-mono whitespace-nowrap">
-                {projectKey}-{item.case_number}
+                {caseId(projectKey, item.case_number)}
               </td>
               <td>{item.title}</td>
               <td className="whitespace-nowrap">
@@ -457,8 +457,8 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
                     {list.map(({ item, r }) => (
                       <li key={r.id} className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
                         <button type="button" className="text-left font-medium hover:underline" onClick={() => onPick(item.id)}>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {projectKey}-{item.case_number}
+                          <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                            {caseId(projectKey, item.case_number)}
                           </span>{' '}
                           {item.title}
                           {item.results.length > 1 && ` · row ${r.row_position + 1}`}
@@ -752,7 +752,7 @@ function ItemPane(props: {
         <div className="flex flex-col gap-1.5">
           <p className="text-xs text-muted-foreground">
             <Link to={`/p/${props.projectKey}/cases/${item.case_number}`} className="font-mono hover:underline">
-              {props.projectKey}-{item.case_number}
+              {caseId(props.projectKey, item.case_number)}
             </Link>{' '}
             · version {item.case_version} · {priorityName[item.priority]} priority · {props.position}
           </p>

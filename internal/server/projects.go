@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/testgem/testgem/internal/api"
 )
@@ -130,30 +132,79 @@ func keyOwner(ctx context.Context, q pgx.Tx, key string) (id int64, name string,
 	return id, name, err == nil, err
 }
 
-// keyCandidates makes key ideas from a project name, best first.
-// "Checkout Web" gives CHK, then CHKW, then CHK2, CHK3 and so on.
+// keyCandidates makes key ideas from a project name, best first. A name of
+// two words or more gives the first letter of each word, 6 at most:
+// "WooCommerce Wholesale Prices" gives WWP, then WWP2, WWP3 and so on. A name
+// of one word gives its first letter and the next consonants: "Checkout"
+// gives CHK. Words are made by keyWords; a first word that starts with a digit
+// is skipped, because a key starts with a letter.
 func keyCandidates(name string) []string {
-	words := strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
-		return !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9')
-	})
+	words := keyWords(name)
 	for len(words) > 0 && (words[0][0] < 'A' || words[0][0] > 'Z') {
 		words = words[1:] // a key must start with a letter
 	}
 	if len(words) == 0 {
 		return nil
 	}
-	first := words[0]
-	base := first[:1]
-	for _, c := range first[1:] {
+	var base string
+	if len(words) > 1 {
+		for _, w := range words[:min(len(words), 6)] {
+			base += w[:1]
+		}
+	} else {
+		base = consonantKey(words[0])
+	}
+	out := []string{base}
+	// A key has 6 characters at most, so a long base gives room to the number.
+	short := base[:min(len(base), 5)]
+	for _, n := range "23456789" {
+		out = append(out, short+string(n))
+	}
+	return out
+}
+
+// keyWords splits a project name into words for a key, in upper case, with
+// only the letters A to Z and the digits. A word is a run of letters and
+// digits in any script. An apostrophe stays inside its word ("Bob's" is one
+// word), and an accented letter loses its accent ("Résumé" gives RESUME). A
+// word with no letter of A to Z and no digit is left out.
+func keyWords(name string) []string {
+	plain := []rune{}
+	for _, r := range norm.NFD.String(name) {
+		if unicode.Is(unicode.Mn, r) || r == '\'' || r == '’' || r == 'ʼ' {
+			continue // an accent mark or an apostrophe
+		}
+		plain = append(plain, r)
+	}
+	words := []string{}
+	for _, w := range strings.FieldsFunc(string(plain), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		ascii := strings.Map(func(r rune) rune {
+			if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+				return r
+			}
+			return -1
+		}, strings.ToUpper(w))
+		if ascii != "" {
+			words = append(words, ascii)
+		}
+	}
+	return words
+}
+
+// consonantKey makes a key of 2 or 3 characters from one word: CHECKOUT
+// gives CHK.
+func consonantKey(word string) string {
+	base := word[:1]
+	for _, c := range word[1:] {
 		if len(base) == 3 {
 			break
 		}
-		// Skip vowels and letters that are there already: CHECKOUT gives CHK.
+		// Skip vowels and letters that are there already.
 		if !strings.ContainsRune("AEIOU", c) && !strings.ContainsRune(base, c) {
 			base += string(c)
 		}
 	}
-	for _, c := range first[1:] { // not enough consonants: take the letters in order
+	for _, c := range word[1:] { // not enough consonants: take the letters in order
 		if len(base) >= 3 {
 			break
 		}
@@ -164,14 +215,7 @@ func keyCandidates(name string) []string {
 	if len(base) < 2 {
 		base += "X"
 	}
-	out := []string{base}
-	if len(words) > 1 {
-		out = append(out, base+words[1][:1])
-	}
-	for _, n := range "23456789" {
-		out = append(out, base+string(n))
-	}
-	return out
+	return base
 }
 
 func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {

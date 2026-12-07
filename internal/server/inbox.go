@@ -46,7 +46,7 @@ type sugPayload struct {
 	RunNumber int      `json:"run_number,omitempty"`
 	Label     string   `json:"label,omitempty"`
 	ResultIDs []int64  `json:"result_ids,omitempty"`
-	Cases     []string `json:"cases,omitempty"` // "CHK-12 Title", for the screen
+	Cases     []string `json:"cases,omitempty"` // "CHK-TC12 Title", for the screen
 
 	BaseVersion int              `json:"base_version,omitempty"`
 	Content     *api.CaseContent `json:"content,omitempty"`
@@ -293,8 +293,8 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		}
 		if version != p.BaseVersion {
 			return res, errStatus(http.StatusConflict, fmt.Sprintf(
-				"%s-%d changed after the AI wrote this proposal (it is at version %d now). Reject the proposal. The next sync makes a new one.",
-				key, p.CaseNumber, version))
+				"%s changed after the AI wrote this proposal (it is at version %d now). Reject the proposal. The next sync makes a new one.",
+				caseKey(key, p.CaseNumber), version))
 		}
 		content := *p.Content
 		summary := g.Title
@@ -412,7 +412,7 @@ func applyShared(ctx context.Context, tx pgx.Tx, key string, g suggestion, user 
 		}
 		if !ok {
 			return 0, errStatus(http.StatusConflict, fmt.Sprintf(
-				"%s-%d changed after testgem made this proposal. Reject the proposal. The next sync makes a new one.", key, use.CaseNumber))
+				"%s changed after testgem made this proposal. Reject the proposal. The next sync makes a new one.", caseKey(key, use.CaseNumber)))
 		}
 		// The steps of this case that had a screenshot that the shared step does not have.
 		var lost []string
@@ -474,8 +474,8 @@ func undoSuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, us
 		// someone saved after the AI change would lose its changes.
 		if version != g.Result.ToVersion {
 			return errStatus(http.StatusConflict, fmt.Sprintf(
-				"%s-%d has newer changes (it is at version %d now). An undo would remove them. To go back anyway, restore version %d in the case history.",
-				key, p.CaseNumber, version, g.Result.FromVersion))
+				"%s has newer changes (it is at version %d now). An undo would remove them. To go back anyway, restore version %d in the case history.",
+				caseKey(key, p.CaseNumber), version, g.Result.FromVersion))
 		}
 		var vid int64
 		if err := tx.QueryRow(ctx, `select id from case_versions where case_id = $1 and version = $2`, id, g.Result.FromVersion).Scan(&vid); err != nil {
@@ -603,14 +603,14 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 		if err != nil {
 			return err
 		}
-		head := fmt.Sprintf("New case %s-%d · %s priority", key, p.CaseNumber, c.Priority)
+		head := fmt.Sprintf("New case %s · %s priority", caseKey(key, p.CaseNumber), c.Priority)
 		if len(c.Tags) > 0 {
 			head += " · " + strings.Join(c.Tags, ", ")
 		}
 		g.Change = append([]api.ChangeLine{{Op: "ctx", Text: head}}, caseLines("add", c, key)...)
 		switch {
 		case automation == "automated":
-			g.After = fmt.Sprintf("Adds the case as Automated. Add the tag @%s-%d to the test, so that its results go to this case.", key, p.CaseNumber)
+			g.After = fmt.Sprintf("Adds the case as Automated. Add the tag %s to the test, so that its results go to this case.", caseTag(key, p.CaseNumber))
 		case p.Issue != nil:
 			g.After = fmt.Sprintf("Adds the case as Manual and links it to #%d.", p.Issue.Number)
 		default:
@@ -652,7 +652,7 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 				g.Change = append(g.Change, api.ChangeLine{Op: "add", Text: ch.New})
 			}
 		}
-		g.After = fmt.Sprintf("Updates %s-%d. The old version stays in the case history.", key, p.CaseNumber)
+		g.After = fmt.Sprintf("Updates %s. The old version stays in the case history.", caseKey(key, p.CaseNumber))
 		if g.Status == "pending" {
 			steps := append([]api.Step{}, p.Content.Steps...)
 			if err := attachShared(ctx, s.pool, projectID, steps); err != nil {
@@ -676,7 +676,7 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 			g.Change = append(g.Change, api.ChangeLine{Op: "add", Text: fmt.Sprintf("%d. %s", i+1, text)})
 		}
 		for _, u := range p.Uses {
-			g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: fmt.Sprintf("%s-%d: steps %d to %d use the shared step", key, u.CaseNumber, u.From+1, u.From+u.Count)})
+			g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: fmt.Sprintf("%s: steps %d to %d use the shared step", caseKey(key, u.CaseNumber), u.From+1, u.From+u.Count)})
 		}
 		g.After = fmt.Sprintf("%d cases will use the shared step. Each case gets a new version.", len(p.Uses))
 	}

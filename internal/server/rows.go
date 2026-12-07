@@ -273,7 +273,7 @@ Give a value for each parameter that is not a secret. For a list parameter, use 
 	if err != nil {
 		return err
 	}
-	user := fmt.Sprintf("Case %s-%d: %s\nPreconditions:\n%s\nSteps:\n%s\n%s", key, number, c.Title, pre, steps.String(), rowsForModel(c))
+	user := fmt.Sprintf("Case %s: %s\nPreconditions:\n%s\nSteps:\n%s\n%s", caseKey(key, number), c.Title, pre, steps.String(), rowsForModel(c))
 	var out aiRows
 	if err := call.ask(ctx, system, user, rowsSc, &out); err != nil {
 		return err
@@ -289,7 +289,7 @@ Give a value for each parameter that is not a secret. For a list parameter, use 
 				return err
 			}
 		}
-		logActivity(ctx, tx, &j.ProjectID, nil, fmt.Sprintf("Suggested %d data %s for %s-%d", len(rows), plural(len(rows), "row", "rows"), key, number))
+		logActivity(ctx, tx, &j.ProjectID, nil, fmt.Sprintf("Suggested %d data %s for %s", len(rows), plural(len(rows), "row", "rows"), caseKey(key, number)))
 		return nil
 	})
 }

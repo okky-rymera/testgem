@@ -14,13 +14,15 @@ const mcpInstructions = `testgem is a test management app. These tools act as th
 
 IDs:
 - A project has a short key, for example CHK. Each tool of a project takes the key as "project".
-- Cases are KEY-n (CHK-12) and shared steps are KEY-Sn (CHK-S3). The tools take the number n.
+- Cases are KEY-TCn (CHK-TC12) and shared steps are KEY-Sn (CHK-S3). The tools take the number n. Old case IDs (CHK-12) name the same case.
+- A Playwright test or a Gherkin scenario points to its case with the tag @KEY-TCn (@CHK-TC12), or @KEY-TCn:2 for data row 2.
 
 Cases:
 - get_case gives the full case with its version. save_case replaces the full content and needs "base_version": the version that get_case gave. testgem refuses the save when the case has a newer version.
 - Each save makes a new version. A save with no change makes no version. restore_case_version adds a version with old content.
 - A step has "kind": "inline" (with "action" and "expected") or "shared" (with "shared_number", a shared step).
-- An inline step can have "image": a screenshot that a person added. You cannot add or read a screenshot. A step that you send with no "image" keeps the screenshot of the old step with the same action.
+- An inline step can have "image": the screenshot of the expected screen. A step that you send with no "image" keeps the screenshot of the old step with the same action. You cannot read a screenshot.
+- To add a screenshot: get_screenshot_upload_link gives a one-time link. Send the picture file to it with the command of the answer (curl). The answer of the upload has the "id" of the screenshot. Then save the step with "image": {"id": "<that id>"}, in save_case, save_shared_step or update_folder (a setup step).
 - Parameters ("params") have a "key" and a "type": text, list (with "options") or secret. A step uses a parameter as {key}. Each data row ("rows") has "values" (parameter key to value) and a "row_key": keep the row_key of a row that exists. The case runs one time for each row.
 - To archive a case (for example a duplicate), use move_case with "archived": true.
 
@@ -144,6 +146,12 @@ var mcpTools = []mcpTool{
 	{name: "save_case", method: mPut, unscrubs: true, path: "/projects/{key}/cases/{number}", body: api.CaseSave{},
 		bodyDesc: "The full content of the case, as get_case gives it, with your changes. base_version is the version that get_case gave.",
 		desc:     "Save a case: this replaces its content and makes a new version. Send all fields; a field that you leave out becomes empty. Tester, lead or admin."},
+	{name: "get_screenshot_upload_link", method: mPost, path: "/projects/{key}/step-images/links",
+		desc: "Get a one-time link to upload one picture: the screenshot of the expected screen of a step (a step of a case, a line of a shared step, or a setup step). " +
+			"Send the file with the command of the answer (curl, with the path of your picture in place of /path/to/picture.png): a POST of a form with the field \"file\". " +
+			"The link takes one picture, until expires_at (15 minutes). PNG, JPEG, GIF or WebP of max_bytes or less. " +
+			"The upload answers with the screenshot: put {\"id\": \"<its id>\"} as the \"image\" of the step, and save the case, the shared step or the folder. " +
+			"A picture that no save uses goes away after a day. Tester, lead or admin."},
 	{name: "move_case", method: mPatch, path: "/projects/{key}/cases/{number}", body: api.CaseMove{},
 		desc: "Move a case to a folder (folder_id, or no_folder), or archive it (archived true) or take it out of the archive (archived false). Tester, lead or admin."},
 	{name: "bulk_change_cases", method: mPost, path: "/projects/{key}/cases/bulk", body: api.CaseBulk{},
@@ -348,6 +356,7 @@ var mcpNotOffered = map[string]string{
 	"DELETE /api/projects/{key}/star":     "personal settings",
 	"POST /api/projects/{key}/playwright": "the Playwright reporter sends it",
 	"POST /api/projects/{key}/runs/{number}/results/{result}/attachments": "file upload",
-	"POST /api/projects/{key}/step-images":                                "file upload",
+	"POST /api/projects/{key}/step-images":                                "file upload: get_screenshot_upload_link gives a link for it",
+	"POST /api/step-image-uploads/{token}":                                "file upload: the AI tool sends the file to the link of get_screenshot_upload_link",
 	"GET /api/projects/{key}/step-images/{id}":                            "file download",
 }

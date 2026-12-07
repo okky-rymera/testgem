@@ -50,7 +50,21 @@ func TestCaseNumbers(t *testing.T) {
 		"tag in the title":        {api.PlaywrightTest{Title: "pays @PAY-12"}, map[int][]int{12: {0}}},
 		"old key":                 {api.PlaywrightTest{Tags: []string{"@CHK-3"}}, map[int][]int{3: {0}}},
 		"key of another project":  {api.PlaywrightTest{Tags: []string{"@WEB-3"}}, map[int][]int{}},
-		"lower case is not a tag": {api.PlaywrightTest{Tags: []string{"@pay-3"}}, map[int][]int{}},
+		"lower case old form":     {api.PlaywrightTest{Tags: []string{"@pay-3"}}, map[int][]int{3: {0}}},
+		"new form":                {api.PlaywrightTest{Tags: []string{"@PAY-TC12"}}, map[int][]int{12: {0}}},
+		"new form in the title":   {api.PlaywrightTest{Title: "pays @PAY-TC12"}, map[int][]int{12: {0}}},
+		"new form lower case":     {api.PlaywrightTest{Tags: []string{"@pay-tc12"}}, map[int][]int{12: {0}}},
+		"new form mixed case":     {api.PlaywrightTest{Tags: []string{"@Pay-Tc12"}}, map[int][]int{12: {0}}},
+		"new form old key":        {api.PlaywrightTest{Tags: []string{"@CHK-TC3"}}, map[int][]int{3: {0}}},
+		"new form data row":       {api.PlaywrightTest{Tags: []string{"@PAY-TC5:2"}}, map[int][]int{5: {2}}},
+		"new form other project":  {api.PlaywrightTest{Tags: []string{"@WEB-TC3"}}, map[int][]int{}},
+		"new and old form":        {api.PlaywrightTest{Tags: []string{"@PAY-TC5:1", "@PAY-5:2"}}, map[int][]int{5: {1, 2}}},
+		"TC with no number":       {api.PlaywrightTest{Tags: []string{"@PAY-TC"}}, map[int][]int{}},
+		"email in the title":      {api.PlaywrightTest{Title: "signs in as admin@pay-3.test"}, map[int][]int{}},
+		"email upper case":        {api.PlaywrightTest{Title: "signs in as QA@PAY-TC3"}, map[int][]int{}},
+		"tag after a bracket":     {api.PlaywrightTest{Title: "pays (@PAY-TC3)"}, map[int][]int{3: {0}}},
+		"tag after _":             {api.PlaywrightTest{Title: "x_@PAY-TC3"}, map[int][]int{}},
+		"two tags, one space":     {api.PlaywrightTest{Title: "@PAY-TC1 @PAY-TC2"}, map[int][]int{1: {0}, 2: {0}}},
 		"two cases":               {api.PlaywrightTest{Tags: []string{"@PAY-1", "@PAY-2"}}, map[int][]int{1: {0}, 2: {0}}},
 		"one data row":            {api.PlaywrightTest{Tags: []string{"@PAY-5:2"}}, map[int][]int{5: {2}}},
 		"two data rows":           {api.PlaywrightTest{Tags: []string{"@PAY-5:1", "@PAY-5:2"}}, map[int][]int{5: {1, 2}}},
@@ -852,6 +866,81 @@ func TestHasTag(t *testing.T) {
 			t.Errorf("hasTag(%q) = %v", text, got)
 		}
 	}
+	// The new form, in any letter case.
+	for text, want := range map[string]bool{
+		"@WWP-TC1":            true,
+		"@wwp-tc1":            true,
+		"{ tag: '@Wwp-Tc1' }": true,
+		"@WWP-TC12":           false,
+		"@WWP-TC1:2":          true,
+		"@WWP-1":              false,
+		"я @wwp-tc1":          true,
+		"qa@wwp-tc1.test":     false,
+		"QA@WWP-TC1":          false,
+		"x_@WWP-TC1":          false,
+		"(@WWP-TC1)":          true,
+		"qa@WWP-TC1 @WWP-TC1": true,
+	} {
+		if got := hasTag(text, "@WWP-TC1"); got != want {
+			t.Errorf("hasTag(%q, @WWP-TC1) = %v", text, got)
+		}
+	}
+}
+
+func TestCaseKey(t *testing.T) {
+	if got := caseKey("WWP", 12); got != "WWP-TC12" {
+		t.Errorf("caseKey = %q", got)
+	}
+	if got := caseTag("WWP", 12); got != "@WWP-TC12" {
+		t.Errorf("caseTag = %q", got)
+	}
+	want := []string{"@PAY-TC3", "@PAY-3", "@CHK-TC3", "@CHK-3"}
+	if got := caseTags("PAY", []string{"CHK"}, 3); !reflect.DeepEqual(got, want) {
+		t.Errorf("caseTags = %v, want %v", got, want)
+	}
+}
+
+func TestKeyCandidates(t *testing.T) {
+	// A name with no letter A to Z gives no suggestion, and the screen asks for a key.
+	for _, name := range []string{"", "日本", "'", "2024", "!!!"} {
+		if got := keyCandidates(name); got != nil {
+			t.Errorf("keyCandidates(%q) = %v, want none", name, got)
+		}
+	}
+	for name, want := range map[string][]string{
+		"woocommerce wholesale price":  {"WWP", "WWP2"},
+		"WooCommerce Wholesale Prices": {"WWP", "WWP2"},
+		"Checkout Mobile":              {"CM", "CM2"},
+		"Point-of-sale":                {"POS", "POS2"},
+		"iOS App 2":                    {"IA2", "IA22"},
+		"2024 Mobile App":              {"MA", "MA2"},
+		"A B C D E F G H":              {"ABCDEF", "ABCDE2"},
+		"Checkout":                     {"CHK", "CHK2"},
+		"Ai":                           {"AI", "AI2"},
+		"X":                            {"XX", "XX2"},
+		"Café Web":                     {"CW", "CW2"},
+		"Bob's Shop":                   {"BS", "BS2"},
+		"Bob’s Shop":                   {"BS", "BS2"},
+		"Résumé Builder":               {"RB", "RB2"},
+		"École Web":                    {"EW", "EW2"},
+		"日本 Shop Web":                  {"SW", "SW2"},
+		"Résumé":                       {"RSM", "RSM2"},
+	} {
+		got := keyCandidates(name)
+		if len(got) != 9 || got[0] != want[0] || got[1] != want[1] {
+			t.Errorf("keyCandidates(%q) = %v, want %v first", name, got, want)
+		}
+		for _, k := range got {
+			if !keyRe.MatchString(k) {
+				t.Errorf("keyCandidates(%q) gives the key %q, which is not a valid key", name, k)
+			}
+		}
+	}
+	for _, name := range []string{"", "  ", "2024", "—"} {
+		if got := keyCandidates(name); got != nil {
+			t.Errorf("keyCandidates(%q) = %v, want none", name, got)
+		}
+	}
 }
 
 // A feature file as the example repository writes it.
@@ -1197,6 +1286,15 @@ test.describe('Checkout @CHK-1', () => {
 	hits := findHits("playwright", "x.spec.ts", file, codeTagRe("CHK", nil))
 	if len(hits[1]) != 1 || hits[1][0].Line != 5 || hits[1][0].Title != "a" {
 		t.Errorf("the hit of the tag on the group: %+v", hits[1])
+	}
+	// The new form and the old form, in any letter case, for the key and an old key.
+	// An email address is no tag; tags with one space between are all tags; @CHK-TC12 is not @CHK-TC1.
+	tagged := "test('a @chk-tc4', async () => {})\ntest('b', { tag: '@OLD-TC5:2' }, async () => {})\ntest('c @CHK-6', async () => {})\ntest('d @CHK-TC70x', async () => {})\n" +
+		"test('e', async ({ page }) => {\n  await page.fill('#email', 'qa@chk-tc9.test')\n})\ntest('f @CHK-TC7 @CHK-TC8 @CHK-TC12', async () => {})\n"
+	hits = findHits("playwright", "y.spec.ts", tagged, codeTagRe("CHK", []string{"OLD"}))
+	if len(hits[4]) != 1 || hits[4][0].Line != 1 || len(hits[5]) != 1 || !hits[5][0].Row || len(hits[6]) != 1 || len(hits[70]) != 1 ||
+		len(hits[7]) != 1 || len(hits[8]) != 1 || len(hits[12]) != 1 || len(hits) != 7 {
+		t.Errorf("hits of the new form: %+v", hits)
 	}
 	// A plain test stays where it is.
 	if got := firstTestIn(file, 8); got != 8 {

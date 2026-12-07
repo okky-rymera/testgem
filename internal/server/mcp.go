@@ -373,6 +373,8 @@ var plainFields = map[string]bool{
 	// Addresses that testgem or GitHub makes: a link with "[secret]" in it
 	// does not work, and the AI cannot tell which part is a secret value.
 	"url": true, "repo_url": true, "issue_url": true, "source_url": true, "api_url": true, "photo": true, "link": true,
+	// The curl command of an upload link (get_screenshot_upload_link): it holds the link.
+	"command": true,
 }
 
 // namedByUser are the fields that hold a map with keys that a person chose:
@@ -638,7 +640,7 @@ func pathParams(path string) []pathParam {
 			p.desc = "The key of the project, for example CHK. An old key of the project works too."
 		case "number":
 			p.desc = map[string]string{
-				"cases":        "The number of the case: 12 for CHK-12.",
+				"cases":        "The number of the case: 12 for CHK-TC12.",
 				"runs":         "The number of the run in the project.",
 				"shared-steps": "The number of the shared step: 3 for CHK-S3.",
 			}[before]

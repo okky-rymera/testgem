@@ -19,11 +19,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { folderPath, priorityName, resultColor, resultName, useDebounced } from '@/lib/helpers'
+import { caseId, folderPath, priorityName, resultColor, resultName, useDebounced } from '@/lib/helpers'
 
 
 const PAGE = 50
-const cols = 'grid grid-cols-[88px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
+const cols = 'grid grid-cols-[112px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
 
 type FolderDialog = { mode: 'new'; parent: number | null } | null
 
@@ -355,7 +355,7 @@ export function Cases() {
             </Empty>
           ) : (
             <div className="overflow-x-auto">
-              <div className="min-w-[920px]">
+              <div className="min-w-[944px]">
                 <div className="flex items-center border-b bg-surface-soft">
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
@@ -400,7 +400,7 @@ export function Cases() {
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
                       <Checkbox
-                        aria-label={`Select ${key}-${c.number}`}
+                        aria-label={`Select ${caseId(key, c.number)}`}
                         checked={selected.includes(c.number)}
                         onCheckedChange={(on) => select(on === true ? [...selected, c.number] : selected.filter((n) => n !== c.number))}
                       />
@@ -410,8 +410,8 @@ export function Cases() {
                     to={`/p/${key}/cases/${c.number}`}
                     className={cn(cols, 'min-h-[52px] flex-1 items-center text-[13px] [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}
                   >
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {key}-{c.number}
+                    <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                      {caseId(key, c.number)}
                     </span>
                     <span className="truncate text-sm font-medium">{c.title}</span>
                     <span className="flex flex-wrap items-center gap-1">

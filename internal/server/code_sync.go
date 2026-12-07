@@ -1,7 +1,7 @@
 package server
 
 // The sync of the test code: testgem reads the test files of the project from
-// GitHub, on the branch of the project settings. It finds the @KEY-n tags in
+// GitHub, on the branch of the project settings. It finds the @KEY-TCn tags in
 // the Playwright folders and the Gherkin folders, links each case to its
 // test, and compares the steps of the test with the steps of the case.
 
@@ -73,14 +73,17 @@ func cleanDirs(dirs []string) ([]string, error) {
 	return out, nil
 }
 
-// codeTagRe finds the tags of the cases: @KEY-n and @KEY-n:row, for the key of
-// the project and its old keys.
+// codeTagRe finds the tags of the cases: @KEY-TCn and @KEY-TCn:row, and the
+// old form @KEY-n, in any letter case, for the key of the project and its old
+// keys. A tag starts the line or comes after a character that is not a letter,
+// a digit or "_", so an email address such as qa@chk-2.test is no tag. The
+// number takes all its digits (\d+ is greedy), so @KEY-1 is not in @KEY-12.
 func codeTagRe(key string, oldKeys []string) *regexp.Regexp {
 	keys := []string{regexp.QuoteMeta(key)}
 	for _, k := range oldKeys {
 		keys = append(keys, regexp.QuoteMeta(k))
 	}
-	return regexp.MustCompile(`@(?:` + strings.Join(keys, "|") + `)-(\d+)(:\d+)?(?:[^0-9]|$)`)
+	return regexp.MustCompile(`(?i)(?:^|[^A-Z0-9_])@(?:` + strings.Join(keys, "|") + `)-(?:TC)?(\d+)(:\d+)?`)
 }
 
 // codeHit is one test with the tag of a case.
@@ -88,7 +91,7 @@ type codeHit struct {
 	Kind, Path string
 	Line       int // where the test starts (1-based)
 	Title      string
-	Row        bool // the tag has a data row (@KEY-n:2)
+	Row        bool // the tag has a data row (@KEY-TCn:2)
 }
 
 // findHits gives the tests with a tag of a case, for each case number.
@@ -338,8 +341,8 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 				}
 				places = append(places, fmt.Sprintf("%s:%d", h.Path, h.Line))
 			}
-			warning = fmt.Sprintf("The tag @%s-%d is in %d tests: %s. testgem shows the test in %s:%d. Keep the tag in one test.",
-				key, c.Number, len(hs), strings.Join(places, ", "), pick.Path, pick.Line)
+			warning = fmt.Sprintf("The tag of %s is in %d tests: %s. testgem shows the test in %s:%d. Keep the tag in one test.",
+				caseKey(key, c.Number), len(hs), strings.Join(places, ", "), pick.Path, pick.Line)
 		}
 		if c.Automation == "automated" && c.File == pick.Path && c.Line == pick.Line && c.Title == pick.Title && c.Kind == pick.Kind && c.Warning == warning {
 			continue
@@ -408,10 +411,7 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		if text == "" {
 			continue // GitHub did not answer for this file; try at the next sync
 		}
-		tags := []string{fmt.Sprintf("@%s-%d", key, c.Number)}
-		for _, k := range oldKeys {
-			tags = append(tags, fmt.Sprintf("@%s-%d", k, c.Number))
-		}
+		tags := caseTags(key, oldKeys, c.Number)
 		kind := codeKind(c.File)
 		var line int
 		var code string
@@ -586,7 +586,7 @@ func (s *Server) testGone(ctx context.Context, projectID int64, key string, c li
 		projectID, c.Number, c.File, c.ID).Scan(&rejected); err != nil || rejected {
 		return false, err
 	}
-	title := fmt.Sprintf("The test of %s-%d is not in the code any more", key, c.Number)
+	title := fmt.Sprintf("The test of %s is not in the code any more", caseKey(key, c.Number))
 	return true, s.addSuggestion(ctx, projectID, "drift", title, why, c.File, "", "", nil, sugPayload{Type: "deleted", CaseNumber: c.Number, File: c.File})
 }
 

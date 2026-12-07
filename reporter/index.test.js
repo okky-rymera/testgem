@@ -250,7 +250,7 @@ test('the last line says how many tests have no tag', async () => {
   process.env.CI = 'true'
   answer.body = { run: 9, linked: 3, unlinked: 2, results: {} }
   await run([fakeTest()])
-  assert.deepEqual(logs, [`testgem: 3 cases updated in ${url()}/p/CHK/runs/9 · 2 tests have no @CHK-n tag`])
+  assert.deepEqual(logs, [`testgem: 3 cases updated in ${url()}/p/CHK/runs/9 · 2 tests have no @CHK-TCn tag`])
 })
 
 test('when testgem refuses the report, the reporter prints the reason and does not throw', async () => {
@@ -287,11 +287,11 @@ test('the files of a failed test go to the result of its case, or of its data ro
   process.env.CI = 'true'
   answer.body = { run: 7, linked: 2, unlinked: 0, results: { 1: 11, '1:1': 11, '1:2': 12, 5: 50 } }
   await run([
-    failedWithFile(['@CHK-1:2'], { fileName: 'a.png' }), // data row 2 of CHK-1
-    failedWithFile(['@CHK-5:9'], { fileName: 'b.png', title: 'row that is not there' }), // CHK-5 has no row 9: the case gets the file
-    failedWithFile(['@WEB-1'], { fileName: 'c.png', title: 'other project' }), // the tag of another project
+    failedWithFile(['@CHK-TC1:2'], { fileName: 'a.png' }), // data row 2 of CHK-TC1
+    failedWithFile(['@chk-tc5:9'], { fileName: 'b.png', title: 'row that is not there' }), // CHK-TC5 has no row 9: the case gets the file; any letter case
+    failedWithFile(['@WEB-TC1'], { fileName: 'c.png', title: 'other project' }), // the tag of another project
     failedWithFile(['@CHK-77'], { fileName: 'd.png', title: 'no such case' }), // testgem gave no result for it
-    failedWithFile([], { fileName: 'e.png', title: 'tag in the title @CHK-1' }),
+    failedWithFile([], { fileName: 'e.png', title: 'tag in the title @CHK-1' }), // the old form
   ])
   const uploads = requests.filter((r) => r.url.includes('/attachments'))
   assert.deepEqual(uploads.map((r) => r.url), [
@@ -330,4 +330,32 @@ test('the files of a passed test are not sent, and "attachments: off" sends no f
   requests.length = 0
   await run([failedWithFile(['@CHK-1'])], { options: { attachments: 'off' } })
   assert.equal(requests.length, 1) // the report only
+})
+
+test('after a key change, the files of a test with the tag of the new key or the old key still go up', async () => {
+  process.env.CI = 'true'
+  // The project was CHK and is NEW now; the setting still says "chk". testgem names both keys.
+  answer.body = { run: 7, linked: 2, unlinked: 0, keys: ['NEW', 'CHK'], results: { 4: 40, 5: 50 } }
+  await run([
+    failedWithFile(['@NEW-TC4'], { fileName: 'a.png' }), // the new key
+    failedWithFile(['@chk-tc5'], { fileName: 'b.png', title: 'old key' }), // the old key
+    failedWithFile(['@WEB-TC4'], { fileName: 'c.png', title: 'other project' }),
+  ])
+  assert.deepEqual(requests.filter((r) => r.url.includes('/attachments')).map((r) => r.url), [
+    '/api/projects/CHK/runs/7/results/40/attachments',
+    '/api/projects/CHK/runs/7/results/50/attachments',
+  ])
+})
+
+test('an email address in a title or a tag is not the tag of a case', async () => {
+  process.env.CI = 'true'
+  answer.body = { run: 7, linked: 1, unlinked: 0, results: { 3: 30 } }
+  await run([
+    failedWithFile([], { fileName: 'a.png', title: 'signs in as qa@chk-tc3.test' }),
+    failedWithFile([], { fileName: 'b.png', title: 'signs in as QA@CHK-3' }),
+    failedWithFile([], { fileName: 'c.png', title: 'pays (@CHK-TC3)' }), // a bracket before the "@" is fine
+  ])
+  assert.deepEqual(requests.filter((r) => r.url.includes('/attachments')).map((r) => r.url), [
+    '/api/projects/CHK/runs/7/results/30/attachments',
+  ])
 })

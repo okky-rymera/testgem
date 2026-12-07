@@ -417,7 +417,7 @@ func TestConvertSharedStepInFolderKeepsRowValues(t *testing.T) {
 
 	path := fmt.Sprintf("/api/projects/CHK/shared-steps/%d/inline", card.Number)
 	var e struct{ Error string }
-	if got := a.do("POST", path, nil, &e); got != 409 || !strings.Contains(e.Error, "{card} is test data in CHK-1 but not in CHK-2") ||
+	if got := a.do("POST", path, nil, &e); got != 409 || !strings.Contains(e.Error, "{card} is test data in CHK-TC1 but not in CHK-TC2") ||
 		!strings.Contains(e.Error, "Checkout") {
 		t.Fatalf("a {name} that only some cases have must stop the convert: %d %q", got, e.Error)
 	}

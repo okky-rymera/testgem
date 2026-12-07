@@ -8,6 +8,7 @@ import type { CaseCode, CodeRow, CodeStep } from '@/api/types'
 import { Pill } from '@/components/case-bits'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { caseId } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 const kindName: Record<string, string> = { playwright: 'Playwright', gherkin: 'Gherkin' }
@@ -255,7 +256,7 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
   const [diffOpen, setDiffOpen] = useState(false)
   // null: the default (closed when the test has steps to show).
   const [codeOpen, setCodeOpen] = useState<boolean | null>(null)
-  const tag = `@${props.projectKey}-${props.number}`
+  const tag = `@${caseId(props.projectKey, props.number)}`
 
   if (code.isPending) return <p className="text-sm text-muted-foreground">Loading…</p>
   if (code.isError) return <p className="text-sm text-red">{errorText(code.error)}</p>

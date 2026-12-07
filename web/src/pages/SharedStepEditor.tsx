@@ -27,7 +27,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, applyChange, folderPath, resultColor, resultName } from '@/lib/helpers'
+import { ago, applyChange, caseId, folderPath, resultColor, resultName } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 import { GrowText, IconButton, ImageView } from './case-editor/Steps'
@@ -634,7 +634,7 @@ function UsedIn(props: { projectKey: string; projectName: string; shared: Shared
   const usage = useSharedUsage(key, props.shared.number)
   const [text, setText] = useState('')
   const [all, setAll] = useState(false)
-  const rows = (usage.data ?? []).filter((c) => text === '' || `${key}-${c.number} ${c.title}`.toLowerCase().includes(text.toLowerCase()))
+  const rows = (usage.data ?? []).filter((c) => text === '' || `${caseId(key, c.number)} ${key}-${c.number} ${c.title}`.toLowerCase().includes(text.toLowerCase()))
   const shown = all ? rows : rows.slice(0, usedPage)
   if (usage.isError) return <p className="text-sm text-red">{errorText(usage.error)}</p>
   if (usage.data?.length === 0)
@@ -659,8 +659,8 @@ function UsedIn(props: { projectKey: string; projectName: string; shared: Shared
           <tbody>
             {shown.map((c) => (
               <tr key={c.number} className="border-b border-line-soft last:border-b-0 [&>td]:px-3 [&>td]:py-2.5">
-                <td className="font-mono text-xs text-muted-foreground">
-                  {key}-{c.number}
+                <td className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                  {caseId(key, c.number)}
                 </td>
                 <td>
                   <Link to={`/p/${key}/cases/${c.number}`} className="hover:underline">

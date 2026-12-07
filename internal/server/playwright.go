@@ -15,9 +15,13 @@ import (
 	"github.com/testgem/testgem/internal/api"
 )
 
-// A Playwright test points to its case with a tag like @CHK-128. For a case
-// with data rows, @CHK-128:2 points to data row 2.
-var caseTagRe = regexp.MustCompile(`@([A-Z][A-Z0-9]{1,5})-(\d+)(?::(\d+))?\b`)
+// A Playwright test points to its case with a tag like @CHK-TC128. For a case
+// with data rows, @CHK-TC128:2 points to data row 2. The old form @CHK-128
+// still works, and the letter case does not count (@chk-tc128): a tag that
+// does not match would lose its results with no word. A tag starts the text or
+// comes after a character that is not a letter, a digit or "_" (a space, a
+// quote, a bracket), so an email address such as qa@shop-2.test is no tag.
+var caseTagRe = regexp.MustCompile(`(?i)(?:^|[^A-Z0-9_])@([A-Z][A-Z0-9]{1,5})-(?:TC)?(\d+)(?::(\d+))?\b`)
 
 // caseNumbers finds the cases of this project that a test points to, in its
 // tags and in its title. An old project key works too. The value is the data
@@ -28,7 +32,7 @@ func caseNumbers(t api.PlaywrightTest, keys []string) map[int][]int {
 	for _, text := range append(slices.Clone(t.Tags), t.Title) {
 		for _, m := range caseTagRe.FindAllStringSubmatch(text, -1) {
 			n, err := strconv.Atoi(m[2])
-			if err != nil || !slices.Contains(keys, m[1]) {
+			if err != nil || !slices.Contains(keys, strings.ToUpper(m[1])) {
 				continue
 			}
 			row, _ := strconv.Atoi(m[3])
@@ -136,7 +140,7 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 	in.Tests = cleanTests(in.Tests)
 	keys := append([]string{p.Key}, p.OldKeys...)
 
-	var out api.PlaywrightReceipt
+	out := api.PlaywrightReceipt{Keys: keys}
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		// The lock makes the shards of one job wait for each other.
@@ -278,7 +282,7 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			for _, res := range results {
-				// A test with a row number (@KEY-n:2) reports for that row.
+				// A test with a row number (@KEY-TCn:2) reports for that row.
 				// A test with no row number, or with a row that the case does
 				// not have, reports for each row.
 				fresh := []api.PlaywrightTest{}

@@ -733,8 +733,17 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "u.name ilike "+arg("%"+likeEscape(find.Owner)+"%"))
 	}
 	if text := find.Text; text != "" {
-		// "CHK-128" or "128" finds the case with that number.
-		num := strings.TrimPrefix(strings.ToUpper(text), p.Key+"-")
+		// "CHK-TC128", "TC128", "128", the tag "@CHK-TC128" and the old form
+		// "CHK-128" find the case with that number, in any letter case, with
+		// the key of the project or an old key.
+		num := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(text)), "@")
+		for _, k := range append([]string{p.Key}, p.OldKeys...) {
+			if rest, ok := strings.CutPrefix(num, k+"-"); ok {
+				num = rest
+				break
+			}
+		}
+		num = strings.TrimPrefix(num, "TC")
 		if n, err := strconv.Atoi(num); err == nil {
 			where = append(where, "(c.number = "+arg(n)+" or v.title ilike "+arg("%"+likeEscape(text)+"%")+")")
 		} else {
@@ -839,7 +848,7 @@ func (s *Server) duplicateCase(w http.ResponseWriter, r *http.Request) {
 			p.ID, number, folderID, currentUser(r).ID).Scan(&id); err != nil {
 			return err
 		}
-		return insertVersion(ctx, tx, id, 1, content, sharedIDs, userEdit(currentUser(r).ID, fmt.Sprintf("Copied from %s-%d", p.Key, caseNumber(r))))
+		return insertVersion(ctx, tx, id, 1, content, sharedIDs, userEdit(currentUser(r).ID, "Copied from "+caseKey(p.Key, caseNumber(r))))
 	})
 	if err != nil {
 		respondErr(w, r, err)
@@ -1338,7 +1347,7 @@ func acceptRestoredDraft(ctx context.Context, tx pgx.Tx, projectID, caseID int64
 	if err := tx.QueryRow(ctx, `select key from projects where id = $1`, projectID).Scan(&key); err != nil {
 		return err
 	}
-	logActivity(ctx, tx, &projectID, &user, fmt.Sprintf("Accepted the AI draft %s-%d: took it out of the archive", key, number))
+	logActivity(ctx, tx, &projectID, &user, fmt.Sprintf("Accepted the AI draft %s: took it out of the archive", caseKey(key, number)))
 	return nil
 }
 

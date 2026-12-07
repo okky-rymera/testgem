@@ -7,7 +7,7 @@ import { Pill } from '@/components/case-bits'
 import { RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { ago, passRate, resultName, resultPill } from '@/lib/helpers'
+import { ago, caseId, passRate, resultName, resultPill } from '@/lib/helpers'
 import { toast } from 'sonner'
 
 export function AutomationPage() {
@@ -165,8 +165,8 @@ export function AutomationPage() {
                     {a.quarantined.map((c) => (
                       <li key={c.number} className="flex flex-wrap items-center gap-2 text-[13px]">
                         <Link to={`/p/${key}/cases/${c.number}`} className="font-medium hover:underline">
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {key}-{c.number}
+                          <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                            {caseId(key, c.number)}
                           </span>{' '}
                           {c.title}
                         </Link>
@@ -177,9 +177,9 @@ export function AutomationPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            aria-label={`Take ${key}-${c.number} out of quarantine`}
+                            aria-label={`Take ${caseId(key, c.number)} out of quarantine`}
                             disabled={quarantine.isPending}
-                            onClick={() => quarantine.mutate({ number: c.number, on: false }, { onSuccess: () => toast.success(`${key}-${c.number} counts again`), onError: (err) => toast.error(errorText(err)) })}
+                            onClick={() => quarantine.mutate({ number: c.number, on: false }, { onSuccess: () => toast.success(`${caseId(key, c.number)} counts again`), onError: (err) => toast.error(errorText(err)) })}
                           >
                             Take out
                           </Button>
@@ -200,7 +200,7 @@ export function AutomationPage() {
             <div className="flex flex-col gap-1">
               <h2 className="font-display text-xl font-semibold">In code, no case</h2>
               <p className="text-[13px] text-muted-foreground">
-                Playwright ran these tests, but they have no <span className="font-mono">@{key}-n</span> tag. Add the tag of a test case, and the next run links them.
+                Playwright ran these tests, but they have no <span className="font-mono">@{key}-TCn</span> tag. Add the tag of a test case, and the next run links them.
               </p>
             </div>
             <ul className="flex flex-col overflow-hidden rounded-xl border">
@@ -246,7 +246,7 @@ export function AutomationPage() {
               </p>
             </Step>
             <Step n={4} title="Link each test to its test case with a tag">
-              <Code>{`test('pays with a saved card', { tag: '@${key}-1' }, async ({ page }) => {\n  // …\n})`}</Code>
+              <Code>{`test('pays with a saved card', { tag: '@${caseId(key, 1)}' }, async ({ page }) => {\n  // …\n})`}</Code>
               <p className="text-[13px] text-muted-foreground">Shards of one CI job go in one run. The run closes when the last shard reports.</p>
             </Step>
           </ol>
@@ -294,8 +294,8 @@ function ReadyToAutomate({ projectKey }: { projectKey: string }) {
           {r.ready.map((c) => (
             <li key={c.number} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-line-soft px-4 py-2.5 text-sm last:border-b-0">
               <Link to={`/p/${projectKey}/cases/${c.number}`} className="font-medium hover:underline">
-                <span className="font-mono text-xs text-muted-foreground">
-                  {projectKey}-{c.number}
+                <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+                  {caseId(projectKey, c.number)}
                 </span>{' '}
                 {c.title}
               </Link>

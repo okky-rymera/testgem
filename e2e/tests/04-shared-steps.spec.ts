@@ -58,7 +58,7 @@ test('a shared step is written one time, used in a case, and a change reaches th
   await expect(page).toHaveURL(/\/p\/SHR\/shared\/1$/)
   await page.getByRole('tab', { name: 'Used in · 1' }).click()
   const used = page.getByRole('table', { name: 'Cases that use this shared step' })
-  await expect(used.getByRole('row', { name: /SHR-1 Pay with a saved card/ })).toContainText('Not run')
+  await expect(used.getByRole('row', { name: /SHR-TC1 Pay with a saved card/ })).toContainText('Not run')
   // The list page has a row for each shared step.
   await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Shared steps' }).click()
   const row = page.getByRole('link', { name: /^SHR-S1\b/ })

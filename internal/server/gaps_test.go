@@ -1384,7 +1384,7 @@ func TestQuarantine(t *testing.T) {
 	}
 	var page api.AuditPage
 	a.must(200, "GET", "/api/admin/audit?actor=ai&q=quarantine", nil, &page)
-	if len(page.Entries) != 1 || page.Entries[0].Text != "Put CHK-2 in quarantine: it is flaky" {
+	if len(page.Entries) != 1 || page.Entries[0].Text != "Put CHK-TC2 in quarantine: it is flaky" {
 		t.Fatalf("audit log: %+v", page.Entries)
 	}
 }

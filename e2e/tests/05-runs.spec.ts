@@ -147,7 +147,7 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
 
   // ---- Case 1: pass, with a mark on a step ----
   await expect(openCase(page)).toHaveText('Pay with a saved card')
-  await expect(page.getByText('RUN-1 · version 1 · High priority · 1 of 4')).toBeVisible()
+  await expect(page.getByText('RUN-TC1 · version 1 · High priority · 1 of 4')).toBeVisible()
   // The tester marks each precondition. One that is not met offers "Mark … blocked".
   const pre = page.getByRole('region', { name: 'Preconditions' })
   await expect(pre.getByText('0 of 1 met')).toBeVisible()
@@ -219,10 +219,10 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
   const report = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Failures, grouped by cause' }) })
   await expect(report).toContainText('No cause yet')
   await expect(report).toContainText('2 failures')
-  await expect(report.getByRole('button', { name: /RUN-4 Pay with a card · row 2/ })).toBeVisible()
+  await expect(report.getByRole('button', { name: /RUN-TC4 Pay with a card · row 2/ })).toBeVisible()
 
   // A person sets the cause of a failure. "Environment" does not count against the rule.
-  await report.getByRole('button', { name: /RUN-2 Pay with a gift card/ }).click()
+  await report.getByRole('button', { name: /RUN-TC2 Pay with a gift card/ }).click()
   await expect(openCase(page)).toHaveText('Pay with a gift card')
   await page.getByLabel('Cause of the failure').click()
   await page.getByRole('option', { name: 'Environment' }).click()
@@ -269,9 +269,9 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
 
   // ---- The case list and the overview show the results ----
   await page.goto('/p/RUN/cases')
-  await expect(page.getByRole('link', { name: /^RUN-2\b/ }).getByRole('img')).toHaveAccessibleName('Last 2 runs, oldest first: Failed, Passed')
-  await expect(page.getByRole('link', { name: /^RUN-1\b/ }).getByRole('img')).toHaveAccessibleName('Last 1 runs, oldest first: Passed')
-  await expect(page.getByRole('link', { name: /^RUN-5\b/ })).toContainText('Not run yet')
+  await expect(page.getByRole('link', { name: /^RUN-TC2\b/ }).getByRole('img')).toHaveAccessibleName('Last 2 runs, oldest first: Failed, Passed')
+  await expect(page.getByRole('link', { name: /^RUN-TC1\b/ }).getByRole('img')).toHaveAccessibleName('Last 1 runs, oldest first: Passed')
+  await expect(page.getByRole('link', { name: /^RUN-TC5\b/ })).toContainText('Not run yet')
 
   await page.goto('/p/RUN')
   await expect(page.getByRole('heading', { name: 'Latest run of each type' })).toBeVisible()
@@ -348,14 +348,14 @@ test('an open run keeps the case as it was when the run started', async ({ page 
   await page.goto('/p/RCP/runs/1')
   await expect(openCase(page)).toHaveText('Pay with a saved card')
   await expect(page.getByText('Select Pay now.')).toBeVisible()
-  await expect(page.getByText(/RCP-1 · version 1 ·/)).toBeVisible()
+  await expect(page.getByText(/RCP-TC1 · version 1 ·/)).toBeVisible()
 
   // A new run gets the new version.
   await startRun('RCP', [1])
   await page.goto('/p/RCP/runs/2')
   await expect(openCase(page)).toHaveText('Pay with a saved card (new)')
   await expect(page.getByText('Select the new Pay button.')).toBeVisible()
-  await expect(page.getByText(/RCP-1 · version 2 ·/)).toBeVisible()
+  await expect(page.getByText(/RCP-TC1 · version 2 ·/)).toBeVisible()
 })
 
 test('a run with cases picked by hand is split between two testers', async ({ page }) => {
@@ -371,10 +371,10 @@ test('a run with cases picked by hand is split between two testers', async ({ pa
   await expect(dialog.getByRole('button', { name: 'Start run' })).toBeDisabled()
   await dialog.getByLabel('Search cases').fill('gamma')
   await expect(dialog.getByRole('checkbox', { name: /Alpha case/ })).toBeHidden()
-  await dialog.getByRole('checkbox', { name: /PICK-3 Gamma case/ }).click()
+  await dialog.getByRole('checkbox', { name: /PICK-TC3 Gamma case/ }).click()
   await dialog.getByLabel('Search cases').fill('')
-  await dialog.getByRole('checkbox', { name: /PICK-1 Alpha case/ }).click()
-  await dialog.getByRole('checkbox', { name: /PICK-2 Beta case/ }).click()
+  await dialog.getByRole('checkbox', { name: /PICK-TC1 Alpha case/ }).click()
+  await dialog.getByRole('checkbox', { name: /PICK-TC2 Beta case/ }).click()
   await expect(dialog.getByText('3 cases', { exact: true })).toBeVisible()
   await dialog.getByRole('checkbox', { name: 'Maya Admin' }).click()
   await dialog.getByRole('checkbox', { name: 'Tom Tester' }).click()
@@ -785,8 +785,8 @@ test('a closed run shows the trend of its run type, and prints as a report', asy
   await page.emulateMedia({ media: 'print' })
   await expect(mainMenu(page)).toBeHidden()
   await expect(page.getByRole('button', { name: 'Export PDF' })).toBeHidden()
-  await expect(all.getByRole('row', { name: /TRD-1 Alpha case Passed/ })).toBeVisible()
-  await expect(all.getByRole('row', { name: /TRD-2 Beta case Failed The page stayed empty\./ })).toBeVisible()
+  await expect(all.getByRole('row', { name: /TRD-TC1 Alpha case Passed/ })).toBeVisible()
+  await expect(all.getByRole('row', { name: /TRD-TC2 Beta case Failed The page stayed empty\./ })).toBeVisible()
   await expect(page.getByText('The pass rule is not met.')).toBeVisible()
   // The browser makes the PDF. It has the report in it.
   const pdf = await page.pdf()

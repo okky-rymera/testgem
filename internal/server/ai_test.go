@@ -549,7 +549,7 @@ func TestGitHub(t *testing.T) {
 	a.srv.WorkAll(ctx)
 	// The test with no tag gets a draft case. The AI saw its code.
 	in := a.inbox(t, "CHK", "")
-	if len(in.Items) != 1 || in.Items[0].Kind != "drift" || !strings.Contains(in.Items[0].After, "@CHK-2") {
+	if len(in.Items) != 1 || in.Items[0].Kind != "drift" || !strings.Contains(in.Items[0].After, "Add the tag @CHK-TC2 to the test") {
 		t.Fatalf("draft for the test with no case: %+v", in.Items)
 	}
 	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", in.Items[0].ID), nil, nil)

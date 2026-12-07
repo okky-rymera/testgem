@@ -241,8 +241,8 @@ func folderWriteOutParams(ctx context.Context, tx pgx.Tx, key string, folderID i
 			keep = append(keep, api.Param{Key: prm.Key})
 		case prm.Type != api.ParamSecret && prm.Default != "":
 			return nil, errStatus(http.StatusConflict, fmt.Sprintf(
-				"The folder %s uses this shared step, and {%s} is test data in %s-%d but not in %s-%d. One text in the folder cannot be right for both. Add %s to the test data of %s-%d, or change the setup steps of the folder first.",
-				folderName, prm.Key, key, cases[with-1].number, key, cases[without-1].number, prm.Key, key, cases[without-1].number))
+				"The folder %s uses this shared step, and {%s} is test data in %s but not in %s. One text in the folder cannot be right for both. Add %s to the test data of %s, or change the setup steps of the folder first.",
+				folderName, prm.Key, caseKey(key, cases[with-1].number), caseKey(key, cases[without-1].number), prm.Key, caseKey(key, cases[without-1].number)))
 		}
 	}
 	return keep, nil

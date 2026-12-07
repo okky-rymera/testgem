@@ -737,7 +737,7 @@ func (s *Server) similarCases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if vec == nil {
-			respondErr(w, r, errStatus(http.StatusConflict, fmt.Sprintf("%s-%d has no embedding yet. testgem makes it in a few minutes.", p.Key, number)))
+			respondErr(w, r, errStatus(http.StatusConflict, caseKey(p.Key, number)+" has no embedding yet. testgem makes it in a few minutes."))
 			return
 		}
 	} else {

@@ -370,7 +370,7 @@ test('a member chooses the dark appearance and a time zone in "Your settings"', 
   // The choice is saved for the member: it is there after a reload, on each page.
   await dara.goto('/p/DARK/cases')
   await expect(html).toHaveClass(/dark/)
-  await expect(dara.getByRole('link', { name: /^DARK-1/ })).toBeVisible()
+  await expect(dara.getByRole('link', { name: /^DARK-TC1/ })).toBeVisible()
   await dara.goto('/p/DARK/cases/1')
   await expect(dara.getByLabel('Title')).toHaveValue('Pay with a saved card')
   await dara.goto('/help/playwright')

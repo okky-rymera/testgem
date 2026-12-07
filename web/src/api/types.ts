@@ -367,6 +367,21 @@ export interface StepImage {
   size: number /* int64 */;
 }
 /**
+ * StepImageLink is a one-time address that takes one step screenshot with no
+ * sign-in, for an AI tool that connects over MCP. A POST of a form with the
+ * field "file" to URL gives the StepImage. The link works one time, until
+ * ExpiresAt, for the member and the project that asked for it.
+ */
+export interface StepImageLink {
+  url: string;
+  expires_at: string;
+  max_bytes: number /* int64 */;
+  /**
+   * Command is a curl command that sends a picture to URL.
+   */
+  command: string;
+}
+/**
  * Precondition is a state that must be true before step 1, in one line. Steps
  * are optional setup steps: how a tester makes it true.
  */
@@ -1112,7 +1127,7 @@ export interface PlaywrightTest {
   title: string; // "checkout.spec.ts › pays with a saved card"
   file: string;
   line: number /* int */;
-  tags: string[]; // "@CHK-128", or "@CHK-128:2" for data row 2 of the case
+  tags: string[]; // "@CHK-TC128", or "@CHK-TC128:2" for data row 2 of the case (the old form "@CHK-128" works too)
   browser: string; // the Playwright project name
   status: string; // passed | failed | skipped | flaky
   duration_ms: number /* int */;
@@ -1130,6 +1145,12 @@ export interface PlaywrightReceipt {
   linked: number /* int */;
   unlinked: number /* int */;
   closed: boolean; // all shards reported, the run is judged
+  /**
+   * Keys are the key of the project and its old keys, upper case. A tag
+   * with any of them points to a case of the project, so the reporter
+   * uses them to find the result of a test for its files.
+   */
+  keys: string[];
 }
 /**
  * Automation is the Playwright view of a project.

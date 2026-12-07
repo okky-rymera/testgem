@@ -27,7 +27,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { keyStatus, roleName, useDebounced } from '@/lib/helpers'
+import { caseId, keyStatus, roleName, useDebounced } from '@/lib/helpers'
 
 import { RunTypes } from './RunTypes'
 
@@ -101,8 +101,8 @@ function Settings({ project }: { project: Project }) {
             label="Key"
             hint={
               <>
-                Used in every ID: <span className="font-mono">{project.key}-1</span>, <span className="font-mono">{project.key}-S1</span>,{' '}
-                <span className="font-mono">@{project.key}-1</span>.
+                Used in every ID: <span className="font-mono">{caseId(project.key, 1)}</span>, <span className="font-mono">{project.key}-S1</span>,{' '}
+                <span className="font-mono">@{caseId(project.key, 1)}</span>.
                 {project.old_keys.length > 0 && <> Old keys still accepted: {project.old_keys.join(', ')}.</>}
               </>
             }
@@ -349,7 +349,7 @@ function TestCode({ project, readOnly }: { project: Project; readOnly: boolean }
         </h2>
         <p className="text-[13px] text-ink-soft">
           testgem reads these folders of the repository at each sync. A test with the tag of a case (for example{' '}
-          <span className="font-mono">@{project.key}-12</span>) is linked to that case, and the case becomes automated.
+          <span className="font-mono">@{caseId(project.key, 12)}</span>) is linked to that case, and the case becomes automated.
         </p>
       </div>
       <Field id="cbranch" label="Branch (optional)" hint="The branch with the tests. Empty: the default branch of the repository. “AI picks cases” reads this branch too.">
@@ -447,8 +447,8 @@ function ChangeKeyDialog(props: { project: Project; onClose: () => void; onChang
           <DialogHeader>
             <DialogTitle>Change the key of {project.name}</DialogTitle>
             <DialogDescription>
-              All {project.case_count} test cases and the shared steps get the new key: {project.key}-1 becomes {status.ok ? key : 'NEW'}-1. Old IDs keep working, so
-              links and @{project.key}-1 tags in your Playwright tests don't break.
+              All {project.case_count} test cases and the shared steps get the new key: {caseId(project.key, 1)} becomes {caseId(status.ok ? key : 'NEW', 1)}. Old IDs keep working, so
+              links and @{caseId(project.key, 1)} tags in your Playwright tests don't break.
             </DialogDescription>
           </DialogHeader>
           <Field id="newkey" label="New key" error={error} hint={<span className={status.ok ? 'text-green' : undefined}>{status.text}</span>}>
