@@ -47,16 +47,28 @@ test('a shared step is written one time, used in a case, and a change reaches th
   await expect(picker.getByRole('region', { name: 'Steps of SHR-S1' })).toContainText('Open the sign-in page.')
   await picker.getByRole('button', { name: 'Insert shared step' }).click()
   await expect(picker).toBeHidden()
-  // The new row shows the lines of the shared step before the save.
-  await expect(page.getByRole('group', { name: 'Step 2' })).toContainText('SHR-S1 · version 1')
-  await expect(page.getByRole('group', { name: 'Step 2' })).toContainText('Open the sign-in page. → The form shows.')
+  // The new row shows the title, the ID and the count of the lines, closed, with no version.
+  const row2 = page.getByRole('group', { name: 'Step 2' })
+  const toggle2 = row2.getByRole('button', { name: '2 steps of SHR-S1' })
+  await expect(row2.getByRole('link', { name: 'Sign in' })).toBeVisible()
+  await expect(row2).toContainText('SHR-S1')
+  await expect(row2).not.toContainText('version')
+  await expect(toggle2).toHaveAttribute('aria-expanded', 'false')
+  await expect(row2.getByText('Open the sign-in page.')).toBeHidden()
+  // The toggle opens the lines of the shared step before the save, and closes them again.
+  await toggle2.click()
+  await expect(toggle2).toHaveAttribute('aria-expanded', 'true')
+  await expect(row2).toContainText('Open the sign-in page. → The form shows.')
+  await toggle2.click()
+  await expect(row2.getByText('Open the sign-in page.')).toBeHidden()
   await page.getByRole('button', { name: 'Move step 2 up' }).click()
   await page.getByRole('button', { name: 'Save as version 2' }).click()
   await expect(page.getByText('Saved as version 2')).toBeVisible()
   // The case shows the steps of the shared step, written out.
   const steps = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Steps', exact: true }) })
   await expect(steps.getByRole('link', { name: 'Sign in' })).toBeVisible()
-  await expect(steps).toContainText('SHR-S1 · version 1')
+  await expect(steps.getByText('Open the sign-in page.')).toBeHidden()
+  await steps.getByRole('button', { name: '2 steps of SHR-S1' }).click()
   await expect(steps).toContainText('Open the sign-in page. → The form shows.')
   await expect(page.getByLabel('Step 2 action')).toHaveValue('Select Pay now.')
 
@@ -87,8 +99,8 @@ test('a shared step is written one time, used in a case, and a change reaches th
   // The case shows the new text, with no edit of the case.
   await page.getByRole('tab', { name: 'Used in · 1' }).click()
   await used.getByRole('link', { name: 'Pay with a saved card' }).click()
+  await page.getByRole('button', { name: '2 steps of SHR-S1' }).click()
   await expect(page.getByText('Open the new sign-in page. → The form shows.')).toBeVisible()
-  await expect(page.getByText('SHR-S1 · version 2')).toBeVisible()
   // The history of the case shows the change of the shared step, but it is not a version of the case.
   await page.getByRole('tab', { name: 'History · 2' }).click()
   const line = page.getByRole('listitem').filter({ hasText: 'Shared step SHR-S1 changed, and this case changed with it' })
@@ -99,6 +111,49 @@ test('a shared step is written one time, used in a case, and a change reaches th
   await line.getByRole('link', { name: 'Open the history of SHR-S1' }).click()
   await expect(page).toHaveURL(/\/p\/SHR\/shared\/1\?tab=history$/)
   await expect(page.getByRole('tab', { name: 'History · 2' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('each shared step row opens on its own, also with the same shared step two times', async ({ page }) => {
+  await api.project('Shared Rows', 'SRW')
+  const shared = await api.call<T.SharedStep>('POST', '/projects/SRW/shared-steps', {
+    title: 'Sign in',
+    owner_id: null,
+    folder_id: null,
+    steps: [{ action: 'Open the sign-in page.', expected: 'The form shows.' }],
+    params: [],
+  })
+  await api.newCase('SRW', 'Sign in two times', [], {
+    steps: [
+      { kind: 'shared', shared_number: shared.number },
+      { kind: 'inline', action: 'Sign out.', expected: 'The sign-in page shows.' },
+      { kind: 'shared', shared_number: shared.number },
+    ],
+  })
+  await page.goto('/p/SRW/cases/1')
+  const row = (n: number) => page.getByRole('group', { name: `Step ${n}` })
+  const toggle = (n: number) => row(n).getByRole('button', { name: '1 step of SRW-S1' })
+
+  // The closed toggle names a list that is in the page, hidden.
+  const controls = await toggle(1).getAttribute('aria-controls')
+  await expect(page.locator(`[id="${controls}"]`)).toBeHidden()
+  await expect(page.locator(`[id="${controls}"]`)).toHaveCount(1)
+
+  // Open the first copy only.
+  await toggle(1).click()
+  await expect(toggle(1)).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator(`[id="${controls}"]`)).toBeVisible()
+  await expect(toggle(3)).toHaveAttribute('aria-expanded', 'false')
+
+  // A move takes the open state with the step.
+  await page.getByRole('button', { name: 'Move step 1 down' }).click()
+  await expect(toggle(1)).toHaveCount(0)
+  await expect(toggle(2)).toHaveAttribute('aria-expanded', 'true')
+  await expect(toggle(3)).toHaveAttribute('aria-expanded', 'false')
+
+  // A delete of the open copy does not open the other copy.
+  await page.getByRole('button', { name: 'Delete step 2' }).click()
+  await expect(toggle(2)).toHaveAttribute('aria-expanded', 'false')
+  await expect(row(2).getByText('Open the sign-in page.')).toBeHidden()
 })
 
 test('a shared step needs a title and one step, and can be deleted', async ({ page }) => {
@@ -139,6 +194,7 @@ test('a change to a shared step does not erase the text that a person types in a
   await api.call('POST', '/projects/SHT/folders', { name: 'Checkout', parent_id: null, kind: 'case' })
 
   await page.goto('/p/SHT/cases/1')
+  await page.getByRole('button', { name: '1 step of SHT-S1' }).click()
   await expect(page.getByText('Open the sign-in page. → The form shows.')).toBeVisible()
   await page.getByLabel('Title').fill('A title that is not saved yet')
 
@@ -169,6 +225,7 @@ test('a change to a shared step does not erase the text that a person types in a
   await page.getByRole('button', { name: 'Save as version 2' }).click()
   await expect(page.getByText('Saved as version 2')).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('A title that is not saved yet')
+  await page.getByRole('button', { name: '1 step of SHT-S1' }).click()
   await expect(page.getByText('Open the new sign-in page. → The form shows.')).toBeVisible()
 })
 
@@ -468,7 +525,7 @@ test('the shared step picker searches, shows 25 more, and works inside the setup
   // Enter inserts the highlighted shared step.
   await search.press('Enter')
   await expect(picker).toBeHidden()
-  await expect(page.getByRole('group', { name: 'Step 2' })).toContainText('Open invoice 7. → The lines show.')
+  await expect(page.getByRole('group', { name: 'Step 2' }).getByRole('link', { name: 'Check invoice 7' })).toBeVisible()
 
   // In the setup steps popup, the picker takes the place of the setup steps.
   await page.getByRole('button', { name: 'Add setup steps to “The customer is signed in.”' }).click()
@@ -501,7 +558,7 @@ test('the shared step picker searches, shows 25 more, and works inside the setup
   await viewSearch.fill('S1')
   await view.getByRole('option', { name: /SPK-S1.*Sign in as returning customer/ }).dblclick()
   // The shared step takes the place of the empty last setup step: the upload is for step 1, not for it.
-  await expect(setup.getByRole('group', { name: 'Step 2' })).toContainText('SPK-S1 · version 1')
+  await expect(setup.getByRole('group', { name: 'Step 2' })).toContainText('SPK-S1')
   await expect(setup.getByRole('group', { name: 'Step 3' })).toHaveCount(0)
   await Promise.all(held.map((go) => go()))
   await page.unroute('**/api/projects/SPK/step-images')

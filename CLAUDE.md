@@ -17,6 +17,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 9. Step screenshots (2026-12-04): one screenshot of the expected screen for each step of a case, line of a shared step and setup step, and many screenshots of the tester for each step of a run. The owner approved the design (canvas version 108), and it is built.
 10. Case IDs with TC (2026-12-07): a case is `KEY-TCn` and its tag `@KEY-TCn`; old tags and any letter case still work. The key suggestion takes the first letter of each word. The owner approved the design (canvas version 114), and it is built.
 11. The shared step picker (2026-12-07): "Insert shared steps" has a search, 25 shared steps at a time, and the steps of the highlighted one. The owner approved the design (canvas version 118), and it is built.
+12. The shared step row (2026-12-08): a shared step in a list of steps shows its title, its ID and a toggle "N steps" that opens its lines; no version number. The owner approved the design (canvas version 127), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
@@ -468,6 +469,13 @@ These rules affect the data model across many screens.
   - A failed reload in the background (the window gets the focus again) keeps the list; "did not load" shows only when nothing loaded.
   - Esc in the search field clears the text first, and the next Esc closes the picker (or goes back). The dialog listens for Esc on the document before the field (capture), so the picker listens on the window.
   - In the two popups, the steps editor inserts the shared step (`sharedView.insert`), so only an upload for the last step keeps that empty step.
+
+## Decisions from 2026-12-08 (owner confirmed): the shared step row
+
+- The owner approved the design (canvas version 127, artboard `SharedStepRowStates`): "approved". The case editor and picker artboards were matched to it in version 129.
+- A shared step in the steps editor (case, setup steps of a case or a folder, "Edit first") shows its title (a link to the shared step), its ID, and a toggle with the count of its lines ("2 steps ›"). The lines are closed each time the list shows; each row opens on its own (`SharedRow` in `Steps.tsx`). The toggle is at the right end of the row, small (12 px text, 24 px high) and not primary: gray text, a gray hover background, the count first and then a chevron that turns (owner comment on the design, 2026-12-07). The label does not change when it opens. The open state follows the step itself (`openRows` in `StepsEditor`): a move takes it with the step, and the delete of an open copy does not open another copy of the same shared step. The list of lines stays in the page while it is closed (`hidden`), so the toggle always names a list that exists (`aria-controls`).
+- The closed row shows no screenshot icon. The icon of a screenshot shows only on its line, inside the open row (owner, 2026-12-08: "Just on the steps in it").
+- No version number on the row, and none in the preview of the picker: a case stores only the link to the shared step (`case_version_steps.shared_step_id`) and always shows its current version (`attachShared`), so the number said nothing. The History tab still lists each change of the shared step. A run still writes the lines out as steps.
 
 ## Decisions made in the picker build (the owner has not reviewed these)
 

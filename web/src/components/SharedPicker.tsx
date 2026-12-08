@@ -378,7 +378,7 @@ function Preview(props: { projectKey: string; x: SharedPick; marks: RegExp | nul
           <span className="min-w-0 wrap-anywhere">{marked(x.title, marks)}</span>
         </div>
         <span className="text-xs text-muted-foreground">
-          <span className="font-mono">{id}</span> · version {x.version} · used in {x.used_in} {x.used_in === 1 ? 'case' : 'cases'}
+          <span className="font-mono">{id}</span> · used in {x.used_in} {x.used_in === 1 ? 'case' : 'cases'}
         </span>
       </div>
       {x.params.length > 0 && (

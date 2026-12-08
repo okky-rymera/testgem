@@ -270,6 +270,11 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               the steps. Esc clears the search; with an empty search, Esc closes the picker. The setup steps of a precondition and "Edit first" in the AI inbox show the
               same picker in their popup; "Back" or Esc goes back.
             </p>
+            <p>
+              In the steps of a case, in the setup steps of a precondition and in "Edit first", a shared step shows its title, its ID and the count of its steps ("2 steps").
+              Choose the count to see its steps, and choose it again to close them. The title opens the shared step. The row has no version number: the case always shows
+              the newest version of the shared step. An open run keeps the steps that it started with.
+            </p>
             <ul>
               <li>
                 A <Code>{'{name}'}</Code> in a shared step is a parameter. Each case fills it from its own test data. A value that a case leaves empty uses the default of the shared

@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp, Repeat2, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, type RefObject, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, ChevronRight, Repeat2, Sparkles, Trash2 } from 'lucide-react'
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -27,6 +27,66 @@ export function GrowText(props: React.ComponentProps<'textarea'>) {
         props.className,
       )}
     />
+  )
+}
+
+/**
+ * A shared step in a list of steps: its title (a link to the shared step), its ID, and at the right end of the row
+ * a small toggle with the count of its lines. The lines are closed each time the list shows. The row has no version:
+ * a case always uses the newest version of a shared step.
+ */
+function SharedRow(props: {
+  projectKey: string
+  step: Step
+  open: boolean
+  onToggle: () => void
+  lineImage: (line: SharedLine, title: string, j: number) => ReactNode
+}) {
+  const { step, open } = props
+  const linesId = useId()
+  const id = `${props.projectKey}-S${step.shared_number}`
+  const title = step.shared?.title ?? 'Shared step'
+  const lines = step.shared?.steps ?? []
+  const count = `${lines.length} ${lines.length === 1 ? 'step' : 'steps'}`
+  return (
+    <div className="col-span-1 m-2 flex flex-col gap-1.5 rounded-lg border border-blue-line bg-blue-faint px-3 py-2 sm:col-span-2">
+      <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+        <span className="flex min-w-0 items-start gap-2">
+          <Repeat2 className="mt-[3px] size-3.5 flex-none text-blue-dark" aria-hidden />
+          <Link to={`/p/${props.projectKey}/shared/${step.shared_number}`} className="font-semibold text-blue-dark hover:underline">
+            {title}
+          </Link>
+        </span>
+        <span className="flex flex-auto items-center gap-2 whitespace-nowrap">
+          <span className="font-mono text-xs text-muted-foreground">{id}</span>
+          {step.shared && (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={linesId}
+              aria-label={`${count} of ${id}`}
+              onClick={props.onToggle}
+              className="ml-auto flex h-6 items-center gap-1 rounded-[5px] pr-1 pl-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
+            >
+              {count}
+              <ChevronRight className={cn('size-3 transition-transform motion-reduce:transition-none', open && 'rotate-90')} aria-hidden />
+            </button>
+          )}
+        </span>
+      </div>
+      {/* The list stays in the page while it is closed, so that the toggle always names a list that exists. */}
+      {step.shared && (
+        <ol id={linesId} hidden={!open} className="flex list-decimal flex-col gap-1 pl-[42px] text-[13px] text-ink-soft">
+          {lines.map((line, j) => (
+            <li key={j}>
+              {line.action}
+              {line.expected && <span className="text-muted-foreground"> → {line.expected}</span>}
+              {props.lineImage(line, id, j)}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   )
 }
 
@@ -79,6 +139,15 @@ export function StepsEditor(props: {
     img.clearProblems()
     onChange(next)
   }
+  // The open shared step rows, by the step itself: a move and a delete keep the other steps as they are, so the
+  // state follows each step, also when a case has the same shared step two times. A list from the server is new.
+  const [openRows, setOpenRows] = useState<ReadonlySet<Step>>(() => new Set())
+  const toggleRow = (st: Step) =>
+    setOpenRows((cur) => {
+      const next = new Set(cur)
+      if (!next.delete(st)) next.add(st)
+      return next
+    })
   const setViewing = img.setViewing
   const lineImage = (line: SharedLine, title: string, j: number) =>
     line.image && (
@@ -118,29 +187,7 @@ export function StepsEditor(props: {
           >
             <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
             {st.kind === 'shared' ? (
-              <div className="col-span-1 m-2 flex flex-col gap-1.5 rounded-lg border border-blue-line bg-blue-faint px-3 py-2.5 sm:col-span-2">
-                <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                  <Repeat2 className="size-3.5 text-blue-dark" aria-hidden />
-                  <Link to={`/p/${props.projectKey}/shared/${st.shared_number}`} className="font-semibold text-blue-dark hover:underline">
-                    {st.shared?.title ?? 'Shared step'}
-                  </Link>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {props.projectKey}-S{st.shared_number}
-                    {st.shared && ` · version ${st.shared.version}`}
-                  </span>
-                </div>
-                {st.shared && (
-                  <ol className="flex list-decimal flex-col gap-1 pl-5 text-[13px] text-ink-soft">
-                    {st.shared.steps.map((line, j) => (
-                      <li key={j}>
-                        {line.action}
-                        {line.expected && <span className="text-muted-foreground"> → {line.expected}</span>}
-                        {lineImage(line, `${props.projectKey}-S${st.shared_number}`, j)}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
+              <SharedRow projectKey={props.projectKey} step={st} open={openRows.has(st)} onToggle={() => toggleRow(st)} lineImage={lineImage} />
             ) : (
               <>
                 <div className="p-1.5">
