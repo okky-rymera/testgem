@@ -487,6 +487,12 @@ These rules affect the data model across many screens.
 - A part with a narrower text width of its own (Automation, the Admin tabs General, Integrations and Security, the setup list of the overview, a help page) keeps it, on the left edge of the column.
 - Changes that show also at 1440 px (a panel of about 1190 px): the two form pages are centered at 840 px (before: on the left, at 768 px and 672 px); the setup list of the overview, and the block "After your first run, this page shows" of a new project, are on the left edge (before: centered); the shared step page fills the panel (before: 1024 px at most).
 
+## Decisions from 2026-12-08 (owner confirmed): expected results
+
+- A step needs an expected result only when the tester must check something. A step that only goes to a page or sets something up has none, so that testers do not read obvious text (the practice of Azure Test Plans "validation steps", Gherkin Then lines, Qase and Xray). Write one action in each step.
+- The AI follows this rule where it writes new steps: `writerRules` in `jobs.go` (case drafts, a draft from a test with no case, the "/" command). The last step always has an expected result, because no next step shows if it worked.
+- A task that changes the steps of a case ("Update the case from the code", the update for a changed issue) uses `updateRules`: it keeps the expected result of each step that it does not change, so it never deletes text that a person wrote. A new or changed step follows the rule above. For a Gherkin test, the Then lines are the expected result before each other rule (the compare checks them). For a Playwright step with no check in its code, the case keeps its expected result (`codeStepRules`). `TestExpectedResultRule` and `TestGitHub` check this.
+
 ## Decisions made in the picker build (the owner has not reviewed these)
 
 - `GET /projects/{key}/shared-steps/search` (`searchShared` in `shared_search.go`, MCP tool `search_shared_steps`): `q`, `folder` (an ID or `none`), `limit` (default 25, 100 at most) and `offset`. The answer (`SharedPickList`) has the current version of each shared step with its lines, parameters, "used in" and `match_step`, and the total. The list route `GET /shared-steps` stays as it was, for the list page and `list_shared_steps`.

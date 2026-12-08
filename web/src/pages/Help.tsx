@@ -144,7 +144,7 @@ const sections: { title: string; topics: Topic[] }[] = [
         summary: 'Each save is a version. Nothing is lost.',
         body: (
           <>
-            <p>A case has a title, preconditions, a priority, an owner, tags and steps. Each step has an action and an expected result.</p>
+            <p>A case has a title, preconditions, a priority, an owner, tags and steps. Each step has an action. Add an expected result only to a step that the tester must check. A step that only goes to a page or sets something up needs none: the next step shows if it did not work.</p>
             <ul>
               <li>Each save makes a new version. The History tab shows what changed, and "Restore" adds a new version with the old content.</li>
               <li>
@@ -183,8 +183,8 @@ const sections: { title: string; topics: Topic[] }[] = [
             </p>
             <ul>
               <li>
-                A precondition can have setup steps: how a tester makes it true. "Add setup steps" opens them in a popup. A setup step is an action with an expected result, or a
-                shared step.
+                A precondition can have setup steps: how a tester makes it true. "Add setup steps" opens them in a popup. A setup step is an action (with an expected result when the tester must check
+                something), or a shared step.
               </li>
               <li>A change to the preconditions of a case is saved with "Save case", and makes a version.</li>
               <li>

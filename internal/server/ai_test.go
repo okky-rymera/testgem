@@ -623,6 +623,32 @@ func TestGitHub(t *testing.T) {
 	a.must(202, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil)
 	a.must(409, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil) // one waits already
 	a.srv.WorkAll(ctx)
+	// Both updates keep the expected results that a person wrote: they get the
+	// rules for an update, not the rules for new steps. A draft gets the rules
+	// for new steps.
+	issue, fromCode, drafts := 0, 0, 0
+	for _, sent := range a.ai.sent {
+		switch {
+		case strings.Contains(sent, "Write the test cases that this text needs"):
+			drafts++
+			if !strings.Contains(sent, "Give an expected result only when the person must check something") || strings.Contains(sent, "Keep the expected result") {
+				t.Fatalf("the rules of a draft:\n%s", sent)
+			}
+			continue
+		case strings.Contains(sent, "The issue that this test case tests changed"):
+			issue++
+		case strings.Contains(sent, "A person asked to change this test case"):
+			fromCode++
+		default:
+			continue
+		}
+		if !strings.Contains(sent, "Keep the expected result of each step that you do not change") || strings.Contains(sent, "Leave it empty for a step") {
+			t.Fatalf("the rules of an update:\n%s", sent)
+		}
+	}
+	if issue == 0 || fromCode == 0 || drafts == 0 {
+		t.Fatalf("the model got %d updates for the issue, %d from the code and %d drafts, want each", issue, fromCode, drafts)
+	}
 
 	// Story change: the rule is "ask", so it waits. Update from the code: the
 	// rule is "accept and notify", so it is accepted. The story proposal was

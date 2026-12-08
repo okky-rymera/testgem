@@ -1474,3 +1474,27 @@ func TestSharedNumberIn(t *testing.T) {
 		}
 	}
 }
+
+// The AI writes an expected result only for a step that the person must
+// check, not for each step: a step that only goes to a page needs none. A task
+// that changes a case keeps the expected results that it does not change, and
+// a Gherkin step takes its Then lines before each other rule.
+func TestExpectedResultRule(t *testing.T) {
+	if !strings.Contains(writerRules, "Give an expected result only when the person must check something") ||
+		!strings.Contains(writerRules, "The last step always has an expected result.") ||
+		strings.Contains(writerRules, "Keep the expected result") {
+		t.Fatalf("the rules for new steps:\n%s", writerRules)
+	}
+	if !strings.Contains(updateRules, "Keep the expected result of each step that you do not change") ||
+		strings.Contains(updateRules, "Leave it empty") || strings.Contains(updateRules, "The last step always") {
+		t.Fatalf("the rules for an update:\n%s", updateRules)
+	}
+	step := []api.CodeStep{{Action: "Open the cart"}}
+	if pw := codeStepRules("playwright", step); !strings.Contains(pw, "When the code of a step has no check, keep the expected result of the case step.") ||
+		strings.Contains(pw, "has an empty expected result") {
+		t.Fatalf("the rules for a Playwright test:\n%s", pw)
+	}
+	if gk := codeStepRules("gherkin", step); !strings.Contains(gk, "This rule comes before each other rule about the expected result.") {
+		t.Fatalf("the rules for a Gherkin test:\n%s", gk)
+	}
+}
