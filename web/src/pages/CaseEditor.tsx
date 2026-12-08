@@ -107,10 +107,10 @@ export function CaseEditor() {
       navigate(`/p/${project.data.key}/cases${number ? `/${number}` : '/new'}`, { replace: true })
   }, [project.data, key, number, navigate])
 
-  if (number !== null && existing.isPending) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>
+  if (number !== null && existing.isPending) return <p className="page-col p-6 text-sm text-muted-foreground">Loading…</p>
   if (number !== null && existing.isError)
     return (
-      <div className="flex flex-col items-start gap-3 p-6 text-sm">
+      <div className="page-col flex flex-col items-start gap-3 p-6 text-sm">
         <p className="text-red">{errorText(existing.error)}</p>
         <Button asChild variant="outline">
           <Link to={`/p/${key}/cases`}>Back to the test cases</Link>
@@ -164,21 +164,23 @@ function Loaded(props: { projectKey: string; projectName: string; incoming: Case
       notice={
         newer &&
         dirty && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 border-b bg-amber-soft px-6 py-2.5 text-[13px] text-amber">
-            Another member saved version {incoming.version} of this case. You cannot save your changes on top of it.
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (confirm(`Load version ${incoming.version}? Your changes that are not saved are lost.`)) {
-                  setBase(incoming)
-                  setDirty(false)
-                }
-              }}
-            >
-              Load version {incoming.version}
-            </Button>
+          <div role="alert" className="border-b bg-amber-soft text-[13px] text-amber">
+            <div className="page-col flex flex-wrap items-center gap-3 px-6 py-2.5">
+              Another member saved version {incoming.version} of this case. You cannot save your changes on top of it.
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (confirm(`Load version ${incoming.version}? Your changes that are not saved are lost.`)) {
+                    setBase(incoming)
+                    setDirty(false)
+                  }
+                }}
+              >
+                Load version {incoming.version}
+              </Button>
+            </div>
           </div>
         )
       }
@@ -392,7 +394,7 @@ function Editor(props: {
       </PageBar>
       {props.notice}
 
-      <div className="flex flex-col gap-6 px-6 py-6 sm:px-8">
+      <div className="page-col flex flex-col gap-6 px-6 py-6 sm:px-8">
         {error && (
           <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
             {error.message}

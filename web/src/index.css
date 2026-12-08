@@ -204,3 +204,15 @@
     @apply bg-background text-foreground;
     }
 }
+
+/* The column of a page: centered in the panel, at most 1280 px wide, not counting the sidebar.
+   A page that is one form gets 840 px: AppShell puts page-narrow on <main>. */
+@utility page-col {
+  width: 100%;
+  max-width: var(--page-width, 1280px);
+  margin-inline: auto;
+}
+
+@utility page-narrow {
+  --page-width: 840px;
+}

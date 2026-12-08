@@ -83,7 +83,7 @@ export function Projects() {
   const activeCount = all.filter((p) => !p.archived).length
 
   return (
-    <div className="flex flex-col gap-6 px-6 pt-7 pb-12 sm:px-9">
+    <div className="page-col flex flex-col gap-6 px-6 pt-7 pb-12 sm:px-9">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
           <h1 className="font-display text-[28px] font-semibold tracking-tight">Projects</h1>

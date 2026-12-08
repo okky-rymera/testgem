@@ -71,7 +71,7 @@ export function InboxPage() {
         )}
       </PageBar>
 
-      <div className="flex flex-col gap-4 px-6 py-5 sm:px-9">
+      <div className="page-col flex flex-col gap-4 px-6 py-5 sm:px-9">
         <div className="flex flex-col gap-1">
           <h1 className="font-display text-[26px] font-semibold tracking-tight">AI inbox</h1>
           <p className="text-sm text-muted-foreground">

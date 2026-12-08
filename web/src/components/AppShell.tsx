@@ -15,6 +15,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const key = useMatch('/p/:key/*')?.params.key
+  // A page that is one form gets the narrow column; each other page the wide one.
+  const projectSettings = useMatch('/p/:key/settings') !== null
+  const ownSettings = useMatch('/settings') !== null
   const project = useProject(key ?? '', key !== undefined)
   const installName = useSession().data?.install_name ?? ''
   // The tab of the browser shows the name of the install.
@@ -109,7 +112,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </nav>
 
-      <main className="m-2 flex min-w-0 flex-1 flex-col rounded-[14px] border bg-card md:ml-0">
+      {/* The widths of the page column (page-col, page-narrow) are in index.css. */}
+      <main className={cn('m-2 flex min-w-0 flex-1 flex-col rounded-[14px] border bg-card md:ml-0', (projectSettings || ownSettings) && 'page-narrow')}>
         <AIBanner admin={me.role === 'admin'} />
         {children}
       </main>
@@ -124,22 +128,26 @@ function AIBanner({ admin }: { admin: boolean }) {
   const n = data.waiting.length
   if (data.state === 'delayed')
     return (
-      <div role="status" className="rounded-t-[13px] border-b border-blue-line bg-blue-faint px-6 py-2.5 text-[13px] text-blue-dark">
-        <b className="font-semibold">AI is slower than usual.</b> The provider is busy, so testgem tries again automatically. {n} {n === 1 ? 'task waits' : 'tasks wait'}. Nothing for you to do.
+      <div role="status" className="rounded-t-[13px] border-b border-blue-line bg-blue-faint text-[13px] text-blue-dark">
+        <p className="page-col px-6 py-2.5">
+          <b className="font-semibold">AI is slower than usual.</b> The provider is busy, so testgem tries again automatically. {n} {n === 1 ? 'task waits' : 'tasks wait'}. Nothing for you to do.
+        </p>
       </div>
     )
   return (
-    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-t-[13px] border-b border-amber/30 bg-amber-soft px-6 py-2.5 text-[13px] text-amber">
-      <span className="flex-1">
-        <b className="font-semibold">AI is paused.</b> The AI key does not work. Runs, results and the Playwright reporter still work. {n} AI {n === 1 ? 'task waits' : 'tasks wait'} and will run when the key works again.
-      </span>
-      {admin ? (
-        <NavLink to="/admin/ai" className="rounded-md border border-amber/40 bg-card px-2.5 py-1 font-medium">
-          Fix the key
-        </NavLink>
-      ) : (
-        <span>An admin must fix it.</span>
-      )}
+    <div role="alert" className="rounded-t-[13px] border-b border-amber/30 bg-amber-soft text-[13px] text-amber">
+      <div className="page-col flex flex-wrap items-center gap-3 px-6 py-2.5">
+        <span className="flex-1">
+          <b className="font-semibold">AI is paused.</b> The AI key does not work. Runs, results and the Playwright reporter still work. {n} AI {n === 1 ? 'task waits' : 'tasks wait'} and will run when the key works again.
+        </span>
+        {admin ? (
+          <NavLink to="/admin/ai" className="rounded-md border border-amber/40 bg-card px-2.5 py-1 font-medium">
+            Fix the key
+          </NavLink>
+        ) : (
+          <span>An admin must fix it.</span>
+        )}
+      </div>
     </div>
   )
 }
@@ -175,16 +183,18 @@ function Item(props: { to: string; end?: boolean; icon: ReactNode; count?: numbe
 /** The top bar of a page: where you are on the left, the actions on the right. */
 export function PageBar({ crumbs, children }: { crumbs: ReactNode[]; children?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-[18px]">
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-        {crumbs.map((c, i) => (
-          <span key={i} className="flex min-w-0 items-center gap-2">
-            {i > 0 && <span aria-hidden>/</span>}
-            <span className={cn('truncate', i === crumbs.length - 1 && 'text-foreground')}>{c}</span>
-          </span>
-        ))}
-      </nav>
-      <div className="flex flex-wrap gap-2 print:hidden">{children}</div>
+    <div className="border-b">
+      <div className="page-col flex flex-wrap items-center justify-between gap-3 px-6 py-[18px]">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+          {crumbs.map((c, i) => (
+            <span key={i} className="flex min-w-0 items-center gap-2">
+              {i > 0 && <span aria-hidden>/</span>}
+              <span className={cn('truncate', i === crumbs.length - 1 && 'text-foreground')}>{c}</span>
+            </span>
+          ))}
+        </nav>
+        <div className="flex flex-wrap gap-2 print:hidden">{children}</div>
+      </div>
     </div>
   )
 }

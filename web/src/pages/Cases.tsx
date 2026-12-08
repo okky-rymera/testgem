@@ -134,7 +134,7 @@ export function Cases() {
         )}
       </PageBar>
 
-      <div className="flex min-h-0 flex-1 flex-wrap">
+      <div className="page-col flex min-h-0 flex-1 flex-wrap">
         <aside aria-label="Folders" className="flex flex-[0_1_220px] flex-col gap-0.5 border-r px-3 py-4 text-[13px]">
           <FolderRow active={folder === ''} onClick={() => set('folder', '')} icon={<ListChecks />} name="All test cases" count={project.data?.case_count} />
 

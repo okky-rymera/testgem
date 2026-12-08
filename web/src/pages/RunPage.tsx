@@ -60,8 +60,8 @@ export function RunPage() {
   const project = useProject(key)
   const run = useRun(key, number)
 
-  if (run.isError) return <p className="p-6 text-sm text-red">{errorText(run.error)}</p>
-  if (!run.data) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>
+  if (run.isError) return <p className="page-col p-6 text-sm text-red">{errorText(run.error)}</p>
+  if (!run.data) return <p className="page-col p-6 text-sm text-muted-foreground">Loading…</p>
   return <RunView projectKey={key} projectName={project.data?.name ?? key} run={run.data} />
 }
 
@@ -191,55 +191,57 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
         {mayWrite && open && <Button onClick={() => setConfirmClose(true)}>Close run &amp; report</Button>}
       </PageBar>
 
-      <div className="flex flex-col gap-3 border-b px-6 py-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {run.type_name && <Pill className="bg-accent text-ink-soft">{run.type_name}</Pill>}
-          {run.source === 'ci' && <Pill className="bg-accent text-ink-soft">Playwright CI</Pill>}
-          <RunStatus run={run} />
-          <h1 className="font-display text-xl font-semibold">{run.name}</h1>
-        </div>
-        <p className="text-[13px] text-muted-foreground">
-          {[run.environment, run.build, run.data_set_name && `Data: ${run.data_set_name} (for this run)`, `started ${ago(run.created_at)}${run.started_by ? ` by ${run.started_by.name}` : ''}`].filter(Boolean).join(' · ')}
-        </p>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
-          {(['passed', 'failed', 'blocked', 'skipped', 'untested'] as const).map((k) => (
-            <span key={k} className="flex items-center gap-1.5">
-              <span className={cn('size-2.5 rounded-sm', resultColor[k])} />
-              <b className="font-semibold">{c[k]}</b> {k === 'untested' ? 'to do' : k}
-            </span>
-          ))}
-        </div>
-        <ResultBar counts={c} className="h-2" />
-
-        {!open && (
-          <div className={cn('flex flex-col gap-1 rounded-xl border px-4 py-3', run.rule_met ? 'border-green/30 bg-green-soft' : 'border-red/30 bg-red-soft')}>
-            <p className={cn('text-sm font-semibold', run.rule_met ? 'text-green' : 'text-red')}>
-              {run.rule_met ? 'The pass rule is met.' : 'The pass rule is not met.'} {passRate(c)}% passed.
-            </p>
-            <p className="text-[13px] text-ink-soft">
-              {run.type_name || 'This'} run passes when {ruleText(run)}. A skipped case does not count, and a failure with the label "Environment" does not count.
-              {run.items.some((i) => i.quarantined) &&
-                ` ${run.items.filter((i) => i.quarantined).length} ${run.items.filter((i) => i.quarantined).length === 1 ? 'case is' : 'cases are'} in quarantine and ${run.items.filter((i) => i.quarantined).length === 1 ? 'does' : 'do'} not count.`}
-              {run.closed_at && ` Closed ${ago(run.closed_at)}.`}
-            </p>
+      <div className="border-b">
+        <div className="page-col flex flex-col gap-3 px-6 py-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {run.type_name && <Pill className="bg-accent text-ink-soft">{run.type_name}</Pill>}
+            {run.source === 'ci' && <Pill className="bg-accent text-ink-soft">Playwright CI</Pill>}
+            <RunStatus run={run} />
+            <h1 className="font-display text-xl font-semibold">{run.name}</h1>
           </div>
-        )}
-        {!open && (
-          <Report
-            run={run}
-            projectKey={key}
-            onPick={(id) => {
-              setTab('all')
-              setItemId(id)
-              setRowPos(null)
-            }}
-          />
-        )}
+          <p className="text-[13px] text-muted-foreground">
+            {[run.environment, run.build, run.data_set_name && `Data: ${run.data_set_name} (for this run)`, `started ${ago(run.created_at)}${run.started_by ? ` by ${run.started_by.name}` : ''}`].filter(Boolean).join(' · ')}
+          </p>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+            {(['passed', 'failed', 'blocked', 'skipped', 'untested'] as const).map((k) => (
+              <span key={k} className="flex items-center gap-1.5">
+                <span className={cn('size-2.5 rounded-sm', resultColor[k])} />
+                <b className="font-semibold">{c[k]}</b> {k === 'untested' ? 'to do' : k}
+              </span>
+            ))}
+          </div>
+          <ResultBar counts={c} className="h-2" />
+
+          {!open && (
+            <div className={cn('flex flex-col gap-1 rounded-xl border px-4 py-3', run.rule_met ? 'border-green/30 bg-green-soft' : 'border-red/30 bg-red-soft')}>
+              <p className={cn('text-sm font-semibold', run.rule_met ? 'text-green' : 'text-red')}>
+                {run.rule_met ? 'The pass rule is met.' : 'The pass rule is not met.'} {passRate(c)}% passed.
+              </p>
+              <p className="text-[13px] text-ink-soft">
+                {run.type_name || 'This'} run passes when {ruleText(run)}. A skipped case does not count, and a failure with the label "Environment" does not count.
+                {run.items.some((i) => i.quarantined) &&
+                  ` ${run.items.filter((i) => i.quarantined).length} ${run.items.filter((i) => i.quarantined).length === 1 ? 'case is' : 'cases are'} in quarantine and ${run.items.filter((i) => i.quarantined).length === 1 ? 'does' : 'do'} not count.`}
+                {run.closed_at && ` Closed ${ago(run.closed_at)}.`}
+              </p>
+            </div>
+          )}
+          {!open && (
+            <Report
+              run={run}
+              projectKey={key}
+              onPick={(id) => {
+                setTab('all')
+                setItemId(id)
+                setRowPos(null)
+              }}
+            />
+          )}
+        </div>
       </div>
 
       {!open && <PrintedCases run={run} projectKey={key} />}
 
-      <div className="flex min-h-0 flex-1 flex-wrap print:hidden">
+      <div className="page-col flex min-h-0 flex-1 flex-wrap print:hidden">
         <aside aria-label="Cases in this run" className="flex flex-[0_1_340px] flex-col border-r">
           <div role="tablist" className="flex gap-4 border-b px-4 text-[13px]">
             {(['mine', 'failed', 'all'] as const).map((t) => (
@@ -346,7 +348,7 @@ const causePill: Record<string, string> = {
 /** The list of all cases with their results. It shows only on paper and in the PDF. */
 function PrintedCases({ run, projectKey }: { run: Run; projectKey: string }) {
   return (
-    <section aria-label="All cases of the run" className="hidden px-6 py-4 print:block">
+    <section aria-label="All cases of the run" className="page-col hidden px-6 py-4 print:block">
       <h2 className="mb-2 text-sm font-semibold">All cases · {run.items.length}</h2>
       <table className="w-full border-collapse text-[12px]">
         <thead>

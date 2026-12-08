@@ -34,8 +34,8 @@ import { RunTypes } from './RunTypes'
 export function ProjectSettings() {
   const key = useParams().key!
   const project = useProject(key)
-  if (project.isError) return <p className="p-6 text-sm text-red">{errorText(project.error)}</p>
-  if (!project.data) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>
+  if (project.isError) return <p className="page-col p-6 text-sm text-red">{errorText(project.error)}</p>
+  if (!project.data) return <p className="page-col p-6 text-sm text-muted-foreground">Loading…</p>
   return <Settings key={project.data.key + project.data.name + project.data.story_label + project.data.environments.join()} project={project.data} />
 }
 
@@ -75,7 +75,7 @@ function Settings({ project }: { project: Project }) {
   return (
     <>
       <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.name}</b>, 'Settings']} />
-      <div className="flex max-w-3xl flex-col gap-10 px-6 py-7 sm:px-9">
+      <div className="page-col flex flex-col gap-10 px-6 py-7 sm:px-9">
         <form onSubmit={save} className="flex flex-col gap-5">
           <h2 className="font-display text-xl font-semibold">General</h2>
           <Field id="sname" label="Project name">

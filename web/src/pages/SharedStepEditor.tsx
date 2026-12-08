@@ -53,7 +53,7 @@ export function SharedStepEditor() {
     return (
       <>
         <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, name, <Link key="c3" to={`/p/${key}/shared`}>Shared steps</Link>, `${key}-S${param}`]} />
-        {current.isError && <p className="p-6 text-sm text-red">{errorText(current.error)}</p>}
+        {current.isError && <p className="page-col p-6 text-sm text-red">{errorText(current.error)}</p>}
       </>
     )
   }
@@ -101,21 +101,23 @@ function Loaded(props: Omit<SharedFormProps, 'saved' | 'notice' | 'onDirty' | 'o
       notice={
         newer &&
         dirty && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 border-b bg-amber-soft px-6 py-2.5 text-[13px] text-amber">
-            Another member saved version {incoming.version} of this shared step. You cannot save your changes on top of it.
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (confirm(`Load version ${incoming.version}? Your changes that are not saved are lost.`)) {
-                  setBase(incoming)
-                  setDirty(false)
-                }
-              }}
-            >
-              Load version {incoming.version}
-            </Button>
+          <div role="alert" className="border-b bg-amber-soft text-[13px] text-amber">
+            <div className="page-col flex flex-wrap items-center gap-3 px-6 py-2.5">
+              Another member saved version {incoming.version} of this shared step. You cannot save your changes on top of it.
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (confirm(`Load version ${incoming.version}? Your changes that are not saved are lost.`)) {
+                    setBase(incoming)
+                    setDirty(false)
+                  }
+                }}
+              >
+                Load version {incoming.version}
+              </Button>
+            </div>
           </div>
         )
       }
@@ -291,7 +293,7 @@ function SharedForm(props: SharedFormProps) {
       </PageBar>
       {props.notice}
 
-      <article className="flex w-full max-w-5xl flex-col gap-5 px-6 py-6 sm:px-8">
+      <article className="page-col flex flex-col gap-5 px-6 py-6 sm:px-8">
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="rounded bg-muted px-2 py-0.5 font-mono text-ink-soft">{id}</span>

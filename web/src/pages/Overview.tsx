@@ -30,30 +30,32 @@ export function OverviewPage() {
           </Button>
         )}
       </PageBar>
-      {overview.isError && <p className="p-6 text-sm text-red">{errorText(overview.error)}</p>}
+      {overview.isError && <p className="page-col p-6 text-sm text-red">{errorText(overview.error)}</p>}
       {o && !o.setup_hidden && o.setup.some((st) => !st.optional && !st.done) && (
         <Setup projectKey={key} name={p?.name ?? key} steps={o.setup} aiOff={ai.data?.state === 'off'} />
       )}
       {o && o.cases === 0 && o.latest_by_type.length === 0 && o.attention.length === 0 ? (
-        <section aria-label="What shows here later" className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-6 pb-10 sm:px-9">
-          <h2 className="text-[15px] font-semibold text-ink-soft">After your first run, this page shows</h2>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
-            {[
-              ['Latest runs', 'The newest run of each run type, with its pass rule.'],
-              ['Needs attention', 'Failures, flaky cases, issues with no case and AI proposals.'],
-              ['Trend', 'The pass rate of the last closed runs, and how many cases are automated.'],
-            ].map(([title, text]) => (
-              <div key={title} className="flex flex-col gap-2 rounded-xl border border-dashed p-4">
-                <span className="text-sm font-semibold">{title}</span>
-                <span className="text-[13px] text-muted-foreground">{text}</span>
-              </div>
-            ))}
+        <section aria-label="What shows here later" className="page-col px-6 pb-10 sm:px-9">
+          <div className="flex max-w-3xl flex-col gap-3">
+            <h2 className="text-[15px] font-semibold text-ink-soft">After your first run, this page shows</h2>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+              {[
+                ['Latest runs', 'The newest run of each run type, with its pass rule.'],
+                ['Needs attention', 'Failures, flaky cases, issues with no case and AI proposals.'],
+                ['Trend', 'The pass rate of the last closed runs, and how many cases are automated.'],
+              ].map(([title, text]) => (
+                <div key={title} className="flex flex-col gap-2 rounded-xl border border-dashed p-4">
+                  <span className="text-sm font-semibold">{title}</span>
+                  <span className="text-[13px] text-muted-foreground">{text}</span>
+                </div>
+              ))}
+            </div>
+            <SampleLink />
           </div>
-          <SampleLink />
         </section>
       ) : (
         o && (
-          <div className="flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
+          <div className="page-col flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
             <div className="flex min-w-0 flex-[2_1_520px] flex-col gap-7">
               <WeekSummary projectKey={key} text={o.week_summary} at={o.week_summary_at} waiting={o.week_summary_waiting} aiOff={ai.data?.state === 'off'} inbox={p?.inbox_count ?? 0} />
               <section className="flex flex-col gap-3">
@@ -276,8 +278,8 @@ function Setup(props: { projectKey: string; name: string; steps: SetupStep[]; ai
   }
 
   return (
-    <section aria-labelledby="setup-h" className="mx-auto my-6 w-full max-w-3xl px-6 sm:px-9">
-      <div className="overflow-hidden rounded-[14px] border">
+    <section aria-labelledby="setup-h" className="page-col my-6 px-6 sm:px-9">
+      <div className="max-w-3xl overflow-hidden rounded-[14px] border">
         <div className="flex flex-col gap-3 border-b px-5 pt-5 pb-4">
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <h2 id="setup-h" className="text-lg font-semibold">

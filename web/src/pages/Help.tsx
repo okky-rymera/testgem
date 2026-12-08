@@ -762,7 +762,7 @@ export function Help() {
       <PageBar crumbs={['testgem', <b key="c1" className="font-semibold">Help</b>]}>
         <Input type="search" aria-label="Search the help" placeholder="Search the help" className="h-[34px] w-full sm:w-72" value={find} onChange={(e) => setFind(e.target.value)} />
       </PageBar>
-      <div className="flex min-h-0 flex-1 flex-wrap">
+      <div className="page-col flex min-h-0 flex-1 flex-wrap">
         <nav aria-label="Help topics" className="flex flex-[0_1_230px] flex-col gap-4 border-r px-3.5 py-5 text-sm">
           {sections.map((s) => {
             const topics = s.topics.filter(shown)

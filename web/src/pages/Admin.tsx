@@ -35,25 +35,29 @@ export function Admin() {
   return (
     <>
       <PageBar crumbs={['Workspace', <b key="c1" className="font-semibold">Admin</b>]} />
-      <div role="tablist" aria-label="Admin sections" className="flex gap-5 border-b px-6 sm:px-9">
-        {tabs.map(([id, name]) => (
-          <NavLink
-            key={id}
-            to={`/admin/${id}`}
-            role="tab"
-            aria-selected={tab === id}
-            className={cn('-mb-px border-b-2 py-3 text-sm', tab === id ? 'border-foreground font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground')}
-          >
-            {name}
-          </NavLink>
-        ))}
+      <div className="border-b">
+        <div role="tablist" aria-label="Admin sections" className="page-col flex gap-5 px-6 sm:px-9">
+          {tabs.map(([id, name]) => (
+            <NavLink
+              key={id}
+              to={`/admin/${id}`}
+              role="tab"
+              aria-selected={tab === id}
+              className={cn('-mb-px border-b-2 py-3 text-sm', tab === id ? 'border-foreground font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground')}
+            >
+              {name}
+            </NavLink>
+          ))}
+        </div>
       </div>
-      {tab === 'ai' && <AIPanel />}
-      {tab === 'integrations' && <IntegrationsPanel />}
-      {tab === 'members' && <MembersPanel />}
-      {tab === 'audit' && <AuditLog />}
-      {tab === 'general' && <GeneralPanel />}
-      {tab === 'security' && <SecurityPanel />}
+      <div className="page-col">
+        {tab === 'ai' && <AIPanel />}
+        {tab === 'integrations' && <IntegrationsPanel />}
+        {tab === 'members' && <MembersPanel />}
+        {tab === 'audit' && <AuditLog />}
+        {tab === 'general' && <GeneralPanel />}
+        {tab === 'security' && <SecurityPanel />}
+      </div>
     </>
   )
 }

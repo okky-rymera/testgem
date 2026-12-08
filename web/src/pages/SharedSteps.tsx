@@ -47,7 +47,7 @@ export function SharedSteps() {
         )}
       </PageBar>
 
-      <div className="flex min-h-0 flex-1 flex-wrap">
+      <div className="page-col flex min-h-0 flex-1 flex-wrap">
         <aside aria-label="Folders of shared steps" className="flex flex-[0_1_200px] flex-col gap-0.5 border-r px-3 py-4 text-[13px]">
           <FolderButton active={folder === ''} onClick={() => pickFolder('')} name="All shared steps" count={list.data?.length} />
           <div className="mt-4 flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">

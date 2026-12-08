@@ -45,97 +45,101 @@ export function Runs() {
         {canWrite(me) && <Button onClick={() => setCreating(true)}>New run</Button>}
       </PageBar>
 
-      <div className="flex flex-wrap items-center gap-2 border-b px-5 py-3">
-        <Tabs value={tab} onValueChange={setTab} className="flex-1">
-          <TabsList>
-            <TabsTrigger value="open">Active</TabsTrigger>
-            <TabsTrigger value="closed">Completed</TabsTrigger>
-            <TabsTrigger value="all">All</TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <Input type="search" aria-label="Search runs" placeholder="Search by name, ID, build or environment" className="h-[34px] w-full sm:w-72" value={text} onChange={(e) => setText(e.target.value)} />
-        <Select value={type} onValueChange={setType}>
-          <SelectTrigger size="sm" aria-label="Run type" className="h-[34px] text-[13px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Type: all</SelectItem>
-            {typeNames.map((t) => (
-              <SelectItem key={t} value={t}>
-                {t}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={env} onValueChange={setEnv}>
-          <SelectTrigger size="sm" aria-label="Environment" className="h-[34px] text-[13px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Environment: all</SelectItem>
-            {envNames.map((e) => (
-              <SelectItem key={e} value={e}>
-                {e}
-              </SelectItem>
-            ))}
-            <SelectItem value="none">No environment</SelectItem>
-          </SelectContent>
-        </Select>
+      <div className="border-b">
+        <div className="page-col flex flex-wrap items-center gap-2 px-5 py-3">
+          <Tabs value={tab} onValueChange={setTab} className="flex-1">
+            <TabsList>
+              <TabsTrigger value="open">Active</TabsTrigger>
+              <TabsTrigger value="closed">Completed</TabsTrigger>
+              <TabsTrigger value="all">All</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Input type="search" aria-label="Search runs" placeholder="Search by name, ID, build or environment" className="h-[34px] w-full sm:w-72" value={text} onChange={(e) => setText(e.target.value)} />
+          <Select value={type} onValueChange={setType}>
+            <SelectTrigger size="sm" aria-label="Run type" className="h-[34px] text-[13px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Type: all</SelectItem>
+              {typeNames.map((t) => (
+                <SelectItem key={t} value={t}>
+                  {t}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={env} onValueChange={setEnv}>
+            <SelectTrigger size="sm" aria-label="Environment" className="h-[34px] text-[13px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Environment: all</SelectItem>
+              {envNames.map((e) => (
+                <SelectItem key={e} value={e}>
+                  {e}
+                </SelectItem>
+              ))}
+              <SelectItem value="none">No environment</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
-      {runs.isError && <p className="p-5 text-sm text-red">{errorText(runs.error)}</p>}
-      {runs.data && runs.data.length > 0 && shown.length === 0 && <p className="p-5 text-sm text-muted-foreground">No runs match the search and the filters.</p>}
-      {runs.data?.length === 0 ? (
-        <Empty icon={<Play aria-hidden />} title={tab === 'open' ? 'No active runs' : 'No runs here yet'}>
-          <p>A run takes a set of test cases and records a result for each one.</p>
-          {canWrite(me) && <Button onClick={() => setCreating(true)}>Start a run</Button>}
-        </Empty>
-      ) : (
-        <div className="overflow-x-auto">
-          <div className="min-w-[1000px]">
-            <div className={cn(cols, 'items-center border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
-              <span>Run</span>
-              <span>Type</span>
-              <span>Status</span>
-              <span>Results</span>
-              <span>Environment</span>
-              <span>Started</span>
+      <div className="page-col">
+        {runs.isError && <p className="p-5 text-sm text-red">{errorText(runs.error)}</p>}
+        {runs.data && runs.data.length > 0 && shown.length === 0 && <p className="p-5 text-sm text-muted-foreground">No runs match the search and the filters.</p>}
+        {runs.data?.length === 0 ? (
+          <Empty icon={<Play aria-hidden />} title={tab === 'open' ? 'No active runs' : 'No runs here yet'}>
+            <p>A run takes a set of test cases and records a result for each one.</p>
+            {canWrite(me) && <Button onClick={() => setCreating(true)}>Start a run</Button>}
+          </Empty>
+        ) : (
+          <div className="overflow-x-auto">
+            <div className="min-w-[1000px]">
+              <div className={cn(cols, 'items-center border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
+                <span>Run</span>
+                <span>Type</span>
+                <span>Status</span>
+                <span>Results</span>
+                <span>Environment</span>
+                <span>Started</span>
+              </div>
+              {shown.map((r) => (
+                <Link
+                  key={r.number}
+                  to={`/p/${key}/runs/${r.number}`}
+                  className={cn(cols, 'min-h-[60px] items-center border-b border-line-soft text-[13px] hover:bg-surface-soft [&>span]:px-3 [&>span:first-child]:pl-5')}
+                >
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-sm font-medium">{r.name}</span>
+                    <span className="truncate font-mono text-xs text-muted-foreground">
+                      RUN-{r.number}
+                      {r.build && ` · ${r.build}`}
+                    </span>
+                  </span>
+                  <span className="text-ink-soft">{r.type_name || 'Custom'}</span>
+                  <span>
+                    <RunStatus run={r} />
+                  </span>
+                  <span className="flex flex-col gap-1.5">
+                    <ResultBar counts={r.counts} />
+                    <span className="text-xs text-muted-foreground">
+                      {r.status === 'open'
+                        ? `${r.counts.total - r.counts.untested} of ${r.counts.total} done`
+                        : `${passRate(r.counts)}% passed · ${r.counts.failed} failed`}
+                    </span>
+                  </span>
+                  <span className="truncate text-ink-soft">{r.environment}</span>
+                  <span className="flex flex-col text-ink-soft">
+                    {ago(r.created_at)}
+                    <span className="truncate text-xs text-muted-foreground">{r.started_by?.name}</span>
+                  </span>
+                </Link>
+              ))}
             </div>
-            {shown.map((r) => (
-              <Link
-                key={r.number}
-                to={`/p/${key}/runs/${r.number}`}
-                className={cn(cols, 'min-h-[60px] items-center border-b border-line-soft text-[13px] hover:bg-surface-soft [&>span]:px-3 [&>span:first-child]:pl-5')}
-              >
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-sm font-medium">{r.name}</span>
-                  <span className="truncate font-mono text-xs text-muted-foreground">
-                    RUN-{r.number}
-                    {r.build && ` · ${r.build}`}
-                  </span>
-                </span>
-                <span className="text-ink-soft">{r.type_name || 'Custom'}</span>
-                <span>
-                  <RunStatus run={r} />
-                </span>
-                <span className="flex flex-col gap-1.5">
-                  <ResultBar counts={r.counts} />
-                  <span className="text-xs text-muted-foreground">
-                    {r.status === 'open'
-                      ? `${r.counts.total - r.counts.untested} of ${r.counts.total} done`
-                      : `${passRate(r.counts)}% passed · ${r.counts.failed} failed`}
-                  </span>
-                </span>
-                <span className="truncate text-ink-soft">{r.environment}</span>
-                <span className="flex flex-col text-ink-soft">
-                  {ago(r.created_at)}
-                  <span className="truncate text-xs text-muted-foreground">{r.started_by?.name}</span>
-                </span>
-              </Link>
-            ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {creating && <NewRunDialog projectKey={key} onClose={() => setCreating(false)} />}
     </>

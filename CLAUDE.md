@@ -18,6 +18,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 10. Case IDs with TC (2026-12-07): a case is `KEY-TCn` and its tag `@KEY-TCn`; old tags and any letter case still work. The key suggestion takes the first letter of each word. The owner approved the design (canvas version 114), and it is built.
 11. The shared step picker (2026-12-07): "Insert shared steps" has a search, 25 shared steps at a time, and the steps of the highlighted one. The owner approved the design (canvas version 118), and it is built.
 12. The shared step row (2026-12-08): a shared step in a list of steps shows its title, its ID and a toggle "N steps" that opens its lines; no version number. The owner approved the design (canvas version 127), and it is built.
+13. Page width (2026-12-08): the content of each page is in a centered column, 1280 px or 840 px. The owner approved the design (canvas version 135), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
@@ -476,6 +477,15 @@ These rules affect the data model across many screens.
 - A shared step in the steps editor (case, setup steps of a case or a folder, "Edit first") shows its title (a link to the shared step), its ID, and a toggle with the count of its lines ("2 steps ›"). The lines are closed each time the list shows; each row opens on its own (`SharedRow` in `Steps.tsx`). The toggle is at the right end of the row, small (12 px text, 24 px high) and not primary: gray text, a gray hover background, the count first and then a chevron that turns (owner comment on the design, 2026-12-07). The label does not change when it opens. The open state follows the step itself (`openRows` in `StepsEditor`): a move takes it with the step, and the delete of an open copy does not open another copy of the same shared step. The list of lines stays in the page while it is closed (`hidden`), so the toggle always names a list that exists (`aria-controls`).
 - The closed row shows no screenshot icon. The icon of a screenshot shows only on its line, inside the open row (owner, 2026-12-08: "Just on the steps in it").
 - No version number on the row, and none in the preview of the picker: a case stores only the link to the shared step (`case_version_steps.shared_step_id`) and always shows its current version (`attachShared`), so the number said nothing. The History tab still lists each change of the shared step. A run still writes the lines out as steps.
+
+## Decisions from 2026-12-08 (owner confirmed): page width
+
+- The owner asked for a largest width for the pages, without the sidebar: on a wide screen, the pages had uneven empty space. The owner approved the design (canvas version 135, artboard `PageWidthStates`): "looks good".
+- The content of each page is in a centered column. The wide column is 1280 px (the default of Primer, the design system of GitHub). The narrow column is 840 px, for a page that is one form: the project settings and "Your settings". When the panel is narrower than the column, the page fills it.
+- The white panel, and the lines and backgrounds of the page bar, the tabs of Admin, the notices and the run summary, still go to both edges of the panel. The content in them keeps to the column.
+- In the code: both widths are in `index.css`. The class `page-col` gives an element the column, centered (1280 px). `AppShell` puts the class `page-narrow` (840 px) on `<main>` for the two form pages, from the address of the page. Each new page puts its content in a `page-col`. A bar with a line or a background that goes to both edges holds a `page-col` inside it (see `PageBar`).
+- A part with a narrower text width of its own (Automation, the Admin tabs General, Integrations and Security, the setup list of the overview, a help page) keeps it, on the left edge of the column.
+- Changes that show also at 1440 px (a panel of about 1190 px): the two form pages are centered at 840 px (before: on the left, at 768 px and 672 px); the setup list of the overview, and the block "After your first run, this page shows" of a new project, are on the left edge (before: centered); the shared step page fills the panel (before: 1024 px at most).
 
 ## Decisions made in the picker build (the owner has not reviewed these)
 
