@@ -614,6 +614,10 @@ type CodeStep struct {
 	// Lines are the lines of a Gherkin step as the code has them, with their
 	// words (When, Then, And …). Empty for Playwright and for a case.
 	Lines []string `json:"lines,omitempty"`
+	// SharedNumber is the number of the shared step when this step of a case
+	// is a shared step. The compare counts a shared step as one step, with
+	// its title as the action. 0 for an inline step and for the code.
+	SharedNumber int `json:"shared_number,omitempty"`
 }
 
 // CodeRow is one row of the compare. Case or Code is null when that side

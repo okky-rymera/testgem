@@ -1,5 +1,6 @@
-import { AlertCircle, Check, ChevronRight, Sparkles, X } from 'lucide-react'
+import { AlertCircle, Check, ChevronRight, Repeat2, Sparkles, X } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
@@ -151,8 +152,23 @@ function StepCell({ step, showExpected, none }: { step: CodeStep | null; showExp
   )
 }
 
+/** A shared step of the case: the compare counts it as its title. The icon and the link are the ones of the steps editor. */
+function SharedCell({ projectKey, step }: { projectKey: string; step: CodeStep }) {
+  const id = `${projectKey}-S${step.shared_number}`
+  return (
+    <span className="flex items-start gap-1.5">
+      <span role="img" aria-label={`Shared step ${id}`} title={`Shared step ${id}`} className="mt-[3px] flex flex-none text-blue-dark">
+        <Repeat2 className="size-3.5" aria-hidden />
+      </span>
+      <Link to={`/p/${projectKey}/shared/${step.shared_number}`} className="text-blue-dark hover:underline">
+        {step.action || id}
+      </Link>
+    </span>
+  )
+}
+
 /** The compare table of the app, with the rows that differ only. The number is the place of the row in the full compare. */
-function DiffTable(props: { label: string; caseHead: string; codeHead: string; rows: CodeRow[]; showExpected: boolean; noCase: string; noCode: string }) {
+function DiffTable(props: { projectKey: string; label: string; caseHead: string; codeHead: string; rows: CodeRow[]; showExpected: boolean; noCase: string; noCode: string }) {
   return (
     <div className="overflow-x-auto rounded-[10px] border">
       <table aria-label={props.label} className="w-full text-[13px]">
@@ -169,7 +185,11 @@ function DiffTable(props: { label: string; caseHead: string; codeHead: string; r
             <tr key={r.place} className="border-t bg-amber-soft/60 align-top">
               <td className="px-3 py-2 text-muted-foreground tabular-nums">{r.place}</td>
               <td className="px-3 py-2">
-                <StepCell step={r.case} showExpected={props.showExpected} none={props.noCase} />
+                {r.case?.shared_number ? (
+                  <SharedCell projectKey={props.projectKey} step={r.case} />
+                ) : (
+                  <StepCell step={r.case} showExpected={props.showExpected} none={props.noCase} />
+                )}
                 {r.folder && <span className="mt-0.5 block text-xs text-muted-foreground">From the folder {r.folder}</span>}
               </td>
               <td className="px-3 py-2">
@@ -188,7 +208,7 @@ function DiffTable(props: { label: string; caseHead: string; codeHead: string; r
   )
 }
 
-function DiffDialog(props: { c: CaseCode; count: number; canAsk: boolean; dirty: boolean; asking: boolean; onAsk: () => void; onClose: () => void }) {
+function DiffDialog(props: { projectKey: string; c: CaseCode; count: number; canAsk: boolean; dirty: boolean; asking: boolean; onAsk: () => void; onClose: () => void }) {
   const { c } = props
   const gherkin = c.kind === 'gherkin'
   return (
@@ -202,6 +222,7 @@ function DiffDialog(props: { c: CaseCode; count: number; canAsk: boolean; dirty:
           <>
             <h3 className={sectionLabel}>Preconditions</h3>
             <DiffTable
+              projectKey={props.projectKey}
               label="Preconditions that differ"
               caseHead="Precondition of the case"
               codeHead="Line of the Background"
@@ -216,6 +237,7 @@ function DiffDialog(props: { c: CaseCode; count: number; canAsk: boolean; dirty:
           <>
             <h3 className={sectionLabel}>Steps</h3>
             <DiffTable
+              projectKey={props.projectKey}
               label="Steps that differ"
               caseHead="Step of the case"
               codeHead={`Step of the code (${kindName[c.kind] ?? c.kind})`}
@@ -339,7 +361,7 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
         </p>
       )}
       {diffOpen && c.compare === 'differs' && (
-        <DiffDialog c={c} count={count} canAsk={canAsk} dirty={props.dirty} asking={update.isPending} onAsk={ask} onClose={() => setDiffOpen(false)} />
+        <DiffDialog projectKey={props.projectKey} c={c} count={count} canAsk={canAsk} dirty={props.dirty} asking={update.isPending} onAsk={ask} onClose={() => setDiffOpen(false)} />
       )}
     </div>
   )

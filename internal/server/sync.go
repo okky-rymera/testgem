@@ -337,11 +337,30 @@ func (s *Server) syncProject(ctx context.Context, projectID int64) ([]string, er
 	return msgs, nil
 }
 
+// driftAfterShare warns that an accept makes a case drift when its test
+// follows its steps now: the compare counts a shared step as one step, its
+// title, and the test has a step for each of the steps that it replaces.
+func driftAfterShare(uses []sharedUse, followsCode map[int]bool, title string, size int) string {
+	n := 0
+	for _, u := range uses {
+		if followsCode[u.CaseNumber] {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf(" 1 of these cases has a test that follows its steps. After the accept, that test needs one step named %q in place of these %d steps, or the case shows Drifted.", title, size)
+	}
+	return fmt.Sprintf(" %d of these cases have a test that follows their steps. After the accept, each of those tests needs one step named %q in place of these %d steps, or the cases show Drifted.", n, title, size)
+}
+
 // findDuplicates looks for 2 or more steps in a row that are the same in 2 or
 // more cases, and proposes a shared step for them. It needs no AI.
 func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, error) {
 	rows, err := s.pool.Query(ctx, `
-		select c.number, st.position, st.kind, st.action, st.expected
+		select c.number, st.position, st.kind, st.action, st.expected, c.code_compare = 'same'
 		from test_cases c join case_version_steps st on st.version_id = c.current_version_id
 		where c.project_id = $1 and c.archived_at is null and c.review_state = 'accepted'
 		order by c.number, st.position`, projectID)
@@ -354,12 +373,16 @@ func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, erro
 	}
 	byCase := map[int][]step{}
 	order := []int{}
+	// followsCode: the cases whose test follows their steps now.
+	followsCode := map[int]bool{}
 	var number, pos int
 	var kind, action, expected string
-	if _, err := pgx.ForEachRow(rows, []any{&number, &pos, &kind, &action, &expected}, func() error {
+	var follows bool
+	if _, err := pgx.ForEachRow(rows, []any{&number, &pos, &kind, &action, &expected, &follows}, func() error {
 		if _, ok := byCase[number]; !ok {
 			order = append(order, number)
 		}
+		followsCode[number] = follows
 		st := step{line: api.SharedLine{Action: action, Expected: expected}}
 		if kind == "inline" {
 			st.norm = normStep(action, expected)
@@ -471,6 +494,7 @@ func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, erro
 			}
 			title := fmt.Sprintf("Make \"%s\" a shared step", name)
 			why := fmt.Sprintf("%d cases write these same %d steps out by hand. With a shared step you change them in one place.", len(uses), size)
+			why += driftAfterShare(uses, followsCode, name, size)
 			if err := s.addSuggestion(ctx, projectID, "dup", title, why, fmt.Sprintf("%d cases", len(uses)), "", "", nil,
 				sugPayload{Type: "shared", SharedTitle: name, Steps: lines, Uses: uses}); err != nil {
 				return found, err

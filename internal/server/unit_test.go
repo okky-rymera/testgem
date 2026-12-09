@@ -1096,13 +1096,35 @@ func TestCompareSteps(t *testing.T) {
 	if got := compareState("playwright", true, nil, testgem, nil, nil); got != "no_steps" {
 		t.Errorf("no steps in the code: %s", got)
 	}
-	// A shared step is written out before the compare.
+	// The compare counts a shared step as one step with its title. The text
+	// of an embedding still writes its lines out.
+	four := 4
 	steps := []api.Step{
 		{Kind: api.StepInline, Action: "Open the shop"},
-		{Kind: api.StepShared, Shared: &api.SharedStepRef{Steps: []api.SharedLine{{Action: "Log in"}, {Action: "Open the cart"}}}},
+		{Kind: api.StepShared, SharedNumber: &four, Shared: &api.SharedStepRef{Title: "Log in",
+			Steps: []api.SharedLine{{Action: "Open the sign-in page"}, {Action: "Type the password", Expected: "The account page shows."}}}},
 	}
-	if got := flatSteps(steps); len(got) != 3 || got[1].Action != "Log in" || got[2].Action != "Open the cart" {
+	got := compareSteps(steps)
+	if len(got) != 2 || got[1].Action != "Log in" || got[1].SharedNumber != 4 || got[1].Expected != "" || got[0].SharedNumber != 0 {
+		t.Errorf("compareSteps: %+v", got)
+	}
+	if got := flatSteps(steps); len(got) != 3 || got[1].Action != "Open the sign-in page" || got[2].Action != "Type the password" {
 		t.Errorf("flatSteps: %+v", got)
+	}
+	// Gherkin: the Then lines after the step of a shared step do not count.
+	gcode := []api.CodeStep{{Action: "Open the shop"}, {Action: "log in", Expected: "the account page shows"}}
+	if got := compareState("gherkin", true, nil, compareSteps(steps), nil, gcode); got != "same" {
+		t.Errorf("gherkin with a shared step: %s", got)
+	}
+	if got := compareState("playwright", true, nil, compareSteps(steps), nil, []api.CodeStep{{Action: "Open the shop"}, {Action: "Open the sign-in page"}, {Action: "Type the password"}}); got != "differs" {
+		t.Errorf("the lines of a shared step are not its step: %s", got)
+	}
+	// A shared step with no title (its content is not attached) is no
+	// shared step for the Then lines: a Then with no step before it still
+	// compares its expected result.
+	noTitle := []api.CodeStep{{SharedNumber: 4}}
+	if got := compareState("gherkin", true, nil, noTitle, nil, []api.CodeStep{{Expected: "the cart is empty"}}); got != "differs" {
+		t.Errorf("a shared step with no title must not hide the Then lines: %s", got)
 	}
 }
 

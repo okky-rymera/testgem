@@ -174,22 +174,31 @@ func TestCodeSteps(t *testing.T) {
 	if c.SyncState != "drifted" {
 		t.Fatalf("after the case changed: %s", c.SyncState)
 	}
-	// The case uses a shared step for its first step: the lines of the shared
-	// step are compared. A change of the shared step changes the compare.
+	// The case uses a shared step for its first step: the title of the shared
+	// step is compared, not its lines. The test calls it as one step.
 	var sh api.SharedStep
 	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{
-		Title: "Cart", Steps: []api.SharedLine{{Action: "Open the cart"}}}}, &sh)
+		Title: "Open the cart", Steps: []api.SharedLine{{Action: "Go to {base_url}/cart"}, {Action: "Wait for the items", Expected: "The items show."}}}}, &sh)
 	c, _ = a.caseState(t, 1)
 	edit = c.CaseContent
 	edit.Steps[0] = api.Step{Kind: api.StepShared, SharedNumber: &sh.Number}
 	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: edit}, &c)
 	if c.SyncState != "in_sync" {
-		t.Fatalf("with the shared step: %s", c.SyncState)
+		t.Fatalf("a shared step with the title of the step name: %s", c.SyncState)
 	}
+	// Other lines with the same title: still the same.
 	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/shared-steps/%d", sh.Number), api.SharedSave{BaseVersion: sh.Version, SharedContent: api.SharedContent{
-		Title: "Cart", Steps: []api.SharedLine{{Action: "Open the basket"}}}}, nil)
-	if c, _ = a.caseState(t, 1); c.SyncState != "drifted" {
-		t.Fatalf("after the shared step changed: %s", c.SyncState)
+		Title: "Open the cart", Steps: []api.SharedLine{{Action: "Open the basket"}}}}, &sh)
+	if c, _ = a.caseState(t, 1); c.SyncState != "in_sync" {
+		t.Fatalf("after the lines of the shared step changed: %s", c.SyncState)
+	}
+	// Another title: the compare runs again, and the row of the case names the shared step.
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/shared-steps/%d", sh.Number), api.SharedSave{BaseVersion: sh.Version, SharedContent: api.SharedContent{
+		Title: "Open the basket", Steps: []api.SharedLine{{Action: "Open the basket"}}}}, nil)
+	c, code = a.caseState(t, 1)
+	if c.SyncState != "drifted" || len(code.StepDiffs) != 1 || code.StepDiffs[0].Case == nil ||
+		code.StepDiffs[0].Case.Action != "Open the basket" || code.StepDiffs[0].Case.SharedNumber != sh.Number {
+		t.Fatalf("after the title of the shared step changed: %s %+v", c.SyncState, code.StepDiffs)
 	}
 
 	// The switch of a kind: off, the case shows no compare and is not drifted.
@@ -494,8 +503,8 @@ func TestCodeReviewFixes(t *testing.T) {
 	}
 }
 
-// "Update from the code" for a case with a shared step: the model sees the
-// lines of the shared step and how many step names it counts as.
+// "Update from the code" for a case with a shared step: the model sees that a
+// shared step counts as one step name, its title, and does not get its lines.
 func TestCodeUpdateWithASharedStep(t *testing.T) {
 	a, gh := codeApp(t)
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{PlaywrightDirs: &[]string{"e2e"}}, nil)
@@ -510,13 +519,14 @@ func TestCodeUpdateWithASharedStep(t *testing.T) {
 	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: edit}, nil)
 	a.sync(t)
 	if c, _ = a.caseState(t, 1); c.CodeCompare != "differs" {
-		t.Fatalf("2 shared lines and 3 step names must differ: %s", c.CodeCompare)
+		t.Fatalf("one shared step and 3 step names must differ: %s", c.CodeCompare)
 	}
 	a.must(202, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil)
 	a.srv.WorkAll(ctx)
 	sent := a.ai.sent[len(a.ai.sent)-1]
-	if !strings.Contains(sent, "[shared step 1: Cart and pay] (it counts as 2 step names, its lines: \"Open the cart\"; \"Select 'Pay now'\";") ||
-		!strings.Contains(sent, "A shared step of the case counts as all its lines") {
+	if !strings.Contains(sent, "1. [shared step 1: Cart and pay] (it counts as one step name: its title; to keep it, give one step with shared_number 1") ||
+		!strings.Contains(sent, "A shared step of the case counts as one step name: its title.") ||
+		strings.Contains(sent, "Select 'Pay now'") {
 		t.Fatalf("the text for the model:\n%s", sent)
 	}
 }
@@ -725,4 +735,73 @@ func acceptDrift(t *testing.T, a *app) {
 		}
 	}
 	t.Fatal("no proposal to update the case from the code")
+}
+
+// A proposal to make a shared step says when the accept makes a case drift:
+// the compare counts the shared step as one step, its title, and the test of
+// the case has a step for each step that it replaces.
+func TestShareProposalSaysTheCodeDrifts(t *testing.T) {
+	a, _ := codeApp(t)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{PlaywrightDirs: &[]string{"e2e"}}, nil)
+	a.sync(t)
+	if c, _ := a.caseState(t, 1); c.CodeCompare != "same" {
+		t.Fatalf("CHK-TC1 must follow its test first: %s", c.CodeCompare)
+	}
+	// A second case with the same 2 steps, and no test.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay again", Preconditions: []api.Precondition{},
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Open the cart."}, {Kind: api.StepInline, Action: "Select 'Pay now'.", Expected: "The order is confirmed."}}}}, nil)
+	a.sync(t)
+	var share *api.Suggestion
+	for _, it := range a.inbox(t, "CHK", "").Items {
+		if it.Title == `Make "Open the cart" a shared step` {
+			share = &it
+		}
+	}
+	if share == nil {
+		t.Fatalf("no proposal for the shared step: %+v", a.inbox(t, "CHK", "").Items)
+	}
+	want := `1 of these cases has a test that follows its steps. After the accept, that test needs one step named "Open the cart" in place of these 2 steps, or the case shows Drifted.`
+	if !strings.Contains(share.Why, want) {
+		t.Fatalf("the reason of the proposal: %s", share.Why)
+	}
+	// The warning is true: after the accept, CHK-TC1 differs from its test.
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", share.ID), nil, nil)
+	if c, _ := a.caseState(t, 1); c.CodeCompare != "differs" {
+		t.Fatalf("after the accept: %s", c.CodeCompare)
+	}
+}
+
+// After a change of the rules of the compare, the server compares each case
+// again one time at start, from the stored test code: a stored result of the
+// old rule does not wait for the next sync.
+func TestCompareAgainAfterARuleChange(t *testing.T) {
+	a, _ := codeApp(t)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{PlaywrightDirs: &[]string{"e2e"}}, nil)
+	a.sync(t)
+	old := func() {
+		t.Helper()
+		// A result of the old rule: CHK-TC1 differed.
+		if _, err := a.pool.Exec(ctx, `update test_cases set code_compare = 'differs', sync_state = 'drifted' where number = 1`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An install from before the change has no mark yet.
+	if _, err := a.pool.Exec(ctx, `delete from settings where key = 'compare_rule'`); err != nil {
+		t.Fatal(err)
+	}
+	old()
+	if err := a.srv.RecheckCompareRule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := a.caseState(t, 1); c.CodeCompare != "same" || c.SyncState != "in_sync" {
+		t.Fatalf("after the start: %s %s", c.CodeCompare, c.SyncState)
+	}
+	// One time only: the next start does not compare again.
+	old()
+	if err := a.srv.RecheckCompareRule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := a.caseState(t, 1); c.CodeCompare != "differs" {
+		t.Fatalf("the second start compared again: %s", c.CodeCompare)
+	}
 }

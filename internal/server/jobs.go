@@ -65,6 +65,10 @@ func (s *Server) enqueue(ctx context.Context, kind string, projectID int64, user
 func (s *Server) RunWorker(ctx context.Context) {
 	// A job that was running when the server stopped goes back in the queue.
 	_, _ = s.pool.Exec(ctx, `update ai_jobs set status = 'queued' where status = 'running'`)
+	// The stored compare results can come from older rules of the compare.
+	if err := s.RecheckCompareRule(ctx); err != nil {
+		slog.Error("compare again after a change of the rules", "err", err)
+	}
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	lastSync := time.Now()
@@ -844,13 +848,10 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 	for i, st := range content.Steps {
 		switch {
 		case st.Kind == api.StepShared && j.Kind == "drift_case":
-			// The compare counts a shared step as its lines, so the model
-			// must see them to match the step names of the code.
-			fmt.Fprintf(&now, "%d. [shared step %d: %s] (it counts as %d step names, its lines:", i+1, *st.SharedNumber, st.Shared.Title, len(st.Shared.Steps))
-			for _, l := range st.Shared.Steps {
-				fmt.Fprintf(&now, " \"%s\";", l.Action)
-			}
-			fmt.Fprintf(&now, " to keep it, give one step with shared_number %d and empty action and expected)\n", *st.SharedNumber)
+			// The compare counts a shared step as one step, with its title
+			// as the action (compareSteps).
+			fmt.Fprintf(&now, "%d. [shared step %d: %s] (it counts as one step name: its title; to keep it, give one step with shared_number %d and empty action and expected)\n",
+				i+1, *st.SharedNumber, st.Shared.Title, *st.SharedNumber)
 		case st.Kind == api.StepShared:
 			fmt.Fprintf(&now, "%d. [shared step %d: %s] (keep this step: give shared_number %d and empty action and expected)\n", i+1, *st.SharedNumber, st.Shared.Title, *st.SharedNumber)
 		default:
@@ -893,7 +894,7 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 		if err != nil {
 			return err
 		}
-		preRows, stepRows := codeDiff(codeKind, pres, flatSteps(content.Steps), background, codeSteps)
+		preRows, stepRows := codeDiff(codeKind, pres, compareSteps(content.Steps), background, codeSteps)
 		// Only the own preconditions can change: a precondition of a folder
 		// that the Background does not have stays a difference.
 		if ownPreDiffers(preRows) {
@@ -994,9 +995,9 @@ func codeStepRules(kind string, steps []api.CodeStep) string {
 	}
 	var b strings.Builder
 	b.WriteString("The test has step names. Give one case step for each step name, in the same order, and no other steps. Use each step name as the action, with the same words.\n")
-	b.WriteString("A shared step of the case counts as all its lines, one step name each. Keep a shared step only when its lines are the step names at that place, in that order. Else write its lines as normal steps.\n")
+	b.WriteString("A shared step of the case counts as one step name: its title. Keep a shared step only when its title has the words of the step name at that place. Else write a normal step for that step name.\n")
 	if kind == "gherkin" {
-		b.WriteString("The expected result of a step is its Then lines, one line each, with the same words. A step with no Then line has an empty expected result. This rule comes before each other rule about the expected result.\n")
+		b.WriteString("The expected result of a step is its Then lines, one line each, with the same words. A step with no Then line has an empty expected result. This rule comes before each other rule about the expected result. A shared step that you keep has no expected result of its own: its lines hold the checks.\n")
 	} else {
 		b.WriteString("Write the expected result of each step from the checks in the code of that step. When the code of a step has no check, keep the expected result of the case step.\n")
 	}

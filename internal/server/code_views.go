@@ -78,7 +78,7 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, err)
 			return
 		}
-		preRows, stepRows := codeDiff(out.Kind, pre, flatSteps(content.Steps), out.Background, out.Steps)
+		preRows, stepRows := codeDiff(out.Kind, pre, compareSteps(content.Steps), out.Background, out.Steps)
 		out.PreDiffs, out.StepDiffs = diffsOnly(preRows, &out.SameRows), diffsOnly(stepRows, &out.SameRows)
 	}
 	if hideSecrets(ctx, currentUser(r).Role) && out.Code != "" {
@@ -123,7 +123,7 @@ func diffsOnly(rows []api.CodeRow, same *int) []api.CodeRow {
 		if st == nil {
 			return nil
 		}
-		return &api.CodeStep{Action: st.Action, Expected: st.Expected}
+		return &api.CodeStep{Action: st.Action, Expected: st.Expected, SharedNumber: st.SharedNumber}
 	}
 	for _, r := range rows {
 		if r.Same {
@@ -197,7 +197,7 @@ func (s *Server) postCodeUpdate(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	preRows, stepRows := codeDiff(kind, pres, flatSteps(content.Steps), background, codeSteps)
+	preRows, stepRows := codeDiff(kind, pres, compareSteps(content.Steps), background, codeSteps)
 	if gaps := folderPreGaps(preRows); len(gaps) > 0 && allSame(stepRows) && !ownPreDiffers(preRows) {
 		writeError(w, http.StatusConflict, folderOnlyMessage(gaps))
 		return

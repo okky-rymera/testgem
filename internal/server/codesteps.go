@@ -521,8 +521,31 @@ func normLines(s string) []string {
 	return out
 }
 
-// flatSteps gives the steps of a case with each shared step written out. The
-// shared steps must be attached (attachShared).
+// compareSteps gives the steps of a case for the compare with its test. A
+// shared step is one step, with its title as the action: a test calls it as
+// one step (a helper in one test.step, one Gherkin line), and its lines can
+// be many and detailed. The shared steps must be attached (attachShared).
+func compareSteps(steps []api.Step) []api.CodeStep {
+	out := []api.CodeStep{}
+	for _, st := range steps {
+		if st.Kind == api.StepShared {
+			step := api.CodeStep{}
+			if st.SharedNumber != nil {
+				step.SharedNumber = *st.SharedNumber
+			}
+			if st.Shared != nil {
+				step.Action = st.Shared.Title
+			}
+			out = append(out, step)
+			continue
+		}
+		out = append(out, api.CodeStep{Action: st.Action, Expected: st.Expected})
+	}
+	return out
+}
+
+// flatSteps gives the steps of a case with each shared step written out, for
+// the text of an embedding. The shared steps must be attached (attachShared).
 func flatSteps(steps []api.Step) []api.CodeStep {
 	out := []api.CodeStep{}
 	for _, st := range steps {
@@ -544,13 +567,15 @@ type casePre struct {
 	Folder string
 }
 
-// sameStep says if a step of the case and a step of the code have the same
-// words. A Gherkin step also compares the expected result.
+// sameStep says if a step of the case (a) and a step of the code (b) have
+// the same words. A Gherkin step also compares the expected result, but not
+// for a shared step: it has no one expected result, its lines hold the checks.
 func sameStep(kind string, a, b api.CodeStep) bool {
 	if normCodeStep(a.Action) != normCodeStep(b.Action) {
 		return false
 	}
-	return kind != "gherkin" || strings.Join(normLines(a.Expected), "\n") == strings.Join(normLines(b.Expected), "\n")
+	// A shared step always has a title: a step with no action is never one.
+	return kind != "gherkin" || (a.SharedNumber != 0 && a.Action != "") || strings.Join(normLines(a.Expected), "\n") == strings.Join(normLines(b.Expected), "\n")
 }
 
 // alignSteps puts the steps of the case next to the steps of the code. The

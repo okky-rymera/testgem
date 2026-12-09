@@ -638,7 +638,7 @@ func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
 		if err != nil {
 			return err
 		}
-		state := compareState(kind, on, pre, flatSteps(content.Steps), background, steps)
+		state := compareState(kind, on, pre, compareSteps(content.Steps), background, steps)
 		if _, err := q.Exec(ctx, `
 			update test_cases set code_compare = $2, sync_state = case when $2 = 'differs' then 'drifted' else 'in_sync' end
 			where id = $1 and (code_compare <> $2 or sync_state <> case when $2 = 'differs' then 'drifted' else 'in_sync' end)`, id, state); err != nil {
@@ -646,6 +646,43 @@ func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
 		}
 	}
 	return nil
+}
+
+// compareRule is the version of the rules of the compare. After a change of
+// the rules, the stored result of each case is old until the next sync, so
+// RecheckCompareRule compares each case again one time at start.
+// 2 (2026-12-09): a shared step counts as one step, its title.
+const compareRule = 2
+
+type compareRuleSetting struct {
+	Version int `json:"version"`
+}
+
+// RecheckCompareRule compares each automated case again with the stored test
+// code, when the stored results come from an older compareRule. It makes no
+// GitHub call. Each project has its own short transaction.
+func (s *Server) RecheckCompareRule(ctx context.Context) error {
+	var c compareRuleSetting
+	if err := s.loadSetting(ctx, s.pool, "compare_rule", &c); err != nil {
+		return err
+	}
+	if c.Version == compareRule {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `select id from projects order by id`)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.inTx(ctx, func(tx pgx.Tx) error { return recheckProject(ctx, tx, id) }); err != nil {
+			return err
+		}
+	}
+	return s.saveSetting(ctx, s.pool, "compare_rule", compareRuleSetting{Version: compareRule})
 }
 
 // recheckProject compares each automated case of the project again.

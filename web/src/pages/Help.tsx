@@ -547,7 +547,12 @@ J  K           next and previous case
               </li>
               <li>
                 These differences do not count: upper and lower case, spaces, the kind of quote, the punctuation at the end, and <Code>{'<name>'}</Code> or{' '}
-                <Code>{'${name}'}</Code> in place of <Code>{'{name}'}</Code>. A shared step counts as its lines.
+                <Code>{'${name}'}</Code> in place of <Code>{'{name}'}</Code>.
+              </li>
+              <li>
+                A shared step counts as one step: its title must have the words of the step name. Its steps are not compared, because a test usually does them in one
+                step (a helper function, or one Gherkin line). In Gherkin, the <Code>Then</Code> lines after that step are not compared either: the steps of the shared step
+                hold the checks. In the differences, its row has the icon of shared steps, and its title opens the shared step.
               </li>
               <li>
                 A case whose code follows its steps shows "Follows steps". A case whose code does not follow its steps is "Drifted", and so is a case whose test testgem
@@ -659,6 +664,10 @@ J  K           next and previous case
               </li>
               <li>A change that a rule accepted can be undone for 7 days. A tester cannot undo a change to a case.</li>
               <li>A proposal that a person rejected does not come back at the next sync.</li>
+              <li>
+                A shared step for steps that repeat says when a case has a test that follows its steps. After the accept, that test needs one step with the title of the
+                shared step, or the case shows "Drifted".
+              </li>
             </ul>
           </>
         ),
