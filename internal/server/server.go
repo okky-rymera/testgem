@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -37,6 +38,19 @@ type Server struct {
 	// repoWait is the longest wait for GitHub in a check of a repository
 	// that a person waits for (repoCheckWait).
 	repoWait time.Duration
+	// logins limits the wrong passwords for each account (login_guard.go).
+	logins *loginGuard
+	// profileTries limits the wrong "current password" tries of "Your
+	// settings", for each member (the key is the ID of the member). It is
+	// apart from logins: a stranger who makes wrong sign-ins with the email
+	// of a member must not stop that member from a change of the password in
+	// a session that is open. (Code review, 2026-12-09.)
+	profileTries *loginGuard
+	// failGuardReads makes that many reads of secret values of the token
+	// guard fail, for a test (guardSecrets). It is 0 outside a test.
+	failGuardReads atomic.Int64
+	// The time limits of a request (hardening.go).
+	bodyWait, answerWait, fileWait time.Duration
 
 	// The MCP server (mcp.go) and the router that its tools call. Both are
 	// made at the first request to /mcp.
@@ -47,7 +61,8 @@ type Server struct {
 }
 
 func New(cfg config.Config, pool db.DB, web fs.FS, box *secret.Box, provider ai.Provider) *Server {
-	return &Server{cfg: cfg, pool: pool, web: web, box: box, provider: provider, wakeCh: make(chan struct{}, 1), repoWait: repoCheckWait,
+	return &Server{cfg: cfg, pool: pool, web: web, box: box, provider: provider, wakeCh: make(chan struct{}, 1), repoWait: repoCheckWait, logins: newLoginGuard(), profileTries: newLoginGuard(),
+		bodyWait: bodyWait, answerWait: answerWait, fileWait: fileWait,
 		embedders: map[string]ai.Embedder{
 			"voyage": ai.Voyage{BaseURL: cfg.VoyageBaseURL},
 			"google": ai.Google{BaseURL: cfg.GeminiBaseURL},
@@ -78,6 +93,8 @@ func (s *Server) wake() {
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
+	r.Use(securityHeaders)
+	r.Use(s.limitTime)
 
 	// Refuses state-changing requests that come from another site. This is the
 	// protection against cross-site request forgery for the session cookie.
@@ -100,7 +117,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/auth/github/start", s.githubStart)
 		r.Get("/auth/github/callback", s.githubCallback)
 		// The link is the sign-in of this route (step_images.go).
-		r.Post("/step-image-uploads/{token}", s.postStepImageUpload)
+		r.With(s.bigTransfer).Post("/step-image-uploads/{token}", s.postStepImageUpload)
 
 		r.Group(func(r chi.Router) {
 			r.Use(requireUser)
@@ -110,10 +127,10 @@ func (s *Server) Handler() http.Handler {
 			r.Delete("/me/photo", s.deletePhoto)
 			r.Get("/users/{id}/photo", s.getPhoto)
 			r.Get("/users", s.listUsers)
-			r.With(requireRole(api.RoleAdmin)).Post("/users", s.createUser)
-			r.With(requireRole(api.RoleAdmin)).Patch("/users/{id}", s.updateUser)
+			r.With(requireRole(api.RoleAdmin), browserOnly).Post("/users", s.createUser)
+			r.With(requireRole(api.RoleAdmin), browserOnly).Patch("/users/{id}", s.updateUser)
 
-			r.Get("/attachments/{id}", s.getAttachment)
+			r.With(s.bigTransfer).Get("/attachments/{id}", s.getAttachment)
 			r.Delete("/attachments/{id}", s.deleteAttachment) // the handler checks the role in the project of the file
 			r.Get("/tokens", s.listTokens)
 			r.Post("/tokens", s.createToken)
@@ -134,12 +151,12 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/github/test", s.testGitHub)
 				r.Get("/activity", s.listActivity)
 				r.Get("/install", s.getInstall)
-				r.Patch("/install", s.updateInstall)
+				r.With(browserOnly).Patch("/install", s.updateInstall)
 				r.Get("/tokens", s.listAllTokens)
 				r.Delete("/tokens/{id}", s.deleteAnyToken)
-				r.Post("/users/{id}/sign-out", s.signOutUser)
+				r.With(browserOnly).Post("/users/{id}/sign-out", s.signOutUser)
 				r.Get("/audit", s.listAudit)
-				r.Get("/audit.csv", s.exportAudit)
+				r.With(s.bigTransfer).Get("/audit.csv", s.exportAudit)
 			})
 
 			manage := requireRole(api.RoleAdmin, api.RoleLead)
@@ -161,7 +178,7 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/", s.getProject)
 				r.With(manage).Patch("/", s.updateProject)
 				r.With(requireRole(api.RoleAdmin)).Delete("/", s.deleteProject)
-				r.With(requireRole(api.RoleAdmin)).Get("/backup", s.backupProject)
+				r.With(requireRole(api.RoleAdmin), s.bigTransfer).Get("/backup", s.backupProject)
 
 				r.Get("/access", s.getProjectAccess)
 				r.With(manage).Put("/access", s.putProjectAccess)
@@ -237,16 +254,16 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Post("/cases/{number}/issues", s.linkCaseIssue)
 				r.With(write).Delete("/cases/{number}/issues/{issue}", s.unlinkCaseIssue)
 				r.With(write).Post("/cases/{number}/issues/{issue}/check", s.postCriteriaCheck)
-				r.With(write).Post("/runs/{number}/results/{result}/attachments", s.postAttachment)
-				r.With(write).Post("/step-images", s.postStepImage)
+				r.With(write, s.bigTransfer).Post("/runs/{number}/results/{result}/attachments", s.postAttachment)
+				r.With(write, s.bigTransfer).Post("/step-images", s.postStepImage)
 				r.With(write).Post("/step-images/links", s.postStepImageLink)
-				r.Get("/step-images/{id}", s.getStepImage)
+				r.With(s.bigTransfer).Get("/step-images/{id}", s.getStepImage)
 				r.With(write).Put("/runs/{number}/results/{result}/label", s.putLabel)
 				r.With(write).Post("/runs/{number}/results/{result}/bug-draft", s.postBugDraft)
 				r.With(write).Post("/runs/{number}/results/{result}/bug", s.postBug)
 
 				r.Get("/automation", s.getAutomation)
-				r.With(write).Post("/playwright", s.receivePlaywright)
+				r.With(write, s.bigTransfer).Post("/playwright", s.receivePlaywright)
 
 				r.Get("/shared-steps", s.listShared)
 				r.Get("/shared-steps/search", s.searchShared)
@@ -276,6 +293,7 @@ func (s *Server) Handler() http.Handler {
 // serveWeb gives the built screen files. Any address that is not a file gets
 // index.html, because the screen app does its own routing in the browser.
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Security-Policy", pagePolicy)
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	if path == "" {
 		path = "index.html"
@@ -335,6 +353,10 @@ func readJSONLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) b
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("The request is too large. The limit is %d MB.", limit>>20))
+			return false
+		}
+		if errors.Is(err, errSlowBody) {
+			writeError(w, http.StatusRequestTimeout, slowBodyText)
 			return false
 		}
 		writeError(w, http.StatusBadRequest, "The request data is not valid: "+err.Error())

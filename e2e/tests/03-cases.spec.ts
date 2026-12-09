@@ -1,6 +1,6 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
-import { Api, mainMenu, pageAs, png, type T } from './lib'
+import { Api, mainMenu, pageAs, png, type T, test } from './lib'
 
 // Test cases: the editor, versions, test data, folders, search and filters.
 // Each test makes its own project, so the tests do not depend on each other.

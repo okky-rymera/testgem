@@ -1,6 +1,6 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
-import { Api, fakeAI, fakeEmbeddings, goodAIKey, pageAs, png, sendReport, sql } from './lib'
+import { Api, fakeAI, fakeEmbeddings, goodAIKey, pageAs, png, sendReport, sql, test } from './lib'
 
 // The AI: the key, drafts, the AI inbox, failure labels, auto-accept rules,
 // and what happens when the provider refuses the key or is busy.

@@ -540,11 +540,24 @@ func (s *Server) getGitHubSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// githubAddressByToken answers an API token that sends a GitHub API address.
+const githubAddressByToken = "An API token cannot change the GitHub API address. Set TESTGEM_GITHUB_API on the server, or change the address with a browser sign-in."
+
 // updateGitHubSettings stores the token. It tests the token first, so that a
 // wrong token is never saved.
 func (s *Server) updateGitHubSettings(w http.ResponseWriter, r *http.Request) {
 	var in api.GitHubSettingsUpdate
 	if !readJSON(w, r, &in) {
+		return
+	}
+	// An API token cannot change the address that testgem sends the GitHub
+	// token to, also not together with a token: no screen shows that
+	// address. (Code review, 2026-12-09: a leaked admin token set the address
+	// of its own server. testgem removed the stored token, the admin typed
+	// the token again, and the check of the new token sent it to that
+	// server.) The check is here, before each call to GitHub.
+	if in.APIURL != nil && viaToken(r) {
+		writeError(w, http.StatusForbidden, githubAddressByToken)
 		return
 	}
 	ctx := r.Context()
@@ -588,11 +601,17 @@ func (s *Server) updateGitHubSettings(w http.ResponseWriter, r *http.Request) {
 			logActivity(ctx, s.pool, nil, &me, "Connected GitHub as "+login)
 		}
 	}
-	if err := s.saveGitHubSettings(ctx, c); err != nil {
+	saved, removed, err := s.saveGitHubSettings(ctx, c, in.Token != nil)
+	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	if (in.Token != nil || in.APIURL != nil) && c.TokenEnc != "" {
+	if removed {
+		// The stored token must not go to a server that the admin did not
+		// give it to (saveGitHubSettings).
+		logActivity(ctx, s.pool, nil, &me, "Changed the GitHub API address. testgem removed the stored token: add the token again")
+	}
+	if (in.Token != nil || in.APIURL != nil) && saved.TokenEnc != "" {
 		// A new token or another GitHub server can see other repositories.
 		s.recheckReposAfterSave(ctx)
 	}
@@ -606,7 +625,14 @@ const auditPage = 50
 // come from the address: project (a key, or "none" for the entries of the
 // install), actor ("ai", or the ID of a member), q (a part of the text) and
 // before (an entry ID: only older entries).
-func (s *Server) activityRows(r *http.Request, limit int) ([]api.Activity, error) {
+//
+// For an API token, q looks in the text that the token gets, with "[secret]"
+// in place of each secret value. Else the count of the entries tells if a
+// guess of a secret value is correct. That search is in Go, so one request
+// reads auditScan entries at most. stopped is then the ID of the last entry
+// that it read, when older entries can be left: the search goes on from
+// there (before = stopped). Else stopped is 0.
+func (s *Server) activityRows(r *http.Request, limit int) (out []api.Activity, stopped int64, err error) {
 	q := r.URL.Query()
 	where := []string{"true"}
 	args := []any{}
@@ -626,34 +652,88 @@ func (s *Server) activityRows(r *http.Request, limit int) ([]api.Activity, error
 	} else if id, err := strconv.ParseInt(v, 10, 64); err == nil {
 		where = append(where, "a.actor_kind = 'user' and a.actor_id = "+arg(id))
 	}
-	if v := strings.TrimSpace(q.Get("q")); v != "" {
-		where = append(where, "a.text ilike "+arg("%"+likeEscape(v)+"%"))
+	find := strings.TrimSpace(q.Get("q"))
+	afterScrub := find != "" && fromMCP(r.Context()) != nil
+	if find != "" && !afterScrub {
+		where = append(where, "a.text ilike "+arg("%"+likeEscape(find)+"%"))
 	}
 	if id, err := strconv.ParseInt(q.Get("before"), 10, 64); err == nil {
 		where = append(where, "a.id < "+arg(id))
 	}
-	rows, err := s.pool.Query(r.Context(), `
-		select a.id, a.actor_kind, u.id, u.name, a.text, coalesce(p.key, ''), a.created_at
-		from activity a left join users u on u.id = a.actor_id left join projects p on p.id = a.project_id
-		where `+strings.Join(where, " and ")+` order by a.id desc limit `+arg(limit), args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Activity, error) {
-		var a api.Activity
-		var uid *int64
-		var uname *string
-		err := row.Scan(&a.ID, &a.ActorKind, &uid, &uname, &a.Text, &a.Project, &a.CreatedAt)
-		if uid != nil {
-			a.Actor = &api.UserRef{ID: *uid, Name: *uname}
+	// page reads up to n entries that are older than the entry "before" (0: from the newest).
+	page := func(before int64, n int) ([]api.Activity, error) {
+		w, a := slices.Clone(where), slices.Clone(args)
+		if before > 0 {
+			a = append(a, before)
+			w = append(w, "a.id < $"+strconv.Itoa(len(a)))
 		}
-		return a, err
-	})
+		a = append(a, n)
+		rows, err := s.pool.Query(r.Context(), `
+			select a.id, a.actor_kind, u.id, u.name, a.text, coalesce(p.key, ''), a.created_at
+			from activity a left join users u on u.id = a.actor_id left join projects p on p.id = a.project_id
+			where `+strings.Join(w, " and ")+` order by a.id desc limit $`+strconv.Itoa(len(a)), a...)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Activity, error) {
+			var a api.Activity
+			var uid *int64
+			var uname *string
+			err := row.Scan(&a.ID, &a.ActorKind, &uid, &uname, &a.Text, &a.Project, &a.CreatedAt)
+			if uid != nil {
+				a.Actor = &api.UserRef{ID: *uid, Name: *uname}
+			}
+			return a, err
+		})
+	}
+	if !afterScrub {
+		out, err = page(0, limit)
+		return out, 0, err
+	}
+	secrets, err := s.allSecretValues(r.Context())
+	if err != nil {
+		return nil, 0, err
+	}
+	find = strings.ToLower(find)
+	out = []api.Activity{}
+	for before, read := int64(0), 0; ; {
+		batch := min(500, auditScan-read)
+		rows, err := page(before, batch)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, a := range rows {
+			// The match is on the text that the token gets. The entry keeps
+			// its stored text: the token guard takes the secret values out
+			// of the answer (each user of this search is a route of Admin,
+			// adminRoute). A second replace would change the mark itself
+			// when a secret value is a part of it: "[[secret]]" for the
+			// value "secret". (Code review, 2026-12-09.)
+			if strings.Contains(strings.ToLower(scrub(a.Text, secrets)), find) {
+				if out = append(out, a); len(out) == limit {
+					return out, 0, nil
+				}
+			}
+		}
+		if len(rows) < batch {
+			return out, 0, nil
+		}
+		before = rows[len(rows)-1].ID
+		if read += len(rows); read >= auditScan {
+			return out, before, nil
+		}
+	}
 }
+
+// auditScan is how many entries one search of a token reads at most
+// (activityRows). Without a limit, a search for a text that no entry has
+// read the whole table, and took the secret values out of each entry. (Code
+// review, 2026-12-09.)
+var auditScan = 10000
 
 // listActivity gives the newest entries, for "Recent activity".
 func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
-	out, err := s.activityRows(r, auditPage)
+	out, _, err := s.activityRows(r, auditPage)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -663,14 +743,18 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 
 // listAudit gives one page of the audit log, with the filters of the address.
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.activityRows(r, auditPage+1) // one more: is there a next page?
+	rows, stopped, err := s.activityRows(r, auditPage+1) // one more: is there a next page?
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	out := api.AuditPage{Entries: rows}
-	if len(rows) > auditPage {
+	switch {
+	case len(rows) > auditPage:
 		out.Entries, out.More = rows[:auditPage], true
+	case stopped != 0:
+		// The search of a token stopped at its limit, with this page not full.
+		out.More, out.Before = true, stopped
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -689,7 +773,7 @@ func actorName(a api.Activity) string {
 // exportAudit gives the audit log as a CSV file, with the same filters, up to
 // 10,000 entries.
 func (s *Server) exportAudit(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.activityRows(r, 10000)
+	rows, _, err := s.activityRows(r, 10000)
 	if err != nil {
 		fail(w, r, err)
 		return

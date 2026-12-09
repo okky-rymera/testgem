@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -93,6 +96,78 @@ func TestSQLiteOpenAppliesTheMigrations(t *testing.T) {
 	if after := tables(); !slices.Equal(before, after) {
 		t.Fatalf("the second start changed the tables:\n%v\n%v", before, after)
 	}
+}
+
+// The database holds the password hashes and the secret test data. Only the
+// account of the server reads its file, and the two files of the WAL mode:
+// a new file, and a file that is there with a wider mode.
+func TestSQLiteFilesArePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file modes")
+	}
+	ctx := context.Background()
+	modes := func(path string) map[string]fs.FileMode {
+		out := map[string]fs.FileMode{}
+		for _, end := range []string{"", "-wal", "-shm"} {
+			st, err := os.Stat(path + end)
+			if err != nil {
+				t.Fatalf("the file %s is not there: %v", filepath.Base(path)+end, err)
+			}
+			out[end] = st.Mode().Perm()
+		}
+		return out
+	}
+	check := func(what, path string) {
+		t.Helper()
+		for end, mode := range modes(path) {
+			if mode != 0o600 {
+				t.Errorf("%s: the file %s has the mode %o, want 600", what, filepath.Base(path)+end, mode)
+			}
+		}
+	}
+	write := func(d DB) {
+		t.Helper()
+		// A write and an open read keep the WAL files on the disk.
+		if _, err := d.Exec(ctx, `insert into settings (key, value) values ('mode-test', '{}') on conflict (key) do update set value = '{}'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "private.db")
+	d, err := Open(ctx, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(d)
+	check("a new database", path)
+	// An older testgem left the three files open for each account. The
+	// files stay on the disk while a connection is open, so the modes
+	// change under an open database, as after a start of the old program.
+	for end := range modes(path) {
+		if err := os.Chmod(path+end, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d2, err := Open(ctx, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(d2)
+	check("a database with open files", path)
+	d2.Close()
+	d.Close()
+
+	// The database file alone, as after a clean stop of the old program.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err = Open(ctx, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	write(d)
+	check("a database file with the mode 644", path)
 }
 
 // The two schemas must have the same tables and the same columns. A

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -69,6 +70,35 @@ func sqliteDSN(path string, readOnly bool) string {
 	return path + "?" + q.Encode()
 }
 
+// privateFiles makes the database file, and the two files that SQLite keeps
+// next to it in WAL mode, files that only the account of the server can read
+// and write (mode 0600). The database holds the password hashes and the
+// secret test data as plain text. SQLite makes a new file with the mode 0644,
+// which each account of the machine can read; it gives its "-wal" and "-shm"
+// files the mode of the database file, so the file must be private before
+// SQLite opens it. A file that is there with a wider mode gets 0600 at each
+// start.
+//
+// An account that can write the file but does not own it cannot change the
+// mode. testgem then starts, and the log names the file.
+func privateFiles(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("open the database file: %w", err)
+	}
+	f.Close()
+	for _, file := range []string{path, path + "-wal", path + "-shm"} {
+		st, err := os.Stat(file)
+		if err != nil || st.Mode().Perm()&0o077 == 0 {
+			continue
+		}
+		if err := os.Chmod(file, 0o600); err != nil {
+			slog.Warn("other accounts of this machine can read the database file: testgem cannot change its mode", "file", file, "mode", st.Mode().Perm().String(), "err", err)
+		}
+	}
+	return nil
+}
+
 func openSQLite(ctx context.Context, path string) (DB, error) {
 	if path == "" {
 		return nil, errors.New("connect: the SQLite address has no file path")
@@ -77,6 +107,9 @@ func openSQLite(ctx context.Context, path string) (DB, error) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("connect: make the folder of the database: %w", err)
 		}
+	}
+	if err := privateFiles(path); err != nil {
+		return nil, fmt.Errorf("connect: %w", err)
 	}
 	registerFunctions()
 	writer, err := sql.Open("sqlite", sqliteDSN(path, false))

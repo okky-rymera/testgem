@@ -62,7 +62,8 @@ func fromMCP(ctx context.Context) *mcpCall {
 }
 
 // hideSecrets says if an answer gets the mask in place of the secret values:
-// for a viewer, and for each request of the MCP server.
+// for a viewer, for each request of the MCP server, and for each request
+// that signed in with an API token (guardToken puts the same mark on it).
 func hideSecrets(ctx context.Context, role api.Role) bool {
 	return role == api.RoleViewer || fromMCP(ctx) != nil
 }
@@ -213,11 +214,20 @@ func (s *Server) runTool(ctx context.Context, auth string, t mcpTool, raw json.R
 	rec := httptest.NewRecorder()
 	s.apiHandler().ServeHTTP(rec, req)
 
+	// unread is the answer of a tool whose real answer cannot go out. A
+	// change that the route saved is not an error: after an error, the AI
+	// tool sends the change again (answerUnread does the same for a token).
+	unread := func(what string, err error) *mcp.CallToolResult {
+		slog.Error("mcp: "+what, "tool", t.name, "status", rec.Code, "err", err)
+		if t.method != http.MethodGet && rec.Code >= 200 && rec.Code <= 299 {
+			return toolText(savedUnread)
+		}
+		return toolError("Something went wrong on the server.")
+	}
 	var secrets []string
 	if call.projectID != 0 {
-		if secrets, err = s.secretValues(ctx, call.projectID); err != nil {
-			slog.Error("mcp: secret values", "tool", t.name, "err", err)
-			return toolError("Something went wrong on the server.")
+		if secrets, err = s.guardSecrets(ctx, call.projectID); err != nil {
+			return unread("secret values", err)
 		}
 	}
 	if rec.Code >= 400 {
@@ -238,8 +248,7 @@ func (s *Server) runTool(ctx context.Context, auth string, t mcpTool, raw json.R
 	}
 	if len(secrets) > 0 {
 		if text, err = scrubJSON(text, secrets); err != nil {
-			slog.Error("mcp: scrub the answer", "tool", t.name, "err", err)
-			return toolError("Something went wrong on the server.")
+			return unread("scrub the answer", err)
 		}
 	}
 	return toolText(string(text))
@@ -365,7 +374,7 @@ func scrubJSON(text []byte, secrets []string) ([]byte, error) {
 // text. A secret value such as "2026" or "admin" must not change them: the
 // AI would get wrong dates, roles and row keys, and could not save them back.
 var plainFields = map[string]bool{
-	"id": true, "key": true, "row_key": true, "project_key": true, "email": true, "hint": true,
+	"id": true, "key": true, "keys": true, "row_key": true, "project_key": true, "email": true, "hint": true,
 	"role": true, "my_role": true, "status": true, "last_run": true, "state": true, "type": true, "kind": true,
 	"priority": true, "automation": true, "review_state": true, "sync_state": true, "source": true,
 	"visibility": true, "pass_rule": true, "scope_kind": true, "started_by": true, "failure_label": true,
@@ -436,7 +445,7 @@ func wholeNumber(v json.RawMessage) (int64, bool) {
 // ---- unscrub: the stored text back where "[secret]" came back --------------
 
 // errSecretWord is the answer to a save that still holds "[secret]".
-var errSecretWord = errField("", `The input has "[secret]" in a text that you changed, or in a new text. It marks a secret value that testgem hides from the AI. `+
+var errSecretWord = errField("", `The input has "[secret]" in a text that you changed, or in a new text. It marks a secret value that testgem hides from an AI tool and from an API token. `+
 	`Leave the text as it was, or write it again without "[secret]". When two values of a list (tags, options) show the same text with "[secret]", keep both or remove both. `+
 	`A secret test data value shows as "•••": send "•••" to keep it.`)
 

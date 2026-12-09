@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 
 import { adminState } from '../playwright.config'
-import { admin } from './lib'
+import { admin, test } from './lib'
 
 // This runs first, on the empty database. All other tests use the session that it saves.
 test('a new server asks for the first account, and that account is the admin', async ({ page }) => {

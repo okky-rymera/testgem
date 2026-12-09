@@ -55,6 +55,10 @@ func readPicture(w http.ResponseWriter, r *http.Request) (data []byte, name, kin
 			writeError(w, http.StatusRequestEntityTooLarge, "This picture is too large. "+stepImageRule)
 			return nil, "", "", false
 		}
+		if lateBody(r, err) {
+			slowBody(w)
+			return nil, "", "", false
+		}
 		writeError(w, http.StatusBadRequest, "The request has no file.")
 		return nil, "", "", false
 	}

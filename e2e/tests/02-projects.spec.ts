@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 
-import { Api, mainMenu, pageAs, type T } from './lib'
+import { Api, mainMenu, pageAs, type T, test } from './lib'
 
 // Projects and project groups. Project keys of this file: SHOP, PAY, ARC, OLDK, NEWK, DEL.
 

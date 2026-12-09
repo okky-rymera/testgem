@@ -54,6 +54,23 @@ function repoRoot(dir) {
   }
 }
 
+/**
+ * True when `url` is an http:// address of another machine. Then the API
+ * token and the results cross the network with no encryption. An address of
+ * this machine (localhost, 127.0.0.1, [::1]) is not a risk.
+ */
+function plainHTTP(url) {
+  let u
+  try {
+    u = new URL(url)
+  } catch {
+    return false // fetch gives the error for an address that is not valid
+  }
+  if (u.protocol !== 'http:') return false
+  const host = u.hostname.toLowerCase().replace(/\.$/, '')
+  return !(host === 'localhost' || host.endsWith('.localhost') || /^127(\.\d{1,3}){3}$/.test(host) || host === '[::1]')
+}
+
 const stripColors = (s) => s.replace(/\u001b\[[0-9;]*m/g, '')
 
 class TestgemReporter {
@@ -128,6 +145,9 @@ class TestgemReporter {
       shard_total: shard ? shard.total : 1,
       tests: tests.map(({ files, ...t }) => t),
     }
+    if (plainHTTP(this.url)) {
+      console.log(`testgem: ${this.url} is a plain HTTP address. The API token and the results cross the network with no encryption. Use the https:// address of testgem.`)
+    }
     try {
       const res = await fetch(`${this.url}/api/projects/${encodeURIComponent(this.project)}/playwright`, {
         method: 'POST',
@@ -138,6 +158,12 @@ class TestgemReporter {
       const body = await res.json().catch(() => ({}))
       if (!res.ok) {
         console.log(`testgem: the results were not saved (${res.status}): ${body.error || res.statusText}`)
+        return
+      }
+      if (body.saved && body.run === undefined) {
+        // testgem saved the results, but could not give the run and the results (a rare error after the save).
+        // Without them the reporter cannot add the files. A second send of the report is not needed.
+        console.log('testgem: the results are saved, but testgem did not answer with the run. The files of failed tests were not added.')
         return
       }
       const key = this.project.toUpperCase()
@@ -204,3 +230,4 @@ TestgemReporter.prototype.sendFiles = async function (tests, receipt, key) {
 
 module.exports = TestgemReporter
 module.exports.default = TestgemReporter
+module.exports.plainHTTP = plainHTTP

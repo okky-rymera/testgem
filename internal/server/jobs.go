@@ -225,26 +225,49 @@ type aiCall struct {
 // longest value is first, so that a short value inside a long one does not
 // leave a part of the long one. An empty value is not a secret.
 func (s *Server) secretValues(ctx context.Context, projectID int64) ([]string, error) {
+	by, err := s.secretValuesOf(ctx, []int64{projectID})
+	return by[projectID], err
+}
+
+// secretValuesOf gives the secret values of each of the projects, as
+// secretValues does for one: the longest value first, and the values of a
+// project apart from the values of the others. It is one query for all of
+// them. (Code review, 2026-12-09: the list of projects ran one query for
+// each project for an API token.)
+func (s *Server) secretValuesOf(ctx context.Context, projects []int64) (map[int64][]string, error) {
+	by := map[int64][]string{}
+	if len(projects) == 0 {
+		return by, nil
+	}
 	rows, err := s.pool.Query(ctx, `
-		select v from (
-			select r.vals->>p.key as v
+		select project_id, v from (
+			select c.project_id, r.vals->>p.key as v
 			from test_cases c join case_versions cv on cv.case_id = c.id
 			join case_version_params p on p.version_id = cv.id and p.type = 'secret'
 			join case_version_rows r on r.version_id = cv.id
-			where c.project_id = $1
+			where c.project_id = any($1)
 			union all
-			select r.value->'values'->>(p.value->>'key')
+			select ds.project_id, r.value->'values'->>(p.value->>'key')
 			from data_sets ds, jsonb_array_elements(ds.params) as p(value), jsonb_array_elements(ds.rows) as r(value)
-			where ds.project_id = $1 and p.value->>'type' = 'secret'
+			where ds.project_id = any($1) and p.value->>'type' = 'secret'
 			union all
-			select d.value->>'default'
+			select x.project_id, d.value->>'default'
 			from shared_steps x join shared_step_versions sv on sv.shared_step_id = x.id, jsonb_array_elements(sv.params) as d(value)
-			where x.project_id = $1 and d.value->>'type' = 'secret'
-		) t where length(v) >= 1 group by v order by length(v) desc`, projectID)
+			where x.project_id = any($1) and d.value->>'type' = 'secret'
+		) t where length(v) >= 1 group by project_id, v order by length(v) desc, v`, projects)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	defer rows.Close()
+	for rows.Next() {
+		var project int64
+		var v string
+		if err := rows.Scan(&project, &v); err != nil {
+			return nil, err
+		}
+		by[project] = append(by[project], v)
+	}
+	return by, rows.Err()
 }
 
 // shortSecret is the length (in characters) below which a secret value is

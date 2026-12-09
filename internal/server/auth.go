@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -34,7 +35,15 @@ const (
 	userKey ctxKey = iota
 	projectKey
 	installRoleKey
+	tokenKey
 )
+
+// viaToken says if the request signed in with an API token, not with the
+// session cookie of a browser.
+func viaToken(r *http.Request) bool {
+	ok, _ := r.Context().Value(tokenKey).(bool)
+	return ok
+}
 
 func currentUser(r *http.Request) *api.User {
 	u, _ := r.Context().Value(userKey).(*api.User)
@@ -55,7 +64,15 @@ func (s *Server) loadUser(next http.Handler) http.Handler {
 				fail(w, r, err)
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, u)))
+			ctx := context.WithValue(r.Context(), tokenKey, true)
+			r = r.WithContext(context.WithValue(ctx, userKey, u))
+			if fromMCP(r.Context()) != nil {
+				// A tool of the MCP server: runTool hides the secret values.
+				next.ServeHTTP(w, r)
+				return
+			}
+			// A token never gets a secret value, on each route (token_guard.go).
+			s.guardToken(w, r, next)
 			return
 		}
 		c, err := r.Cookie(sessionCookie)
@@ -176,6 +193,8 @@ func validateAccount(name, email, password string, needPassword bool, minPasswor
 	return nil
 }
 
+const setupDone = "Setup is already done. Sign in instead."
+
 // postSetup makes the first account. It works only while no account exists.
 func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 	var in api.SetupRequest
@@ -183,6 +202,16 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Name, in.Email = strings.TrimSpace(in.Name), strings.TrimSpace(in.Email)
+	// A visitor needs no sign-in for this route. After the setup it must
+	// answer before the slow password hash, so a flood of requests costs
+	// the server nothing. The lock below decides for the first account.
+	if n, err := s.userCount(r.Context()); err != nil {
+		fail(w, r, err)
+		return
+	} else if n > 0 {
+		writeError(w, http.StatusConflict, setupDone)
+		return
+	}
 	if err := validateAccount(in.Name, in.Email, in.Password, true, s.passwordMin(r.Context())); err != nil {
 		respondErr(w, r, err)
 		return
@@ -203,7 +232,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if n > 0 {
-			return errStatus(http.StatusConflict, "Setup is already done. Sign in instead.")
+			return errStatus(http.StatusConflict, setupDone)
 		}
 		return tx.QueryRow(r.Context(),
 			`insert into users (email, name, password_hash, role) values ($1, $2, $3, 'admin') returning id`,
@@ -229,13 +258,36 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	email := strings.TrimSpace(in.Email)
+	// The limit on wrong passwords (login_guard.go). A locked account is
+	// refused before the password check, which is slow on purpose.
+	if wait := s.logins.locked(email); wait > 0 {
+		tooManyTries(w, wait)
+		return
+	}
+	release, ok := s.logins.hashSlot(r.Context())
+	if !ok {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "The server is busy with other sign-ins. Try again in a moment.")
+		return
+	}
+	defer release()
 	var u api.User
 	var hash *string
 	err := s.pool.QueryRow(r.Context(),
 		`select u.id, u.email, u.name, u.role, u.password_hash, `+photoSQL+` from users u where u.email = $1 and u.disabled_at is null`,
-		strings.TrimSpace(in.Email)).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &hash, &u.Photo)
+		email).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &hash, &u.Photo)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		// Before the count: an error of the database is not a wrong
+		// password, and must not lock a member who typed the correct one.
 		fail(w, r, err)
+		return
+	}
+	if wait, full := s.logins.start(email); full {
+		busyGuard(w)
+		return
+	} else if wait > 0 {
+		tooManyTries(w, wait)
 		return
 	}
 	stored := dummyHash
@@ -243,9 +295,13 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 		stored = []byte(*hash)
 	}
 	if bcrypt.CompareHashAndPassword(stored, []byte(in.Password)) != nil || err != nil || hash == nil {
+		if wait := s.logins.locked(email); wait > 0 {
+			slog.Warn("sign-in: too many wrong passwords for one account", "email", email, "from", r.RemoteAddr, "wait", wait.Round(time.Second).String())
+		}
 		writeError(w, http.StatusUnauthorized, "The email or password is not correct.")
 		return
 	}
+	s.logins.clear(email)
 	if err := s.startSession(r.Context(), w, u.ID); err != nil {
 		fail(w, r, err)
 		return
@@ -458,6 +514,12 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	var next []byte
 	if in.NewPassword != "" {
+		// A member who signs in with GitHub only sets a first password with
+		// no current password. A token that leaked must not get a sign-in.
+		if viaToken(r) {
+			writeError(w, http.StatusForbidden, "An API token cannot set a password. Sign in to testgem in the browser to do this.")
+			return
+		}
 		if min := s.passwordMin(ctx); len(in.NewPassword) < min || len(in.NewPassword) > 72 {
 			writeFieldError(w, "new_password", fmt.Sprintf("Use %d to 72 characters.", min))
 			return
@@ -468,9 +530,27 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A member who signs in with GitHub only has no password yet and can set one.
-		if hash != nil && bcrypt.CompareHashAndPassword([]byte(*hash), []byte(in.CurrentPassword)) != nil {
-			writeFieldError(w, "current_password", "The current password is not correct.")
-			return
+		if hash != nil {
+			// The same limit as for the sign-in: a person at a browser that
+			// the member left open must not guess the password here. The
+			// count is the own one of this check (profileTries): the wrong
+			// sign-ins of a stranger do not count here.
+			tries := profileKey(me.ID)
+			if wait, full := s.profileTries.start(tries); full {
+				busyGuard(w)
+				return
+			} else if wait > 0 {
+				tooManyTries(w, wait)
+				return
+			}
+			if bcrypt.CompareHashAndPassword([]byte(*hash), []byte(in.CurrentPassword)) != nil {
+				writeFieldError(w, "current_password", "The current password is not correct.")
+				return
+			}
+			// The password was correct: both counts go, as after a sign-in
+			// that works.
+			s.profileTries.clear(tries)
+			s.logins.clear(me.Email)
 		}
 		var err error
 		if next, err = bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost); err != nil {
@@ -480,7 +560,9 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Then save all the fields together.
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	tokensRemoved := 0
+	err := s.inTx(ctx, func(tx pgx.Tx) (err error) {
+		tokensRemoved = 0
 		if in.Name != nil {
 			if _, err := tx.Exec(ctx, `update users set name = $2 where id = $1`, me.ID, name); err != nil {
 				return err
@@ -509,6 +591,9 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 			if _, err := tx.Exec(ctx, `delete from sessions where user_id = $1 and token_hash is distinct from $2`, me.ID, keep); err != nil {
 				return err
 			}
+			if tokensRemoved, err = removeTokens(ctx, tx, me.ID, &me.ID, "the password changed"); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -519,7 +604,7 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if in.Name != nil {
 		me.Name = name
 	}
-	writeJSON(w, http.StatusOK, me)
+	writeJSON(w, http.StatusOK, api.ProfileSaved{User: *me, TokensRemoved: tokensRemoved})
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
@@ -625,6 +710,11 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if hash != nil {
+			if _, err := removeTokens(ctx, tx, id, &currentUser(r).ID, "an admin set a new password for "+u.Name); err != nil {
+				return err
+			}
+		}
 		// One line for each thing that the admin changed. A password is never in the log.
 		me := currentUser(r).ID
 		if in.Role != nil {
@@ -648,6 +738,12 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		respondErr(w, r, err)
 		return
+	}
+	if hash != nil {
+		// The member can sign in with the new password at once, and can
+		// change it in "Your settings".
+		s.logins.clear(u.Email)
+		s.profileTries.clear(profileKey(u.ID))
 	}
 	writeJSON(w, http.StatusOK, u)
 }

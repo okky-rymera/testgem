@@ -1,6 +1,6 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
-import { Api, mainMenu, pageAs, png, sendReport, type T } from './lib'
+import { Api, mainMenu, pageAs, png, sendReport, type T, test } from './lib'
 
 // Run types and manual runs: results, data rows, close and report, repeat.
 

@@ -79,7 +79,25 @@ func (s *Server) getProjectAccess(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, hideEmails(r, out))
+}
+
+// hideEmails takes the email addresses of other people out of the members of
+// a project, for a member who is not an admin of the install. It is the rule
+// of the list of members (listUsers): each member of a project can read this
+// list, also a viewer, and an email address is the name of a sign-in.
+func hideEmails(r *http.Request, a api.ProjectAccess) api.ProjectAccess {
+	if installRole(r) == api.RoleAdmin {
+		return a
+	}
+	me := currentUser(r).ID
+	a.Members = slices.Clone(a.Members)
+	for i := range a.Members {
+		if a.Members[i].UserID != me {
+			a.Members[i].Email = ""
+		}
+	}
+	return a
 }
 
 func readAccess(ctx context.Context, q querier, p api.Project) (api.ProjectAccess, error) {
@@ -209,7 +227,7 @@ func (s *Server) putProjectAccess(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, hideEmails(r, out))
 }
 
 func rolePtr(role api.Role) *api.Role {

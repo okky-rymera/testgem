@@ -5,12 +5,41 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { type APIRequestContext, type Browser, expect, type Page, request } from '@playwright/test'
+import { type APIRequestContext, type Browser, type BrowserContext, test as base, expect, type Page, request } from '@playwright/test'
 
 import type * as T from '../../web/src/api/types'
 import { adminState, baseURL } from '../playwright.config'
 
 export type { T }
+
+// The pages of testgem have a content security policy: the browser loads
+// scripts, styles, fonts and pictures from testgem only. A part of a screen
+// that breaks the policy does not work for a person (a message with no
+// style, a picture that does not show), but a test that finds elements by
+// role can still pass. So each test fails when the browser reports such a
+// part.
+const policyErrors: string[] = []
+
+/** Collects the reports of the browser about the content security policy, for the pages of this context. */
+export function watchPolicy(context: BrowserContext): BrowserContext {
+  context.on('console', (msg) => {
+    if (msg.type() === 'error' && /Content Security Policy/i.test(msg.text())) policyErrors.push(`${msg.page()?.url() ?? ''}: ${msg.text()}`)
+  })
+  return context
+}
+
+/** The test function of each spec file: a test fails when a page breaks the content security policy. */
+export const test = base.extend<{ policyGuard: void }>({
+  policyGuard: [
+    async ({ context }, use) => {
+      policyErrors.length = 0
+      watchPolicy(context)
+      await use()
+      expect(policyErrors, 'a page broke the content security policy of testgem (pagePolicy in internal/server/hardening.go)').toEqual([])
+    },
+    { auto: true },
+  ],
+})
 
 /** The first account. first-start.setup.ts makes it in the browser. */
 export const admin = { name: 'Maya Admin', email: 'maya@example.test', password: 'admin pass 123' }
@@ -222,7 +251,7 @@ export const fakeGitHub = {
 
 /** A browser page with no session. Close its context at the end of the test. */
 export async function signedOutPage(browser: Browser) {
-  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } })
+  const context = watchPolicy(await browser.newContext({ storageState: { cookies: [], origins: [] } }))
   return context.newPage()
 }
 
@@ -237,7 +266,7 @@ export async function signIn(page: Page, email: string, password: string) {
 /** A browser page that is signed in as the member. Close its context at the end of the test. */
 export async function pageAs(browser: Browser, email: string, password: string) {
   const api = await Api.as(email, password)
-  const context = await browser.newContext({ storageState: await api.state() })
+  const context = watchPolicy(await browser.newContext({ storageState: await api.state() }))
   await api.dispose()
   return context.newPage()
 }

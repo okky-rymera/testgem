@@ -785,6 +785,10 @@ func (s *Server) decideSuggestion(w http.ResponseWriter, r *http.Request) {
 	var edit *api.SuggestionEdit
 	if action == "accept" {
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
+		if lateBody(r, err) {
+			slowBody(w)
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusRequestEntityTooLarge, "The request is too large. The limit is 4 MB.")
 			return

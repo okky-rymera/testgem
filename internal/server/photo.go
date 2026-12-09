@@ -38,6 +38,10 @@ func (s *Server) putPhoto(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusRequestEntityTooLarge, "This picture is too large. The limit is 1 MB.")
 			return
 		}
+		if lateBody(r, err) {
+			slowBody(w)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "The request has no file.")
 		return
 	}

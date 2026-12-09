@@ -4,11 +4,14 @@ package server
 // test files of this folder test the server through its API.
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/testgem/testgem/internal/ai"
@@ -1519,5 +1522,110 @@ func TestExpectedResultRule(t *testing.T) {
 	}
 	if gk := codeStepRules("gherkin", step); !strings.Contains(gk, "This rule comes before each other rule about the expected result.") {
 		t.Fatalf("the rules for a Gherkin test:\n%s", gk)
+	}
+}
+
+func TestLoginGuard(t *testing.T) {
+	// The waits: none for 4 tries, then 1 minute that doubles, 15 at most.
+	for tries, want := range map[int]time.Duration{1: 0, 4: 0, 5: time.Minute, 6: 2 * time.Minute, 8: 8 * time.Minute, 9: 15 * time.Minute, 500: 15 * time.Minute} {
+		if got := loginWait(tries); got != want {
+			t.Errorf("wait after try %d: %v, want %v", tries, got, want)
+		}
+	}
+	// An email has no letter case, and a very long text keeps a fixed size.
+	if loginKey("  Lena@Example.TEST ") != "lena@example.test" || len(loginKey(strings.Repeat("a", 5000))) != 64 {
+		t.Error("loginKey")
+	}
+
+	g := newLoginGuard()
+	now := time.Now()
+	g.now = func() time.Time { return now }
+	try := func(g *loginGuard, email string) (time.Duration, bool) {
+		t.Helper()
+		return g.start(email)
+	}
+	// The guard keeps a largest size. A flood of other emails drops its own
+	// entries, never the entry of an account that used its free tries: the
+	// account keeps its wait, and the next wait is longer.
+	for i := range loginFreeTries {
+		if wait, full := try(g, "target@example.test"); wait != 0 || full {
+			t.Fatalf("try %d was refused", i+1)
+		}
+	}
+	for range loginFreeTries - 1 { // an account with 4 wrong passwords and no wait
+		try(g, "four@example.test")
+	}
+	for i := range loginMaxEntries + 50 {
+		now = now.Add(time.Millisecond)
+		if _, full := try(g, strings.Repeat("x", i%7+1)+strconv.Itoa(i)+"@example.test"); full {
+			t.Fatalf("no room for email %d, while the guard has entries with one try", i)
+		}
+	}
+	if len(g.tries) > loginMaxEntries {
+		t.Fatalf("entries: %d, limit %d", len(g.tries), loginMaxEntries)
+	}
+	if wait, _ := try(g, "target@example.test"); wait <= 0 {
+		t.Fatal("a flood of other emails took the wait of a locked account away")
+	}
+	now = now.Add(loginFirstWait)
+	if wait, _ := try(g, "target@example.test"); wait != 0 {
+		t.Fatalf("after the first wait: still %v", wait)
+	}
+	if wait, _ := try(g, "target@example.test"); wait < 2*time.Minute-time.Second {
+		t.Fatalf("the second wait is %v, want 2 minutes: the flood must not reset the count", wait)
+	}
+	if e := g.tries["four@example.test"]; e == nil || e.tries != loginFreeTries-1 {
+		t.Fatalf("the flood dropped an account with %d wrong passwords before its own entries: %+v", loginFreeTries-1, e)
+	}
+	// An entry that is old enough to forget goes first.
+	g = newLoginGuard()
+	g.now = func() time.Time { return now }
+	try(g, "old@example.test")
+	now = now.Add(loginForget)
+	for i := range loginMaxEntries - 1 {
+		try(g, strconv.Itoa(i)+"@example.test")
+	}
+	try(g, "new@example.test")
+	if _, ok := g.tries["old@example.test"]; ok || len(g.tries) != loginMaxEntries {
+		t.Fatalf("old entry stays: %v, entries %d", ok, len(g.tries))
+	}
+	// A guard that is full of accounts that used their free tries refuses a
+	// try for one more account: to count nothing would give it tries with no
+	// limit. An account that the guard knows still gets its answer.
+	g = newLoginGuard()
+	g.now = func() time.Time { return now }
+	for i := range loginMaxEntries {
+		g.tries[strconv.Itoa(i)+"@example.test"] = &loginTry{tries: loginFreeTries, last: now, until: now.Add(loginFirstWait)}
+	}
+	if _, full := try(g, "one-more@example.test"); !full || len(g.tries) != loginMaxEntries {
+		t.Fatalf("a full guard took one more account: full %v, entries %d", full, len(g.tries))
+	}
+	if wait, full := try(g, "7@example.test"); wait <= 0 || full {
+		t.Fatalf("a locked account in a full guard: wait %v, full %v", wait, full)
+	}
+	now = now.Add(loginForget)
+	if _, full := try(g, "one-more@example.test"); full {
+		t.Fatal("no room after the entries were old enough to forget")
+	}
+
+	// A turn to check a password: no more than the size of the line at the
+	// same time, and a caller that goes away does not wait.
+	g = newLoginGuard()
+	var releases []func()
+	for range cap(g.hashing) {
+		release, ok := g.hashSlot(context.Background())
+		if !ok {
+			t.Fatal("no turn while the line has room")
+		}
+		releases = append(releases, release)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, ok := g.hashSlot(gone); ok {
+		t.Fatal("a turn with no room")
+	}
+	releases[0]()
+	if _, ok := g.hashSlot(context.Background()); !ok {
+		t.Fatal("no turn after a release")
 	}
 }

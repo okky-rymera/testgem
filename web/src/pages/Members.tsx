@@ -202,7 +202,9 @@ function SetPassword({ user, onClose }: { user: User; onClose: () => void }) {
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>Set a new password for {user.name}</DialogTitle>
-            <DialogDescription>This signs {user.name} out on all devices.</DialogDescription>
+            <DialogDescription>
+              This signs {user.name} out on all devices and removes each API token of {user.name}.
+            </DialogDescription>
           </DialogHeader>
           <Field id="newpass" label="New password" error={update.error ? errorText(update.error) : undefined} hint={`Use ${passwordMin} characters or more.`}>
             <Input id="newpass" type="text" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoFocus />

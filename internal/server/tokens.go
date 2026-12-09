@@ -41,6 +41,20 @@ func (s *Server) tokenUser(ctx context.Context, token string) (*api.User, error)
 	return &u, err
 }
 
+// removeTokens deletes each API token of a member, with a line in the audit
+// log that says why. A new password ends the sign-ins of the member; a token
+// is a sign-in too, and a person who took over the account can have made one.
+func removeTokens(ctx context.Context, tx pgx.Tx, userID int64, actor *int64, why string) (removed int, err error) {
+	tag, err := tx.Exec(ctx, `delete from api_tokens where user_id = $1`, userID)
+	if err != nil {
+		return 0, err
+	}
+	if removed = int(tag.RowsAffected()); removed > 0 {
+		logActivity(ctx, tx, nil, actor, fmt.Sprintf("Removed %d API %s: %s", removed, plural(removed, "token", "tokens"), why))
+	}
+	return removed, nil
+}
+
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
 		select id, name, hint, last_used_at, created_at from api_tokens where user_id = $1 order by created_at desc, id desc`,
@@ -61,6 +75,12 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
+	// A token cannot make a token: a person who got a token could make a
+	// copy that stays after the member deletes the first one.
+	if viaToken(r) {
+		writeError(w, http.StatusForbidden, "An API token cannot make an API token. Sign in to testgem in the browser, and make the token in Your settings.")
+		return
+	}
 	var in api.TokenCreate
 	if !readJSON(w, r, &in) {
 		return

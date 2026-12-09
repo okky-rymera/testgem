@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 import { baseURL } from '../playwright.config'
-import { Api, sendReport, type T } from './lib'
+import { Api, sendReport, type T, test } from './lib'
 
 // API tokens, the Playwright reporter package (reporter/), and the Automation page.
 //

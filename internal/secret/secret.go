@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,14 @@ func Open(passphrase, dataDir string) (*Box, error) {
 		raw, err := os.ReadFile(path)
 		switch {
 		case err == nil:
+			// testgem makes the file with the mode 0600. A copy from a
+			// backup can have a wider mode, which each account of the
+			// machine can read.
+			if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 {
+				if err := os.Chmod(path, 0o600); err != nil {
+					slog.Warn("other accounts of this machine can read the key file: testgem cannot change its mode", "file", path, "err", err)
+				}
+			}
 			if key, err = base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw))); err != nil || len(key) != 32 {
 				return nil, fmt.Errorf("the key file %s is not valid", path)
 			}

@@ -472,6 +472,14 @@ type CaseCounts struct {
 	Flaky   int `json:"flaky"`
 }
 
+// ProfileSaved is the answer of a save of "Your settings".
+type ProfileSaved struct {
+	User `tstype:",extends"`
+	// TokensRemoved is how many API tokens the save removed: a new password
+	// removes each API token of the member. The screen says the number.
+	TokensRemoved int `json:"tokens_removed"`
+}
+
 // ProfileUpdate changes the name or the password of the signed-in member.
 type ProfileUpdate struct {
 	Name            *string `json:"name,omitempty"`
@@ -1324,6 +1332,11 @@ type AuditPage struct {
 	Entries []Activity `json:"entries"`
 	// More: there are older entries. Ask again with before = the ID of the last entry.
 	More bool `json:"more"`
+	// Before is set when a text search of an API token stopped at its limit
+	// (10,000 entries for each request) before the page was full: ask again
+	// with before = this value. The page can be empty then. The screens
+	// never get it.
+	Before int64 `json:"before,omitempty"`
 }
 
 type Activity struct {

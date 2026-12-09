@@ -95,8 +95,20 @@ const sections: { title: string; topics: Topic[] }[] = [
         body: (
           <>
             <p>
-              There is no open sign-up. The first person makes the admin account. After that an admin adds each member in Admin › Members and sets the password. testgem sends no
-              email, so an admin also sets a new password when a member forgot it.
+              There is no open sign-up. The first person makes the admin account (on a server: see "Run testgem on a server"). After that an admin adds each member in
+              Admin › Members and sets the password. testgem sends no email, so an admin also sets a new password when a member forgot it.
+            </p>
+            <p>
+              Only an admin sees the email addresses of the other members, in Admin › Members and in the members of a project. The other members see the names and the
+              roles.
+            </p>
+            <p>
+              After 5 wrong passwords for one account, testgem refuses each sign-in for that account for 1 minute, also with the correct password. Each more wrong password
+              doubles the wait, to 15 minutes at most. A sign-in that works clears the count, and so does a new password that an admin sets.
+            </p>
+            <p>
+              The field "Current password" of "Your settings" has the same limit, with a count of its own. So wrong sign-ins from another person do not stop a member
+              who is signed in from a change of the password.
             </p>
             <H>The roles</H>
             <ul>
@@ -687,6 +699,32 @@ J  K           next and previous case
               Each member makes API tokens in <Link to="/settings">Your settings</Link>. testgem shows a token one time only. A request with the header{' '}
               <Code>Authorization: Bearer tgm_…</Code> acts as that member, with the role of that member in each project.
             </p>
+            <ul>
+              <li>Only a member who is signed in to testgem in the browser can make a token. A token cannot make a token.</li>
+              <li>
+                A token cannot add or change a member, sign a member out, set a password, or change the settings of Admin › General and Admin › Security, also not the
+                token of an admin. An admin does this in the browser. The reason: a token that leaked must not give a sign-in to testgem.
+              </li>
+              <li>
+                A token cannot change the address of the GitHub API (an install that uses GitHub Enterprise has one). Set that address with{' '}
+                <Code>TESTGEM_GITHUB_API</Code> on the server. An address that an admin stored through the API comes before that setting, and only a request
+                with a browser sign-in changes it. The reason: testgem sends the GitHub token to that address.
+              </li>
+              <li>
+                A new password removes each API token of that member, when the member changes the password and when an admin sets one. Make new tokens after it, also for
+                CI. The reason: a person who got into the account can have made a token.
+              </li>
+              <li>
+                A token never gets a secret test data value, also not the token of a tester, a lead or an admin. A secret value in a data row shows as "•••", and a save
+                with "•••" keeps the real value. A secret value in other text shows as "[secret]"; a text that comes back unchanged keeps its stored text, and testgem
+                refuses a changed or new text with "[secret]". These are the rules of an AI tool (see "Connect an AI tool"). Only a member in the browser reads a secret
+                value.
+              </li>
+              <li>
+                A token cannot download the file of a result or a step screenshot, because testgem cannot hide a secret value inside a file. A token can send files, as the
+                Playwright reporter does.
+              </li>
+            </ul>
             <p>
               The screens use the same API, below <Code>/api</Code>. The Playwright reporter posts to <Code>POST /api/projects/KEY/playwright</Code>. The API refuses JSON with a field
               that it does not know.
@@ -740,7 +778,75 @@ J  K           next and previous case
                 secret value there, but it never reads one.
               </li>
               <li>A sign-in in the browser does not work for <Code>/mcp</Code>. Only an API token works.</li>
+              <li>
+                A program that calls the API below <Code>/api</Code> with a token gets the same rules for secret values (see "API tokens and the API").
+              </li>
             </ul>
+          </>
+        ),
+      },
+      {
+        id: 'server',
+        title: 'Run testgem on a server',
+        summary: 'HTTPS, the first account, and what testgem protects by itself.',
+        body: (
+          <>
+            <p>
+              With its default settings, testgem takes connections from its own machine only (<Code>127.0.0.1:8787</Code>). This page is for the person who puts testgem
+              on a server for a team.
+            </p>
+            <H>Use HTTPS</H>
+            <p>
+              testgem has no HTTPS of its own. Put a web server with a certificate in front of it (for example Caddy or nginx), and let it forward to testgem. Then set{' '}
+              <Code>TESTGEM_PUBLIC_URL</Code> to the address that people type in the browser, for example <Code>https://tests.example.com</Code>.
+            </p>
+            <ul>
+              <li>With an <Code>https://</Code> address, the browser sends the sign-in cookie over HTTPS only.</li>
+              <li>
+                With an <Code>http://</Code> address that is not of the machine itself, or when testgem takes connections from other machines with no <Code>https://</Code>{' '}
+                address, the passwords, the sign-ins and the API tokens cross the network with no encryption. testgem says so in its log at each start.
+              </li>
+              <li>The Playwright reporter prints a warning when its testgem address is an <Code>http://</Code> address of another machine.</li>
+            </ul>
+            <H>Make the admin account first</H>
+            <p>
+              The first person who opens a new testgem makes the admin account, and needs no password for that. So make the admin account before other people can reach
+              the address:
+            </p>
+            <ol>
+              <li>Start testgem with its default address (<Code>127.0.0.1:8787</Code>), or behind a firewall.</li>
+              <li>
+                Open it from the server itself, or through an SSH tunnel (<Code>ssh -L 8787:127.0.0.1:8787 your-server</Code>, then <Code>http://localhost:8787</Code>), and
+                make the admin account.
+              </li>
+              <li>Then open the address to your team.</li>
+            </ol>
+            <p>When the page "Set up testgem" does not show on a new install, another person made the first account: stop testgem, empty its database, and start again.</p>
+            <H>What testgem does by itself</H>
+            <ul>
+              <li>
+                Only the account that runs testgem can read the SQLite database, the key file and the uploaded files (file mode 600). The database holds the password
+                hashes and the secret test data. A database file from an older testgem gets this mode at the next start.
+              </li>
+              <li>
+                A request that arrives too slowly is cut: 10 seconds for its first lines, 1 minute for its data, and 30 minutes for a file or a Playwright report. An
+                answer that the other side does not read is cut after 2 minutes (a file: 30 minutes). A connection with no request closes after 2 minutes.
+              </li>
+              <li>
+                Each page tells the browser to load scripts, styles and pictures from testgem only, and no other site can show testgem in a frame (a content security
+                policy and the usual security headers).
+              </li>
+            </ul>
+            <H>Limit the requests of one address in the web server</H>
+            <p>
+              testgem cannot see the address of a visitor behind a web server. So it does not limit how many connections or requests one address makes: set such a limit
+              in the web server in front of it.
+            </p>
+            <p>
+              Without that limit, a flood of sign-in requests can keep your members out of the sign-in while it lasts. testgem checks only a few passwords at the same
+              time, so that a flood cannot take the whole processor, and a sign-in that waits more than 5 seconds gets "The server is busy with other sign-ins". A member
+              who is signed in keeps working.
+            </p>
           </>
         ),
       },
@@ -753,6 +859,10 @@ J  K           next and previous case
             <p>
               <Link to="/admin/audit">Admin › Audit log</Link> lists what members and the AI changed: members, API tokens, the AI key and rules, GitHub, projects and their members,
               runs that closed, and each AI change that was accepted, rejected or undone. You can filter it and download it as a CSV file.
+            </p>
+            <p>
+              With an API token, one text search (<Code>q</Code>) reads 10,000 entries at most. When older entries are left, the answer has <Code>more</Code> and{' '}
+              <Code>before</Code>: ask again with that <Code>before</Code> value.
             </p>
             <p>A password is never in the log. The entries of a project go away when the project is deleted; one entry "Deleted the project" stays.</p>
           </>

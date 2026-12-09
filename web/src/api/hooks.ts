@@ -49,6 +49,7 @@ import type {
   Overview,
   PickState,
   Precondition,
+  ProfileSaved,
   ProfileUpdate,
   Project,
   ProjectAccess,
@@ -163,7 +164,12 @@ export function useUpdateUser() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, ...in_ }: Partial<UserUpdate> & { id: number }) => api<User>('PATCH', `/users/${id}`, in_),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['users'] })
+      // A new password removes the API tokens of that member.
+      qc.invalidateQueries({ queryKey: ['all-tokens'] })
+      qc.invalidateQueries({ queryKey: ['tokens'] })
+    },
   })
 }
 
@@ -1111,10 +1117,13 @@ export function usePhotoActions() {
 export function useUpdateProfile() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (in_: Partial<ProfileUpdate>) => api<User>('PATCH', '/me', in_),
+    mutationFn: (in_: Partial<ProfileUpdate>) => api<ProfileSaved>('PATCH', '/me', in_),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['session'] })
       qc.invalidateQueries({ queryKey: ['users'] })
+      // A new password removes the API tokens of the member.
+      qc.invalidateQueries({ queryKey: ['tokens'] })
+      qc.invalidateQueries({ queryKey: ['all-tokens'] })
     },
   })
 }

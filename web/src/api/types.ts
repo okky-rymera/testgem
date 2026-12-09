@@ -528,6 +528,16 @@ export interface CaseCounts {
   flaky: number /* int */;
 }
 /**
+ * ProfileSaved is the answer of a save of "Your settings".
+ */
+export interface ProfileSaved extends User {
+  /**
+   * TokensRemoved is how many API tokens the save removed: a new password
+   * removes each API token of the member. The screen says the number.
+   */
+  tokens_removed: number /* int */;
+}
+/**
  * ProfileUpdate changes the name or the password of the signed-in member.
  */
 export interface ProfileUpdate {
@@ -1506,6 +1516,13 @@ export interface AuditPage {
    * More: there are older entries. Ask again with before = the ID of the last entry.
    */
   more: boolean;
+  /**
+   * Before is set when a text search of an API token stopped at its limit
+   * (10,000 entries for each request) before the page was full: ask again
+   * with before = this value. The page can be empty then. The screens
+   * never get it.
+   */
+  before: number /* int64 */ | null;
 }
 export interface Activity {
   id: number /* int64 */;

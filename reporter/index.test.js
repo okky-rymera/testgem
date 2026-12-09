@@ -253,6 +253,14 @@ test('the last line says how many tests have no tag', async () => {
   assert.deepEqual(logs, [`testgem: 3 cases updated in ${url()}/p/CHK/runs/9 · 2 tests have no @CHK-TCn tag`])
 })
 
+test('when testgem saved the report but could not answer with the run, the reporter says so and sends no files', async () => {
+  process.env.CI = 'true'
+  answer.body = { saved: true, message: 'The change is saved, but testgem cannot give its answer now.' }
+  await run([failedWithFile(['@CHK-1'])])
+  assert.deepEqual(logs, ['testgem: the results are saved, but testgem did not answer with the run. The files of failed tests were not added.'])
+  assert.equal(requests.length, 1) // the report only: no file, and no second send
+})
+
 test('when testgem refuses the report, the reporter prints the reason and does not throw', async () => {
   process.env.CI = 'true'
   answer = { status: 401, body: { error: 'This token is not valid.' } }
@@ -267,6 +275,32 @@ test('when testgem is not there, the reporter prints one line and does not throw
   await reporter.onEnd() // must not throw: the test run keeps its own exit code
   assert.equal(logs.length, 1)
   assert.match(logs[0], /^testgem: the results were not sent: /)
+})
+
+test('an http:// address of another machine gets a warning, because the token crosses the network with no encryption', async () => {
+  for (const [address, warn] of [
+    ['http://tests.acme.dev', true],
+    ['http://10.0.0.12:8787', true],
+    ['http://localhost.acme.dev', true],
+    ['https://tests.acme.dev', false],
+    ['http://localhost:8787', false],
+    ['http://LOCALHOST:8787', false],
+    ['http://testgem.localhost', false],
+    ['http://127.0.0.1:8787', false],
+    ['http://[::1]:8787', false],
+    ['not an address', false], // the send gives the error
+  ]) {
+    assert.equal(Reporter.plainHTTP(address), warn, address)
+  }
+
+  // The warning is one line before the send. The reporter still sends, and it does not throw.
+  process.env.CI = 'true'
+  const reporter = new Reporter({ url: 'http://testgem.invalid/', token: 't', project: 'chk' })
+  reporter.onBegin({ rootDir: root, shard: null }, { allTests: () => [fakeTest()] })
+  await reporter.onEnd()
+  assert.equal(logs.length, 2)
+  assert.equal(logs[0], 'testgem: http://testgem.invalid is a plain HTTP address. The API token and the results cross the network with no encryption. Use the https:// address of testgem.')
+  assert.match(logs[1], /^testgem: the results were not sent: /)
 })
 
 /** A failed test with one screenshot on disk. */

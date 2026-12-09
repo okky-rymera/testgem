@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -358,6 +359,34 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 			member = &role
 		}
 		out[i].MyRole, _ = projectRole(me.Role, out[i].Visibility, member)
+	}
+	if fromMCP(r.Context()) != nil {
+		// An AI tool and an API token get each project as get_project gives
+		// it: with no secret value of that project in its free text, for
+		// example in the name of its last run.
+		ids := make([]int64, len(out))
+		for i := range out {
+			ids[i] = out[i].ID
+		}
+		secrets, err := s.secretValuesOf(r.Context(), ids)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		list := make([]json.RawMessage, len(out))
+		for i := range out {
+			raw, err := json.Marshal(out[i])
+			if own := secrets[out[i].ID]; err == nil && len(own) > 0 {
+				raw, err = scrubJSON(raw, own)
+			}
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			list[i] = raw
+		}
+		writeJSON(w, http.StatusOK, list)
+		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }

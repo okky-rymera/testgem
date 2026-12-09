@@ -94,12 +94,35 @@ func (s *Server) noteGitHubAuth(ctx context.Context, tokenEnc, apiURL string, ac
 // token, or another API address makes the old states say nothing: it forgets
 // a refusal and the state of each repository, in the same transaction, so an
 // answer to a call with the old settings cannot come in between.
-func (s *Server) saveGitHubSettings(ctx context.Context, c githubConfig) error {
-	return s.inTx(ctx, func(tx pgx.Tx) error {
+//
+// The token goes to the API address with each call. So a token stays only
+// when the address stays, or when this save sets the token (tokenSet: the
+// admin typed one, or removed it): an admin who names a server sends it the
+// token that the admin holds. Else a change of the address removes the stored
+// token (removed), and an admin must add it again. Without this rule, a
+// person with the session or the API token of an admin could set the address
+// of an own server and get the stored token there.
+//
+// A save that does not set the token takes the token from the stored row,
+// under the lock of the settings, never from c: the route read c before the
+// lock, and a save that ran in between can have removed that token. (Code
+// review, 2026-12-09: two saves of a new address at the same time put the
+// token back next to the new address.) saved is what the row holds now.
+func (s *Server) saveGitHubSettings(ctx context.Context, c githubConfig, tokenSet bool) (saved githubConfig, removed bool, err error) {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		removed = false
 		old, err := s.lockGitHubSettings(ctx, tx)
 		if err != nil {
 			return err
 		}
+		if !tokenSet {
+			c.TokenEnc, c.TokenHint, c.Login = old.TokenEnc, old.TokenHint, old.Login
+			if c.TokenEnc != "" && s.githubAPI(old.APIURL) != s.githubAPI(c.APIURL) {
+				c.TokenEnc, c.TokenHint, c.Login = "", "", ""
+				removed = true
+			}
+		}
+		saved = c
 		if err := s.saveSetting(ctx, tx, "github", c); err != nil {
 			return err
 		}
@@ -112,6 +135,18 @@ func (s *Server) saveGitHubSettings(ctx context.Context, c githubConfig) error {
 		_, err = tx.Exec(ctx, `update projects set repo_state = '' where repo_state <> ''`)
 		return err
 	})
+	return saved, removed, err
+}
+
+// githubAPI gives the API address that the calls use for a stored address:
+// the stored one, else the one of the environment, else github.com.
+func (s *Server) githubAPI(stored string) string {
+	for _, a := range []string{stored, s.cfg.GitHubAPI} {
+		if a = strings.TrimRight(strings.TrimSpace(a), "/"); a != "" {
+			return a
+		}
+	}
+	return github.DefaultAPI
 }
 
 // githubFacts is what the access of each repository depends on, apart from

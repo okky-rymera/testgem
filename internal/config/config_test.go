@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 var keys = []string{"TESTGEM_ADDR", "TESTGEM_DATABASE_URL", "TESTGEM_PUBLIC_URL", "TESTGEM_DEV", "TESTGEM_GITHUB_CLIENT_ID",
 	"TESTGEM_GITHUB_CLIENT_SECRET", "TESTGEM_ANTHROPIC_BASE_URL", "TESTGEM_VOYAGE_BASE_URL", "TESTGEM_GEMINI_BASE_URL", "TESTGEM_GITHUB_API", "TESTGEM_SECRET_KEY", "TESTGEM_DATA_DIR"}
@@ -87,5 +90,46 @@ func TestDefaultDatabaseFollowsTheDataFolder(t *testing.T) {
 	t.Setenv("TESTGEM_DATA_DIR", "/var/lib/testgem")
 	if got := Load().DatabaseURL; got != "sqlite:/var/lib/testgem/testgem.db" {
 		t.Fatalf("database address: %q", got)
+	}
+}
+
+// The log warns when other machines can reach testgem with no encryption.
+// An install that only this machine reaches gets no warning.
+func TestPlainHTTP(t *testing.T) {
+	for _, tt := range []struct {
+		addr, public string
+		local        bool   // only this machine can connect
+		warn         string // a part of the warning, or "" for no warning
+	}{
+		{"127.0.0.1:8787", "http://localhost:8787", true, ""}, // the defaults
+		{"localhost:8787", "http://127.0.0.1:8787", true, ""},
+		{"[::1]:8787", "http://[::1]:8787", true, ""},
+		{"127.0.0.1:8787", "http://testgem.localhost:8787", true, ""},
+		// Behind a web server with HTTPS.
+		{"127.0.0.1:8787", "https://tests.acme.dev", true, ""},
+		{"0.0.0.0:8787", "https://tests.acme.dev", false, ""},
+		// A public address with no encryption.
+		{"127.0.0.1:8787", "http://tests.acme.dev", true, "TESTGEM_PUBLIC_URL (http://tests.acme.dev) is a plain HTTP address"},
+		{"127.0.0.1:8787", "http://10.0.0.12:8787", true, "is a plain HTTP address"},
+		{"127.0.0.1:8787", "http://localhost.acme.dev", true, "is a plain HTTP address"},
+		// Open to the network, and the public address was not set.
+		{"0.0.0.0:8787", "http://localhost:8787", false, "TESTGEM_ADDR is 0.0.0.0:8787"},
+		{":8787", "http://localhost:8787", false, "TESTGEM_ADDR is :8787"},
+		{"[::]:8787", "http://localhost:8787", false, "takes connections from other machines"},
+		{"10.0.0.12:8787", "http://localhost:8787", false, "takes connections from other machines"},
+		{"8787", "http://localhost:8787", false, "takes connections from other machines"}, // not host:port: not known to be local
+		{"127.0.0.1:8787", "tests.acme.dev", true, "is not an address"},
+	} {
+		c := Config{Addr: tt.addr, PublicURL: tt.public}
+		if got := c.ListensLocal(); got != tt.local {
+			t.Errorf("ListensLocal with the address %q: %v, want %v", tt.addr, got, tt.local)
+		}
+		got := c.PlainHTTP()
+		if (tt.warn == "") != (got == "") || !strings.Contains(got, tt.warn) {
+			t.Errorf("PlainHTTP with %q and %q:\n got %q\nwant a text with %q", tt.addr, tt.public, got, tt.warn)
+		}
+		if got != "" && !strings.Contains(got, "https://") {
+			t.Errorf("the warning must say what to do: %q", got)
+		}
 	}
 }

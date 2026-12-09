@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 
-import { Api, pageAs, png, type T } from './lib'
+import { Api, pageAs, png, type T, test } from './lib'
 
 // Shared steps: steps that many cases use.
 

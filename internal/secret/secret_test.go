@@ -109,6 +109,18 @@ func TestKeyFile(t *testing.T) {
 		t.Fatal("the second start changed the key file")
 	}
 
+	// A key file that each account of the machine can read (a copy from a
+	// backup) becomes private at the next start, with the same key.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := open(t, "", dir).Unseal(sealed); err != nil || got != "a secret" {
+		t.Fatalf("after a start with an open key file: %q, %v", got, err)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Fatalf("the open key file has the mode %o after a start, want 600", info.Mode().Perm())
+	}
+
 	// The passphrase wins over the file.
 	if _, err := open(t, "a passphrase", dir).Unseal(sealed); err == nil {
 		t.Fatal("a box with a passphrase must not use the key file")

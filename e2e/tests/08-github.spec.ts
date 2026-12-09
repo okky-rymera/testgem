@@ -1,7 +1,7 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 import { baseURL } from '../playwright.config'
-import { Api, fakeAI, fakeGitHub, goodAIKey, goodGitHubToken, pageAs, sendReport, sql, type T } from './lib'
+import { Api, fakeAI, fakeGitHub, goodAIKey, goodGitHubToken, pageAs, sendReport, sql, type T, test } from './lib'
 
 // GitHub with a personal token: issue links, drafts from issues, the sync of
 // issues and test code, and bug filing.

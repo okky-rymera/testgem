@@ -63,6 +63,10 @@ func (s *Server) postAttachment(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusRequestEntityTooLarge, "This file is too large. The limit is 100 MB.")
 			return
 		}
+		if lateBody(r, err) {
+			slowBody(w)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "The request has no file.")
 		return
 	}

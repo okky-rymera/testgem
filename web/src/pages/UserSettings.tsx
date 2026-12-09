@@ -59,10 +59,16 @@ function Photo() {
   )
 }
 
+const tokenWords = (n: number) => `${n} API ${n === 1 ? 'token' : 'tokens'}`
+
 function Profile() {
   const me = useMe()
   const passwordMin = usePasswordMin()
   const update = useUpdateProfile()
+  // A new password removes the API tokens of the member: the form says so before the save.
+  // No count while the list of tokens did not load: the note then names no number, because
+  // the save removes the tokens also when the screen cannot count them.
+  const tokenCount = useTokens().data?.length
   const [name, setName] = useState(me.name)
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
@@ -74,8 +80,16 @@ function Profile() {
     update.mutate(
       { name, ...(next ? { current_password: current, new_password: next } : {}) },
       {
-        onSuccess: () => {
-          toast.success(next ? 'Saved. Your other devices are signed out.' : 'Saved')
+        onSuccess: (saved) => {
+          // The server says how many tokens it removed: the list on the screen can be old, or not loaded.
+          const removed = saved.tokens_removed
+          toast.success(
+            !next
+              ? 'Saved'
+              : removed > 0
+                ? `Saved. Your other devices are signed out, and your ${tokenWords(removed)} ${removed === 1 ? 'is' : 'are'} removed.`
+                : 'Saved. Your other devices are signed out.',
+          )
           setCurrent('')
           setNext('')
         },
@@ -103,6 +117,12 @@ function Profile() {
           <Input id="newpass" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
         </Field>
       </div>
+      {next !== '' && tokenCount !== 0 && (
+        <p role="status" className="max-w-xl rounded-lg border border-amber/40 bg-amber-soft px-3.5 py-3 text-[13px] leading-normal text-amber">
+          A new password signs you out on your other devices and removes your {tokenCount === undefined ? 'API tokens' : tokenWords(tokenCount)}. Make new tokens for your
+          programs after the save.
+        </p>
+      )}
       {error && !error.field && <p className="text-[13px] text-red">{error.message}</p>}
       <div>
         <Button type="submit" disabled={update.isPending || name.trim() === '' || (name === me.name && next === '')}>
@@ -261,7 +281,8 @@ export function UserSettings() {
             </Button>
           </form>
 
-          {fresh && (
+          {/* A new password removes the tokens: a token that is gone must not stay on the screen. It stays when the list did not load. */}
+          {fresh && (tokens.isFetching || tokens.isError || tokens.data?.some((t) => t.id === fresh.id)) && (
             <div role="status" className="flex flex-col gap-2 rounded-xl border border-green/30 bg-green-soft p-4">
               <p className="text-sm font-semibold text-green">Copy the token now. testgem does not show it again.</p>
               <div className="flex flex-wrap items-center gap-2">

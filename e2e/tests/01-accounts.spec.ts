@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 
-import { admin, Api, mainMenu, pageAs, signedOutPage, signIn } from './lib'
+import { admin, Api, mainMenu, pageAs, signedOutPage, signIn, test } from './lib'
 
 // Members, roles, sign-in and personal settings.
 // The member of these tests is Lena. The tests run in order and build on each other.
@@ -75,9 +75,32 @@ test('a member changes the name and the password in the personal settings', asyn
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('alert')).toBeVisible()
 
+  // The member has an API token: the form says that a new password removes it.
+  await page.getByLabel('Token name').fill('Lena old CI')
+  await page.getByRole('button', { name: 'New token' }).click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Lena old CI' })).toBeVisible()
+  await expect(page.getByText('A new password signs you out on your other devices and removes your 1 API token. Make new tokens for your programs after the save.')).toBeVisible()
+
+  // The list of tokens does not load: the form still says that the tokens go, with no number.
+  await page.route('**/api/tokens', (route) => (route.request().method() === 'GET' ? route.abort() : route.fallback()))
+  await page.reload()
+  await page.getByLabel('New password').fill('tester pass 2')
+  await expect(page.getByText('A new password signs you out on your other devices and removes your API tokens. Make new tokens for your programs after the save.')).toBeVisible()
+  await page.unroute('**/api/tokens')
+  await page.reload()
+
+  // The save removes the tokens, also the one that the page still shows from "New token".
+  await page.getByLabel('Token name').fill('Lena CI')
+  await page.getByRole('button', { name: 'New token' }).click()
+  await expect(page.getByText('Copy the token now. testgem does not show it again.')).toBeVisible()
+  await page.getByLabel('Full name').fill('Lena Q. Tester')
+  await page.getByLabel('New password').fill('tester pass 2')
+  await expect(page.getByText('A new password signs you out on your other devices and removes your 2 API tokens. Make new tokens for your programs after the save.')).toBeVisible()
   await page.getByLabel('Current password').fill(lena.password)
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.getByText('Saved. Your other devices are signed out.')).toBeVisible()
+  await expect(page.getByText('Saved. Your other devices are signed out, and your 2 API tokens are removed.')).toBeVisible()
+  await expect(page.getByText('No tokens yet.')).toBeVisible()
+  await expect(page.getByText('Copy the token now. testgem does not show it again.')).toBeHidden()
   await expect(mainMenu(page)).toContainText('Lena Q. Tester')
   lena.name = 'Lena Q. Tester'
   lena.password = 'tester pass 2'
@@ -109,6 +132,7 @@ test('an admin sets a new password for a member', async ({ page, browser }) => {
   const row = page.getByRole('row', { name: new RegExp(lena.email) })
   await row.getByRole('button', { name: 'Set password' }).click()
   const dialog = page.getByRole('dialog', { name: `Set a new password for ${lena.name}` })
+  await expect(dialog).toContainText(`This signs ${lena.name} out on all devices and removes each API token of ${lena.name}.`)
   // The button stays off until the password has 10 characters.
   await dialog.getByLabel('New password').fill('short')
   await expect(dialog.getByRole('button', { name: 'Set password' })).toBeDisabled()
@@ -123,6 +147,40 @@ test('an admin sets a new password for a member', async ({ page, browser }) => {
   await signIn(member, lena.email, lena.password)
   await expect(mainMenu(member)).toContainText(lena.name)
   await member.context().close()
+})
+
+test('5 wrong passwords lock the sign-in of an account, and a new password from an admin ends the wait', async ({ page, browser }) => {
+  // An own member: the lock must not reach the other tests.
+  const omar = { name: 'Omar Locked', email: 'omar@example.test', password: 'omar pass 123' }
+  const api = await Api.admin()
+  await api.member(omar.name, omar.email, 'tester', omar.password)
+  await api.dispose()
+
+  const visitor = await signedOutPage(browser)
+  for (let i = 0; i < 5; i++) {
+    await signIn(visitor, omar.email, `a wrong guess ${i}`)
+    await expect(visitor.getByRole('alert')).toHaveText('The email or password is not correct.')
+  }
+  // The next try is refused, also with the correct password.
+  await signIn(visitor, omar.email, omar.password)
+  await expect(visitor.getByRole('alert')).toHaveText('Too many wrong passwords. Try again in 1 minute.')
+  await expect(visitor).toHaveURL(/\/login$/)
+  // Another account still signs in.
+  await signIn(visitor, lena.email, lena.password)
+  await expect(mainMenu(visitor)).toContainText(lena.name)
+  await visitor.getByRole('button', { name: 'Sign out' }).click()
+  await expect(visitor).toHaveURL(/\/login$/)
+
+  // An admin sets a new password: the member signs in at once.
+  await page.goto('/admin/members')
+  await page.getByRole('row', { name: new RegExp(omar.email) }).getByRole('button', { name: 'Set password' }).click()
+  const dialog = page.getByRole('dialog', { name: `Set a new password for ${omar.name}` })
+  await dialog.getByLabel('New password').fill('omar pass 456')
+  await dialog.getByRole('button', { name: 'Set password' }).click()
+  await expect(dialog).toBeHidden()
+  await signIn(visitor, omar.email, 'omar pass 456')
+  await expect(mainMenu(visitor)).toContainText(omar.name)
+  await visitor.context().close()
 })
 
 test('a disabled member cannot sign in, and loses the open session', async ({ page, browser }) => {

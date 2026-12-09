@@ -57,11 +57,7 @@ func run() error {
 	if !cfg.Dev {
 		screens = web.Dist()
 	}
-	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           app.WithScreens(screens).Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	srv := server.NewHTTPServer(cfg.Addr, app.WithScreens(screens).Handler())
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -69,6 +65,9 @@ func run() error {
 		_ = srv.Shutdown(shut)
 	}()
 	slog.Info("testgem is running", "addr", cfg.Addr, "dev", cfg.Dev)
+	if warning := cfg.PlainHTTP(); warning != "" {
+		slog.Warn(warning)
+	}
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

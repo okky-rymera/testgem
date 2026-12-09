@@ -224,13 +224,14 @@ func TestGitHubStateEdges(t *testing.T) {
 		t.Fatal("test token did not clear the refusal")
 	}
 
-	// Another API address that does not answer: the state of the old server
-	// says nothing about the new one.
+	// Another API address: the state of the old server says nothing about
+	// the new one, and the stored token does not go there (it is removed,
+	// see TestGitHubAddressChangeRemovesToken).
 	a.must(200, "PATCH", "/api/admin/github", api.GitHubSettingsUpdate{APIURL: ptr("http://127.0.0.1:1")}, nil)
-	if got := state("CHK"); got != "unknown" {
-		t.Fatalf("state after a change of the API address: %s, want unknown", got)
+	if got := state("CHK"); got != "no_token" {
+		t.Fatalf("state after a change of the API address: %s, want no_token", got)
 	}
-	a.must(200, "PATCH", "/api/admin/github", api.GitHubSettingsUpdate{APIURL: ptr("")}, nil)
+	a.must(200, "PATCH", "/api/admin/github", api.GitHubSettingsUpdate{APIURL: ptr(""), Token: ptr("ghp_good")}, nil)
 	if got := state("CHK"); got != "ok" {
 		t.Fatalf("state back on the first address: %s", got)
 	}
