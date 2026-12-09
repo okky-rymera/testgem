@@ -183,6 +183,12 @@ export interface Project {
    * Card is for the list of projects only. It is null in other answers.
    */
   card: ProjectCard | null;
+  /**
+   * RepoAccess says if testgem can read the repository with the GitHub
+   * token. It is in the answers about one project (get, create, update),
+   * and null in other answers and for a project with no repository.
+   */
+  repo_access: RepoAccess | null;
   case_count: number /* int */;
   created_at: string;
 }
@@ -1443,6 +1449,43 @@ export interface GitHubSettings {
   token_hint: string;
   login: string; // the GitHub user of the token
   api_url: string; // empty: github.com
+  /**
+   * Refused: GitHub refused the saved token (it expired, or someone
+   * revoked it) since RefusedAt. Reason has the words of GitHub. The next
+   * answer of GitHub that accepts the token clears it.
+   */
+  refused: boolean;
+  refused_at: string | null;
+  reason: string;
+  /**
+   * Projects are the projects that are not archived and have a
+   * repository, with the state of each one (RepoAccess.State).
+   */
+  projects: GitHubProject[];
+}
+export interface GitHubProject {
+  key: string;
+  name: string;
+  repo: string; // owner/name, or the address as typed when it is not a repository
+  state: string;
+}
+/**
+ * RepoAccess says if testgem can read a repository with the GitHub token of
+ * the install.
+ */
+export interface RepoAccess {
+  repo: string; // owner/name; the address as typed when State is bad_address
+  /**
+   * State is one of:
+   * "ok": the last check could read the repository.
+   * "unknown": testgem has not checked it yet.
+   * "no_token": GitHub is not connected.
+   * "refused": GitHub refused the token (see RefusedAt).
+   * "unseen": the token cannot see the repository (or it does not exist).
+   * "bad_address": the address is not the address of a GitHub repository.
+   */
+  state: string;
+  refused_at: string | null;
 }
 export interface GitHubSettingsUpdate {
   token: string | null; // empty text removes the token

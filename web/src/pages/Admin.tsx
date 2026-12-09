@@ -1,10 +1,10 @@
-import { Sparkles } from 'lucide-react'
+import { Sparkles, TriangleAlert } from 'lucide-react'
 import { type FormEvent, useId, useState } from 'react'
 import { Link, Navigate, NavLink, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
-import { useActivity, useAIActions, useAISettings, useEmbedActions, useEmbedSettings, useGitHubSettings, useMe, useUpdateGitHub } from '@/api/hooks'
+import { useActivity, useAIActions, useAISettings, useEmbedActions, useEmbedSettings, useGitHubSettings, useMe, useTestGitHub, useUpdateGitHub } from '@/api/hooks'
 import type { AIRule, AISettings, EmbedSettings } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
@@ -612,9 +612,25 @@ function ModelSelect(props: {
 function IntegrationsPanel() {
   const gh = useGitHubSettings()
   const update = useUpdateGitHub()
+  const test = useTestGitHub()
   const [token, setToken] = useState('')
   const error = update.error instanceof ApiError ? update.error.message : undefined
   const s = gh.data
+  // A project whose address is not a repository waits for a new address, not for GitHub: its own page says so.
+  const projects = (s?.projects ?? []).filter((p) => p.state !== 'bad_address')
+  const unseen = projects.filter((p) => p.state === 'unseen')
+  const [pillText, pillClass] = !s?.has_token
+    ? ['Not connected', 'bg-accent text-ink-soft']
+    : s.refused
+      ? ['Token refused', 'bg-amber-soft text-amber']
+      : [`Connected as ${s.login}`, 'bg-green-soft text-green']
+
+  function testToken() {
+    test.mutateAsync().then(
+      (r) => (r.refused ? toast.error('GitHub still refuses the token.') : toast.success('The token works.')),
+      (err) => toast.error(errorText(err)),
+    )
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -626,8 +642,23 @@ function IntegrationsPanel() {
       <Card
         title="GitHub"
         text="testgem reads issues to draft cases, reads the test code to see when a case no longer matches it, and files bugs from failed runs."
-        aside={s && <Pill className={s.has_token ? 'bg-green-soft text-green' : 'bg-accent text-ink-soft'}>{s.has_token ? `Connected as ${s.login}` : 'Not connected'}</Pill>}
+        aside={s && <Pill className={pillClass}>{pillText}</Pill>}
       >
+        {s?.has_token && s.refused && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber/40 bg-amber-soft px-3.5 py-3 text-amber">
+            <span className="flex min-w-0 flex-[1_1_260px] flex-col gap-1">
+              <b className="text-sm font-semibold">{s.refused_at ? `GitHub refused the token on ${formatDateTime(s.refused_at)}` : 'GitHub refused the token'}</b>
+              <span className="text-[13px] leading-normal">
+                The sync of issues and test code stopped
+                {projects.length > 0 && ` in ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`}. Paste a new token, or test this one again.
+              </span>
+              {s.reason && <code className="font-mono text-xs break-words">{s.reason}</code>}
+            </span>
+            <Button variant="outline" size="sm" disabled={test.isPending} onClick={testToken}>
+              {test.isPending ? 'Testing…' : 'Test token'}
+            </Button>
+          </div>
+        )}
         <form onSubmit={submit} className="flex flex-col gap-2">
           <Field
             id="ghtoken"
@@ -650,6 +681,36 @@ function IntegrationsPanel() {
         <p className="text-[13px] text-muted-foreground">
           Each project names its repository in its own settings. The token is the access of one person: when that person leaves, replace the token.
         </p>
+        {s && !s.has_token && projects.length > 0 && (
+          <p className="flex items-start gap-2 text-[13px] leading-normal text-amber">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>
+              {projects.length === 1 ? '1 project names a repository and waits for GitHub: ' : `${projects.length} projects name a repository and wait for GitHub: `}
+              {projects.map((p) => p.name).join(', ')}.
+            </span>
+          </p>
+        )}
+        {s?.has_token && !s.refused && unseen.length > 0 && (
+          <div role="status" className="flex flex-col gap-2.5 rounded-lg border border-amber/40 bg-amber-soft px-3.5 py-3 text-amber">
+            <span className="flex flex-col gap-0.5">
+              <b className="text-sm font-semibold">
+                The token cannot see {unseen.length} {unseen.length === 1 ? 'repository' : 'repositories'}
+              </b>
+              <span className="text-[13px] leading-normal">Give the token access on GitHub, or check the address in the project settings.</span>
+            </span>
+            <ul aria-label="Repositories that the token cannot see" className="flex flex-col border-t border-amber/30">
+              {unseen.map((p) => (
+                <li key={p.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber/20 py-2 text-[13px] last:border-b-0 last:pb-0">
+                  <span className="font-semibold text-foreground">{p.name}</span>
+                  <span className="min-w-0 flex-[1_1_200px] font-mono text-xs break-all text-ink-soft">{p.repo}</span>
+                  <Link to={`/p/${p.key}/settings`} className="font-medium whitespace-nowrap text-blue hover:underline">
+                    Project settings
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {s?.has_token && (
           <div>
             <Button

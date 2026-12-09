@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/testgem/testgem/internal/api"
@@ -313,6 +314,8 @@ type fakeGitHub struct {
 	noCommits bool
 	// treeReads counts the reads of the list of files.
 	treeReads int
+	// refuse: GitHub refuses each token, as for a token that expired.
+	refuse atomic.Bool
 }
 
 // blobSHA is the content hash that the fake gives a file.
@@ -321,8 +324,9 @@ func blobSHA(text string) string { return fmt.Sprintf("b%x", sha256.Sum256([]byt
 func (g *fakeGitHub) handler() http.Handler {
 	mux := http.NewServeMux()
 	auth := func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Header.Get("Authorization") != "Bearer ghp_good" {
+		if r.Header.Get("Authorization") != "Bearer ghp_good" || g.refuse.Load() {
 			w.WriteHeader(401)
+			io.WriteString(w, `{"message":"Bad credentials"}`)
 			return false
 		}
 		return true

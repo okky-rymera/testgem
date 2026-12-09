@@ -30,6 +30,11 @@ type Client struct {
 	API   string // DefaultAPI, or the API address of a GitHub Enterprise server
 	Token string
 	HTTP  *http.Client
+	// OnAuth, when set, gets each answer of GitHub: accepted is false when
+	// GitHub refused the token (401), with the message of GitHub. Any other
+	// answer, also "not found", means that GitHub accepted the token. A
+	// request that does not reach GitHub calls nothing.
+	OnAuth func(accepted bool, message string)
 }
 
 func New(api, token string) *Client {
@@ -92,11 +97,26 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return fmt.Errorf("testgem cannot reach GitHub: %w", err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized {
+		var e struct {
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&e)
+		if c.OnAuth != nil {
+			c.OnAuth(false, e.Message)
+		}
+		return ErrAuth
+	}
+	// A 2xx or 4xx answer comes from GitHub after it read the token: GitHub
+	// answers 401 for a token that it refuses, and 403, 404 or 422 for a good
+	// token. A 3xx or 5xx answer can come from a proxy or an outage, and says
+	// nothing about the token.
+	if c.OnAuth != nil && (res.StatusCode < 300 || (res.StatusCode >= 400 && res.StatusCode < 500)) {
+		c.OnAuth(true, "")
+	}
 	switch {
 	case res.StatusCode == http.StatusNotFound:
 		return ErrNotFound
-	case res.StatusCode == http.StatusUnauthorized:
-		return ErrAuth
 	case res.StatusCode >= 300:
 		var e struct {
 			Message string `json:"message"`

@@ -510,6 +510,12 @@ J  K           next and previous case
               <li>Files a bug as a GitHub issue from a failed result.</li>
             </ul>
             <p>The sync runs every 15 minutes. "Sync now" on the Automation page or in the project settings runs it at once. testgem does not start CI runs and does not open pull requests.</p>
+            <p>
+              When testgem cannot read the repository of a project, the overview and the Automation page show an amber notice with the reason and the fix: GitHub is not
+              connected, GitHub refused the token (it expired, or someone revoked it), or the token cannot see the repository. testgem checks the repository when a lead
+              or an admin changes the address, at each sync, and when an admin saves a token. Admin › Integrations lists the projects that wait for GitHub, and the
+              repositories that the token cannot see. After GitHub refused the token, "Test token" asks GitHub again.
+            </p>
           </>
         ),
       },

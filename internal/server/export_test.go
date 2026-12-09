@@ -36,3 +36,13 @@ func SetUploadLinkLife(d time.Duration) (restore func()) {
 	uploadLinkLife = d
 	return func() { uploadLinkLife = old }
 }
+
+// NoteGitHubAuth stores what an answer of GitHub said about a token: the
+// path of each GitHub call, for a test of the rule about an old token.
+func (s *Server) NoteGitHubAuth(ctx context.Context, tokenEnc, apiURL string, accepted bool, message string) {
+	s.noteGitHubAuth(ctx, tokenEnc, apiURL, accepted, message)
+}
+
+// SetRepoWait makes the longest wait for GitHub in a check of a repository
+// shorter, for a test of a GitHub that does not answer.
+func (s *Server) SetRepoWait(d time.Duration) { s.repoWait = d }

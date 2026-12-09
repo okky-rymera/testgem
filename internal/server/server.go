@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -33,6 +34,9 @@ type Server struct {
 	// embedders are the embedding providers by name (voyage, google).
 	embedders map[string]ai.Embedder
 	wakeCh    chan struct{} // tells the AI worker that there is new work
+	// repoWait is the longest wait for GitHub in a check of a repository
+	// that a person waits for (repoCheckWait).
+	repoWait time.Duration
 
 	// The MCP server (mcp.go) and the router that its tools call. Both are
 	// made at the first request to /mcp.
@@ -43,7 +47,7 @@ type Server struct {
 }
 
 func New(cfg config.Config, pool db.DB, web fs.FS, box *secret.Box, provider ai.Provider) *Server {
-	return &Server{cfg: cfg, pool: pool, web: web, box: box, provider: provider, wakeCh: make(chan struct{}, 1),
+	return &Server{cfg: cfg, pool: pool, web: web, box: box, provider: provider, wakeCh: make(chan struct{}, 1), repoWait: repoCheckWait,
 		embedders: map[string]ai.Embedder{
 			"voyage": ai.Voyage{BaseURL: cfg.VoyageBaseURL},
 			"google": ai.Google{BaseURL: cfg.GeminiBaseURL},
@@ -127,6 +131,7 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/embeddings/test", s.testEmbedKey)
 				r.Get("/github", s.getGitHubSettings)
 				r.Patch("/github", s.updateGitHubSettings)
+				r.Post("/github/test", s.testGitHub)
 				r.Get("/activity", s.listActivity)
 				r.Get("/install", s.getInstall)
 				r.Patch("/install", s.updateInstall)
@@ -148,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/key-check", s.keyCheck)
 			r.Get("/projects", s.listProjects)
 			r.With(manage).Post("/projects", s.createProject)
+			r.With(manage).Get("/github/repo-check", s.checkRepoAddress)
 			r.With(manage).Post("/sample-project", s.createSample)
 
 			r.Route("/projects/{key}", func(r chi.Router) {

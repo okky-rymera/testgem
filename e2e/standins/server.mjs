@@ -227,6 +227,7 @@ const gh = {
   created: [], // the issues that testgem filed
   head: '', // the newest commit
   changed: [], // the paths of the files that a compare gives
+  refuse: false, // GitHub refuses each token, as for a token that expired
 }
 
 const ghServer = http.createServer(async (req, res) => {
@@ -235,7 +236,8 @@ const ghServer = http.createServer(async (req, res) => {
   const body = await readBody(req)
 
   if (path === '/__control') {
-    if (body.reset) Object.assign(gh, { issues: {}, files: {}, created: [], head: '', changed: [] })
+    if (body.reset) Object.assign(gh, { issues: {}, files: {}, created: [], head: '', changed: [], refuse: false })
+    if (typeof body.refuse === 'boolean') gh.refuse = body.refuse
     for (const issue of body.issues || [])
       gh.issues[issue.number] = {
         state: 'open',
@@ -251,7 +253,7 @@ const ghServer = http.createServer(async (req, res) => {
   }
   if (path === '/__created') return send(res, 200, gh.created)
 
-  if (req.headers.authorization !== `Bearer ${GOOD_TOKEN}`) return send(res, 401, { message: 'Bad credentials' })
+  if (req.headers.authorization !== `Bearer ${GOOD_TOKEN}` || gh.refuse) return send(res, 401, { message: 'Bad credentials' })
   if (req.method === 'GET' && path === '/user') return send(res, 200, { login: 'maya' })
   if (req.method === 'GET' && path === REPO) return send(res, 200, { full_name: 'acme/shop' })
   if (req.method === 'GET' && path === `${REPO}/issues`) {

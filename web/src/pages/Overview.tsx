@@ -5,8 +5,9 @@ import { errorText } from '@/api/client'
 import { toast } from 'sonner'
 
 import { canManage, canWrite, useAIStatus, useInstallRole, useMe, useOverview, useProject, useSampleProject, useUpdateProject, useWriteSummary } from '@/api/hooks'
-import type { SetupStep } from '@/api/types'
+import type { RepoAccess, SetupStep } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
+import { GitHubBanner } from '@/components/GitHubNotice'
 import { ResultBar, RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
 import { ago, passRate } from '@/lib/helpers'
@@ -30,9 +31,10 @@ export function OverviewPage() {
           </Button>
         )}
       </PageBar>
+      <GitHubBanner project={p} />
       {overview.isError && <p className="page-col p-6 text-sm text-red">{errorText(overview.error)}</p>}
       {o && !o.setup_hidden && o.setup.some((st) => !st.optional && !st.done) && (
-        <Setup projectKey={key} name={p?.name ?? key} steps={o.setup} aiOff={ai.data?.state === 'off'} />
+        <Setup projectKey={key} name={p?.name ?? key} steps={o.setup} aiOff={ai.data?.state === 'off'} access={p?.repo_access ?? null} />
       )}
       {o && o.cases === 0 && o.latest_by_type.length === 0 && o.attention.length === 0 ? (
         <section aria-label="What shows here later" className="page-col px-6 pb-10 sm:px-9">
@@ -194,7 +196,7 @@ function WeekSummary(props: { projectKey: string; text: string; at: string | nul
 }
 
 /** The setup checklist of a project. A step is done when testgem finds its result: nobody ticks it by hand. */
-function Setup(props: { projectKey: string; name: string; steps: SetupStep[]; aiOff: boolean }) {
+function Setup(props: { projectKey: string; name: string; steps: SetupStep[]; aiOff: boolean; access: RepoAccess | null }) {
   const key = props.projectKey
   const me = useMe()
   const admin = useInstallRole() === 'admin'
@@ -251,15 +253,7 @@ function Setup(props: { projectKey: string; name: string; steps: SetupStep[]; ai
     },
     repository: {
       title: 'Set the GitHub repository',
-      body: (
-        <>
-          Set the repository in the{' '}
-          <Link className={link} to={`/p/${key}/settings`}>
-            project settings
-          </Link>
-          . Then testgem links issues to cases and sees when the code of a test changes.
-        </>
-      ),
+      body: <RepoStepText projectKey={key} access={props.access} admin={admin} link={link} />,
     },
     team: {
       title: 'Add your team',
@@ -348,5 +342,51 @@ function SampleLink() {
       </button>
       . It is a project with 6 cases and 3 runs. You can delete it when you are done.
     </p>
+  )
+}
+
+/** The text of the repository step: what to do, or why testgem cannot read the repository that is set. */
+function RepoStepText({ projectKey, access, admin, link }: { projectKey: string; access: RepoAccess | null; admin: boolean; link: string }) {
+  const settings = (
+    <Link className={link} to={`/p/${projectKey}/settings`}>
+      project settings
+    </Link>
+  )
+  const integrations = (
+    <Link className={link} to="/admin/integrations">
+      Admin › Integrations
+    </Link>
+  )
+  const repo = access && <span className="font-mono text-xs">{access.repo}</span>
+  switch (access?.state) {
+    case 'no_token':
+      return admin ? (
+        <>
+          {repo} is set, but GitHub is not connected. Connect it in {integrations}.
+        </>
+      ) : (
+        <>{repo} is set, but GitHub is not connected. An admin connects it in Admin › Integrations.</>
+      )
+    case 'refused':
+      return admin ? (
+        <>
+          {repo} is set, but GitHub refused the token. Add a new token in {integrations}.
+        </>
+      ) : (
+        <>{repo} is set, but GitHub refused the token. An admin adds a new token in Admin › Integrations.</>
+      )
+    case 'unseen':
+      return (
+        <>
+          {repo} is set, but the GitHub token cannot see it. Check the address in the {settings}.
+        </>
+      )
+    case 'bad_address':
+      return <>The repository address is not the address of a GitHub repository. Check it in the {settings}.</>
+  }
+  return (
+    <>
+      Set the repository in the {settings}. Then testgem links issues to cases and sees when the code of a test changes.
+    </>
   )
 }

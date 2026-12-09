@@ -56,12 +56,40 @@ ${body}
 `
 const payNow = `  await page.getByRole('button', { name: 'Pay now' }).click()`
 
+/** The amber notice of a project that testgem cannot read the repository of. */
+const githubBanner = (page: Page) => page.getByRole('alert').filter({ hasText: /GitHub/ })
+
 test('before GitHub is connected, the screens say what is missing', async ({ page }) => {
   await api.project('GitHub Links', 'GHL', { repo_url: 'github.com/acme/shop' })
   await api.newCase('GHL', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
+  // An address with no repository name waits for a new address, not for GitHub.
+  await api.project('Wrong Address', 'GHW', { repo_url: 'github.com/acme' })
 
   await page.goto('/admin/integrations')
   await expect(page.getByText('Not connected')).toBeVisible()
+  const waiting = page.getByText(/names? a repository and waits? for GitHub: /)
+  await expect(waiting).toContainText('GitHub Links')
+  await expect(waiting).not.toContainText('Wrong Address')
+
+  // The overview and the Automation page warn before anybody syncs, and the setup list says why.
+  await page.goto('/p/GHL')
+  await expect(githubBanner(page)).toContainText('GitHub is not connected. testgem cannot read the issues and the test code of this project.')
+  await expect(page.getByRole('listitem', { name: 'Set the GitHub repository: to do' })).toContainText('acme/shop is set, but GitHub is not connected.')
+  await githubBanner(page).getByRole('link', { name: 'Connect GitHub' }).click()
+  await expect(page).toHaveURL(/\/admin\/integrations$/)
+  await page.goto('/p/GHL/automation')
+  await expect(githubBanner(page)).toContainText('GitHub is not connected.')
+
+  // The Repository field warns too, and the project is still made.
+  await page.goto('/p/GHL/settings')
+  await expect(page.getByText('GitHub is not connected, so testgem cannot read this repository yet.')).toBeVisible()
+  await page.goto('/')
+  await page.getByRole('button', { name: 'New project' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New project' })
+  await dialog.getByLabel('Repository (optional)').fill('github.com/acme/shop')
+  await dialog.getByLabel('Repository (optional)').blur()
+  await expect(dialog.getByText('GitHub is not connected, so testgem cannot read this repository yet.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
 
   await page.goto('/p/GHL/cases/1')
   await page.getByLabel('Issue to link').fill('#12')
@@ -86,6 +114,11 @@ test('an admin connects GitHub with a personal token, and testgem tests the toke
   await expect(page.getByText('Connected as maya').first()).toBeVisible()
   await expect(page.getByLabel('Personal access token')).toHaveValue('')
   await expect(page.getByText('A token is saved (it ends with good). Paste a new token to replace it.')).toBeVisible()
+  // testgem checked the repository of each project with the new token: no notice any more.
+  await page.goto('/p/GHL')
+  // The name in the path shows when the project (with its access to the repository) has loaded.
+  await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('GitHub Links')
+  await expect(githubBanner(page)).toBeHidden()
   // The database holds the token encrypted.
   expect(sql(`select value::text from settings where key = 'github'`, `select value from settings where key = 'github'`)).not.toContain(goodGitHubToken)
 })
@@ -700,6 +733,63 @@ test('the AI picks the cases of a run for what changed in the repository, and a 
     [1, 'src/pages/cart.tsx changed.'],
     [2, 'A person added this case to the run.'],
   ])
+})
+
+test('a repository that the token cannot see, and a token that GitHub starts to refuse', async ({ page }) => {
+  // The Repository field checks a new address when the person leaves it. The save still works.
+  await page.goto('/p/GHL/settings')
+  const repo = page.getByLabel('Repository', { exact: true })
+  // An address with no repository name.
+  await repo.fill('github.com/acme')
+  await repo.blur()
+  await expect(page.getByText('This is not the address of a GitHub repository. Enter it as github.com/owner/name.')).toBeVisible()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await page.goto('/p/GHL')
+  await expect(githubBanner(page)).toContainText('The repository address is not the address of a GitHub repository.')
+  await expect(githubBanner(page).getByRole('link', { name: 'Check the address' })).toBeVisible()
+
+  // An address that the token cannot see.
+  await page.goto('/p/GHL/settings')
+  await repo.fill('github.com/acme/secret')
+  await repo.blur()
+  await expect(page.getByText('The GitHub token cannot see this repository. Check the address, or give the token access on GitHub.')).toBeVisible()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await page.goto('/admin/integrations')
+  const unseen = page.getByRole('list', { name: 'Repositories that the token cannot see' })
+  await expect(unseen.getByRole('listitem').filter({ hasText: 'GitHub Links' })).toContainText('acme/secret')
+  await page.goto('/p/GHL')
+  await expect(githubBanner(page)).toContainText('The GitHub token cannot see acme/secret.')
+  await githubBanner(page).getByRole('link', { name: 'Check the address' }).click()
+  await expect(page).toHaveURL(/\/p\/GHL\/settings$/)
+  await repo.fill('github.com/acme/shop')
+  await repo.blur()
+  await expect(page.getByText('testgem can read this repository.')).toBeVisible()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+
+  // The token expires: the next sync finds it, and the screens say it before the next "Sync now".
+  await fakeGitHub.refuse(true)
+  await syncNow(page, 'GHL')
+  await page.goto('/p/GHL')
+  await expect(githubBanner(page)).toContainText(/GitHub refused the token on .+\. The sync of issues and test code stopped\./)
+  await expect(githubBanner(page).getByRole('link', { name: 'Add a new token' })).toBeVisible()
+  await page.goto('/admin/integrations')
+  await expect(page.getByText('Token refused')).toBeVisible()
+  const refused = page.getByRole('alert').filter({ hasText: 'GitHub refused the token' })
+  await expect(refused).toContainText('401 · Bad credentials')
+  await refused.getByRole('button', { name: 'Test token' }).click()
+  await expect(page.getByText('GitHub still refuses the token.')).toBeVisible()
+
+  // GitHub takes the token again (for example, the owner of the token renewed it).
+  await fakeGitHub.refuse(false)
+  await refused.getByRole('button', { name: 'Test token' }).click()
+  await expect(page.getByText('The token works.')).toBeVisible()
+  await expect(page.getByText('Connected as maya').first()).toBeVisible()
+  await page.goto('/p/GHL')
+  await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('GitHub Links')
+  await expect(githubBanner(page)).toBeHidden()
 })
 
 test('an admin disconnects GitHub', async ({ page }) => {

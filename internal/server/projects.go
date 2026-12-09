@@ -459,7 +459,12 @@ func (s *Server) starProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, currentProject(r))
+	p := currentProject(r)
+	if err := s.withRepoAccess(r.Context(), &p); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
 }
 
 const keyRule = "Use 2 to 6 letters or digits, starting with a letter."
@@ -506,7 +511,13 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
+	// Check the repository now, so that the screen can warn at once. The
+	// project is made also when testgem cannot read it.
+	s.recheckRepoAfterSave(r.Context(), id)
 	p, err := scanProject(s.pool.QueryRow(r.Context(), projectSelect+` where p.id = $1`, id))
+	if err == nil {
+		err = s.withRepoAccess(r.Context(), &p)
+	}
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -544,7 +555,10 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if in.RepoURL != nil {
-			if _, err := tx.Exec(ctx, `update projects set repo_url = $2 where id = $1`, p.ID, strings.TrimSpace(*in.RepoURL)); err != nil {
+			// Another address: what testgem knew about the old one says nothing.
+			if _, err := tx.Exec(ctx, `
+				update projects set repo_url = $2, repo_state = case when repo_url = $2 then repo_state else '' end
+				where id = $1`, p.ID, strings.TrimSpace(*in.RepoURL)); err != nil {
 				return err
 			}
 		}
@@ -666,7 +680,13 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
+	if in.RepoURL != nil && strings.TrimSpace(*in.RepoURL) != p.RepoURL {
+		s.recheckRepoAfterSave(r.Context(), p.ID)
+	}
 	out, err := scanProject(s.pool.QueryRow(r.Context(), projectSelect+` where p.id = $1`, p.ID))
+	if err == nil {
+		err = s.withRepoAccess(r.Context(), &out)
+	}
 	if err != nil {
 		fail(w, r, err)
 		return

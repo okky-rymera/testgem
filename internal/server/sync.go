@@ -205,10 +205,23 @@ func (s *Server) syncProject(ctx context.Context, projectID int64) ([]string, er
 	case !ok:
 		return append(msgs, "This project has no repository. Add it in the project settings."), nil
 	}
-	if err := gh.CanRead(ctx, repo); err != nil {
-		if errors.Is(err, github.ErrNotFound) {
-			return append(msgs, fmt.Sprintf("The GitHub token cannot see the repository %s. Check the name and the access of the token.", repo)), nil
-		}
+	err = gh.CanRead(ctx, repo)
+	state := ""
+	switch {
+	case err == nil:
+		state = "ok"
+	case errors.Is(err, github.ErrNotFound):
+		state = "unseen"
+	}
+	if err := s.storeRepoState(ctx, projectID, repoURL, state); err != nil {
+		return nil, err
+	}
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		return append(msgs, fmt.Sprintf("The GitHub token cannot see the repository %s. Check the name and the access of the token.", repo)), nil
+	case errors.Is(err, github.ErrAuth):
+		return append(msgs, "GitHub refused the token. An admin can add a new token in Admin › Integrations."), nil
+	case err != nil:
 		return append(msgs, err.Error()), nil
 	}
 

@@ -347,6 +347,8 @@ var mcpNotOffered = map[string]string{
 	"POST /api/admin/embeddings/test":     "admin work: the embedding key",
 	"GET /api/admin/github":               "admin work: the GitHub token",
 	"PATCH /api/admin/github":             "admin work: the GitHub token",
+	"POST /api/admin/github/test":         "admin work: the GitHub token",
+	"GET /api/github/repo-check":          "a check for the Repository field of the screens; get_project gives the access to the repository of a project",
 	"GET /api/admin/activity":             "admin work: the audit log",
 	"GET /api/admin/install":              "admin work: security",
 	"PATCH /api/admin/install":            "admin work: security",

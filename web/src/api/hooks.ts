@@ -38,6 +38,7 @@ import type {
   FolderUpdate,
   GitHubSettings,
   GitHubSettingsUpdate,
+  RepoAccess,
   Group,
   GroupInput,
   Inbox,
@@ -833,14 +834,35 @@ export function useEmbedActions() {
 export const useGitHubSettings = () =>
   useQuery({ queryKey: ['github-settings'], queryFn: () => api<GitHubSettings>('GET', '/admin/github') })
 
+/** A change of the token changes the access of each project: its banner and its setup list. */
+function gitHubChanged(qc: ReturnType<typeof useQueryClient>, s: GitHubSettings) {
+  qc.setQueryData(['github-settings'], s)
+  qc.invalidateQueries({ queryKey: ['activity'] })
+  qc.invalidateQueries({ queryKey: ['project'] })
+  qc.invalidateQueries({ queryKey: ['overview'] })
+}
+
 export function useUpdateGitHub() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (in_: Partial<GitHubSettingsUpdate>) => api<GitHubSettings>('PATCH', '/admin/github', in_),
-    onSuccess: (s) => {
-      qc.setQueryData(['github-settings'], s)
-      qc.invalidateQueries({ queryKey: ['activity'] })
-    },
+    onSuccess: (s) => gitHubChanged(qc, s),
+  })
+}
+
+/** "Test token": GitHub is asked again about the saved token, and testgem checks each repository. */
+export function useTestGitHub() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<GitHubSettings>('POST', '/admin/github/test'),
+    onSuccess: (s) => gitHubChanged(qc, s),
+  })
+}
+
+/** Can testgem read the repository at this address now? For the Repository field, before a save. */
+export function useRepoCheck() {
+  return useMutation({
+    mutationFn: (repo: string) => api<RepoAccess>('GET', `/github/repo-check?${new URLSearchParams({ repo })}`),
   })
 }
 

@@ -348,3 +348,44 @@ func TestCompare(t *testing.T) {
 		t.Errorf("files: %v, want %v", files, want)
 	}
 }
+
+// OnAuth gets each answer: a 401 is a refused token with the words of
+// GitHub, and each other answer (also 404) is a token that GitHub accepted.
+// A request that does not reach GitHub calls nothing.
+func TestOnAuth(t *testing.T) {
+	status, body := 0, ""
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		io.WriteString(w, body)
+	})
+	type call struct {
+		ok  bool
+		msg string
+	}
+	var calls []call
+	c.OnAuth = func(ok bool, msg string) { calls = append(calls, call{ok, msg}) }
+	status, body = 401, `{"message":"Bad credentials"}`
+	c.CanRead(ctx, "acme/shop")
+	status, body = 404, `{"message":"Not Found"}`
+	c.CanRead(ctx, "acme/shop")
+	status, body = 200, `{}`
+	c.CanRead(ctx, "acme/shop")
+	// A proxy or an outage answers 5xx: that says nothing about the token.
+	status, body = 502, `{"message":"Bad gateway"}`
+	c.CanRead(ctx, "acme/shop")
+	status, body = 503, ``
+	c.CanRead(ctx, "acme/shop")
+	// GitHub answers 403 for a good token that it blocks (a rate limit).
+	status, body = 403, `{"message":"API rate limit exceeded"}`
+	c.CanRead(ctx, "acme/shop")
+	want := []call{{false, "Bad credentials"}, {true, ""}, {true, ""}, {true, ""}}
+	if fmt.Sprint(calls) != fmt.Sprint(want) {
+		t.Fatalf("OnAuth calls: %v, want %v", calls, want)
+	}
+	calls = nil
+	off := New("http://127.0.0.1:1", "t")
+	off.OnAuth = c.OnAuth
+	if err := off.CanRead(ctx, "acme/shop"); err == nil || len(calls) != 0 {
+		t.Fatalf("no answer: err %v, calls %v", err, calls)
+	}
+}

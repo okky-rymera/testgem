@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"slices"
@@ -1585,7 +1586,10 @@ func TestUserPrefs(t *testing.T) {
 // The setup checklist of a project comes from facts, and the sample project
 // is a real project with cases and runs.
 func TestSetupAndSample(t *testing.T) {
-	a := newFullApp(t, "")
+	gh := &fakeGitHub{files: map[string]string{}}
+	ghServer := httptest.NewServer(gh.handler())
+	defer ghServer.Close()
+	a := newFullApp(t, ghServer.URL)
 	a.setup()
 	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
 	steps := func() map[string]bool {
@@ -1622,6 +1626,9 @@ func TestSetupAndSample(t *testing.T) {
 	only("ai_key", "cases", "playwright")
 	repo := "acme/shop"
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{RepoURL: &repo}, nil)
+	// The repository counts when testgem can read it: not while GitHub is not connected.
+	only("ai_key", "cases", "playwright")
+	a.must(200, "PATCH", "/api/admin/github", api.GitHubSettingsUpdate{Token: ptr("ghp_good")}, nil)
 	only("ai_key", "cases", "playwright", "repository")
 	lena := a.tester(t)
 	if got := steps(); !reflect.DeepEqual(got, map[string]bool{"project": true, "ai_key": true, "cases": true, "playwright": true, "repository": true, "team": true}) {

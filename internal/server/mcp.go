@@ -372,7 +372,7 @@ var plainFields = map[string]bool{
 	"content_type": true, "commit": true, "commit_sha": true, "base_sha": true, "head_sha": true, "automation_rating": true,
 	// Addresses that testgem or GitHub makes: a link with "[secret]" in it
 	// does not work, and the AI cannot tell which part is a secret value.
-	"url": true, "repo_url": true, "issue_url": true, "source_url": true, "api_url": true, "photo": true, "link": true,
+	"url": true, "repo_url": true, "repo": true, "issue_url": true, "source_url": true, "api_url": true, "photo": true, "link": true,
 	// The curl command of an upload link (get_screenshot_upload_link): it holds the link.
 	"command": true,
 }

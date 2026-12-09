@@ -200,7 +200,11 @@ func (s *Server) githubClient(ctx context.Context) (*github.Client, error) {
 	if api == "" {
 		api = s.cfg.GitHubAPI
 	}
-	return github.New(api, token), nil
+	gh := github.New(api, token)
+	enc := c.TokenEnc
+	addr := c.APIURL
+	gh.OnAuth = func(accepted bool, message string) { s.noteGitHubAuth(ctx, enc, addr, accepted, message) }
+	return gh, nil
 }
 
 func hint(secret string) string {
@@ -518,7 +522,22 @@ func (s *Server) getGitHubSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, api.GitHubSettings{HasToken: c.TokenEnc != "", TokenHint: c.TokenHint, Login: c.Login, APIURL: c.APIURL})
+	out := api.GitHubSettings{HasToken: c.TokenEnc != "", TokenHint: c.TokenHint, Login: c.Login, APIURL: c.APIURL}
+	if out.HasToken {
+		st, err := s.githubStateNow(r.Context(), s.pool)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		out.Refused, out.RefusedAt, out.Reason = st.Refused, st.Since, st.Reason
+	}
+	projects, err := s.githubProjects(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out.Projects = projects
+	writeJSON(w, http.StatusOK, out)
 }
 
 // updateGitHubSettings stores the token. It tests the token first, so that a
@@ -569,9 +588,13 @@ func (s *Server) updateGitHubSettings(w http.ResponseWriter, r *http.Request) {
 			logActivity(ctx, s.pool, nil, &me, "Connected GitHub as "+login)
 		}
 	}
-	if err := s.saveSetting(ctx, s.pool, "github", c); err != nil {
+	if err := s.saveGitHubSettings(ctx, c); err != nil {
 		fail(w, r, err)
 		return
+	}
+	if (in.Token != nil || in.APIURL != nil) && c.TokenEnc != "" {
+		// A new token or another GitHub server can see other repositories.
+		s.recheckReposAfterSave(ctx)
 	}
 	s.getGitHubSettings(w, r)
 }

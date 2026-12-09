@@ -160,9 +160,13 @@ type Project struct {
 	// MyRole is the role of the member who asks, in this project.
 	MyRole Role `json:"my_role"`
 	// Card is for the list of projects only. It is null in other answers.
-	Card      *ProjectCard `json:"card"`
-	CaseCount int          `json:"case_count"`
-	CreatedAt time.Time    `json:"created_at"`
+	Card *ProjectCard `json:"card"`
+	// RepoAccess says if testgem can read the repository with the GitHub
+	// token. It is in the answers about one project (get, create, update),
+	// and null in other answers and for a project with no repository.
+	RepoAccess *RepoAccess `json:"repo_access"`
+	CaseCount  int         `json:"case_count"`
+	CreatedAt  time.Time   `json:"created_at"`
 }
 
 // ProjectCard holds what the card of a project shows in the list of
@@ -1273,6 +1277,37 @@ type GitHubSettings struct {
 	TokenHint string `json:"token_hint"`
 	Login     string `json:"login"`   // the GitHub user of the token
 	APIURL    string `json:"api_url"` // empty: github.com
+	// Refused: GitHub refused the saved token (it expired, or someone
+	// revoked it) since RefusedAt. Reason has the words of GitHub. The next
+	// answer of GitHub that accepts the token clears it.
+	Refused   bool       `json:"refused"`
+	RefusedAt *time.Time `json:"refused_at"`
+	Reason    string     `json:"reason"`
+	// Projects are the projects that are not archived and have a
+	// repository, with the state of each one (RepoAccess.State).
+	Projects []GitHubProject `json:"projects"`
+}
+
+type GitHubProject struct {
+	Key   string `json:"key"`
+	Name  string `json:"name"`
+	Repo  string `json:"repo"` // owner/name, or the address as typed when it is not a repository
+	State string `json:"state"`
+}
+
+// RepoAccess says if testgem can read a repository with the GitHub token of
+// the install.
+type RepoAccess struct {
+	Repo string `json:"repo"` // owner/name; the address as typed when State is bad_address
+	// State is one of:
+	// "ok": the last check could read the repository.
+	// "unknown": testgem has not checked it yet.
+	// "no_token": GitHub is not connected.
+	// "refused": GitHub refused the token (see RefusedAt).
+	// "unseen": the token cannot see the repository (or it does not exist).
+	// "bad_address": the address is not the address of a GitHub repository.
+	State     string     `json:"state"`
+	RefusedAt *time.Time `json:"refused_at"`
 }
 
 type GitHubSettingsUpdate struct {

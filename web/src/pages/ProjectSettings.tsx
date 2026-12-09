@@ -20,6 +20,7 @@ import {
 import type { Project, ProjectMemberSet, Role } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
+import { RepoField } from '@/components/GitHubNotice'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -116,9 +117,16 @@ function Settings({ project }: { project: Project }) {
               )}
             </div>
           </Field>
-          <Field id="srepo" label="Repository" hint="The GitHub repository with the Playwright tests and the issues of this project.">
-            <Input id="srepo" value={repo} disabled={installOnly} onChange={(e) => setRepo(e.target.value)} placeholder="github.com/acme/checkout-web" />
-          </Field>
+          <RepoField
+            id="srepo"
+            label="Repository"
+            hint="The GitHub repository with the Playwright tests and the issues of this project."
+            value={repo}
+            onChange={setRepo}
+            disabled={installOnly}
+            placeholder="github.com/acme/checkout-web"
+            stored={{ addr: project.repo_url, access: project.repo_access }}
+          />
           <Field id="penvs" label="Environments (optional)" hint="The names that the “New run” dialog offers, with a comma between them. For example: staging, production.">
             <Input id="penvs" value={envs} disabled={readOnly} onChange={(e) => setEnvs(e.target.value)} placeholder="staging, production" className="max-w-md" />
           </Field>

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 import { errorText } from '@/api/client'
 import { canManage, useAIStatus, useAutomation, useAutomationRating, useMe, useProject, useQuarantine, useRateAutomation, useSync, useUpdateProject } from '@/api/hooks'
 import { PageBar } from '@/components/AppShell'
+import { GitHubBanner } from '@/components/GitHubNotice'
 import { Pill } from '@/components/case-bits'
 import { RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
@@ -31,6 +32,7 @@ export function AutomationPage() {
           </Button>
         )}
       </PageBar>
+      <GitHubBanner project={project.data} />
       <div className="page-col">
         <div className="flex max-w-4xl flex-col gap-8 px-6 py-7 sm:px-9">
           {auto.isError && <p className="text-sm text-red">{errorText(auto.error)}</p>}

@@ -9,6 +9,7 @@ import type { Group, Project } from '@/api/types'
 import { Empty } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
 import { Field } from '@/components/Field'
+import { RepoField } from '@/components/GitHubNotice'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -376,9 +377,14 @@ function NewProjectDialog({ groups, onClose }: { groups: Group[]; onClose: () =>
             </Select>
           </Field>
 
-          <Field id="prepo" label="Repository (optional)" hint="The address of the code repository with the Playwright tests.">
-            <Input id="prepo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="github.com/acme/checkout-web" />
-          </Field>
+          <RepoField
+            id="prepo"
+            label="Repository (optional)"
+            hint="The address of the code repository with the Playwright tests."
+            value={repo}
+            onChange={setRepo}
+            placeholder="github.com/acme/checkout-web"
+          />
 
           {error && !error.field && <p className="text-[13px] text-red">{error.message}</p>}
 

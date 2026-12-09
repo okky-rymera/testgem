@@ -19,15 +19,25 @@ import (
 // setupSteps says which steps of the checklist are done. Each step is a fact
 // of the database: nobody ticks a step by hand.
 func (s *Server) setupSteps(ctx context.Context, p api.Project) ([]api.SetupStep, error) {
-	var hasCase, hasCI, hasRepo, hasTeam bool
+	var hasCase, hasCI, hasTeam bool
+	var repoURL, repoState string
 	err := s.pool.QueryRow(ctx, `
 		select exists (select 1 from test_cases where project_id = $1 and review_state = 'accepted' and archived_at is null),
 		       exists (select 1 from runs where project_id = $1 and source = 'ci'),
-		       (select repo_url <> '' from projects where id = $1),
-		       (select count(*) > 1 from users where disabled_at is null)`, p.ID).Scan(&hasCase, &hasCI, &hasRepo, &hasTeam)
+		       (select repo_url from projects where id = $1),
+		       (select repo_state from projects where id = $1),
+		       (select count(*) > 1 from users where disabled_at is null)`, p.ID).Scan(&hasCase, &hasCI, &repoURL, &repoState, &hasTeam)
 	if err != nil {
 		return nil, err
 	}
+	// The repository step is done when testgem can read the repository. A
+	// repository that testgem has not checked yet counts as done: the next
+	// sync tells.
+	access, err := s.repoAccess(ctx, repoURL, repoState)
+	if err != nil {
+		return nil, err
+	}
+	hasRepo := access != nil && (access.State == "ok" || access.State == "unknown")
 	return []api.SetupStep{
 		{ID: "project", Done: true},
 		{ID: "ai_key", Done: s.aiOn(ctx)},
