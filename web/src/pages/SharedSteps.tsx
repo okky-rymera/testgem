@@ -4,7 +4,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
 import { canWrite, useFolderActions, useFolders, useMe, useProject, useSharedList } from '@/api/hooks'
-import { Empty, PageBar } from '@/components/AppShell'
+import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { FolderHeading } from '@/components/FolderHeading'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
@@ -39,63 +39,66 @@ export function SharedSteps() {
 
   return (
     <>
-      <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Shared steps']}>
-        {canWrite(me) && (
-          <Button asChild>
-            <Link to={`/p/${key}/shared/new${q}`}>New shared step</Link>
-          </Button>
-        )}
-      </PageBar>
-
-      <div className="page-col flex min-h-0 flex-1 flex-wrap">
-        <aside aria-label="Folders of shared steps" className="flex flex-[0_1_200px] flex-col gap-0.5 border-r px-3 py-4 text-[13px]">
-          <FolderButton active={folder === ''} onClick={() => pickFolder('')} name="All shared steps" count={list.data?.length} />
-          <div className="mt-4 flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">
-            FOLDERS
+      <SplitPage
+        bar={
+          <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Shared steps']}>
             {canWrite(me) && (
-              <button type="button" aria-label="New folder" className="flex size-6 items-center justify-center rounded hover:bg-accent" onClick={() => setNewFolder(true)}>
-                <Plus className="size-4" aria-hidden />
-              </button>
+              <Button asChild>
+                <Link to={`/p/${key}/shared/new${q}`}>New shared step</Link>
+              </Button>
             )}
-          </div>
-          {folders.data?.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>}
-          {folders.data?.map((f) => (
-            <FolderButton
-              key={f.id}
-              active={folder === String(f.id)}
-              onClick={() => pickFolder(String(f.id))}
-              name={f.name}
-              count={list.data?.filter((x) => x.folder_id === f.id).length}
-              menu={
-                canWrite(me) && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button type="button" aria-label={`Actions for folder ${f.name}`} className="flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100">
-                        <MoreHorizontal className="size-4" aria-hidden />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start">
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onSelect={() => {
-                          if (confirm(`Delete the folder "${f.name}"? Its shared steps stay in the project, with no folder.`)) {
-                            folderActions.remove.mutate(f.id)
-                            if (String(f.id) === folder) pickFolder('')
-                          }
-                        }}
-                      >
-                        Delete folder
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )
-              }
-            />
-          ))}
-          <FolderButton active={folder === 'none'} onClick={() => pickFolder('none')} name="No folder" count={list.data?.filter((x) => x.folder_id === null).length} />
-        </aside>
-
-        <section aria-label={heading} className="flex min-w-0 flex-[1_1_560px] flex-col">
+          </PageBar>
+        }
+        pane={
+          <aside aria-label="Folders of shared steps" className="flex flex-col gap-0.5 px-3 py-4 text-[13px] lg:w-[clamp(260px,20vw,360px)]">
+            <FolderButton active={folder === ''} onClick={() => pickFolder('')} name="All shared steps" count={list.data?.length} />
+            <div className="mt-4 flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">
+              FOLDERS
+              {canWrite(me) && (
+                <button type="button" aria-label="New folder" className="flex size-6 items-center justify-center rounded hover:bg-accent" onClick={() => setNewFolder(true)}>
+                  <Plus className="size-4" aria-hidden />
+                </button>
+              )}
+            </div>
+            {folders.data?.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>}
+            {folders.data?.map((f) => (
+              <FolderButton
+                key={f.id}
+                active={folder === String(f.id)}
+                onClick={() => pickFolder(String(f.id))}
+                name={f.name}
+                count={list.data?.filter((x) => x.folder_id === f.id).length}
+                menu={
+                  canWrite(me) && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" aria-label={`Actions for folder ${f.name}`} className="flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100">
+                          <MoreHorizontal className="size-4" aria-hidden />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start">
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={() => {
+                            if (confirm(`Delete the folder "${f.name}"? Its shared steps stay in the project, with no folder.`)) {
+                              folderActions.remove.mutate(f.id)
+                              if (String(f.id) === folder) pickFolder('')
+                            }
+                          }}
+                        >
+                          Delete folder
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )
+                }
+              />
+            ))}
+            <FolderButton active={folder === 'none'} onClick={() => pickFolder('none')} name="No folder" count={list.data?.filter((x) => x.folder_id === null).length} />
+          </aside>
+        }
+      >
+        <section aria-label={heading} className="page-col flex min-w-0 flex-col">
           <header className="px-5 pt-[18px] pb-4">
             {openFolder ? (
               <FolderHeading
@@ -179,7 +182,7 @@ export function SharedSteps() {
           )}
           {shown.length > 0 && <p className="px-5 py-4 text-[13px] text-muted-foreground">Open a shared step to see its steps, the cases that use it, and its history.</p>}
         </section>
-      </div>
+      </SplitPage>
       {newFolder && (
         <NameDialog
           title="New folder"
@@ -198,7 +201,7 @@ function FolderButton(props: { active: boolean; onClick: () => void; name: strin
     <div className={cn('group flex h-[30px] items-center rounded-[7px] pr-1 pl-2', props.active ? 'bg-sidebar-accent font-semibold text-foreground' : 'text-ink-soft hover:bg-accent/60')}>
       <button type="button" onClick={props.onClick} aria-current={props.active} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left">
         <FolderIcon className="size-3.5 shrink-0" aria-hidden />
-        <span className="flex-1 truncate">{props.name}</span>
+        <span className="flex-1 truncate" title={props.name}>{props.name}</span>
       </button>
       {props.menu}
       {props.count !== undefined && <span className="px-1 text-xs font-normal text-muted-foreground">{props.count}</span>}

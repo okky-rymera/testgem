@@ -206,7 +206,8 @@
 }
 
 /* The column of a page: centered in the panel, at most 1280 px wide, not counting the sidebar.
-   A page that is one form gets 840 px: AppShell puts page-narrow on <main>. */
+   A page that is one form gets 840 px: AppShell puts page-narrow on <main>.
+   A page with a side list uses SplitPage (AppShell.tsx): the list is not in the column. */
 @utility page-col {
   width: 100%;
   max-width: var(--page-width, 1280px);

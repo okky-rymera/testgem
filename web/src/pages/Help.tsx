@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, NavLink, useParams } from 'react-router'
 
-import { PageBar } from '@/components/AppShell'
+import { PageBar, SplitPage } from '@/components/AppShell'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
@@ -759,64 +759,70 @@ export function Help() {
 
   return (
     <>
-      <PageBar crumbs={['testgem', <b key="c1" className="font-semibold">Help</b>]}>
-        <Input type="search" aria-label="Search the help" placeholder="Search the help" className="h-[34px] w-full sm:w-72" value={find} onChange={(e) => setFind(e.target.value)} />
-      </PageBar>
-      <div className="page-col flex min-h-0 flex-1 flex-wrap">
-        <nav aria-label="Help topics" className="flex flex-[0_1_230px] flex-col gap-4 border-r px-3.5 py-5 text-sm">
-          {sections.map((s) => {
-            const topics = s.topics.filter(shown)
-            if (topics.length === 0) return null
-            return (
-              <div key={s.title} className="flex flex-col gap-0.5">
-                <span className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{s.title}</span>
-                {topics.map((t) => (
-                  <NavLink
-                    key={t.id}
-                    to={`/help/${t.id}`}
-                    className={cn('rounded-[7px] px-2.5 py-1.5', t.id === topic?.id ? 'bg-sidebar-accent font-semibold text-foreground' : 'text-ink-soft hover:bg-accent/60')}
-                  >
-                    {t.title}
-                  </NavLink>
-                ))}
+      <SplitPage
+        bar={
+          <PageBar crumbs={['testgem', <b key="c1" className="font-semibold">Help</b>]}>
+            <Input type="search" aria-label="Search the help" placeholder="Search the help" className="h-[34px] w-full sm:w-72" value={find} onChange={(e) => setFind(e.target.value)} />
+          </PageBar>
+        }
+        pane={
+          <nav aria-label="Help topics" className="flex flex-col gap-4 px-3.5 py-5 text-sm lg:w-[230px]">
+            {sections.map((s) => {
+              const topics = s.topics.filter(shown)
+              if (topics.length === 0) return null
+              return (
+                <div key={s.title} className="flex flex-col gap-0.5">
+                  <span className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{s.title}</span>
+                  {topics.map((t) => (
+                    <NavLink
+                      key={t.id}
+                      to={`/help/${t.id}`}
+                      className={cn('rounded-[7px] px-2.5 py-1.5', t.id === topic?.id ? 'bg-sidebar-accent font-semibold text-foreground' : 'text-ink-soft hover:bg-accent/60')}
+                    >
+                      {t.title}
+                    </NavLink>
+                  ))}
+                </div>
+              )
+            })}
+            {words !== '' && !all.some(shown) && <p className="px-2.5 text-[13px] text-muted-foreground">No help page matches.</p>}
+          </nav>
+        }
+      >
+        <div className="page-col">
+          {topic ? (
+            <article className="flex max-w-3xl min-w-0 flex-col gap-4 px-6 py-8 text-[15px] leading-relaxed sm:px-12 [&_li]:mt-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
+              <span className="text-[13px] text-muted-foreground">{topic.section}</span>
+              <h1 className="font-display text-3xl font-semibold tracking-tight">{topic.title}</h1>
+              <p className="text-base text-ink-soft">{topic.summary}</p>
+              {topic.body}
+              <div className="mt-6 flex flex-wrap justify-between gap-3 border-t pt-5 text-sm">
+                {at > 0 ? (
+                  <Link to={`/help/${all[at - 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 hover:border-line-strong">
+                    <span className="text-xs text-muted-foreground">Previous</span>
+                    <span className="font-semibold">{all[at - 1].title}</span>
+                  </Link>
+                ) : (
+                  <span className="flex-[1_1_200px]" />
+                )}
+                {at < all.length - 1 && (
+                  <Link to={`/help/${all[at + 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 text-right hover:border-line-strong">
+                    <span className="text-xs text-muted-foreground">Next</span>
+                    <span className="font-semibold">{all[at + 1].title}</span>
+                  </Link>
+                )}
               </div>
-            )
-          })}
-          {words !== '' && !all.some(shown) && <p className="px-2.5 text-[13px] text-muted-foreground">No help page matches.</p>}
-        </nav>
-
-        {topic ? (
-          <article className="flex max-w-3xl min-w-0 flex-[3_1_480px] flex-col gap-4 px-6 py-8 text-[15px] leading-relaxed sm:px-12 [&_li]:mt-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
-            <span className="text-[13px] text-muted-foreground">{topic.section}</span>
-            <h1 className="font-display text-3xl font-semibold tracking-tight">{topic.title}</h1>
-            <p className="text-base text-ink-soft">{topic.summary}</p>
-            {topic.body}
-            <div className="mt-6 flex flex-wrap justify-between gap-3 border-t pt-5 text-sm">
-              {at > 0 ? (
-                <Link to={`/help/${all[at - 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 hover:border-line-strong">
-                  <span className="text-xs text-muted-foreground">Previous</span>
-                  <span className="font-semibold">{all[at - 1].title}</span>
-                </Link>
-              ) : (
-                <span className="flex-[1_1_200px]" />
-              )}
-              {at < all.length - 1 && (
-                <Link to={`/help/${all[at + 1].id}`} className="flex flex-[1_1_200px] flex-col gap-0.5 rounded-[10px] border px-4 py-3 text-right hover:border-line-strong">
-                  <span className="text-xs text-muted-foreground">Next</span>
-                  <span className="font-semibold">{all[at + 1].title}</span>
-                </Link>
-              )}
+            </article>
+          ) : (
+            <div className="flex flex-col gap-3 p-8 text-sm">
+              <p>This help page does not exist.</p>
+              <Link to="/help" className="text-blue hover:underline">
+                Open the first help page
+              </Link>
             </div>
-          </article>
-        ) : (
-          <div className="flex flex-col gap-3 p-8 text-sm">
-            <p>This help page does not exist.</p>
-            <Link to="/help" className="text-blue hover:underline">
-              Open the first help page
-            </Link>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      </SplitPage>
     </>
   )
 }

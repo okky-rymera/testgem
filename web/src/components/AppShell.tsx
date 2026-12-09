@@ -113,7 +113,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </nav>
 
       {/* The widths of the page column (page-col, page-narrow) are in index.css. */}
-      <main className={cn('m-2 flex min-w-0 flex-1 flex-col rounded-[14px] border bg-card md:ml-0', (projectSettings || ownSettings) && 'page-narrow')}>
+      <main className={cn('flex min-w-0 flex-1 flex-col border-t bg-card md:border-t-0 md:border-l print:border-0', (projectSettings || ownSettings) && 'page-narrow')}>
         <AIBanner admin={me.role === 'admin'} />
         {children}
       </main>
@@ -128,14 +128,14 @@ function AIBanner({ admin }: { admin: boolean }) {
   const n = data.waiting.length
   if (data.state === 'delayed')
     return (
-      <div role="status" className="rounded-t-[13px] border-b border-blue-line bg-blue-faint text-[13px] text-blue-dark">
+      <div role="status" className="border-b border-blue-line bg-blue-faint text-[13px] text-blue-dark">
         <p className="page-col px-6 py-2.5">
           <b className="font-semibold">AI is slower than usual.</b> The provider is busy, so testgem tries again automatically. {n} {n === 1 ? 'task waits' : 'tasks wait'}. Nothing for you to do.
         </p>
       </div>
     )
   return (
-    <div role="alert" className="rounded-t-[13px] border-b border-amber/30 bg-amber-soft text-[13px] text-amber">
+    <div role="alert" className="border-b border-amber/30 bg-amber-soft text-[13px] text-amber">
       <div className="page-col flex flex-wrap items-center gap-3 px-6 py-2.5">
         <span className="flex-1">
           <b className="font-semibold">AI is paused.</b> The AI key does not work. Runs, results and the Playwright reporter still work. {n} AI {n === 1 ? 'task waits' : 'tasks wait'} and will run when the key works again.
@@ -177,6 +177,28 @@ function Item(props: { to: string; end?: boolean; icon: ReactNode; count?: numbe
       {props.count !== undefined && <span className="text-xs font-normal text-muted-foreground">{props.count}</span>}
       {props.badge !== undefined && props.badge > 0 && <span className="rounded-full bg-blue-soft px-1.5 py-px text-[11px] font-semibold text-blue-dark">{props.badge}</span>}
     </NavLink>
+  )
+}
+
+/**
+ * A page with a side list (folders, help topics, the cases of a run). From 1024 px up, the list is at the
+ * left edge of the panel from top to bottom, and the bar and the content use the space to its right, each in
+ * its own centered column (page-col). Below 1024 px: the bar, the list, then the content. The page gives the
+ * list its width (lg:w-…), never a width that follows the content: that would move the page when a folder
+ * opens or closes. The list does not print.
+ *
+ * Tab order: the list comes first in the page, as on a wide screen (the list on the left, then the bar).
+ * reading-flow makes the Tab key and a screen reader follow the order on the screen at each width
+ * (Chrome and Edge since 137). Firefox and Safari follow the page order, so below 1024 px they reach the
+ * list before the bar.
+ */
+export function SplitPage({ bar, pane, children }: { bar: ReactNode; pane: ReactNode; children: ReactNode }) {
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_1fr] [grid-template-areas:'bar'_'pane'_'main'] lg:grid-cols-[auto_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:[grid-template-areas:'pane_bar'_'pane_main'] [reading-flow:grid-rows] print:block">
+      <div className="flex min-w-0 flex-col border-b [grid-area:pane] lg:border-r lg:border-b-0 print:hidden">{pane}</div>
+      <div className="min-w-0 [grid-area:bar]">{bar}</div>
+      <div className="flex min-w-0 flex-col [grid-area:main]">{children}</div>
+    </div>
   )
 }
 

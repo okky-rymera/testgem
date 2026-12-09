@@ -6,7 +6,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { errorText } from '@/api/client'
 import { canWrite, useBulkCases, useCaseCounts, useCases, useFolderActions, useFolders, useMe, useProject, useTags, useUsers } from '@/api/hooks'
 import type { CaseBulk, Folder } from '@/api/types'
-import { Empty, PageBar } from '@/components/AppShell'
+import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { DraftDialog } from '@/components/DraftDialog'
 import { FolderHeading } from '@/components/FolderHeading'
@@ -121,100 +121,103 @@ export function Cases() {
 
   return (
     <>
-      <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Test cases']}>
-        {canWrite(me) && (
-          <>
-            <Button variant="outline" className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark" onClick={() => setDrafting(true)}>
-              <Sparkles aria-hidden /> Draft cases with AI
-            </Button>
-            <Button asChild>
-              <Link to={`/p/${key}/cases/new${current ? `?folder=${current.id}` : ''}`}>New case</Link>
-            </Button>
-          </>
-        )}
-      </PageBar>
-
-      <div className="page-col flex min-h-0 flex-1 flex-wrap">
-        <aside aria-label="Folders" className="flex flex-[0_1_220px] flex-col gap-0.5 border-r px-3 py-4 text-[13px]">
-          <FolderRow active={folder === ''} onClick={() => set('folder', '')} icon={<ListChecks />} name="All test cases" count={project.data?.case_count} />
-
-          <div className="mt-4 flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">
-            FOLDERS
+      <SplitPage
+        bar={
+          <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Test cases']}>
             {canWrite(me) && (
-              <button
-                type="button"
-                aria-label="New folder"
-                className="flex size-6 items-center justify-center rounded hover:bg-accent"
-                onClick={() => setDialog({ mode: 'new', parent: null })}
-              >
-                <Plus className="size-4" aria-hidden />
-              </button>
+              <>
+                <Button variant="outline" className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark" onClick={() => setDrafting(true)}>
+                  <Sparkles aria-hidden /> Draft cases with AI
+                </Button>
+                <Button asChild>
+                  <Link to={`/p/${key}/cases/new${current ? `?folder=${current.id}` : ''}`}>New case</Link>
+                </Button>
+              </>
             )}
-          </div>
-          {list.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>}
-          <FolderTree
-            folders={list}
-            parent={null}
-            depth={0}
-            active={folder}
-            onPick={(id) => set('folder', String(id))}
-            menu={
-              canWrite(me)
-                ? (f) => (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          aria-label={`Actions for folder ${f.name}`}
-                          className="flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100"
-                        >
-                          <MoreHorizontal className="size-4" aria-hidden />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start">
-                        <DropdownMenuItem onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() => {
-                            if (confirm(`Delete the folder "${f.name}" and the folders in it? The test cases stay in the project, with no folder.`)) {
-                              actions.remove.mutate(f.id)
-                              if (String(f.id) === folder) set('folder', '')
-                            }
-                          }}
-                        >
-                          Delete folder
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )
-                : undefined
-            }
-          />
-          <FolderRow active={folder === 'none'} onClick={() => set('folder', 'none')} icon={<FolderIcon />} name="No folder" muted />
+          </PageBar>
+        }
+        pane={
+          <aside aria-label="Folders" className="flex flex-col gap-0.5 px-3 py-4 text-[13px] lg:w-[clamp(260px,20vw,360px)]">
+            <FolderRow active={folder === ''} onClick={() => set('folder', '')} icon={<ListChecks />} name="All test cases" count={project.data?.case_count} />
 
-          <div className="mt-4 px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">SMART VIEWS</div>
-          {(
-            [
-              ['draft', 'AI drafts to review', counts.data?.drafts, 'bg-blue'],
-              ['drifted', 'Drifted from code', counts.data?.drifted, 'bg-amber'],
-              ['flaky', 'Flaky', counts.data?.flaky, 'bg-purple'],
-              ['manual', 'Manual only', counts.data?.manual, 'bg-muted-foreground'],
-            ] as const
-          ).map(([value, name, n, dot]) => (
-            <FolderRow
-              key={value}
-              active={search.get('status') === value && folder === ''}
-              onClick={() =>
-                setSearch(search.get('status') === value && folder === '' ? {} : { status: value }, { replace: true })
+            <div className="mt-4 flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">
+              FOLDERS
+              {canWrite(me) && (
+                <button
+                  type="button"
+                  aria-label="New folder"
+                  className="flex size-6 items-center justify-center rounded hover:bg-accent"
+                  onClick={() => setDialog({ mode: 'new', parent: null })}
+                >
+                  <Plus className="size-4" aria-hidden />
+                </button>
+              )}
+            </div>
+            {list.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>}
+            <FolderTree
+              folders={list}
+              parent={null}
+              depth={0}
+              active={folder}
+              onPick={(id) => set('folder', String(id))}
+              menu={
+                canWrite(me)
+                  ? (f) => (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`Actions for folder ${f.name}`}
+                            className="flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100"
+                          >
+                            <MoreHorizontal className="size-4" aria-hidden />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start">
+                          <DropdownMenuItem onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => {
+                              if (confirm(`Delete the folder "${f.name}" and the folders in it? The test cases stay in the project, with no folder.`)) {
+                                actions.remove.mutate(f.id)
+                                if (String(f.id) === folder) set('folder', '')
+                              }
+                            }}
+                          >
+                            Delete folder
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )
+                  : undefined
               }
-              icon={<span className={cn('size-2 rounded-full', dot)} />}
-              name={name}
-              count={n}
             />
-          ))}
-        </aside>
+            <FolderRow active={folder === 'none'} onClick={() => set('folder', 'none')} icon={<FolderIcon />} name="No folder" muted />
 
-        <section aria-label={heading} className="flex min-w-0 flex-[1_1_560px] flex-col">
+            <div className="mt-4 px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">SMART VIEWS</div>
+            {(
+              [
+                ['draft', 'AI drafts to review', counts.data?.drafts, 'bg-blue'],
+                ['drifted', 'Drifted from code', counts.data?.drifted, 'bg-amber'],
+                ['flaky', 'Flaky', counts.data?.flaky, 'bg-purple'],
+                ['manual', 'Manual only', counts.data?.manual, 'bg-muted-foreground'],
+              ] as const
+            ).map(([value, name, n, dot]) => (
+              <FolderRow
+                key={value}
+                active={search.get('status') === value && folder === ''}
+                onClick={() =>
+                  setSearch(search.get('status') === value && folder === '' ? {} : { status: value }, { replace: true })
+                }
+                icon={<span className={cn('size-2 rounded-full', dot)} />}
+                name={name}
+                count={n}
+              />
+            ))}
+          </aside>
+        }
+      >
+        <section aria-label={heading} className="page-col flex min-w-0 flex-col">
           <header className="px-5 pt-[18px] pb-4">
             {current ? (
               <>
@@ -469,7 +472,7 @@ export function Cases() {
             </nav>
           )}
         </section>
-      </div>
+      </SplitPage>
 
       {drafting && <DraftDialog projectKey={key} folderId={current?.id ?? null} onClose={() => setDrafting(false)} />}
       {addingTag && (
@@ -515,7 +518,7 @@ function FolderRow(props: {
     >
       <button type="button" onClick={props.onClick} aria-current={props.active} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left [&_svg]:size-3.5 [&_svg]:shrink-0">
         {props.icon}
-        <span className="flex-1 truncate">{props.name}</span>
+        <span className="flex-1 truncate" title={props.name}>{props.name}</span>
       </button>
       {props.menu}
       {props.count !== undefined && <span className="px-1 text-xs font-normal text-muted-foreground">{props.count}</span>}

@@ -878,3 +878,58 @@ test('a quick second click does not undo the click before it', async ({ page }) 
     })
     .toEqual({ status: 'passed', steps: { '0': 'passed' }, pre: { '0': 'met', '1': 'met' } })
 })
+
+test('a side list stays at the left edge of the panel, and a case picked in a closed run comes into view', async ({ page }) => {
+  await api.project('Side Lists', 'SIDE')
+  await api.call('POST', '/projects/SIDE/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })
+  await api.newCase('SIDE', 'Pay with a card', [['Pay.', 'Paid.']])
+  // A long case: a person scrolls down its steps, and the top of the case goes above the window.
+  await api.newCase(
+    'SIDE',
+    'Refund an order',
+    Array.from({ length: 12 }, (_, i): [string, string] => [`Refund part ${i + 1}.`, `Part ${i + 1} is refunded.`]),
+  )
+  await startRun('SIDE', [1, 2])
+  await api.call('POST', '/projects/SIDE/runs/1/close')
+
+  // A wide window: the list is at the left edge of the panel, and the page bar is to its right.
+  await page.setViewportSize({ width: 1920, height: 300 })
+  for (const [url, list] of [
+    ['/p/SIDE/cases', 'Folders'],
+    ['/p/SIDE/runs/1', 'Cases in this run'],
+  ]) {
+    await page.goto(url)
+    const side = page.getByRole('complementary', { name: list })
+    await expect(side).toBeVisible()
+    const panel = (await page.getByRole('main').boundingBox())!
+    const box = (await side.boundingBox())!
+    const crumbs = (await page.getByRole('navigation', { name: 'Breadcrumb' }).boundingBox())!
+    expect(box.x - panel.x, `${list}: the gap between the panel and the list`).toBeLessThanOrEqual(1)
+    expect(crumbs.x, `${list}: the page bar starts after the list`).toBeGreaterThan(box.x + box.width)
+    // The Tab key follows the screen: after the main menu, the list on the left, then the page bar.
+    await page.getByRole('button', { name: 'Sign out' }).focus()
+    await page.keyboard.press('Tab')
+    await expect(side.locator(':focus'), `${list}: Tab goes to the list first`).toHaveCount(1)
+  }
+
+  // The summary of the closed run pushes the case below this short window. A click in the list shows the case.
+  await runList(page).getByRole('tab', { name: /^All/ }).click()
+  await runList(page).getByRole('button', { name: /Refund an order/ }).click()
+  await expect(openCase(page)).toHaveText('Refund an order')
+  await expect(openCase(page)).toBeInViewport()
+
+  // The tester scrolls down the long case, so the top of the case is above the window. K opens the case
+  // before it, at the top of the page: the page scrolls up to it.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await expect(openCase(page)).not.toBeInViewport()
+  await page.keyboard.press('k')
+  await expect(openCase(page)).toHaveText('Pay with a card')
+  await expect(openCase(page)).toBeInViewport()
+
+  // In a narrow window the page bar is above the list, and the Tab key follows that order.
+  await page.setViewportSize({ width: 800, height: 600 })
+  await page.goto('/p/SIDE/cases')
+  await page.getByRole('button', { name: 'Sign out' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('navigation', { name: 'Breadcrumb' }).locator(':focus')).toHaveCount(1)
+})

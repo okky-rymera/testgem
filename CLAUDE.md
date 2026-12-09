@@ -19,6 +19,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 11. The shared step picker (2026-12-07): "Insert shared steps" has a search, 25 shared steps at a time, and the steps of the highlighted one. The owner approved the design (canvas version 118), and it is built.
 12. The shared step row (2026-12-08): a shared step in a list of steps shows its title, its ID and a toggle "N steps" that opens its lines; no version number. The owner approved the design (canvas version 127), and it is built.
 13. Page width (2026-12-08): the content of each page is in a centered column, 1280 px or 840 px. The owner approved the design (canvas version 135), and it is built.
+14. Side lists (2026-12-08): the folders of the test cases and the shared steps, the help topics and the cases of a run are at the left edge of the panel, from top to bottom. The owner approved the design (canvas version 140), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
@@ -486,6 +487,19 @@ These rules affect the data model across many screens.
 - In the code: both widths are in `index.css`. The class `page-col` gives an element the column, centered (1280 px). `AppShell` puts the class `page-narrow` (840 px) on `<main>` for the two form pages, from the address of the page. Each new page puts its content in a `page-col`. A bar with a line or a background that goes to both edges holds a `page-col` inside it (see `PageBar`).
 - A part with a narrower text width of its own (Automation, the Admin tabs General, Integrations and Security, the setup list of the overview, a help page) keeps it, on the left edge of the column.
 - Changes that show also at 1440 px (a panel of about 1190 px): the two form pages are centered at 840 px (before: on the left, at 768 px and 672 px); the setup list of the overview, and the block "After your first run, this page shows" of a new project, are on the left edge (before: centered); the shared step page fills the panel (before: 1024 px at most).
+
+## Decisions from 2026-12-08 (owner confirmed): side lists at the left edge
+
+- The owner asked to move the folder list of the test cases out of the centered column, so that the center holds only the main content. The owner approved the design (canvas version 140, artboard `SidePaneStates`): "approved".
+- A page with a side list (test cases and shared steps: the folders; help: the topics; the run page: the cases of the run) keeps the list at the left edge of the panel, from top to bottom. The page bar and the content use the space to its right, each in a centered column of 1280 px at most (the page layout of Primer, the design system of GitHub, does the same).
+- In the code: `SplitPage` in `AppShell.tsx` (a CSS grid with the areas bar, pane and main). The page gives the bar (the `PageBar`, and on the run page the run summary), the list, and the content (in a `page-col`). From 1024 px (`lg`), the list is beside the bar and the content. Below 1024 px: the bar, the list, then the content, as before. The list does not print.
+- The white panel fills the window to the top, right and bottom edges, with no gap and no round corners. One line on its left separates it from the menu (on a phone, one line above it). The owner asked for this and approved the design (canvas version 146): "build it".
+
+## Decisions made in the side list build (the owner has not reviewed these)
+
+- The folder lists (test cases and shared steps) are 260 px wide, and grow with the window to 360 px: one fifth of the window, from 1300 px to 1800 px (`clamp(260px, 20vw, 360px)`). So the content never gets narrower in a wider window (code review fix, 2026-12-09; before, the list jumped from 260 px to 360 px at 1280 px). The design drew 220 px; before the side list change, the list grew with the longest name, with no limit. The width does not follow the names, because that moves the page when a folder opens or closes, or when a row becomes bold. A longer name is cut and shows in full as a tooltip. The help topics are 230 px and the cases of a run 340 px, as before.
+- The list comes before the page bar in the page code (`SplitPage`), so the Tab key and a screen reader reach the list first, as on a wide screen. `reading-flow: grid-rows` makes them follow the order on the screen at each width (Chrome and Edge since 137; https://developer.chrome.com/blog/reading-flow). Firefox and Safari do not have it yet: below 1024 px they reach the list before the page bar (code review fix, 2026-12-09).
+- On the run page, the list of cases now starts at the top, and the summary and the report of a closed run are above the open case. When a person picks a case (in the list, with J or K, or in the report) and the top of the case is below the window or above it, the page scrolls to it (`showDetail` in `RunPage.tsx`; the case above the window is a code review fix of 2026-12-09).
 
 ## Decisions from 2026-12-08 (owner confirmed): expected results
 

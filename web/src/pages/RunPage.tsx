@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { errorText } from '@/api/client'
 import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers, useRunTrend } from '@/api/hooks'
 import type { Attachment, Run, RunItem, RunResult, RunStep, StepImage } from '@/api/types'
-import { PageBar } from '@/components/AppShell'
+import { PageBar, SplitPage } from '@/components/AppShell'
 import { BugDialog } from '@/components/BugDialog'
 import { Pill } from '@/components/case-bits'
 import { ResultBar, RunStatus } from '@/components/run-bits'
@@ -79,6 +79,17 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
   // null: no row chosen yet. Then the screen opens the row that needs a look.
   const [rowPos, setRowPos] = useState<number | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
+  // The case that a person opens. The list of cases starts at the top of the page, and the report of a
+  // closed run can push the case below the window. A person who scrolled down a long list or a long case
+  // has the top of the next case above the window. In both cases the page scrolls to the top of the case.
+  const detail = useRef<HTMLDivElement>(null)
+  const showDetail = () =>
+    requestAnimationFrame(() => {
+      const el = detail.current
+      if (!el) return
+      const top = el.getBoundingClientRect().top
+      if (top < 0 || top > window.innerHeight - 160) el.scrollIntoView({ block: 'start' })
+    })
 
   const lists = { mine, failed: run.items.filter((i) => i.status === 'failed' || i.status === 'blocked'), all: run.items }
   const list = lists[tab]
@@ -96,6 +107,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
     setItemId(next.id)
     // Go to the first row that still needs a result.
     setRowPos((next.results.find((r) => r.status === 'untested') ?? next.results[0]).row_position)
+    showDetail()
   }
   function step(by: number) {
     const at = list.findIndex((i) => i.id === item?.id)
@@ -155,167 +167,174 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
 
   return (
     <>
-      <PageBar
-        crumbs={[
-          <Link key="c1" to="/">Projects</Link>,
-          <Link key="c2" to={`/p/${key}/runs`}>{projectName}</Link>,
-          <Link key="c3" to={`/p/${key}/runs`}>Runs</Link>,
-          <b key="c4" className="font-semibold">RUN-{run.number}</b>,
-        ]}
-      >
-        {mayWrite && !open && failedCount > 0 && (
-          <Button
-            variant="outline"
-            disabled={again.isPending}
-            onClick={() =>
-              again.mutate(
-                { name: `${run.name} (failed again)`, run_type_id: null, environment: run.environment, build: run.build, case_numbers: [], repeat_run: run.number, repeat_only_failed: true, data_set_id: null,
-          pick_id: null, assignee_id: null, split_between: [] },
-                { onSuccess: (r) => navigate(`/p/${key}/runs/${r.number}`), onError: (err) => toast.error(errorText(err)) },
-              )
-            }
-          >
-            Rerun {failedCount} failed
-          </Button>
-        )}
-        {!open && (
-          <Button variant="outline" title="Opens the print window of the browser. Choose “Save as PDF” there." onClick={() => window.print()}>
-            Export PDF
-          </Button>
-        )}
-        {mayWrite && !open && (
-          <Button variant="outline" onClick={() => actions.reopen.mutate()}>
-            Reopen run
-          </Button>
-        )}
-        {mayWrite && open && <Button onClick={() => setConfirmClose(true)}>Close run &amp; report</Button>}
-      </PageBar>
+      <SplitPage
+        bar={
+          <>
+            <PageBar
+              crumbs={[
+                <Link key="c1" to="/">Projects</Link>,
+                <Link key="c2" to={`/p/${key}/runs`}>{projectName}</Link>,
+                <Link key="c3" to={`/p/${key}/runs`}>Runs</Link>,
+                <b key="c4" className="font-semibold">RUN-{run.number}</b>,
+              ]}
+            >
+              {mayWrite && !open && failedCount > 0 && (
+                <Button
+                  variant="outline"
+                  disabled={again.isPending}
+                  onClick={() =>
+                    again.mutate(
+                      { name: `${run.name} (failed again)`, run_type_id: null, environment: run.environment, build: run.build, case_numbers: [], repeat_run: run.number, repeat_only_failed: true, data_set_id: null,
+                pick_id: null, assignee_id: null, split_between: [] },
+                      { onSuccess: (r) => navigate(`/p/${key}/runs/${r.number}`), onError: (err) => toast.error(errorText(err)) },
+                    )
+                  }
+                >
+                  Rerun {failedCount} failed
+                </Button>
+              )}
+              {!open && (
+                <Button variant="outline" title="Opens the print window of the browser. Choose “Save as PDF” there." onClick={() => window.print()}>
+                  Export PDF
+                </Button>
+              )}
+              {mayWrite && !open && (
+                <Button variant="outline" onClick={() => actions.reopen.mutate()}>
+                  Reopen run
+                </Button>
+              )}
+              {mayWrite && open && <Button onClick={() => setConfirmClose(true)}>Close run &amp; report</Button>}
+            </PageBar>
 
-      <div className="border-b">
-        <div className="page-col flex flex-col gap-3 px-6 py-4">
-          <div className="flex flex-wrap items-center gap-2">
-            {run.type_name && <Pill className="bg-accent text-ink-soft">{run.type_name}</Pill>}
-            {run.source === 'ci' && <Pill className="bg-accent text-ink-soft">Playwright CI</Pill>}
-            <RunStatus run={run} />
-            <h1 className="font-display text-xl font-semibold">{run.name}</h1>
-          </div>
-          <p className="text-[13px] text-muted-foreground">
-            {[run.environment, run.build, run.data_set_name && `Data: ${run.data_set_name} (for this run)`, `started ${ago(run.created_at)}${run.started_by ? ` by ${run.started_by.name}` : ''}`].filter(Boolean).join(' · ')}
-          </p>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
-            {(['passed', 'failed', 'blocked', 'skipped', 'untested'] as const).map((k) => (
-              <span key={k} className="flex items-center gap-1.5">
-                <span className={cn('size-2.5 rounded-sm', resultColor[k])} />
-                <b className="font-semibold">{c[k]}</b> {k === 'untested' ? 'to do' : k}
-              </span>
-            ))}
-          </div>
-          <ResultBar counts={c} className="h-2" />
+            <div className="border-b">
+              <div className="page-col flex flex-col gap-3 px-6 py-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  {run.type_name && <Pill className="bg-accent text-ink-soft">{run.type_name}</Pill>}
+                  {run.source === 'ci' && <Pill className="bg-accent text-ink-soft">Playwright CI</Pill>}
+                  <RunStatus run={run} />
+                  <h1 className="font-display text-xl font-semibold">{run.name}</h1>
+                </div>
+                <p className="text-[13px] text-muted-foreground">
+                  {[run.environment, run.build, run.data_set_name && `Data: ${run.data_set_name} (for this run)`, `started ${ago(run.created_at)}${run.started_by ? ` by ${run.started_by.name}` : ''}`].filter(Boolean).join(' · ')}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+                  {(['passed', 'failed', 'blocked', 'skipped', 'untested'] as const).map((k) => (
+                    <span key={k} className="flex items-center gap-1.5">
+                      <span className={cn('size-2.5 rounded-sm', resultColor[k])} />
+                      <b className="font-semibold">{c[k]}</b> {k === 'untested' ? 'to do' : k}
+                    </span>
+                  ))}
+                </div>
+                <ResultBar counts={c} className="h-2" />
 
-          {!open && (
-            <div className={cn('flex flex-col gap-1 rounded-xl border px-4 py-3', run.rule_met ? 'border-green/30 bg-green-soft' : 'border-red/30 bg-red-soft')}>
-              <p className={cn('text-sm font-semibold', run.rule_met ? 'text-green' : 'text-red')}>
-                {run.rule_met ? 'The pass rule is met.' : 'The pass rule is not met.'} {passRate(c)}% passed.
-              </p>
-              <p className="text-[13px] text-ink-soft">
-                {run.type_name || 'This'} run passes when {ruleText(run)}. A skipped case does not count, and a failure with the label "Environment" does not count.
-                {run.items.some((i) => i.quarantined) &&
-                  ` ${run.items.filter((i) => i.quarantined).length} ${run.items.filter((i) => i.quarantined).length === 1 ? 'case is' : 'cases are'} in quarantine and ${run.items.filter((i) => i.quarantined).length === 1 ? 'does' : 'do'} not count.`}
-                {run.closed_at && ` Closed ${ago(run.closed_at)}.`}
-              </p>
+                {!open && (
+                  <div className={cn('flex flex-col gap-1 rounded-xl border px-4 py-3', run.rule_met ? 'border-green/30 bg-green-soft' : 'border-red/30 bg-red-soft')}>
+                    <p className={cn('text-sm font-semibold', run.rule_met ? 'text-green' : 'text-red')}>
+                      {run.rule_met ? 'The pass rule is met.' : 'The pass rule is not met.'} {passRate(c)}% passed.
+                    </p>
+                    <p className="text-[13px] text-ink-soft">
+                      {run.type_name || 'This'} run passes when {ruleText(run)}. A skipped case does not count, and a failure with the label "Environment" does not count.
+                      {run.items.some((i) => i.quarantined) &&
+                        ` ${run.items.filter((i) => i.quarantined).length} ${run.items.filter((i) => i.quarantined).length === 1 ? 'case is' : 'cases are'} in quarantine and ${run.items.filter((i) => i.quarantined).length === 1 ? 'does' : 'do'} not count.`}
+                      {run.closed_at && ` Closed ${ago(run.closed_at)}.`}
+                    </p>
+                  </div>
+                )}
+                {!open && (
+                  <Report
+                    run={run}
+                    projectKey={key}
+                    onPick={(id) => {
+                      setTab('all')
+                      setItemId(id)
+                      setRowPos(null)
+                      showDetail()
+                    }}
+                  />
+                )}
+              </div>
             </div>
-          )}
-          {!open && (
-            <Report
-              run={run}
+          </>
+        }
+        pane={
+          <aside aria-label="Cases in this run" className="flex flex-col lg:w-[340px]">
+            <div role="tablist" className="flex gap-4 border-b px-4 text-[13px]">
+              {(['mine', 'failed', 'all'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  onClick={() => setTab(t)}
+                  className="-mb-px border-b-2 border-transparent py-2.5 text-muted-foreground aria-selected:border-foreground aria-selected:font-semibold aria-selected:text-foreground"
+                >
+                  {{ mine: 'Mine', failed: 'Failed', all: 'All' }[t]} · {lists[t].length}
+                </button>
+              ))}
+            </div>
+            {list.length === 0 && (
+              <p className="p-4 text-[13px] text-muted-foreground">
+                {tab === 'mine' ? 'No case in this run is assigned to you.' : tab === 'failed' ? 'No failed or blocked cases.' : 'No cases.'}
+              </p>
+            )}
+            <ul className="flex flex-col">
+              {list.map((i) => (
+                <li key={i.id}>
+                  <button
+                    type="button"
+                    aria-current={i.id === item?.id}
+                    onClick={() => pick(i)}
+                    className={cn('flex w-full items-start gap-2.5 border-b border-line-soft px-4 py-2.5 text-left hover:bg-surface-soft', i.id === item?.id && 'bg-sidebar-accent hover:bg-sidebar-accent')}
+                  >
+                    <span className={cn('mt-1.5 size-2.5 shrink-0 rounded-sm', resultColor[i.status])} title={resultName[i.status]} />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate text-sm font-medium">{i.title}</span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        <span className="font-mono">
+                          {caseId(key, i.case_number)}
+                        </span>
+                        {i.results.length > 1 && ` · ${i.results.length} rows`}
+                        {i.results.some((r) => r.source === 'playwright') && ' · Playwright'}
+                        {i.results.some((r) => r.flaky) && ' · flaky'}
+                        {i.quarantined && ' · quarantined'}
+                        {i.assignee && ` · ${i.assignee.name}`}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </aside>
+        }
+      >
+        {!open && <PrintedCases run={run} projectKey={key} />}
+        <div ref={detail} className="page-col flex scroll-mt-2 flex-wrap print:hidden">
+          {item && result && (
+            <ItemPane
+              key={`${item.id}-${result.id}`}
               projectKey={key}
-              onPick={(id) => {
-                setTab('all')
-                setItemId(id)
-                setRowPos(null)
+              runNumber={run.number}
+              mayWrite={mayWrite}
+              item={item}
+              result={result}
+              canEdit={open && mayWrite}
+              position={`${list.findIndex((i) => i.id === item.id) + 1} of ${list.length}`}
+              onRow={setRowPos}
+              onRecord={record}
+              onType={(text) => setTyped({ id: result.id, text })}
+              onPassRest={async () => {
+                // Each row that has no result yet gets "passed".
+                for (const r of item.results.filter((x) => x.status === 'untested')) {
+                  await actions.setResult.mutateAsync({ id: r.id, status: 'passed' }).catch((err) => toast.error(errorText(err)))
+                }
               }}
+              onSave={(patch) => actions.setResult.mutate({ id: result.id, ...patch })}
+              onAssign={(assignee_id) => actions.assign.mutate({ item: item.id, assignee_id })}
+              busy={actions.setResult.isPending}
             />
           )}
         </div>
-      </div>
-
-      {!open && <PrintedCases run={run} projectKey={key} />}
-
-      <div className="page-col flex min-h-0 flex-1 flex-wrap print:hidden">
-        <aside aria-label="Cases in this run" className="flex flex-[0_1_340px] flex-col border-r">
-          <div role="tablist" className="flex gap-4 border-b px-4 text-[13px]">
-            {(['mine', 'failed', 'all'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={tab === t}
-                onClick={() => setTab(t)}
-                className="-mb-px border-b-2 border-transparent py-2.5 text-muted-foreground aria-selected:border-foreground aria-selected:font-semibold aria-selected:text-foreground"
-              >
-                {{ mine: 'Mine', failed: 'Failed', all: 'All' }[t]} · {lists[t].length}
-              </button>
-            ))}
-          </div>
-          {list.length === 0 && (
-            <p className="p-4 text-[13px] text-muted-foreground">
-              {tab === 'mine' ? 'No case in this run is assigned to you.' : tab === 'failed' ? 'No failed or blocked cases.' : 'No cases.'}
-            </p>
-          )}
-          <ul className="flex flex-col">
-            {list.map((i) => (
-              <li key={i.id}>
-                <button
-                  type="button"
-                  aria-current={i.id === item?.id}
-                  onClick={() => pick(i)}
-                  className={cn('flex w-full items-start gap-2.5 border-b border-line-soft px-4 py-2.5 text-left hover:bg-surface-soft', i.id === item?.id && 'bg-sidebar-accent hover:bg-sidebar-accent')}
-                >
-                  <span className={cn('mt-1.5 size-2.5 shrink-0 rounded-sm', resultColor[i.status])} title={resultName[i.status]} />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-sm font-medium">{i.title}</span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      <span className="font-mono">
-                        {caseId(key, i.case_number)}
-                      </span>
-                      {i.results.length > 1 && ` · ${i.results.length} rows`}
-                      {i.results.some((r) => r.source === 'playwright') && ' · Playwright'}
-                      {i.results.some((r) => r.flaky) && ' · flaky'}
-                      {i.quarantined && ' · quarantined'}
-                      {i.assignee && ` · ${i.assignee.name}`}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </aside>
-
-        {item && result && (
-          <ItemPane
-            key={`${item.id}-${result.id}`}
-            projectKey={key}
-            runNumber={run.number}
-            mayWrite={mayWrite}
-            item={item}
-            result={result}
-            canEdit={open && mayWrite}
-            position={`${list.findIndex((i) => i.id === item.id) + 1} of ${list.length}`}
-            onRow={setRowPos}
-            onRecord={record}
-            onType={(text) => setTyped({ id: result.id, text })}
-            onPassRest={async () => {
-              // Each row that has no result yet gets "passed".
-              for (const r of item.results.filter((x) => x.status === 'untested')) {
-                await actions.setResult.mutateAsync({ id: r.id, status: 'passed' }).catch((err) => toast.error(errorText(err)))
-              }
-            }}
-            onSave={(patch) => actions.setResult.mutate({ id: result.id, ...patch })}
-            onAssign={(assignee_id) => actions.assign.mutate({ item: item.id, assignee_id })}
-            busy={actions.setResult.isPending}
-          />
-        )}
-      </div>
+      </SplitPage>
 
       <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
         <AlertDialogContent>
