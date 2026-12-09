@@ -62,7 +62,16 @@ go test ./internal/server -run TestCaseVersions -count=1   # one test
 make e2e                    # browser tests (Playwright) of the whole app on SQLite, in e2e/
 make e2e-postgres           # the same on PostgreSQL (needs `make db`)
 make e2e ARGS=03-cases      # one file of the browser tests
+./scripts/publish.sh        # publish to a server: asks for the SSH address, then tests, builds, backs up, installs, restarts and checks
 ```
+
+`scripts/publish.sh`:
+
+- It keeps no server details. It asks for the SSH address each time.
+- The top of the script lists what the server must have.
+- Its tests are `./scripts/publish.test.sh`. They take about a minute and are not part of `make test`. Run them after each change to `publish.sh`.
+- The tests run a fake server with stand-ins for `ssh`, `sudo` and `systemctl`. `TESTGEM_TEST_ROOT` moves the server paths into a test folder.
+- Never run the script against a real server from a Claude session. It runs `sudo` there.
 
 The browser tests (`e2e/`):
 
