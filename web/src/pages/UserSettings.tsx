@@ -8,9 +8,10 @@ import { useAIStatus, useMe, usePasswordMin, useSession, useTokenActions, useTok
 import type { Token } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
+import { SaveStatus, SkeletonList, SkeletonLines } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ago, initials, roleName } from '@/lib/helpers'
+import { ago, initials, roleName, showError, useSaveState } from '@/lib/helpers'
 
 /** The photo of the member, with "Change photo" and "Remove photo". */
 function Photo() {
@@ -40,11 +41,11 @@ function Photo() {
             if (file) upload.mutateAsync(file).then(() => toast.success('Photo saved'), () => {})
           }}
         />
-        <Button type="button" variant="outline" disabled={upload.isPending} onClick={() => input.current?.click()}>
+        <Button type="button" variant="outline" loading={upload.isPending} disabled={remove.isPending} onClick={() => input.current?.click()}>
           Change photo
         </Button>
         {me.photo && (
-          <Button type="button" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutateAsync().then(() => toast.success('Photo removed'), () => {})}>
+          <Button type="button" variant="ghost" loading={remove.isPending} disabled={upload.isPending} onClick={() => remove.mutateAsync().then(() => toast.success('Photo removed'), () => {})}>
             Remove photo
           </Button>
         )}
@@ -125,7 +126,7 @@ function Profile() {
       )}
       {error && !error.field && <p className="text-[13px] text-red">{error.message}</p>}
       <div>
-        <Button type="submit" disabled={update.isPending || name.trim() === '' || (name === me.name && next === '')}>
+        <Button type="submit" loading={update.isPending} disabled={name.trim() === '' || (name === me.name && next === '')}>
           Save changes
         </Button>
       </div>
@@ -148,15 +149,24 @@ function timeZones(): string[] {
   }
 }
 
-/** The appearance and the time zone. Each change is saved at once. */
+/**
+ * The appearance and the time zone. Each change is saved at once: the new choice shows with "Saving…",
+ * then "Saved". A failed save shows the old choice again, with the message next to it.
+ */
 function Preferences() {
   const prefs = useSession().data?.prefs
-  const update = useUpdateProfile()
+  // Each control has its own request, so each shows its own state.
+  const themeSave = useUpdateProfile()
+  const zoneSave = useUpdateProfile()
+  const themeStatus = useSaveState(themeSave)
+  const zoneStatus = useSaveState(zoneSave)
   const zones = timeZones()
   const device = Intl.DateTimeFormat().resolvedOptions().timeZone
   if (!prefs) return null
-  const save = (patch: { theme?: string; time_zone?: string }, done: string) =>
-    update.mutate(patch, { onSuccess: () => toast.success(done), onError: (err) => toast.error(errorText(err)) })
+  const theme = themeSave.isPending && themeSave.variables?.theme ? themeSave.variables.theme : prefs.theme
+  const zone = zoneSave.isPending && zoneSave.variables?.time_zone != null ? zoneSave.variables.time_zone : prefs.time_zone
+  // "Saving…", "Saved" and an error show next to the control.
+  const save = (m: typeof themeSave, patch: { theme?: string; time_zone?: string }) => m.mutate(patch)
   return (
     <section aria-labelledby="prefs" className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -167,31 +177,41 @@ function Preferences() {
       </div>
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1.5 text-[13px] font-medium">Appearance</legend>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {themes.map(([value, name]) => (
             <label key={value} className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm has-checked:border-foreground has-checked:font-medium">
-              <input type="radio" name="theme" value={value} checked={prefs.theme === value} onChange={() => save({ theme: value }, 'Saved the appearance')} />
+              <input type="radio" name="theme" value={value} checked={theme === value} onChange={() => save(themeSave, { theme: value })} />
               {name}
             </label>
           ))}
+          <SaveStatus state={themeStatus} className="ml-1" />
         </div>
+        {themeSave.isError && <p className="text-[13px] text-red">{errorText(themeSave.error)}</p>}
       </fieldset>
-      <Field id="tz" label="Time zone" hint={`For the dates and times that testgem shows. Your device uses ${device}.`}>
-        <select
-          id="tz"
-          className="h-9 w-full max-w-sm rounded-md border border-input bg-card px-3 text-sm"
-          value={prefs.time_zone}
-          onChange={(e) => save({ time_zone: e.target.value }, 'Saved the time zone')}
-        >
-          <option value="">The time zone of the device</option>
-          {/* A zone that the member has and the browser does not know stays in the list. */}
-          {prefs.time_zone && !zones.includes(prefs.time_zone) && <option value={prefs.time_zone}>{prefs.time_zone}</option>}
-          {zones.map((z) => (
-            <option key={z} value={z}>
-              {z}
-            </option>
-          ))}
-        </select>
+      <Field
+        id="tz"
+        label="Time zone"
+        error={zoneSave.isError ? errorText(zoneSave.error) : undefined}
+        hint={`For the dates and times that testgem shows. Your device uses ${device}.`}
+      >
+        <span className="flex items-center gap-3">
+          <select
+            id="tz"
+            className="h-9 w-full max-w-sm rounded-md border border-input bg-card px-3 text-sm"
+            value={zone}
+            onChange={(e) => save(zoneSave, { time_zone: e.target.value })}
+          >
+            <option value="">The time zone of the device</option>
+            {/* A zone that the member has and the browser does not know stays in the list. */}
+            {zone && !zones.includes(zone) && <option value={zone}>{zone}</option>}
+            {zones.map((z) => (
+              <option key={z} value={z}>
+                {z}
+              </option>
+            ))}
+          </select>
+          <SaveStatus state={zoneStatus} />
+        </span>
       </Field>
     </section>
   )
@@ -200,8 +220,17 @@ function Preferences() {
 /** What the AI of this install is, for a member who is not an admin. */
 function Assistant() {
   const me = useMe()
-  const status = useAIStatus().data
-  if (!status) return null
+  const ai = useAIStatus()
+  const status = ai.data
+  if (!status)
+    return ai.isError ? null : (
+      <section aria-labelledby="assistant" className="flex flex-col gap-2">
+        <h2 id="assistant" className="font-display text-xl font-semibold">
+          AI assistant
+        </h2>
+        <SkeletonLines lines={2} label="Loading the AI assistant" />
+      </section>
+    )
   return (
     <section aria-labelledby="assistant" className="flex flex-col gap-2">
       <h2 id="assistant" className="font-display text-xl font-semibold">
@@ -241,7 +270,7 @@ function Assistant() {
 
 export function UserSettings() {
   const tokens = useTokens()
-  const { create, remove } = useTokenActions()
+  const { create } = useTokenActions()
   const [name, setName] = useState('')
   const [fresh, setFresh] = useState<Token | null>(null)
   const [copied, setCopied] = useState(false)
@@ -254,7 +283,7 @@ export function UserSettings() {
         setCopied(false)
         setName('')
       },
-      onError: (err) => toast.error(errorText(err)),
+      onError: (err) => showError(err),
     })
   }
 
@@ -276,7 +305,7 @@ export function UserSettings() {
 
           <form onSubmit={submit} className="flex flex-wrap gap-2">
             <Input aria-label="Token name" placeholder="Token name, for example: GitHub Actions" className="max-w-xs" value={name} onChange={(e) => setName(e.target.value)} />
-            <Button type="submit" disabled={name.trim() === '' || create.isPending}>
+            <Button type="submit" loading={create.isPending} disabled={name.trim() === ''}>
               New token
             </Button>
           </form>
@@ -302,32 +331,51 @@ export function UserSettings() {
             </div>
           )}
 
-          <ul className="flex flex-col overflow-hidden rounded-xl border">
-            {tokens.data?.length === 0 && <li className="px-4 py-5 text-center text-sm text-muted-foreground">No tokens yet.</li>}
-            {tokens.data?.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-3 border-b border-line-soft px-4 py-3 last:border-b-0">
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-sm font-medium">{t.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    <span className="font-mono">tgm_••••{t.hint}</span> · made {ago(t.created_at)} · {t.last_used_at ? `used ${ago(t.last_used_at)}` : 'not used yet'}
-                  </span>
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    if (!confirm(`Revoke the token "${t.name}"? A program that uses it stops to work.`)) return
-                    remove.mutate(t.id)
-                    if (fresh?.id === t.id) setFresh(null)
-                  }}
-                >
-                  Revoke
-                </Button>
-              </li>
-            ))}
-          </ul>
+          {tokens.isPending ? (
+            <div className="rounded-xl border px-1.5 py-2">
+              <SkeletonList rows={2} label="Loading your API tokens" row="py-3" />
+            </div>
+          ) : (
+            <ul className="flex flex-col overflow-hidden rounded-xl border">
+              {tokens.isError && <li className="px-4 py-5 text-sm text-red">{errorText(tokens.error)}</li>}
+              {tokens.data?.length === 0 && <li className="px-4 py-5 text-center text-sm text-muted-foreground">No tokens yet.</li>}
+              {tokens.data?.map((t) => (
+                <TokenRow key={t.id} token={t} onRevoked={() => fresh?.id === t.id && setFresh(null)} />
+              ))}
+            </ul>
+          )}
         </section>
       </div>
     </>
+  )
+}
+
+/** One API token, with its own request for "Revoke": only the clicked row shows a wait. */
+function TokenRow({ token: t, onRevoked }: { token: Token; onRevoked: () => void }) {
+  const { remove } = useTokenActions()
+  return (
+    <li className="flex flex-wrap items-center gap-3 border-b border-line-soft px-4 py-3 last:border-b-0">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-medium">{t.name}</span>
+        <span className="text-xs text-muted-foreground">
+          <span className="font-mono">tgm_••••{t.hint}</span> · made {ago(t.created_at)} · {t.last_used_at ? `used ${ago(t.last_used_at)}` : 'not used yet'}
+        </span>
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        loading={remove.isPending}
+        onClick={() => {
+          if (!confirm(`Revoke the token "${t.name}"? A program that uses it stops to work.`)) return
+          // The promise, not the callbacks of mutate: the row is gone when the token is revoked.
+          remove
+            .mutateAsync(t.id)
+            .then(onRevoked)
+            .catch((err) => showError(err))
+        }}
+      >
+        Revoke
+      </Button>
+    </li>
   )
 }

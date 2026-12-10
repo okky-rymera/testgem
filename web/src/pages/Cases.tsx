@@ -1,4 +1,4 @@
-import { ChevronRight, Folder as FolderIcon, ListChecks, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
+import { ChevronRight, Folder as FolderIcon, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Link, useParams, useSearchParams } from 'react-router'
@@ -7,6 +7,7 @@ import { errorText } from '@/api/client'
 import { canWrite, useBulkCases, useCaseCounts, useCases, useFolderActions, useFolders, useMe, useProject, useTags, useUsers } from '@/api/hooks'
 import type { CaseBulk, Folder } from '@/api/types'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
+import { Bar, Late, Reloading, SkeletonCount, SkeletonList } from '@/components/Loading'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { DraftDialog } from '@/components/DraftDialog'
 import { FolderHeading } from '@/components/FolderHeading'
@@ -19,7 +20,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { caseId, folderPath, priorityName, resultColor, resultName, useDebounced } from '@/lib/helpers'
+import { caseId, folderPath, priorityName, resultColor, resultName, showError, useDebounced } from '@/lib/helpers'
 
 
 const PAGE = 50
@@ -82,8 +83,13 @@ export function Cases() {
 
   const list = folders.data ?? []
   const current = list.find((f) => String(f.id) === folder)
-  const heading = folder === 'none' ? 'No folder' : (current?.name ?? 'All test cases')
+  // A folder in the address waits for the list of folders: its name is not known yet.
+  const folderWaits = folder !== '' && folder !== 'none' && folders.isPending
+  const heading = folder === 'none' ? 'No folder' : (current?.name ?? (folderWaits ? 'Test cases' : 'All test cases'))
   const total = cases.data?.total ?? 0
+  // The rows wait for the first answer, and for the folder of the address (the folders inside it are rows too).
+  // An empty old view is no guide to the new one: "No test cases" and "0 cases" wait for the answer too.
+  const rowsWait = cases.isPending || folderWaits || (cases.isPlaceholderData && total === 0)
   // The delayed search text, as the server gets it: the folder rows and the cases change at the same moment.
   const filtered = Boolean(q || search.get('priority') || search.get('tag') || search.get('status') || search.get('owner'))
   // An open folder shows the folders inside it above its own cases, as a file manager does.
@@ -107,17 +113,18 @@ export function Cases() {
   const select = (numbers: number[]) => setPicked({ view, numbers })
   const pickedTags = [...new Set((cases.data?.cases ?? []).filter((c) => selected.includes(c.number)).flatMap((c) => c.tags))].sort()
   const editable = canWrite(me)
-  const change = (what: Partial<CaseBulk>, done: string) =>
-    bulk.mutateAsync({ numbers: selected, ...what }).then(
-      () => {
-        toast.success(`${done} ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}`)
-        select([])
-      },
-      (err) => {
-        toast.error(errorText(err))
-        throw err
-      },
-    )
+  // The name of the bulk change that runs, for the bar: "Moving 12 cases…".
+  const [doing, setDoing] = useState('')
+  const change = (what: Partial<CaseBulk>, done: string, work: string) => {
+    setDoing(work)
+    return bulk.mutateAsync({ numbers: selected, ...what }).then(() => {
+      toast.success(`${done} ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}`)
+      select([])
+    })
+  }
+  const bulkCount = bulk.variables?.numbers?.length ?? selected.length
+  // A change from the bar or a menu says a failure in a red message. The dialog "Add tag" says it inside.
+  const run = (what: Partial<CaseBulk>, done: string, work: string) => void change(what, done, work).catch(showError)
 
   return (
     <>
@@ -153,7 +160,16 @@ export function Cases() {
                 </button>
               )}
             </div>
-            {list.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>}
+            {folders.data === undefined ? (
+              folders.isError ? (
+                // The case list shows the same error (a project that the member cannot open): say it one time.
+                !cases.isError && <p className="px-2 py-1 text-red">{errorText(folders.error)}</p>
+              ) : (
+                <SkeletonList rows={4} label="Loading the folders" row="py-2.5" />
+              )
+            ) : (
+              list.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>
+            )}
             <FolderTree
               folders={list}
               parent={null}
@@ -162,25 +178,39 @@ export function Cases() {
               onPick={(id) => set('folder', String(id))}
               menu={
                 canWrite(me)
-                  ? (f) => (
+                  ? (f) => {
+                      // The menu closes at the click: its button shows the spinner until the folder is gone.
+                      const deleting = actions.remove.isPending && actions.remove.variables === f.id
+                      return (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button
                             type="button"
                             aria-label={`Actions for folder ${f.name}`}
-                            className="flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100"
+                            aria-busy={deleting || undefined}
+                            className={cn(
+                              'flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100',
+                              deleting && 'opacity-100',
+                            )}
                           >
-                            <MoreHorizontal className="size-4" aria-hidden />
+                            {deleting ? (
+                              <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
+                            ) : (
+                              <MoreHorizontal className="size-4" aria-hidden />
+                            )}
                           </button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="start">
-                          <DropdownMenuItem onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
+                          <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
                           <DropdownMenuItem
                             variant="destructive"
+                            disabled={deleting}
                             onSelect={() => {
                               if (confirm(`Delete the folder "${f.name}" and the folders in it? The test cases stay in the project, with no folder.`)) {
-                                actions.remove.mutate(f.id)
-                                if (String(f.id) === folder) set('folder', '')
+                                actions.remove.mutateAsync(f.id).then(() => {
+                                  // The open folder is gone: the list shows all cases. The address of now, not of the click.
+                                  if (new URLSearchParams(window.location.search).get('folder') === String(f.id)) set('folder', '')
+                                }, showError)
                               }
                             }}
                           >
@@ -188,7 +218,8 @@ export function Cases() {
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
-                    )
+                      )
+                    }
                   : undefined
               }
             />
@@ -257,6 +288,13 @@ export function Cases() {
                   }}
                 />
               </>
+            ) : folderWaits ? (
+              // The name of the folder comes with the list of folders.
+              <div aria-busy="true" aria-label="Loading the folder" className="flex h-9 items-center">
+                <Late>
+                  <Bar className="h-5 w-48" />
+                </Late>
+              </div>
             ) : (
               <h1 className="flex h-9 items-center font-display text-xl leading-tight font-semibold">{heading}</h1>
             )}
@@ -278,44 +316,56 @@ export function Cases() {
             <Filter label="Owner" value={search.get('owner')} onChange={(v) => set('owner', v)}
               options={[...(users.data ?? []).filter((u) => !u.disabled || search.get('owner') === String(u.id)).map((u) => [String(u.id), u.name]), ['none', 'No owner']]} />
             <Filter label="Tag" value={search.get('tag')} onChange={(v) => set('tag', v)} options={(tags.data ?? []).map((t) => [t, t])} />
-            <span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground">{shownCount}</span>
+            <span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground">
+              {cases.isError ? null : rowsWait ? <Late><SkeletonCount /></Late> : shownCount}
+            </span>
           </div>
 
           {cases.isError && <p className="p-5 text-sm text-red">{errorText(cases.error)}</p>}
 
-          {selected.length > 0 && (
-            <div role="toolbar" aria-label="Actions for the selected cases" className="flex flex-wrap items-center gap-2 border-b bg-blue-soft px-5 py-2.5 text-[13px]">
-              <span className="mr-1 font-semibold">{selected.length} selected</span>
-              <BulkMenu label="Move to folder">
+          {(selected.length > 0 || bulk.isPending) && (
+            <div role="toolbar" aria-label="Actions for the selected cases" aria-busy={bulk.isPending || undefined} className="flex flex-wrap items-center gap-2 border-b bg-blue-soft px-5 py-2.5 text-[13px]">
+              {/* While a change runs, the count names the work. The buttons wait for it. */}
+              <span aria-live="polite" className="mr-1 flex items-center gap-1.5 font-semibold">
+                {bulk.isPending ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
+                    {doing} {bulkCount} {bulkCount === 1 ? 'case' : 'cases'}…
+                  </>
+                ) : (
+                  `${selected.length} selected`
+                )}
+              </span>
+              <BulkMenu label="Move to folder" busy={bulk.isPending}>
                 {list.map((f) => (
-                  <DropdownMenuItem key={f.id} onSelect={() => change({ folder_id: f.id }, 'Moved')}>
+                  <DropdownMenuItem key={f.id} onSelect={() => run({ folder_id: f.id }, 'Moved', 'Moving')}>
                     {folderPath(list, f.id)}
                   </DropdownMenuItem>
                 ))}
-                <DropdownMenuItem onSelect={() => change({ no_folder: true }, 'Moved')}>No folder</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => run({ no_folder: true }, 'Moved', 'Moving')}>No folder</DropdownMenuItem>
               </BulkMenu>
-              <BulkMenu label="Set priority">
+              <BulkMenu label="Set priority" busy={bulk.isPending}>
                 {Object.entries(priorityName).map(([value, name]) => (
-                  <DropdownMenuItem key={value} onSelect={() => change({ priority: value }, 'Changed')}>
+                  <DropdownMenuItem key={value} onSelect={() => run({ priority: value }, 'Changed', 'Changing')}>
                     {name}
                   </DropdownMenuItem>
                 ))}
               </BulkMenu>
-              <BulkMenu label="Set owner">
+              <BulkMenu label="Set owner" busy={bulk.isPending}>
                 {(users.data ?? []).filter((u) => !u.disabled).map((u) => (
-                  <DropdownMenuItem key={u.id} onSelect={() => change({ owner_id: u.id }, 'Changed')}>
+                  <DropdownMenuItem key={u.id} onSelect={() => run({ owner_id: u.id }, 'Changed', 'Changing')}>
                     {u.name}
                   </DropdownMenuItem>
                 ))}
-                <DropdownMenuItem onSelect={() => change({ no_owner: true }, 'Changed')}>No owner</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => run({ no_owner: true }, 'Changed', 'Changing')}>No owner</DropdownMenuItem>
               </BulkMenu>
-              <Button variant="outline" size="sm" onClick={() => setAddingTag(true)}>
+              <Button variant="outline" size="sm" disabled={bulk.isPending} onClick={() => setAddingTag(true)}>
                 Add tag
               </Button>
               {pickedTags.length > 0 && (
-                <BulkMenu label="Remove tag">
+                <BulkMenu label="Remove tag" busy={bulk.isPending}>
                   {pickedTags.map((t) => (
-                    <DropdownMenuItem key={t} onSelect={() => change({ remove_tags: [t] }, 'Changed')}>
+                    <DropdownMenuItem key={t} onSelect={() => run({ remove_tags: [t] }, 'Changed', 'Changing')}>
                       {t}
                     </DropdownMenuItem>
                   ))}
@@ -324,20 +374,23 @@ export function Cases() {
               <Button
                 variant="outline"
                 size="sm"
+                disabled={bulk.isPending}
                 onClick={() => {
                   if (confirm(`Archive ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}? Runs do not take an archived case. You can restore it from the case.`))
-                    change({ archived: true }, 'Archived')
+                    run({ archived: true }, 'Archived', 'Archiving')
                 }}
               >
                 Archive
               </Button>
-              <Button variant="ghost" size="sm" className="ml-auto" onClick={() => select([])}>
+              <Button variant="ghost" size="sm" className="ml-auto" disabled={bulk.isPending} onClick={() => select([])}>
                 Clear selection
               </Button>
             </div>
           )}
 
-          {cases.isSuccess && total === 0 && children.length === 0 ? (
+          {/* A new search, filter, folder or page keeps the old rows, lighter, until the new ones come. */}
+          <Reloading busy={cases.isPlaceholderData}>
+          {cases.isSuccess && !rowsWait && total === 0 && children.length === 0 ? (
             <Empty icon={<ListChecks aria-hidden />} title={filtered ? 'No cases match' : 'No test cases here yet'}>
               {filtered ? (
                 <>
@@ -384,7 +437,8 @@ export function Cases() {
                   <span>Owner</span>
                 </div>
                 </div>
-                {children.map((f) => (
+                {rowsWait && <CaseRowsSkeleton editable={editable} />}
+                {!rowsWait && children.map((f) => (
                   <div key={`folder-${f.id}`} className="flex items-center border-b border-line-soft hover:bg-surface-soft">
                     {editable && <span className="w-11 shrink-0" />}
                     <button
@@ -401,7 +455,7 @@ export function Cases() {
                     </button>
                   </div>
                 ))}
-                {cases.data?.cases.map((c) => (
+                {!rowsWait && cases.data?.cases.map((c) => (
                   <div key={c.number} className={cn('flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
@@ -461,6 +515,8 @@ export function Cases() {
             </div>
           )}
 
+          </Reloading>
+
           {total > PAGE && (
             <nav aria-label="Pagination" className="flex items-center gap-1.5 px-5 py-3.5 text-[13px] text-muted-foreground">
               <span className="flex-1">
@@ -484,7 +540,7 @@ export function Cases() {
           label="Tag"
           action="Add tag"
           onClose={() => setAddingTag(false)}
-          onSubmit={(tag) => change({ add_tags: [tag] }, 'Changed')}
+          onSubmit={(tag) => change({ add_tags: [tag] }, 'Changed', 'Changing')}
         />
       )}
       {dialog?.mode === 'new' && (
@@ -555,12 +611,37 @@ function FolderTree(props: {
     ))
 }
 
+/** The rows of the case list while it loads for the first time: gray bars in the columns of a case. */
+function CaseRowsSkeleton({ editable }: { editable: boolean }) {
+  const widths = [62, 48, 74, 55, 68, 42]
+  return (
+    <Late>
+      <div aria-busy="true" aria-label="Loading the cases">
+        {widths.map((w, r) => (
+          <div key={r} className="flex items-center border-b border-line-soft">
+            {editable && <span className="w-11 shrink-0" />}
+            <span className={cn(cols, 'min-h-[52px] flex-1 items-center [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}>
+              <span><Bar className="w-14" /></span>
+              <span><Bar style={{ width: `${w}%` }} /></span>
+              <span><Bar className="w-14" /></span>
+              <span><Bar className="w-12" /></span>
+              <span><Bar className="w-16" /></span>
+              <span><Bar className="w-16" /></span>
+              <span><Bar className="w-24" /></span>
+            </span>
+          </div>
+        ))}
+      </div>
+    </Late>
+  )
+}
+
 /** A button of the bulk action bar that opens a list of choices. */
-function BulkMenu(props: { label: string; children: React.ReactNode }) {
+function BulkMenu(props: { label: string; busy: boolean; children: React.ReactNode }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button variant="outline" size="sm" disabled={props.busy}>
           {props.label}
         </Button>
       </DropdownMenuTrigger>

@@ -23,6 +23,7 @@ import {
 } from '@/api/hooks'
 import type { Case, CaseContent, Folder, FolderPrecondition, Step } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
+import { Bar, SaveStatus, SkeletonPage } from '@/components/Loading'
 import { Pill, StatusPill, Tag } from '@/components/case-bits'
 import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
 import { Button } from '@/components/ui/button'
@@ -30,7 +31,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, applyChange, caseId, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder, sharedPrecondOf, suggestedValues } from '@/lib/helpers'
+import { ago, applyChange, caseId, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder, sharedPrecondOf, showError, suggestedValues, useLastChangeWins, useSaveState } from '@/lib/helpers'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
@@ -107,7 +108,23 @@ export function CaseEditor() {
       navigate(`/p/${project.data.key}/cases${number ? `/${number}` : '/new'}`, { replace: true })
   }, [project.data, key, number, navigate])
 
-  if (number !== null && existing.isPending) return <p className="page-col p-6 text-sm text-muted-foreground">Loading…</p>
+  if (number !== null && existing.isPending)
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <PageBar
+          crumbs={[
+            <Link key="c1" to="/">Projects</Link>,
+            <Link key="c2" to={`/p/${key}/cases`}>{project.data?.name ?? key}</Link>,
+            <Link key="c3" to={`/p/${key}/cases`}>Test cases</Link>,
+            <b key="c4" className="font-semibold">{caseId(key, number)}</b>,
+          ]}
+        >
+          {/* In the place of the buttons, so the bar keeps its height when the case comes. */}
+          <Bar className="h-9 w-40 rounded-md" />
+        </PageBar>
+        <SkeletonPage label="Loading the case" tabs={4} />
+      </div>
+    )
   if (number !== null && existing.isError)
     return (
       <div className="page-col flex flex-col items-start gap-3 p-6 text-sm">
@@ -206,7 +223,10 @@ function Editor(props: {
   const folders = useFolders(key, 'case')
   const create = useCreateCase(key)
   const save = useSaveCase(key, saved?.number ?? 0)
+  // A move to a folder and the archive are two requests, each with its own state.
   const move = useMoveCase(key, saved?.number ?? 0)
+  const archive = useMoveCase(key, saved?.number ?? 0)
+  const moveState = useSaveState(move)
   const duplicate = useDuplicateCase(key, saved?.number ?? 0)
   const quarantine = useQuarantine(key)
   const neighbors = useCaseNeighbors(key, saved?.number ?? null)
@@ -222,6 +242,7 @@ function Editor(props: {
   const start = useMemo(() => (saved ? content(saved) : blank), [saved])
   const [draft, setDraft] = useState<CaseContent>(start)
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : Number(search.get('folder')) || null)
+  const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
   const [tagText, setTagText] = useState('')
   const [addParam, setAddParam] = useState<string | null>(null)
   // The setup steps that show in the popup: an own precondition, or one of a folder.
@@ -231,6 +252,8 @@ function Editor(props: {
 
   const dirty = fingerprint(draft) !== fingerprint(start)
   const busy = create.isPending || save.isPending
+  // A change from the menu "More actions" runs: the menu button shows the spinner.
+  const menuBusy = duplicate.isPending || archive.isPending || quarantine.isPending
   const uploading = useStepImageUploading()
   const { onDirty } = props
   useEffect(() => onDirty(dirty), [dirty, onDirty])
@@ -337,7 +360,7 @@ function Editor(props: {
               </Button>
             )}
             {uploading && <span className="text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
-            <Button type="submit" disabled={busy || uploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
+            <Button type="submit" loading={busy} disabled={uploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
               {saved ? `Save as version ${saved.version + 1}` : 'Create case'}
             </Button>
           </>
@@ -345,44 +368,40 @@ function Editor(props: {
         {saved && canWrite(me) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="icon" aria-label="More actions">
+              <Button type="button" variant="outline" size="icon" aria-label="More actions" loading={menuBusy}>
                 <MoreHorizontal aria-hidden />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
+                disabled={menuBusy}
                 onSelect={() =>
-                  duplicate.mutate(undefined, {
-                    onSuccess: (c) => {
-                      toast.success(`Made the copy ${caseId(key, c.number)}`)
-                      navigate(`/p/${key}/cases/${c.number}`)
-                    },
-                    onError: (err) => toast.error(errorText(err)),
-                  })
+                  duplicate.mutateAsync().then((c) => {
+                    toast.success(`Made the copy ${caseId(key, c.number)}`)
+                    navigate(`/p/${key}/cases/${c.number}`)
+                  }, showError)
                 }
               >
                 Duplicate
               </DropdownMenuItem>
               <DropdownMenuItem
+                disabled={menuBusy}
                 onSelect={() =>
-                  move.mutate(
-                    { archived: !saved.archived },
-                    { onSuccess: () => toast.success(saved.archived ? 'Taken out of the archive' : 'Archived') },
-                  )
+                  archive.mutateAsync({ archived: !saved.archived }).then(() => toast.success(saved.archived ? 'Taken out of the archive' : 'Archived'), showError)
                 }
               >
                 {saved.archived ? 'Take out of the archive' : 'Archive'}
               </DropdownMenuItem>
               {canManage(me) && (
                 <DropdownMenuItem
+                  disabled={menuBusy}
                   onSelect={() =>
-                    quarantine.mutate(
-                      { number: saved.number, on: !saved.quarantined },
-                      {
-                        onSuccess: () => toast.success(saved.quarantined ? 'The case counts for the pass rule again' : 'In quarantine: the case does not count for the pass rule'),
-                        onError: (err) => toast.error(errorText(err)),
-                      },
-                    )
+                    quarantine
+                      .mutateAsync({ number: saved.number, on: !saved.quarantined })
+                      .then(
+                        () => toast.success(saved.quarantined ? 'The case counts for the pass rule again' : 'In quarantine: the case does not count for the pass rule'),
+                        showError,
+                      )
                   }
                 >
                   {saved.quarantined ? 'Take out of quarantine' : 'Put in quarantine'}
@@ -494,15 +513,18 @@ function Editor(props: {
                 </SelectContent>
               </Select>
             </Meta>
-            <Meta label="Folder" id="folder">
+            <Meta label="Folder" id="folder" error={move.isError ? errorText(move.error) : undefined}>
+              <div className="flex items-center gap-2">
               <Select
                 value={folderId === null ? 'none' : String(folderId)}
                 disabled={readOnly}
                 onValueChange={(v) => {
                   const next = v === 'none' ? null : Number(v)
+                  // The new folder shows at once. A move is not a version of the case: it is saved at once.
                   setFolderId(next)
-                  // A move is not a version of the case. It is saved at once.
-                  if (saved) move.mutate(next === null ? { no_folder: true } : { folder_id: next }, { onSuccess: () => toast.success('Moved') })
+                  if (saved)
+                    // "Saved" shows next to the field. On a failure the folder that the server has comes back, with the message below the field.
+                    moveInOrder(next, move.mutateAsync(next === null ? { no_folder: true } : { folder_id: next }), setFolderId)
                 }}
               >
                 <SelectTrigger id="folder" size="sm" className="w-52">
@@ -517,6 +539,8 @@ function Editor(props: {
                   ))}
                 </SelectContent>
               </Select>
+              {saved && !readOnly && <SaveStatus state={moveState} />}
+              </div>
             </Meta>
             <Meta label="Tags" id="tags">
               <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-md border border-input px-1.5 py-1 focus-within:outline-2 focus-within:outline-ring/40">
@@ -654,6 +678,7 @@ function Editor(props: {
                   }))
                 }}
                 lastRun={saved ? lastRun : undefined}
+                lastRunLoading={!!saved && results.isLoading}
                 projectKey={key}
                 fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
                 dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
@@ -708,13 +733,18 @@ function Neighbor(props: { projectKey: string; number: number | null; label: str
   )
 }
 
-function Meta({ label, id, children }: { label: string; id: string; children: React.ReactNode }) {
+function Meta({ label, id, error, children }: { label: string; id: string; error?: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
       <Label htmlFor={id} className="text-xs text-muted-foreground">
         {label}
       </Label>
       {children}
+      {error && (
+        <p role="alert" className="max-w-64 text-[13px] text-red">
+          {error}
+        </p>
+      )}
     </div>
   )
 }

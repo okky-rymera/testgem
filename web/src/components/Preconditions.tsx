@@ -1,7 +1,6 @@
 import { Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { useStepImageUploading } from '@/api/hooks'
@@ -10,7 +9,7 @@ import { SharedPickerDialog, SharedPickerView } from '@/components/SharedPicker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
-import { emptyStep, pickerFrame } from '@/lib/helpers'
+import { emptyStep, pickerFrame, showError } from '@/lib/helpers'
 import { StepsEditor } from '@/pages/case-editor/Steps'
 
 /** The text with each {name} as a small code chip. */
@@ -72,17 +71,36 @@ function StepsLink(props: { count: number; text: string; onClick: () => void }) 
   )
 }
 
-function ToolButton(props: { label: string; title: string; onClick: () => void; children: ReactNode }) {
+/** busy: its request runs. A spinner takes the place of the icon, and a click does nothing more. */
+function ToolButton(props: { label: string; title: string; busy?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
       aria-label={props.label}
+      aria-busy={props.busy || undefined}
       title={props.title}
-      onClick={props.onClick}
-      className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3.5"
+      onClick={props.busy ? undefined : props.onClick}
+      className={cn(
+        'flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3.5',
+        props.busy && 'cursor-default',
+      )}
     >
-      {props.children}
+      {props.busy ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : props.children}
     </button>
+  )
+}
+
+/** The text and the setup steps of a line, to find it again after other saves moved the lines. */
+const lineKey = (p: Precondition) => `${p.text}\u0000${JSON.stringify(p.steps)}`
+
+/** "Saving…" or "Saved" after the text of a line. */
+function LineStatus({ saved }: { saved: boolean }) {
+  const Icon = saved ? Check : Loader2
+  return (
+    <span role="status" className={cn('ml-2.5 text-xs font-medium whitespace-nowrap', saved ? 'text-green' : 'text-muted-foreground')}>
+      <Icon className={cn('mr-1 inline-block size-3.5 align-[-2px]', !saved && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+      {saved ? 'Saved' : 'Saving…'}
+    </span>
   )
 }
 
@@ -154,6 +172,8 @@ const editRow = 'group/item -ml-[9px] w-fit max-w-[calc(100%+9px)] gap-1 rounded
 type Open = { index: number; draft: string; error: string }
 /** The save of a line: its place, and "Saving…" or "Saved". */
 type Saving = { index: number; saved: boolean }
+/** A new line that saves: it shows lighter below the list until the save gives its place. */
+type Pending = { id: number; text: string; shared: boolean }
 
 /**
  * The preconditions of a case or of a folder, as a list that a person edits in
@@ -202,6 +222,23 @@ export function PreconditionList(props: {
   // The picker of "Add a shared step", and the message of a failed add.
   const [picking, setPicking] = useState(false)
   const [addError, setAddError] = useState('')
+  // The lines whose delete runs (by lineKey), and the new lines that save.
+  const [deleting, setDeleting] = useState<string[]>([])
+  const [pending, setPending] = useState<Pending[]>([])
+  const nextPending = useRef(0)
+  const addPending = (text: string, shared: boolean) => {
+    const id = ++nextPending.current
+    setPending((list) => [...list, { id, text, shared }])
+    return () => setPending((list) => list.filter((x) => x.id !== id))
+  }
+  // A click on "Delete": the button shows the spinner until the line is gone. A failed delete says why.
+  const del = (i: number) => {
+    const done = props.onDelete(i)
+    if (!(done instanceof Promise)) return
+    const k = lineKey(items[i])
+    setDeleting((list) => [...list, k])
+    done.catch(showError).finally(() => setDeleting((list) => list.filter((x) => x !== k)))
+  }
 
   const start = (index: number, text: string) => {
     window.clearTimeout(timer.current)
@@ -221,6 +258,7 @@ export function PreconditionList(props: {
     setPicking(false)
     const done = props.onAddShared(x)
     if (!(done instanceof Promise)) return
+    const settle = addPending(x.title, true)
     try {
       // The line is on the page only after the save, at the place that the save gives: other saves can run first.
       const index = await done
@@ -233,6 +271,8 @@ export function PreconditionList(props: {
       })
     } catch (err) {
       setAddError(`The shared step was not added. ${errorText(err)}`)
+    } finally {
+      settle()
     }
   }
   // After a keyboard end, the focus goes back to the line, or to "Add" for a line that is gone.
@@ -258,11 +298,17 @@ export function PreconditionList(props: {
     }
     const done = text === '' ? props.onDelete(cur.index) : props.onCommit(cur.index, text)
     if (!(done instanceof Promise)) return
-    // A delete shows no "Saved": the line is gone, and the parent says it with Undo.
-    if (text !== '') setSaving({ index: cur.index, saved: false })
+    // The line shows "Saving…"; a new line shows lighter below the list until it has its place.
+    setSaving({ index: cur.index, saved: false })
+    const settle = isNew ? addPending(text, false) : () => undefined
     try {
       await done
-      if (text === '') return
+      settle()
+      // A delete shows no "Saved": the line is gone, and the parent says it with Undo.
+      if (text === '') {
+        setSaving(null)
+        return
+      }
       if (isNew) {
         props.onNewClosed?.(false)
         // The new line is on the page now: the focus goes to it.
@@ -272,6 +318,7 @@ export function PreconditionList(props: {
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => setSaving(null), 2000)
     } catch (err) {
+      settle()
       setSaving(null)
       closing.current = false
       setOpen({ index: cur.index, draft: cur.draft, error: `The precondition was not saved. ${errorText(err)}` })
@@ -299,16 +346,9 @@ export function PreconditionList(props: {
     return !!sel && !sel.isCollapsed && el.contains(sel.anchorNode)
   }
 
-  const status = (index: number) => {
-    if (saving?.index !== index) return null
-    const Icon = saving.saved ? Check : Loader2
-    return (
-      <span role="status" className={cn('ml-2.5 text-xs font-medium whitespace-nowrap', saving.saved ? 'text-green' : 'text-muted-foreground')}>
-        <Icon className={cn('mr-1 inline-block size-3.5 align-[-2px]', !saving.saved && 'animate-spin')} aria-hidden />
-        {saving.saved ? 'Saved' : 'Saving…'}
-      </span>
-    )
-  }
+  const status = (index: number) => (saving?.index === index && index < items.length ? <LineStatus saved={saving.saved} /> : null)
+  // The delete of a line runs: its icons stay in view, with the spinner on "Delete".
+  const isDeleting = (p: Precondition) => deleting.includes(lineKey(p))
 
   const field = (o: Open) => (
     <div className="flex flex-col gap-1">
@@ -363,8 +403,8 @@ export function PreconditionList(props: {
                   status={status(i)}
                   after={
                     canEdit && (
-                      <span className="mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100">
-                        <ToolButton label={`Delete the precondition “${p.text}”`} title="Delete" onClick={() => void Promise.resolve(props.onDelete(i)).catch((err) => toast.error(errorText(err)))}>
+                      <span className={cn('mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
+                        <ToolButton label={`Delete the precondition “${p.text}”`} title="Delete" busy={isDeleting(p)} onClick={() => del(i)}>
                           <Trash2 />
                         </ToolButton>
                       </span>
@@ -395,13 +435,13 @@ export function PreconditionList(props: {
                     />
                   </button>
                   {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
-                  <span className="mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100">
+                  <span className={cn('mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
                     {p.steps.length === 0 && (
                       <ToolButton label={`Add setup steps to “${p.text}”`} title="Add setup steps: how a tester makes this true" onClick={() => props.onSteps(i)}>
                         <ListPlus />
                       </ToolButton>
                     )}
-                    <ToolButton label={`Delete the precondition “${p.text}”`} title="Delete" onClick={() => void Promise.resolve(props.onDelete(i)).catch((err) => toast.error(errorText(err)))}>
+                    <ToolButton label={`Delete the precondition “${p.text}”`} title="Delete" busy={isDeleting(p)} onClick={() => del(i)}>
                       <Trash2 />
                     </ToolButton>
                   </span>
@@ -418,6 +458,21 @@ export function PreconditionList(props: {
             </li>
           ))}
         </ul>
+      )}
+      {/* New lines that save. They are not in the list yet: their place comes with the save. */}
+      {pending.length > 0 && (
+        <div className="flex max-w-[760px] flex-col gap-0.5">
+          {pending.map((x) => (
+            <div key={x.id} className={cn(lineBox, 'text-muted-foreground')}>
+              <span className={dot} aria-hidden />
+              {x.shared && <Repeat2 className="-mx-0.5 mt-[3.5px] size-3.5 shrink-0" aria-hidden />}
+              <span className="min-w-0 wrap-anywhere">
+                {x.text}
+                <LineStatus saved={false} />
+              </span>
+            </div>
+          ))}
+        </div>
       )}
       {canEdit &&
         (open && open.index >= items.length ? (
@@ -647,8 +702,7 @@ export function SetupStepsDialog(props: {
                 <Button type="button" variant="outline" onClick={props.onClose}>
                   Cancel
                 </Button>
-                <Button type="button" disabled={busy || uploading} onClick={() => void done()}>
-                  {busy && <Loader2 className="animate-spin" aria-hidden />}
+                <Button type="button" loading={busy} disabled={uploading} onClick={() => void done()}>
                   Save setup steps
                 </Button>
               </>

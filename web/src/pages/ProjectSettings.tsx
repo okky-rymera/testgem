@@ -20,6 +20,7 @@ import {
 import type { Project, ProjectMemberSet, Role } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
+import { Late, SkeletonLines, SkeletonPage } from '@/components/Loading'
 import { RepoField } from '@/components/GitHubNotice'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -28,7 +29,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { caseId, keyStatus, roleName, useDebounced } from '@/lib/helpers'
+import { caseId, keyStatus, roleName, showError, useDebounced } from '@/lib/helpers'
 
 import { RunTypes } from './RunTypes'
 
@@ -36,7 +37,13 @@ export function ProjectSettings() {
   const key = useParams().key!
   const project = useProject(key)
   if (project.isError) return <p className="page-col p-6 text-sm text-red">{errorText(project.error)}</p>
-  if (!project.data) return <p className="page-col p-6 text-sm text-muted-foreground">Loading…</p>
+  if (!project.data)
+    return (
+      <>
+        <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{key}</b>, 'Settings']} />
+        <SkeletonPage label="Loading the settings" />
+      </>
+    )
   return <Settings key={project.data.key + project.data.name + project.data.story_label + project.data.environments.join()} project={project.data} />
 }
 
@@ -45,6 +52,8 @@ function Settings({ project }: { project: Project }) {
   const navigate = useNavigate()
   const groups = useGroups()
   const update = useUpdateProject(project.key)
+  // Archive and Restore have their own request, so only the button that the person clicked shows a wait.
+  const archive = useUpdateProject(project.key)
   const readOnly = !canManage(me)
   // The key, the repository, the group and the archive are for a lead or an admin of the install.
   const own = useInstallRole()
@@ -70,7 +79,7 @@ function Settings({ project }: { project: Project }) {
         ...(installOnly ? {} : { repo_url: repo, ...(groupId === 'none' ? { no_group: true } : { group_id: Number(groupId) }) }),
       })
       .then(() => toast.success('Saved'))
-      .catch((err) => toast.error(errorText(err)))
+      .catch((err) => showError(err))
   }
 
   return (
@@ -138,7 +147,7 @@ function Settings({ project }: { project: Project }) {
           )}
           {!readOnly && (
             <div>
-              <Button type="submit" disabled={update.isPending || name.trim() === ''}>
+              <Button type="submit" loading={update.isPending} disabled={name.trim() === ''}>
                 Save changes
               </Button>
             </div>
@@ -161,7 +170,14 @@ function Settings({ project }: { project: Project }) {
               >
                 <Button
                   variant="outline"
-                  onClick={() => update.mutate({ archived: !project.archived }, { onSuccess: () => toast.success(project.archived ? 'Restored' : 'Archived') })}
+                  loading={archive.isPending}
+                  onClick={() => {
+                    const archived = project.archived
+                    archive
+                      .mutateAsync({ archived: !archived })
+                      .then(() => toast.success(archived ? 'Restored' : 'Archived'))
+                      .catch((err) => showError(err))
+                  }}
                 >
                   {project.archived ? 'Restore' : 'Archive'}
                 </Button>
@@ -201,11 +217,30 @@ function Settings({ project }: { project: Project }) {
 
 const projectRoles: Role[] = ['lead', 'tester', 'viewer']
 
+function MembersTitle() {
+  return (
+    <div className="flex flex-col gap-1">
+      <h2 id="pmembers" className="font-display text-xl font-semibold">
+        Members
+      </h2>
+      <p className="text-[13px] text-muted-foreground">
+        A member of this list has the role of the list in this project, in place of the role of the install. An admin always has access, as an admin.
+      </p>
+    </div>
+  )
+}
+
 /** Who can open the project, and the role of each member in it. */
 function Members({ projectKey, readOnly }: { projectKey: string; readOnly: boolean }) {
   const access = useProjectAccess(projectKey)
   if (access.isError) return <p className="text-sm text-red">{errorText(access.error)}</p>
-  if (!access.data) return null
+  if (!access.data)
+    return (
+      <section aria-labelledby="pmembers" className="flex flex-col gap-4">
+        <MembersTitle />
+        <SkeletonLines lines={4} label="Loading the members" />
+      </section>
+    )
   // A new form after each save, with the saved state.
   return <MembersForm key={JSON.stringify(access.data)} projectKey={projectKey} readOnly={readOnly} saved={access.data} />
 }
@@ -223,14 +258,7 @@ function MembersForm(props: { projectKey: string; readOnly: boolean; saved: { vi
 
   return (
     <section aria-labelledby="pmembers" className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h2 id="pmembers" className="font-display text-xl font-semibold">
-          Members
-        </h2>
-        <p className="text-[13px] text-muted-foreground">
-          A member of this list has the role of the list in this project, in place of the role of the install. An admin always has access, as an admin.
-        </p>
-      </div>
+      <MembersTitle />
       <div role="radiogroup" aria-label="Who can open this project" className="flex flex-col gap-2">
         {(
           [
@@ -290,35 +318,45 @@ function MembersForm(props: { projectKey: string; readOnly: boolean; saved: { vi
 
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={adding}
-            onValueChange={(v) => {
-              setMembers([...members, { user_id: Number(v), role: 'tester' }])
-              setAdding('')
-            }}
-          >
-            <SelectTrigger size="sm" aria-label="Add a member to the project" className="w-64">
-              <SelectValue placeholder={canAdd.length === 0 ? 'No more members to add' : 'Add a member…'} />
-            </SelectTrigger>
-            <SelectContent>
-              {canAdd.map((u) => (
-                <SelectItem key={u.id} value={String(u.id)}>
-                  {u.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {users.isPending ? (
+            // The members of the install load: a gray block in the place of the list, never "No more members to add".
+            <span aria-busy="true" aria-label="Loading the members of the install" className="block h-8 w-64">
+              <Late>
+                <span className="block size-full rounded-md bg-accent" />
+              </Late>
+            </span>
+          ) : (
+            <Select
+              value={adding}
+              onValueChange={(v) => {
+                setMembers([...members, { user_id: Number(v), role: 'tester' }])
+                setAdding('')
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="Add a member to the project" className="w-64">
+                <SelectValue placeholder={canAdd.length === 0 ? 'No more members to add' : 'Add a member…'} />
+              </SelectTrigger>
+              <SelectContent>
+                {canAdd.map((u) => (
+                  <SelectItem key={u.id} value={String(u.id)}>
+                    {u.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <span className="flex-1" />
           <Button
             type="button"
-            disabled={!dirty || save.isPending}
+            loading={save.isPending}
+            disabled={!dirty}
             onClick={() =>
               // The promise is used, not the callbacks of mutate: the saved state shows
               // this form again from the start, and the callbacks of a form that is gone do not run.
               save
                 .mutateAsync({ visibility, members })
                 .then(() => toast.success('Saved the members'))
-                .catch((err) => toast.error(errorText(err)))
+                .catch((err) => showError(err))
             }
           >
             Save members
@@ -346,7 +384,7 @@ function TestCode({ project, readOnly }: { project: Project; readOnly: boolean }
     update
       .mutateAsync({ code_branch: branch, playwright_dirs: lines(pwDirs), gherkin_dirs: lines(ghDirs), compare_playwright: comparePW, compare_gherkin: compareGH })
       .then(() => toast.success('Saved. The folders and the branch count from the next sync.'))
-      .catch((err) => toast.error(errorText(err)))
+      .catch((err) => showError(err))
   }
 
   return (
@@ -393,21 +431,21 @@ function TestCode({ project, readOnly }: { project: Project; readOnly: boolean }
         <p className="text-[13px] text-muted-foreground">Only a lead or an admin of the install can change where testgem reads the test code.</p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={update.isPending}>
+          <Button type="submit" loading={update.isPending}>
             Save test code settings
           </Button>
           <Button
             type="button"
             variant="outline"
-            disabled={sync.isPending}
+            loading={sync.isPending}
             onClick={() =>
               sync.mutateAsync().then(
                 (r) => toast.success(r.messages.join(' ')),
-                (err) => toast.error(errorText(err)),
+                (err) => showError(err),
               )
             }
           >
-            {sync.isPending ? 'Syncing…' : 'Sync now'}
+            Sync now
           </Button>
         </div>
       )}
@@ -466,7 +504,7 @@ function ChangeKeyDialog(props: { project: Project; onClose: () => void; onChang
             <Button type="button" variant="outline" onClick={props.onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!status.ok || update.isPending}>
+            <Button type="submit" loading={update.isPending} disabled={!status.ok}>
               Change key
             </Button>
           </DialogFooter>
@@ -483,12 +521,14 @@ function DeleteDialog(props: { project: Project; onClose: () => void; onDeleted:
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    del.mutate(text.trim(), {
-      onSuccess: () => {
+    // The promise, not the callbacks of mutate. The field shows the error, and the dialog stays open for a new try.
+    del
+      .mutateAsync(text.trim())
+      .then(() => {
         toast.success(`Deleted ${project.name}`)
         props.onDeleted()
-      },
-    })
+      })
+      .catch(() => {})
   }
 
   return (
@@ -512,7 +552,7 @@ function DeleteDialog(props: { project: Project; onClose: () => void; onDeleted:
             <Button type="button" variant="outline" onClick={props.onClose}>
               Cancel
             </Button>
-            <Button type="submit" variant="destructive" disabled={text.trim() !== project.name || del.isPending}>
+            <Button type="submit" variant="destructive" loading={del.isPending} disabled={text.trim() !== project.name}>
               Delete project
             </Button>
           </DialogFooter>

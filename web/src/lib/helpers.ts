@@ -1,7 +1,10 @@
 // Small helpers with no screen parts of their own. They are in one file so
 // that the component files export components only (live reload needs that).
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+
+import { errorText } from '@/api/client'
 
 import type { Folder, KeyCheck, Param, Precondition, RunCounts, SharedPick, Step } from '@/api/types'
 
@@ -325,4 +328,76 @@ export function toggleMark(marks: Record<string, string> | null | undefined, i: 
   if (next[i] === value) delete next[i]
   else next[i] = value
   return next
+}
+
+/**
+ * How long a page, a list or a part waits for data before it shows gray bars or the moving line
+ * (owner, 2026-12-10). A faster answer shows no flash; each longer wait shows a sign.
+ */
+export const LOAD_DELAY = 300
+
+/** True when `on` stays true for `ms`: a sign of loading for a wait that people can notice. */
+export function useDelayed(on: boolean, ms = LOAD_DELAY): boolean {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!on) return
+    const t = setTimeout(() => setLate(true), ms)
+    return () => {
+      clearTimeout(t)
+      setLate(false)
+    }
+  }, [on, ms])
+  return on && late
+}
+
+/**
+ * The state of a control that saves at once: "saving" while the request runs, then "saved" for
+ * 2 seconds. `mine` says if the last request was for this control (a list of rows shares one request).
+ */
+export function useSaveState(m: { isPending: boolean; isSuccess: boolean; submittedAt: number }, mine = true): 'saving' | 'saved' | null {
+  // The submit time of the last save whose "Saved" is over.
+  const [over, setOver] = useState(0)
+  useEffect(() => {
+    if (!m.isSuccess) return
+    const at = m.submittedAt
+    const t = setTimeout(() => setOver(at), 2000)
+    return () => clearTimeout(t)
+  }, [m.isSuccess, m.submittedAt])
+  if (!mine) return null
+  if (m.isPending) return 'saving'
+  return m.isSuccess && over !== m.submittedAt ? 'saved' : null
+}
+
+/**
+ * Orders the saves of a value that shows at once and saves at once, when the person can change it again
+ * before the last save ends (the folder of a case). A failure puts back the newest value that the server
+ * took, and only when no newer change was sent: a late failure of an old change does not undo a newer one.
+ * `stored` is the value that the server has when the control shows.
+ */
+export function useLastChangeWins<T>(stored: T) {
+  const r = useRef({ sent: 0, good: stored, goodAt: 0, failedAt: 0 })
+  return (value: T, request: Promise<unknown>, show: (value: T) => void) => {
+    const at = ++r.current.sent
+    request.then(
+      () => {
+        const x = r.current
+        if (at <= x.goodAt) return
+        x.good = value
+        x.goodAt = at
+        // The newest change failed before this older one ended: the screen shows what the server has now.
+        if (x.failedAt === x.sent) show(value)
+      },
+      () => {
+        const x = r.current
+        if (at !== x.sent) return
+        x.failedAt = at
+        show(x.good)
+      },
+    )
+  }
+}
+
+/** A red message at the bottom right that stays until the person closes it. */
+export function showError(err: unknown) {
+  toast.error(typeof err === 'string' ? err : errorText(err), { duration: Infinity, closeButton: true })
 }

@@ -1,3 +1,4 @@
+import { Loader2 } from 'lucide-react'
 import { type FormEvent, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -28,15 +29,15 @@ export function BugDialog(props: { projectKey: string; run: number; resultId: nu
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    fileBug.mutate(
-      { id: props.resultId, title, body, by_ai: byAI },
-      {
-        onSuccess: () => {
-          toast.success('The bug is filed on GitHub')
-          props.onClose()
-        },
-      },
-    )
+    if (fileBug.isPending) return
+    fileBug
+      .mutateAsync({ id: props.resultId, title, body, by_ai: byAI })
+      .then(() => {
+        toast.success('The bug is filed on GitHub')
+        props.onClose()
+      })
+      // The message shows in the dialog.
+      .catch(() => {})
   }
 
   return (
@@ -45,7 +46,8 @@ export function BugDialog(props: { projectKey: string; run: number; resultId: nu
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>File a bug</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className={draftBug.isPending ? 'flex items-center gap-2' : undefined} role={draftBug.isPending ? 'status' : undefined}>
+              {draftBug.isPending && <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />}
               {draftBug.isPending
                 ? 'Writing the bug report…'
                 : byAI
@@ -76,7 +78,7 @@ export function BugDialog(props: { projectKey: string; run: number; resultId: nu
             <Button type="button" variant="outline" onClick={props.onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={draftBug.isPending || fileBug.isPending || title.trim() === ''}>
+            <Button type="submit" loading={fileBug.isPending} disabled={draftBug.isPending || title.trim() === ''}>
               Create GitHub issue
             </Button>
           </DialogFooter>

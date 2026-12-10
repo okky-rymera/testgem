@@ -201,7 +201,7 @@ test('a change to a shared step does not erase the text that a person types in a
   // A move to a folder is saved at once. It loads the case again, and the typed title must stay.
   await page.getByRole('combobox', { name: 'Folder' }).click()
   await page.getByRole('option', { name: 'Checkout' }).click()
-  await expect(page.getByText('Moved')).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('A title that is not saved yet')
 
   // Another member changes the shared step. Then the case loads again (a second move).
@@ -366,7 +366,7 @@ test('shared steps have folders, copies and old versions, and a lead converts on
   await signIn.click()
   await page.getByRole('combobox', { name: 'Folder' }).click()
   await page.getByRole('option', { name: 'Account' }).click()
-  await expect(page.getByText('Moved')).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
   // The path above the shared step names its folder. The link opens the folder.
   await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Account' }).click()
   await expect(page).toHaveURL(/\/p\/SHM\/shared\?folder=\d+$/)

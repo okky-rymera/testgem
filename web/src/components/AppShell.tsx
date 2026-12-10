@@ -1,13 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Code2, FileText, Home, Inbox, LayoutGrid, LifeBuoy, ListChecks, LogOut, Play, Repeat2, Settings2, ShieldCheck } from 'lucide-react'
-import { type ReactNode, useEffect } from 'react'
+import { Code2, FileText, Home, Inbox, LayoutGrid, LifeBuoy, ListChecks, Loader2, LogOut, Play, Repeat2, Settings2, ShieldCheck } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { NavLink, useMatch, useNavigate } from 'react-router'
 
 import { api } from '@/api/client'
 import { useAIStatus, useMe, useProject, useSession } from '@/api/hooks'
 import { cn } from '@/lib/utils'
-import { initials, roleName } from '@/lib/helpers'
+import { initials, roleName, showError } from '@/lib/helpers'
 
+import { TopLine } from './Loading'
 import { LogoMark } from './Logo'
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -25,8 +26,17 @@ export function AppShell({ children }: { children: ReactNode }) {
     document.title = installName ? `${installName} · testgem` : 'testgem'
   }, [installName])
 
+  const [leaving, setLeaving] = useState(false)
   async function signOut() {
-    await api('POST', '/logout')
+    if (leaving) return
+    setLeaving(true)
+    try {
+      await api('POST', '/logout')
+    } catch (err) {
+      setLeaving(false)
+      showError(err)
+      return
+    }
     qc.clear()
     navigate('/login')
     await qc.invalidateQueries({ queryKey: ['session'] })
@@ -104,16 +114,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             onClick={signOut}
             aria-label="Sign out"
+            aria-busy={leaving || undefined}
             title="Sign out"
             className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
           >
-            <LogOut className="size-4" aria-hidden />
+            {leaving ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <LogOut className="size-4" aria-hidden />}
           </button>
         </div>
       </nav>
 
       {/* The widths of the page column (page-col, page-narrow) are in index.css. */}
       <main className={cn('flex min-w-0 flex-1 flex-col border-t bg-card md:border-t-0 md:border-l print:border-0', (projectSettings || ownSettings) && 'page-narrow')}>
+        <TopLine />
         <AIBanner admin={me.role === 'admin'} />
         {children}
       </main>

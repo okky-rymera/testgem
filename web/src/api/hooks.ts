@@ -165,10 +165,11 @@ export function useUpdateUser() {
   return useMutation({
     mutationFn: ({ id, ...in_ }: Partial<UserUpdate> & { id: number }) => api<User>('PATCH', `/users/${id}`, in_),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['users'] })
       // A new password removes the API tokens of that member.
       qc.invalidateQueries({ queryKey: ['all-tokens'] })
       qc.invalidateQueries({ queryKey: ['tokens'] })
+      // The change counts as done when the list shows it, so a select never jumps back to the old value.
+      return qc.invalidateQueries({ queryKey: ['users'] })
     },
   })
 }
@@ -279,8 +280,8 @@ export const useFolders = (key: string, kind: 'case' | 'shared') =>
 
 export function useFolderActions(key: string) {
   const qc = useQueryClient()
+  // The other lists that show folders. The list of folders itself loads again in each onSuccess, one time.
   const done = () => {
-    qc.invalidateQueries({ queryKey: ['folders', key] })
     qc.invalidateQueries({ queryKey: ['cases', key] })
     qc.invalidateQueries({ queryKey: ['shared', key] })
     // A case shows the preconditions of its folders, and their changes in its history.
@@ -290,7 +291,11 @@ export function useFolderActions(key: string) {
   return {
     create: useMutation({
       mutationFn: (in_: FolderInput) => api<Folder>('POST', `/projects/${key}/folders`, in_),
-      onSuccess: done,
+      // The create ends when the folders are read again, so the dialog closes with the new folder in the list.
+      onSuccess: () => {
+        done()
+        return qc.invalidateQueries({ queryKey: ['folders', key] })
+      },
     }),
     update: useMutation({
       // A field that is not sent keeps the stored value, so a save of one field does not undo
@@ -303,11 +308,18 @@ export function useFolderActions(key: string) {
           preconditions_rev: rev ?? null,
         } satisfies FolderUpdate),
       // The promise of the save ends when the folders are read again, so "Saved" shows the new text.
-      onSuccess: () => qc.invalidateQueries({ queryKey: ['folders', key] }).then(done),
+      onSuccess: () => {
+        done()
+        return qc.invalidateQueries({ queryKey: ['folders', key] })
+      },
     }),
     remove: useMutation({
       mutationFn: (id: number) => api<void>('DELETE', `/projects/${key}/folders/${id}`),
-      onSuccess: done,
+      // The delete ends when the folders are read again, so the spinner stays until the folder is gone.
+      onSuccess: () => {
+        done()
+        return qc.invalidateQueries({ queryKey: ['folders', key] })
+      },
     }),
   }
 }
@@ -342,7 +354,8 @@ export const useCases = (key: string, params: Record<string, string>) =>
   useQuery({
     queryKey: ['cases', key, params],
     queryFn: () => api<CaseList>('GET', `/projects/${key}/cases?${new URLSearchParams(params)}`),
-    placeholderData: (prev) => prev,
+    // A new filter keeps the old rows on the screen until the new ones come; never the rows of another project.
+    placeholderData: (prev, q) => (q?.queryKey[1] === key ? prev : undefined),
   })
 
 export const useTags = (key: string) =>
@@ -431,14 +444,20 @@ export const useDataSets = (key: string, enabled = true) =>
 export function useDataSetActions(key: string) {
   const qc = useQueryClient()
   const done = () => {
-    for (const k of ['data-sets', 'cases', 'case']) qc.invalidateQueries({ queryKey: [k, key] })
+    for (const k of ['cases', 'case']) qc.invalidateQueries({ queryKey: [k, key] })
+    return qc.invalidateQueries({ queryKey: ['data-sets', key] })
   }
   return {
-    create: useMutation({ mutationFn: (in_: DataSetInput) => api<DataSet>('POST', `/projects/${key}/data-sets`, in_), onSuccess: done }),
+    // Create and save do not wait for the list: the edit dialog of a data set reloads its form while the list loads.
+    create: useMutation({
+      mutationFn: (in_: DataSetInput) => api<DataSet>('POST', `/projects/${key}/data-sets`, in_),
+      onSuccess: () => void done(),
+    }),
     save: useMutation({
       mutationFn: ({ id, ...in_ }: DataSetInput & { id: number }) => api<DataSet>('PUT', `/projects/${key}/data-sets/${id}`, in_),
-      onSuccess: done,
+      onSuccess: () => void done(),
     }),
+    // A delete stays busy until the list shows the change, so the deleted set does not stay after its spinner.
     remove: useMutation({ mutationFn: (id: number) => api<void>('DELETE', `/projects/${key}/data-sets/${id}`), onSuccess: done }),
   }
 }
@@ -514,10 +533,12 @@ export function useBulkCases(key: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (in_: Partial<CaseBulk>) => api<CaseBulkResult>('POST', `/projects/${key}/cases/bulk`, in_),
+    // The change ends when the case list is read again, so the bar stays busy until the rows show the change.
     onSuccess: () => {
-      for (const k of ['cases', 'case', 'case-versions', 'case-neighbors', 'case-counts', 'folders', 'tags', 'project'])
+      for (const k of ['case', 'case-versions', 'case-neighbors', 'case-counts', 'folders', 'tags', 'project'])
         qc.invalidateQueries({ queryKey: [k, key] })
       qc.invalidateQueries({ queryKey: ['projects'] })
+      return qc.invalidateQueries({ queryKey: ['cases', key] })
     },
   })
 }
@@ -600,7 +621,9 @@ export const useSharedVersion = (key: string, number: number, version: number | 
 export function useSharedMore(key: string) {
   const qc = useQueryClient()
   const done = () => {
-    for (const k of ['shared', 'case', 'cases', 'case-versions', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
+    for (const k of ['case', 'cases', 'case-versions', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })
+    // The request ends when the shared steps are read again, so its spinner stays until the page shows the change.
+    return qc.invalidateQueries({ queryKey: ['shared', key] })
   }
   const base = `/projects/${key}/shared-steps`
   return {
@@ -647,6 +670,8 @@ export const useRuns = (key: string, status: string) =>
     queryFn: () => api<RunSummary[]>('GET', `/projects/${key}/runs?status=${status}`),
     // Other testers work in the same runs. Keep the list fresh.
     refetchInterval: 15_000,
+    // A new tab keeps the old rows on the screen until the new ones come.
+    placeholderData: (prev, q) => (q?.queryKey[1] === key ? prev : undefined),
   })
 
 /** The pass rate of the last closed runs of the same type, up to this run. */
@@ -777,7 +802,9 @@ export function useQuarantine(key: string) {
     mutationFn: ({ number, on }: { number: number; on: boolean }) => api<Case>('PUT', `/projects/${key}/cases/${number}/quarantine`, { on }),
     onSuccess: (c) => {
       qc.setQueryData(['case', key, c.number], c)
-      for (const k of ['cases', 'automation', 'run', 'runs']) qc.invalidateQueries({ queryKey: [k, key] })
+      for (const k of ['cases', 'run', 'runs']) qc.invalidateQueries({ queryKey: [k, key] })
+      // The request ends when the Automation page is read again, so its list shows the change when the spinner goes.
+      return qc.invalidateQueries({ queryKey: ['automation', key] })
     },
   })
 }
@@ -895,8 +922,9 @@ export function useInstallActions() {
     removeToken: useMutation({
       mutationFn: (id: number) => api<void>('DELETE', `/admin/tokens/${id}`),
       onSuccess: () => {
-        qc.invalidateQueries({ queryKey: ['all-tokens'] })
         qc.invalidateQueries({ queryKey: ['tokens'] })
+        // The delete ends when the list no longer shows the token.
+        return qc.invalidateQueries({ queryKey: ['all-tokens'] })
       },
     }),
   }
@@ -909,6 +937,8 @@ export const useAudit = (filter: string) =>
     initialPageParam: 0,
     queryFn: ({ pageParam }) => api<AuditPage>('GET', `/admin/audit?${filter}${pageParam ? `&before=${pageParam}` : ''}`),
     getNextPageParam: (last) => (last.more ? last.entries[last.entries.length - 1].id : undefined),
+    // A new filter keeps the old rows on the screen until the new ones come.
+    placeholderData: (prev) => prev,
   })
 
 /** The waiting AI proposals for one case, for the AI panel of the case editor. */
@@ -924,6 +954,8 @@ export const useInbox = (key: string, show: '' | 'done') =>
     queryKey: ['inbox', key, show],
     queryFn: () => api<Inbox>('GET', `/projects/${key}/inbox?show=${show}`),
     refetchInterval: 15_000,
+    // A new tab keeps the old cards on the screen until the new ones come.
+    placeholderData: (prev, q) => (q?.queryKey[1] === key ? prev : undefined),
   })
 
 /** Accept, reject or undo a proposal. The change can show on any page, so all data loads again. */
@@ -942,10 +974,8 @@ export function useMarkSeen(key: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => api<void>('POST', `/projects/${key}/inbox-seen/${id}`),
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['inbox', key] })
-      qc.invalidateQueries({ queryKey: ['project', key] })
-    },
+    // The request ends when the inbox is read again, so the notice goes away when the spinner does.
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: ['inbox', key] }), qc.invalidateQueries({ queryKey: ['project', key] })]),
   })
 }
 
@@ -1066,7 +1096,8 @@ export function useAttachmentActions(key: string, run: number) {
       },
       onSuccess: done,
     }),
-    remove: useMutation({ mutationFn: (id: string) => api<void>('DELETE', `/attachments/${id}`), onSuccess: done }),
+    // The key lets a screenshot find its own remove among the requests that wait (useRemoving in StepImages).
+    remove: useMutation({ mutationKey: ['attachment-remove'], mutationFn: (id: string) => api<void>('DELETE', `/attachments/${id}`), onSuccess: done }),
   }
 }
 
@@ -1094,9 +1125,10 @@ export const useStepImageUploading = () => useIsMutating({ mutationKey: ['step-i
 /** Sets or removes the photo of the member who is signed in. */
 export function usePhotoActions() {
   const qc = useQueryClient()
+  // The change counts as done when the session shows the new photo.
   const done = () => {
-    qc.invalidateQueries({ queryKey: ['session'] })
     qc.invalidateQueries({ queryKey: ['users'] })
+    return qc.invalidateQueries({ queryKey: ['session'] })
   }
   return {
     upload: useMutation({
@@ -1119,11 +1151,12 @@ export function useUpdateProfile() {
   return useMutation({
     mutationFn: (in_: Partial<ProfileUpdate>) => api<ProfileSaved>('PATCH', '/me', in_),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['session'] })
       qc.invalidateQueries({ queryKey: ['users'] })
       // A new password removes the API tokens of the member.
       qc.invalidateQueries({ queryKey: ['tokens'] })
       qc.invalidateQueries({ queryKey: ['all-tokens'] })
+      // The save counts as done when the session shows it, so a choice never jumps back to the old value.
+      return qc.invalidateQueries({ queryKey: ['session'] })
     },
   })
 }
@@ -1162,10 +1195,8 @@ export function useDeleteShared(key: string) {
 
 export function useGroupActions() {
   const qc = useQueryClient()
-  const done = () => {
-    qc.invalidateQueries({ queryKey: ['groups'] })
-    qc.invalidateQueries({ queryKey: ['projects'] })
-  }
+  // The change counts as done when the lists show it.
+  const done = () => Promise.all([qc.invalidateQueries({ queryKey: ['groups'] }), qc.invalidateQueries({ queryKey: ['projects'] })])
   return {
     rename: useMutation({ mutationFn: ({ id, ...in_ }: GroupInput & { id: number }) => api<Group>('PATCH', `/groups/${id}`, in_), onSuccess: done }),
     remove: useMutation({ mutationFn: (id: number) => api<void>('DELETE', `/groups/${id}`), onSuccess: done }),

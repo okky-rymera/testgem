@@ -3,14 +3,15 @@ import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
 import { useCreateUser, useMe, usePasswordMin, useUpdateUser, useUsers } from '@/api/hooks'
-import type { Role, User, UserUpdate } from '@/api/types'
+import type { Role, User } from '@/api/types'
 import { Avatar, Pill } from '@/components/case-bits'
 import { Field } from '@/components/Field'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { roleName } from '@/lib/helpers'
+import { SaveStatus, SkeletonRows } from '@/components/Loading'
+import { roleName, useSaveState } from '@/lib/helpers'
 
 const roles = [
   ['admin', 'Everything, including members and AI keys'],
@@ -23,12 +24,8 @@ const roles = [
 export function MembersPanel() {
   const me = useMe()
   const users = useUsers()
-  const update = useUpdateUser()
   const [adding, setAdding] = useState(false)
   const [password, setPassword] = useState<User | null>(null)
-
-  const change = (id: number, patch: Partial<UserUpdate>) =>
-    update.mutate({ id, ...patch }, { onError: (err) => toast.error(errorText(err)) })
 
   return (
     <>
@@ -53,49 +50,11 @@ export function MembersPanel() {
               </tr>
             </thead>
             <tbody>
-              {users.data?.map((u) => (
-                <tr key={u.id} className="border-b border-line-soft last:border-b-0 [&>td]:px-4 [&>td]:py-2.5">
-                  <td>
-                    <span className="flex items-center gap-3">
-                      <Avatar name={u.name} id={u.id} />
-                      <span className="flex flex-col">
-                        <span className="flex items-center gap-2 font-medium">
-                          {u.name}
-                          {u.id === me.id && <span className="text-xs font-normal text-muted-foreground">(you)</span>}
-                          {u.disabled && <Pill className="bg-accent text-ink-soft">Disabled</Pill>}
-                        </span>
-                        <span className="text-[13px] text-muted-foreground">{u.email}</span>
-                      </span>
-                    </span>
-                  </td>
-                  <td>
-                    <Select value={u.role} onValueChange={(role) => change(u.id, { role: role as Role })}>
-                      <SelectTrigger size="sm" aria-label={`Role of ${u.name}`} className="w-28">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {roles.map(([r]) => (
-                          <SelectItem key={r} value={r}>
-                            {roleName(r)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </td>
-                  <td>
-                    <span className="flex justify-end gap-2">
-                      <Button variant="outline" size="sm" onClick={() => setPassword(u)}>
-                        Set password
-                      </Button>
-                      {u.id !== me.id && (
-                        <Button variant="outline" size="sm" onClick={() => change(u.id, { disabled: !u.disabled })}>
-                          {u.disabled ? 'Enable' : 'Disable'}
-                        </Button>
-                      )}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {users.isPending ? (
+                <SkeletonRows columns={3} rows={4} label="Loading the members" rowClass={rowClass} />
+              ) : (
+                users.data?.map((u) => <MemberRow key={u.id} user={u} me={u.id === me.id} onPassword={() => setPassword(u)} />)
+              )}
             </tbody>
           </table>
         </div>
@@ -106,6 +65,68 @@ export function MembersPanel() {
       {adding && <AddMember onClose={() => setAdding(false)} />}
       {password && <SetPassword user={password} onClose={() => setPassword(null)} />}
     </>
+  )
+}
+
+const rowClass = 'border-b border-line-soft last:border-b-0 [&>td]:px-4 [&>td]:py-2.5'
+
+/**
+ * One member. The role and "Disable" save at once: the new value shows at once with "Saving…", then
+ * "Saved". If the save fails, the old value comes back with a message. Each row has its own request,
+ * so a change in one row never hides the state of another.
+ */
+function MemberRow({ user: u, me, onPassword }: { user: User; me: boolean; onPassword: () => void }) {
+  const update = useUpdateUser()
+  const sent = update.variables
+  const role = update.isPending && sent?.role ? sent.role : u.role
+  const togglingNow = update.isPending && sent?.disabled !== undefined
+  const status = useSaveState(update, sent?.role !== undefined)
+  return (
+    <tr className={rowClass}>
+      <td>
+        <span className="flex items-center gap-3">
+          <Avatar name={u.name} id={u.id} />
+          <span className="flex flex-col">
+            <span className="flex items-center gap-2 font-medium">
+              {u.name}
+              {me && <span className="text-xs font-normal text-muted-foreground">(you)</span>}
+              {u.disabled && <Pill className="bg-accent text-ink-soft">Disabled</Pill>}
+            </span>
+            <span className="text-[13px] text-muted-foreground">{u.email}</span>
+          </span>
+        </span>
+      </td>
+      <td>
+        <span className="flex items-center gap-3">
+          <Select value={role} onValueChange={(r) => update.mutate({ id: u.id, role: r as Role })}>
+            <SelectTrigger size="sm" aria-label={`Role of ${u.name}`} className="w-28">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {roles.map(([r]) => (
+                <SelectItem key={r} value={r}>
+                  {roleName(r)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <SaveStatus state={status} />
+        </span>
+        {update.isError && <p className="mt-1 max-w-64 text-[13px] text-red">{errorText(update.error)}</p>}
+      </td>
+      <td>
+        <span className="flex justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={onPassword}>
+            Set password
+          </Button>
+          {!me && (
+            <Button variant="outline" size="sm" loading={togglingNow} onClick={() => update.mutate({ id: u.id, disabled: !u.disabled })}>
+              {u.disabled ? 'Enable' : 'Disable'}
+            </Button>
+          )}
+        </span>
+      </td>
+    </tr>
   )
 }
 
@@ -168,7 +189,7 @@ function AddMember({ onClose }: { onClose: () => void }) {
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={create.isPending}>
+            <Button type="submit" loading={create.isPending}>
               Add member
             </Button>
           </DialogFooter>
@@ -213,7 +234,7 @@ function SetPassword({ user, onClose }: { user: User; onClose: () => void }) {
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={update.isPending || password.length < 10}>
+            <Button type="submit" loading={update.isPending} disabled={password.length < 10}>
               Set password
             </Button>
           </DialogFooter>

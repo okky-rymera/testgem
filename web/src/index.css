@@ -22,6 +22,7 @@
     --color-line-strong: var(--line-strong);
     --color-surface-soft: var(--surface-soft);
     --color-track: var(--track);
+    --color-knob: var(--knob);
     --color-blue-line: var(--blue-line);
     --color-blue-faint: var(--blue-faint);
     --color-blue-soft-hover: var(--blue-soft-hover);
@@ -120,6 +121,8 @@
     --line-strong: #C9C8C1;
     --surface-soft: #FAFAF8;
     --track: #E2E1DA;
+    /* The round knob of a switch. */
+    --knob: #FFFFFF;
     --blue-line: #C7D3FB;
     --blue-faint: #F7F9FF;
     --blue-soft-hover: #DDE6FF;
@@ -183,6 +186,7 @@
     --line-strong: #4C4F59;
     --surface-soft: #1F2026;
     --track: #363942;
+    --knob: #ECECE8;
     --blue-line: #2F4080;
     --blue-faint: #161C33;
     --blue-soft-hover: #24336B;
@@ -216,4 +220,19 @@
 
 @utility page-narrow {
   --page-width: 840px;
+}
+
+/* The thin moving line of a wait (Loading.tsx): at the top of the page panel, or of a list that loads again.
+   With "reduce motion" it stays still. */
+@keyframes load-run {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(333%); }
+}
+@utility load-run {
+  animation: load-run 1.2s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: none;
+    width: 100%;
+  }
 }

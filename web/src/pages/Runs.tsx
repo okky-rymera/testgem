@@ -8,6 +8,7 @@ import { canWrite, useAskCasePick, useCasePick, useCases, useCreateRun, useDataS
 import type { RunType } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Field } from '@/components/Field'
+import { Bar, Late, Reloading, SkeletonCount, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { ResultBar, RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -87,14 +88,15 @@ export function Runs() {
 
       <div className="page-col">
         {runs.isError && <p className="p-5 text-sm text-red">{errorText(runs.error)}</p>}
-        {runs.data && runs.data.length > 0 && shown.length === 0 && <p className="p-5 text-sm text-muted-foreground">No runs match the search and the filters.</p>}
-        {runs.data?.length === 0 ? (
+        {runs.data && !runs.isPlaceholderData && runs.data.length > 0 && shown.length === 0 && <p className="p-5 text-sm text-muted-foreground">No runs match the search and the filters.</p>}
+        {runs.data?.length === 0 && !runs.isPlaceholderData ? (
           <Empty icon={<Play aria-hidden />} title={tab === 'open' ? 'No active runs' : 'No runs here yet'}>
             <p>A run takes a set of test cases and records a result for each one.</p>
             {canWrite(me) && <Button onClick={() => setCreating(true)}>Start a run</Button>}
           </Empty>
         ) : (
-          <div className="overflow-x-auto">
+          // A new tab keeps the old rows, lighter, until the new ones come.
+          <Reloading busy={runs.isPlaceholderData && (runs.data?.length ?? 0) > 0} className="overflow-x-auto">
             <div className="min-w-[1000px]">
               <div className={cn(cols, 'items-center border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
                 <span>Run</span>
@@ -104,6 +106,8 @@ export function Runs() {
                 <span>Environment</span>
                 <span>Started</span>
               </div>
+              {/* The first load, or a new tab after an empty tab: gray rows in the shape of the list. */}
+              {(runs.isPending || (runs.isPlaceholderData && runs.data?.length === 0)) && <SkeletonRunRows />}
               {shown.map((r) => (
                 <Link
                   key={r.number}
@@ -137,12 +141,47 @@ export function Runs() {
                 </Link>
               ))}
             </div>
-          </div>
+          </Reloading>
         )}
       </div>
 
       {creating && <NewRunDialog projectKey={key} onClose={() => setCreating(false)} />}
     </>
+  )
+}
+
+/** The rows of the runs list while it loads. The list is a grid, not a table, so it has its own gray rows. */
+function SkeletonRunRows() {
+  return (
+    <Late>
+      <div aria-busy="true" aria-label="Loading the runs">
+        {[62, 48, 74, 55, 68, 42].map((w, i) => (
+          <div key={i} className={cn(cols, 'min-h-[60px] items-center border-b border-line-soft [&>span]:px-3 [&>span:first-child]:pl-5')}>
+            <span className="flex flex-col gap-2">
+              <Bar style={{ width: `${w}%` }} />
+              <Bar className="h-2 w-16" />
+            </span>
+            <span>
+              <Bar className="w-14" />
+            </span>
+            <span>
+              <Bar className="h-5 w-20 rounded-full" />
+            </span>
+            <span className="flex flex-col gap-2">
+              <Bar className="h-1.5 w-full" />
+              <Bar className="h-2 w-24" />
+            </span>
+            <span>
+              <Bar className="w-20" />
+            </span>
+            <span className="flex flex-col gap-2">
+              <Bar className="w-16" />
+              <Bar className="h-2 w-20" />
+            </span>
+          </div>
+        ))}
+      </div>
+    </Late>
   )
 }
 
@@ -172,10 +211,12 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
   const [find, setFind] = useState('')
   const allCases = useCases(key, { limit: '200', review_state: 'accepted' })
 
-  const picked = choice ?? (types.data?.[0] ? `t${types.data[0].id}` : 'pick')
+  // Until the run types and the past runs come, no choice shows: the first run type is the first choice.
+  const choicesLoading = (types.isPending && !types.isError) || (past.isPending && !past.isError)
+  const picked = choice ?? (choicesLoading ? null : types.data?.[0] ? `t${types.data[0].id}` : 'pick')
   const byHand = picked === 'pick'
   const type: RunType | undefined = types.data?.find((t) => `t${t.id}` === picked)
-  const repeatRun = past.data?.find((r) => String(r.number) === (repeat || String(past.data?.[0]?.number)))
+  const repeatRun = picked === 'repeat' ? past.data?.find((r) => String(r.number) === (repeat || String(past.data?.[0]?.number))) : undefined
   // A run type where the AI picks the cases. The person can take a case out, or add one.
   const byAI = type?.scope_kind === 'ai'
   const pickState = useCasePick(key, byAI ? type.id : undefined)
@@ -198,10 +239,14 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
   const defaultName = type ? `${type.name} · ${today}` : byHand ? `Custom · ${today}` : repeatRun ? `${repeatRun.name} (again)` : ''
   const runName = name ?? defaultName
   const count = byAI ? aiNumbers.length : type ? type.case_count : byHand ? picked_.length : repeatRun ? (onlyFailed ? repeatRun.counts.failed + repeatRun.counts.blocked : repeatRun.counts.total) : 0
+  // The number of cases is not known yet: the choices load, or the AI pick loads.
+  const countLoading = choicesLoading || (byAI && pickState.isPending)
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    create.mutate(
+    if (create.isPending) return
+    create
+      .mutateAsync(
       {
         name: runName,
         run_type_id: type?.id ?? null,
@@ -214,14 +259,13 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
         data_set_id: dataSet === 'none' ? null : Number(dataSet),
         assignee_id: null,
         split_between: testers,
-      },
-      {
-        onSuccess: (run) => {
-          toast.success(`Started RUN-${run.number}`)
-          navigate(`/p/${key}/runs/${run.number}`)
-        },
-      },
-    )
+      })
+      .then((run) => {
+        toast.success(`Started RUN-${run.number}`)
+        navigate(`/p/${key}/runs/${run.number}`)
+      })
+      // The message shows in the dialog.
+      .catch(() => {})
   }
 
   return (
@@ -233,16 +277,29 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
             <DialogDescription>The run type decides which cases run and when the run counts as passed.</DialogDescription>
           </DialogHeader>
 
-          <div role="radiogroup" aria-label="Run type" className="grid gap-2 sm:grid-cols-2">
-            {types.data?.map((t) => (
+          <div role="radiogroup" aria-label="Run type" aria-busy={choicesLoading || undefined} className="grid gap-2 sm:grid-cols-2">
+            {/* While the run types load: gray boxes in the shape of the choices. */}
+            {choicesLoading && (
+              <Late>
+                {[0, 1].map((i) => (
+                  <div key={i} className="flex h-[68px] flex-col justify-center gap-2.5 rounded-xl border px-3.5">
+                    <Bar className="w-24" />
+                    <Bar className="h-2 w-40" />
+                  </div>
+                ))}
+              </Late>
+            )}
+            {!choicesLoading && types.data?.map((t) => (
               <Choice key={t.id} checked={picked === `t${t.id}`} onPick={() => setChoice(`t${t.id}`)} title={t.name}>
                 {t.scope_kind === 'ai' ? 'The AI picks the cases for what changed' : `${t.case_count} ${t.case_count === 1 ? 'case' : 'cases'} today`}
               </Choice>
             ))}
-            <Choice checked={byHand} onPick={() => setChoice('pick')} title="Choose the cases">
-              Pick single cases by hand
-            </Choice>
-            {past.data && past.data.length > 0 && (
+            {!choicesLoading && (
+              <Choice checked={byHand} onPick={() => setChoice('pick')} title="Choose the cases">
+                Pick single cases by hand
+              </Choice>
+            )}
+            {!choicesLoading && past.data && past.data.length > 0 && (
               <Choice checked={picked === 'repeat'} onPick={() => setChoice('repeat')} title="Repeat a previous run">
                 The same cases, or only the failed ones
               </Choice>
@@ -259,10 +316,12 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
             </p>
           )}
 
-          {byAI && type && (
+          {/* While the last pick of the AI loads: gray lines, not "Ask the AI first". */}
+          {byAI && type && pickState.isPending && <SkeletonLines lines={3} label="Loading the cases that the AI picked" />}
+          {byAI && type && !pickState.isPending && (
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="button" variant="outline" size="sm" disabled={askPick.isPending || pickState.data?.waiting} onClick={() => askPick.mutate(type.id)}>
+                <Button type="button" variant="outline" size="sm" loading={askPick.isPending} disabled={pickState.data?.waiting} onClick={() => askPick.mutate(type.id)}>
                   {pick ? 'Ask the AI again' : 'Ask the AI to pick the cases'}
                 </Button>
                 {pickState.data?.waiting && (
@@ -351,6 +410,7 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
             <div className="flex flex-col gap-2">
               <Input type="search" aria-label="Search cases" placeholder="Search cases by title or ID" className="h-9" value={find} onChange={(e) => setFind(e.target.value)} />
               <div className="flex max-h-56 flex-col overflow-y-auto rounded-lg border">
+                {allCases.isPending && <SkeletonList rows={4} label="Loading the cases" row="py-3" />}
                 {allCases.data?.cases
                   .filter((c) => find === '' || `${caseId(key, c.number)} ${key}-${c.number} ${c.title} ${c.tags.join(' ')}`.toLowerCase().includes(find.toLowerCase()))
                   .map((c) => (
@@ -403,7 +463,7 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
             <Input id="rname" value={runName} onChange={(e) => setName(e.target.value)} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="renv" label="Environment (optional)" hint={presets.length === 0 ? 'A lead or an admin can give the project a list of environments in the project settings.' : undefined}>
+            <Field id="renv" label="Environment (optional)" hint={project.data && presets.length === 0 ? 'A lead or an admin can give the project a list of environments in the project settings.' : undefined}>
               {presets.length > 0 && (
                 <Select
                   value={otherEnv ? 'other' : environment === '' ? 'none' : environment}
@@ -454,6 +514,16 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1.5 text-[13px] font-medium">Assign the cases to</legend>
             <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {/* While the members load: short gray bars in the place of the names. */}
+              {users.isPending && (
+                <Late>
+                  <span aria-busy="true" aria-label="Loading the members" className="flex gap-5 py-1">
+                    <Bar className="w-24" />
+                    <Bar className="w-20" />
+                    <Bar className="w-28" />
+                  </span>
+                </Late>
+              )}
               {users.data
                 ?.filter((u) => !u.disabled && u.role !== 'viewer')
                 .map((u) => (
@@ -463,13 +533,15 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
                   </label>
                 ))}
             </div>
-            <p className="text-[13px] text-muted-foreground">
-              {testers.length === 0
-                ? 'No one: the cases are unassigned. You can set the tester of each case in the run.'
-                : testers.length === 1
-                  ? 'All cases go to this tester.'
-                  : `The cases are split between these ${testers.length} testers, in turn.`}
-            </p>
+            {users.data && (
+              <p className="text-[13px] text-muted-foreground">
+                {testers.length === 0
+                  ? 'No one: the cases are unassigned. You can set the tester of each case in the run.'
+                  : testers.length === 1
+                    ? 'All cases go to this tester.'
+                    : `The cases are split between these ${testers.length} testers, in turn.`}
+              </p>
+            )}
           </fieldset>
 
           {create.error && (
@@ -480,12 +552,18 @@ export function NewRunDialog(props: { projectKey: string; onClose: () => void })
 
           <DialogFooter className="items-center">
             <span className="flex-1 text-[13px] text-muted-foreground">
-              {count} {count === 1 ? 'case' : 'cases'}
+              {countLoading ? (
+                <SkeletonCount />
+              ) : (
+                <>
+                  {count} {count === 1 ? 'case' : 'cases'}
+                </>
+              )}
             </span>
             <Button type="button" variant="outline" onClick={props.onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={create.isPending || runName.trim() === '' || count === 0}>
+            <Button type="submit" loading={create.isPending} disabled={runName.trim() === '' || count === 0}>
               Start run
             </Button>
           </DialogFooter>

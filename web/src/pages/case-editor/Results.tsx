@@ -4,6 +4,7 @@ import { errorText } from '@/api/client'
 import { useCaseResults } from '@/api/hooks'
 import type { CaseRunResult } from '@/api/types'
 import { Pill } from '@/components/case-bits'
+import { Bar, Late, SkeletonRows } from '@/components/Loading'
 import { cn } from '@/lib/utils'
 import { ago, duration, resultColor, resultName, resultPill } from '@/lib/helpers'
 
@@ -13,8 +14,20 @@ const labelName: Record<string, string> = { product_bug: 'Product bug', test_iss
 export function Results(props: { projectKey: string; number: number }) {
   const results = useCaseResults(props.projectKey, props.number)
 
-  if (results.isPending) return <p className="text-sm text-muted-foreground">Loading…</p>
   if (results.isError) return <p className="text-sm text-red">{errorText(results.error)}</p>
+  if (results.isPending)
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="flex h-[19.5px] items-center">
+          <Late>
+            <Bar className="w-48" />
+          </Late>
+        </p>
+        <Table>
+          <SkeletonRows columns={7} rows={3} label="Loading the results" rowClass={rowClass} />
+        </Table>
+      </div>
+    )
   if (results.data.length === 0)
     return <p className="text-sm text-muted-foreground">No run has this case yet. A run copies the case when it starts, and its result shows here.</p>
 
@@ -26,46 +39,55 @@ export function Results(props: { projectKey: string; number: number }) {
         {results.data.length === 50 ? 'The last 50 runs' : `${results.data.length} ${results.data.length === 1 ? 'run' : 'runs'}`}
         {done.length > 0 && ` · passed in ${passed} of ${done.length} with a result`}
       </p>
-      <div className="overflow-x-auto rounded-xl border">
-        <table className="w-full min-w-[720px] border-collapse text-[13px]">
-          <thead>
-            <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
-              <th>Run</th>
-              <th>Result</th>
-              <th>Data rows</th>
-              <th>Type</th>
-              <th>Environment</th>
-              <th>Case version</th>
-              <th>Started</th>
-            </tr>
-          </thead>
-          <tbody>
-            {results.data.map((r) => (
-              <tr key={r.run} className="border-b border-line-soft last:border-b-0 [&>td]:px-3 [&>td]:py-2.5">
-                <td>
-                  <Link to={`/p/${props.projectKey}/runs/${r.run}`} className="font-medium hover:underline">
-                    <span className="font-mono text-xs text-muted-foreground">RUN-{r.run}</span> {r.run_name}
-                  </Link>
-                </td>
-                <td>
-                  <Pill className={resultPill[r.status]}>{resultName[r.status]}</Pill>
-                  <Label result={r} />
-                </td>
-                <td>
-                  <Rows result={r} />
-                </td>
-                <td className="text-ink-soft">
-                  {r.type_name || '—'}
-                  {r.source === 'ci' && <span className="ml-1.5 text-xs text-muted-foreground">CI</span>}
-                </td>
-                <td className="text-ink-soft">{r.environment || '—'}</td>
-                <td className="text-ink-soft">v{r.version}</td>
-                <td className="whitespace-nowrap text-muted-foreground">{ago(r.created_at)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Table>
+        {results.data.map((r) => (
+          <tr key={r.run} className={rowClass}>
+            <td>
+              <Link to={`/p/${props.projectKey}/runs/${r.run}`} className="font-medium hover:underline">
+                <span className="font-mono text-xs text-muted-foreground">RUN-{r.run}</span> {r.run_name}
+              </Link>
+            </td>
+            <td>
+              <Pill className={resultPill[r.status]}>{resultName[r.status]}</Pill>
+              <Label result={r} />
+            </td>
+            <td>
+              <Rows result={r} />
+            </td>
+            <td className="text-ink-soft">
+              {r.type_name || '—'}
+              {r.source === 'ci' && <span className="ml-1.5 text-xs text-muted-foreground">CI</span>}
+            </td>
+            <td className="text-ink-soft">{r.environment || '—'}</td>
+            <td className="text-ink-soft">v{r.version}</td>
+            <td className="whitespace-nowrap text-muted-foreground">{ago(r.created_at)}</td>
+          </tr>
+        ))}
+      </Table>
+    </div>
+  )
+}
+
+const rowClass = 'border-b border-line-soft last:border-b-0 [&>td]:px-3 [&>td]:py-2.5'
+
+/** The table of the results, with its header. The rows are its children. */
+function Table({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="overflow-x-auto rounded-xl border">
+      <table className="w-full min-w-[720px] border-collapse text-[13px]">
+        <thead>
+          <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
+            <th>Run</th>
+            <th>Result</th>
+            <th>Data rows</th>
+            <th>Type</th>
+            <th>Environment</th>
+            <th>Case version</th>
+            <th>Started</th>
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
     </div>
   )
 }

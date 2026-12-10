@@ -3,11 +3,12 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState 
 
 import { useFolders, useSharedSearch } from '@/api/hooks'
 import type { SharedPick } from '@/api/types'
+import { Bar, Reloading } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { folderPath, pickerFrame, searchPattern, useDebounced } from '@/lib/helpers'
+import { folderPath, pickerFrame, searchPattern, useDebounced, useDelayed } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 // The picker "Insert shared steps": a search, a folder filter, the list of the
@@ -78,7 +79,8 @@ function Picker(props: {
   const [folder, setFolder] = useState('') // '' all folders, 'none', or a folder ID
   const q = useDebounced(text.trim(), 200)
   const search = useSharedSearch(key, q, folder)
-  const folders = useFolders(key, 'shared').data ?? []
+  const folderList = useFolders(key, 'shared')
+  const folders = folderList.data ?? []
   const items = search.data?.pages.flatMap((p) => p.shared) ?? []
   const total = search.data?.pages[0]?.total ?? 0
   const more = !!search.hasNextPage
@@ -120,12 +122,8 @@ function Picker(props: {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
-  // A skeleton only after 1 second: a quick load shows no flash.
-  const [slow, setSlow] = useState(false)
-  useEffect(() => {
-    const t = setTimeout(() => setSlow(true), 1000)
-    return () => clearTimeout(t)
-  }, [])
+  // A skeleton only after LOAD_DELAY: a quick load shows no flash.
+  const slow = useDelayed(search.data === undefined)
 
   const loadMore = () => {
     if (!search.isFetchingNextPage) void search.fetchNextPage()
@@ -145,6 +143,9 @@ function Picker(props: {
   }
 
   const folderName = (id: number | null) => (id === null ? 'No folder' : folderPath(folders, id) || 'No folder')
+  // The folder of a row: a gray bar until the folders came, never "No folder" for a shared step in a folder.
+  const folderOf = (id: number | null): ReactNode =>
+    id !== null && folderList.data === undefined ? <Bar className="inline-block h-2 w-16 align-middle" /> : folderName(id)
   // Only when nothing loaded: a failed reload in the background (the window gets the focus) keeps the list.
   const failed = search.isError && search.data === undefined
   const settled = search.data !== undefined && !search.isPlaceholderData
@@ -217,76 +218,78 @@ function Picker(props: {
     body = slow ? <Skeleton /> : <div className="h-60 min-[900px]:h-[420px]" aria-busy="true" />
   } else {
     body = (
-      <div className="grid grid-cols-1 grid-rows-[240px_auto] min-[900px]:h-[420px] min-[900px]:grid-cols-[340px_minmax(0,1fr)] min-[900px]:grid-rows-1">
-        <ul
-          id={`${ids}-list`}
-          role="listbox"
-          aria-label="Shared steps"
-          onMouseDown={(e) => e.preventDefault()}
-          className="flex flex-col gap-0.5 overflow-y-auto border-b p-1.5 min-[900px]:border-r min-[900px]:border-b-0"
-        >
-          {items.map((x, i) => {
-            const line = x.match_step > 0 ? x.steps[x.match_step - 1] : undefined
-            const lineText = line && (marks && new RegExp(marks.source, 'iu').test(line.action) ? line.action : line.expected || line.action)
-            return (
+      <Reloading busy={search.isPlaceholderData}>
+        <div className="grid grid-cols-1 grid-rows-[240px_auto] min-[900px]:h-[420px] min-[900px]:grid-cols-[340px_minmax(0,1fr)] min-[900px]:grid-rows-1">
+          <ul
+            id={`${ids}-list`}
+            role="listbox"
+            aria-label="Shared steps"
+            onMouseDown={(e) => e.preventDefault()}
+            className="flex flex-col gap-0.5 overflow-y-auto border-b p-1.5 min-[900px]:border-r min-[900px]:border-b-0"
+          >
+            {items.map((x, i) => {
+              const line = x.match_step > 0 ? x.steps[x.match_step - 1] : undefined
+              const lineText = line && (marks && new RegExp(marks.source, 'iu').test(line.action) ? line.action : line.expected || line.action)
+              return (
+                <li
+                  key={x.number}
+                  id={optionId(i)}
+                  role="option"
+                  aria-selected={i === active}
+                  onClick={() => setActive(i)}
+                  onDoubleClick={() => props.onInsert(x)}
+                  className={cn(
+                    'flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2',
+                    i === active ? 'bg-blue-soft-hover shadow-[inset_0_0_0_1px_var(--color-blue)]' : 'hover:bg-accent',
+                  )}
+                >
+                  <span className="flex items-baseline gap-2 text-sm leading-[1.35]">
+                    <span className="shrink-0 font-mono text-xs whitespace-nowrap text-muted-foreground">
+                      {key}-S{x.number}
+                    </span>
+                    <span className="min-w-0 font-medium wrap-anywhere">{marked(x.title, marks)}</span>
+                  </span>
+                  {line && (
+                    <span className="text-xs leading-[1.45] text-ink-soft">
+                      Step {x.match_step}: {marked(lineText ?? '', marks)}
+                    </span>
+                  )}
+                  <span className="text-xs text-muted-foreground">
+                    {x.steps.length} {x.steps.length === 1 ? 'step' : 'steps'} · {folderOf(x.folder_id)}
+                  </span>
+                </li>
+              )
+            })}
+            {more && (
               <li
-                key={x.number}
-                id={optionId(i)}
+                id={optionId(items.length)}
                 role="option"
-                aria-selected={i === active}
-                onClick={() => setActive(i)}
-                onDoubleClick={() => props.onInsert(x)}
-                className={cn(
-                  'flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2',
-                  i === active ? 'bg-blue-soft-hover shadow-[inset_0_0_0_1px_var(--color-blue)]' : 'hover:bg-accent',
-                )}
+                aria-selected={active === items.length}
+                onClick={loadMore}
+                className="flex cursor-pointer items-center justify-between gap-2 py-1 pr-1 pl-2.5 text-xs text-muted-foreground"
               >
-                <span className="flex items-baseline gap-2 text-sm leading-[1.35]">
-                  <span className="shrink-0 font-mono text-xs whitespace-nowrap text-muted-foreground">
-                    {key}-S{x.number}
-                  </span>
-                  <span className="min-w-0 font-medium wrap-anywhere">{marked(x.title, marks)}</span>
-                </span>
-                {line && (
-                  <span className="text-xs leading-[1.45] text-ink-soft">
-                    Step {x.match_step}: {marked(lineText ?? '', marks)}
+                {search.isFetchNextPageError ? (
+                  <span className="text-red">The next shared steps did not load.</span>
+                ) : (
+                  <span className="tabular-nums">
+                    {items.length} of {total}
                   </span>
                 )}
-                <span className="text-xs text-muted-foreground">
-                  {x.steps.length} {x.steps.length === 1 ? 'step' : 'steps'} · {folderName(x.folder_id)}
+                <span
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-md border bg-card px-2.5 text-[13px] whitespace-nowrap text-foreground hover:bg-accent',
+                    active === items.length && 'border-blue bg-blue-soft-hover hover:bg-blue-soft-hover',
+                  )}
+                >
+                  {search.isFetchingNextPage && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />}
+                  {search.isFetchNextPageError ? 'Try again' : 'Show 25 more'}
                 </span>
               </li>
-            )
-          })}
-          {more && (
-            <li
-              id={optionId(items.length)}
-              role="option"
-              aria-selected={active === items.length}
-              onClick={loadMore}
-              className="flex cursor-pointer items-center justify-between gap-2 py-1 pr-1 pl-2.5 text-xs text-muted-foreground"
-            >
-              {search.isFetchNextPageError ? (
-                <span className="text-red">The next shared steps did not load.</span>
-              ) : (
-                <span className="tabular-nums">
-                  {items.length} of {total}
-                </span>
-              )}
-              <span
-                className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-md border bg-card px-2.5 text-[13px] whitespace-nowrap text-foreground hover:bg-accent',
-                  active === items.length && 'border-blue bg-blue-soft-hover hover:bg-blue-soft-hover',
-                )}
-              >
-                {search.isFetchingNextPage && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />}
-                {search.isFetchNextPageError ? 'Try again' : 'Show 25 more'}
-              </span>
-            </li>
-          )}
-        </ul>
-        {shown && <Preview projectKey={key} x={shown} marks={marks} />}
-      </div>
+            )}
+          </ul>
+          {shown && <Preview projectKey={key} x={shown} marks={marks} />}
+        </div>
+      </Reloading>
     )
   }
 

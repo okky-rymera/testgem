@@ -101,7 +101,8 @@ export function EditFirstDialog(props: { projectKey: string; suggestion: Suggest
             </Button>
             <Button
               type="button"
-              disabled={decide.isPending || uploading || draft.title.trim() === '' || steps.length === 0}
+              loading={decide.isPending}
+              disabled={uploading || draft.title.trim() === '' || steps.length === 0}
               onClick={() =>
                 decide.mutate(
                   { id: props.suggestion.id, action: 'accept', edit: { ...draft, steps: steps.map((s) => ({ ...s, shared: null })) } },

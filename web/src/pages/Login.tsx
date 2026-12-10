@@ -126,7 +126,7 @@ export function Login() {
                 {error.text}
               </p>
             )}
-            <Button type="submit" className="h-11 font-semibold" disabled={busy}>
+            <Button type="submit" className="h-11 font-semibold" loading={busy}>
               {setup ? 'Create the admin account' : 'Sign in'}
             </Button>
           </form>

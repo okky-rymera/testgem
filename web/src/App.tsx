@@ -1,7 +1,9 @@
+import { Loader2 } from 'lucide-react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 
 import { usePrefs, useSession } from './api/hooks'
 import { AppShell } from './components/AppShell'
+import { Late } from './components/Loading'
 import { Admin } from './pages/Admin'
 import { InboxPage } from './pages/Inbox'
 import { AutomationPage } from './pages/Automation'
@@ -21,7 +23,15 @@ import { UserSettings } from './pages/UserSettings'
 export default function App() {
   const session = useSession()
   usePrefs()
-  if (session.isPending) return <FullPage>Loading…</FullPage>
+  // A fast start shows nothing; a slow one shows a small spinner after 0.3 s.
+  if (session.isPending)
+    return (
+      <FullPage>
+        <Late>
+          <Loader2 role="status" aria-label="Loading" className="size-5 animate-spin text-muted-foreground motion-reduce:animate-none" />
+        </Late>
+      </FullPage>
+    )
   if (session.isError)
     return <FullPage>testgem cannot reach its server. Check that the server runs, then reload.</FullPage>
 

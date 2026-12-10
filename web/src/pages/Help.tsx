@@ -51,6 +51,20 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>Start a run on the Runs page, record the results, and close the run.</li>
               <li>Connect Playwright: see "Playwright quickstart".</li>
             </ol>
+            <H>When testgem waits for the server</H>
+            <ul>
+              <li>A button that sends a change shows a turning circle until the server answers. It keeps its name, and a second click sends nothing.</li>
+              <li>
+                An action from a menu shows the circle on the menu button. A confirmation, such as "Close this run?", stays open until the change is done. When you cancel it
+                first and the change then fails, the error shows at the bottom right.
+              </li>
+              <li>
+                A select, a switch, the star and a run result show the new value at once, with "Saving…" and then "Saved". When the save fails, the old value comes back with
+                a red message.
+              </li>
+              <li>A page or a list that takes longer than a moment shows gray bars in its shape. A thin blue line at the top of the page shows each other wait.</li>
+              <li>An error with no place next to its control shows at the bottom right, and stays until you close it.</li>
+            </ul>
           </>
         ),
       },
@@ -377,6 +391,11 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>
                 The tester marks each precondition "met" or "not met" for each data row. When one is not met, testgem offers "Mark row … blocked". It does not set the result by
                 itself. A bug report that you file from the result names the preconditions that were not met.
+              </li>
+              <li>
+                A result, a step mark and a precondition mark show at once, and the run goes to the next row when the server saved the result. When a save fails, the old
+                value comes back with a red message under the buttons. The note in "Actual result" saves when you leave the field. While "Pass all remaining rows" saves its
+                rows, the result buttons and the keys P, F, B and S do nothing.
               </li>
               <li>The environment comes from the list of the project (project settings), or you type another name.</li>
               <li>

@@ -1,7 +1,6 @@
-import { Check, ChevronRight, Repeat2, Sparkles, X } from 'lucide-react'
+import { Check, ChevronRight, Loader2, Repeat2, Sparkles, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers, useRunTrend } from '@/api/hooks'
@@ -12,7 +11,6 @@ import { Pill } from '@/components/case-bits'
 import { ResultBar, RunStatus } from '@/components/run-bits'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -21,9 +19,10 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Bar, SaveStatus, SkeletonBlock, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, stepImageURL, toggleMark } from '@/lib/helpers'
+import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, toggleMark, useSaveState } from '@/lib/helpers'
 import { AddShotsButton, OpenImageButton, RunShotDialog, RunStepShots, StepImageDialog } from '@/components/StepImages'
 
 /** The step text with the values of one data row in place of the {names}. */
@@ -61,8 +60,71 @@ export function RunPage() {
   const run = useRun(key, number)
 
   if (run.isError) return <p className="page-col p-6 text-sm text-red">{errorText(run.error)}</p>
-  if (!run.data) return <p className="page-col p-6 text-sm text-muted-foreground">Loading…</p>
+  if (!run.data) return <RunSkeleton projectKey={key} projectName={project.data?.name ?? key} number={number} />
   return <RunView projectKey={key} projectName={project.data?.name ?? key} run={run.data} />
+}
+
+/** The run page while the run loads: the page bar at once, then gray bars in the shape of the header, the list of cases and the case. */
+function RunSkeleton({ projectKey: key, projectName, number }: { projectKey: string; projectName: string; number: number }) {
+  return (
+    <SplitPage
+      bar={
+        <>
+          <PageBar
+            crumbs={[
+              <Link key="c1" to="/">Projects</Link>,
+              <Link key="c2" to={`/p/${key}/runs`}>{projectName}</Link>,
+              <Link key="c3" to={`/p/${key}/runs`}>Runs</Link>,
+              <b key="c4" className="font-semibold">RUN-{number}</b>,
+            ]}
+          >
+            {/* In the place of the buttons, so the bar keeps its height when the run comes. */}
+            <Bar className="h-9 w-36 rounded-md" />
+          </PageBar>
+          <div className="border-b">
+            <div className="page-col px-6 py-4">
+              <SkeletonLines lines={3} label="Loading the run" className="gap-4 py-2" />
+            </div>
+          </div>
+        </>
+      }
+      pane={
+        <aside aria-label="Cases in this run" className="flex flex-col lg:w-[340px]">
+          <SkeletonList rows={6} label="Loading the cases of the run" row="py-4" className="pt-2" />
+        </aside>
+      }
+    >
+      <div className="page-col flex flex-col gap-5 px-6 py-5">
+        <SkeletonLines lines={2} label="Loading the case" />
+        <SkeletonBlock className="h-40" />
+      </div>
+    </SplitPage>
+  )
+}
+
+/** A save of one result that waits for the server: which control started it, and the value that the screen shows until the answer. */
+type Intent = {
+  /** The result (one data row of a case). */
+  id: number
+  /** status: a result button, "Clear this result" or a key. block: "Mark … blocked". step and pre: the mark of step or precondition `index`. actual: the note. */
+  kind: 'status' | 'block' | 'step' | 'pre' | 'actual'
+  index?: number
+  /** The new status, or the new mark (null: no mark). */
+  value?: string | null
+  /** The mark button that the person clicked. */
+  on?: string
+}
+type Flight = Intent & { seq: number }
+/** A save that failed, with the message for the place of its control. */
+type Failed = Intent & { text: string }
+
+/** The last save of `kind` (and `index`) that waits, for one result. */
+const waiting = (flight: Flight[], id: number, kinds: Intent['kind'][], index?: number) =>
+  flight.findLast((f) => f.id === id && kinds.includes(f.kind) && (index === undefined || f.index === index))
+
+/** The small turning circle of a control that waits for the server. */
+function Spin({ className }: { className?: string }) {
+  return <Loader2 aria-hidden className={cn('size-3.5 shrink-0 animate-spin motion-reduce:animate-none', className)} />
 }
 
 function RunView({ projectKey: key, projectName, run }: { projectKey: string; projectName: string; run: Run }) {
@@ -79,6 +141,13 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
   // null: no row chosen yet. Then the screen opens the row that needs a look.
   const [rowPos, setRowPos] = useState<number | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
+  // True while the "Close run" dialog is open. After a Cancel, an error of the close shows as a message.
+  const closeOpen = useRef(false)
+  useEffect(() => {
+    closeOpen.current = confirmClose
+  }, [confirmClose])
+  // True while "Pass all remaining rows" saves its rows: the result keys send nothing until it ends.
+  const [passingAll, setPassingAll] = useState(false)
   // The case that a person opens. The list of cases starts at the top of the page, and the report of a
   // closed run can push the case below the window. A person who scrolled down a long list or a long case
   // has the top of the next case above the window. In both cases the page scrolls to the top of the case.
@@ -118,24 +187,55 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
   // button must save it together with the result.
   const [typed, setTyped] = useState<{ id: number; text: string } | null>(null)
 
+  // The saves of results that wait for the server. The screen shows their new value at once, with a
+  // turning circle in the control. A save that fails shows its message next to its control, and the old
+  // value comes back. All saves of a run go one after the other (the scope of the request).
+  const [flight, setFlight] = useState<Flight[]>([])
+  const [failed, setFailed] = useState<Failed | null>(null)
+  const seq = useRef(0)
+  /** Saves a result. `after` runs when the save is done, before the screen drops the waiting value. */
+  function save(it: Intent, patch: Omit<ResultSave, 'id'>, after?: () => void) {
+    const mine = { ...it, seq: ++seq.current }
+    setFlight((f) => [...f, mine])
+    // A new save of the same control takes its old message away. Other messages stay, so the page does not move under the mouse.
+    setFailed((f) => (f?.id === it.id && (f.kind === it.kind || (f.kind === 'block' && it.kind === 'status')) && f.index === it.index ? null : f))
+    return actions.setResult
+      .mutateAsync({ id: it.id, ...patch })
+      .then(() => {
+        // A save that took the note with it also saved the note that failed before.
+        if (patch.actual !== undefined) setFailed((f) => (f?.id === it.id && f.kind === 'actual' ? null : f))
+        after?.()
+      })
+      .catch((err) => {
+        setFailed({ ...it, text: errorText(err) })
+        throw err
+      })
+      .finally(() => setFlight((f) => f.filter((x) => x.seq !== mine.seq)))
+  }
+  // A result button waits for its save: the four buttons take no click until then.
+  const recording = flight.some((f) => f.kind === 'status' || f.kind === 'block')
+
   function record(status: string) {
-    if (!item || !result || !open || !mayWrite) return
+    if (!item || !result || !open || !mayWrite || passingAll) return
+    // A second press of the same result for the same row sends nothing more.
+    if (flight.some((f) => f.id === result.id && f.kind === 'status' && f.value === status)) return
     // The other fields come from the newest result when the save starts.
-    actions.setResult.mutate(
-      { id: result.id, status, ...(typed?.id === result.id && { actual: typed.text }) },
-      {
-        onError: (err) => toast.error(errorText(err)),
-        onSuccess: () => {
-          // Saves this row and moves to the next row, then to the next case.
-          const nextRow = item.results.find((r) => r.row_position > result.row_position)
-          if (nextRow) setRowPos(nextRow.row_position)
-          else if (status !== 'untested') {
-            const at = list.findIndex((i) => i.id === item.id)
-            if (at >= 0 && at < list.length - 1) pick(list[at + 1])
-          }
-        },
-      },
-    )
+    save({ id: result.id, kind: 'status', value: status }, { status, ...(typed?.id === result.id && { actual: typed.text }) }, () => {
+      // Saves this row and moves to the next row, then to the next case.
+      const nextRow = item.results.find((r) => r.row_position > result.row_position)
+      if (nextRow) setRowPos(nextRow.row_position)
+      else if (status !== 'untested') {
+        const at = list.findIndex((i) => i.id === item.id)
+        if (at >= 0 && at < list.length - 1) pick(list[at + 1])
+      }
+    }).catch(() => {})
+  }
+
+  /** Sets the mark of step i to `on`, or takes it away when the step has that mark (on the screen). */
+  function markStep(r: RunResult, i: number, on: string, actual?: string) {
+    const shown = waiting(flight, r.id, ['step'], i)
+    const now = shown ? shown.value : r.step_marks[i]
+    save({ id: r.id, kind: 'step', index: i, value: now === on ? null : on, on }, { change: (x) => ({ step_marks: toggleMark(x.step_marks, i, on) }), ...(actual !== undefined && { actual }) }).catch(() => {})
   }
 
   // Keyboard: P F B S for the result, J K for the case, [ ] for the data row, 1 to 9 for a step.
@@ -154,10 +254,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
         // 1 to 9: the step with that number passes, or has no mark again.
         const i = Number(k) - 1
         if (!item || !result || !open || !mayWrite || i >= item.steps.length) return
-        actions.setResult.mutate(
-          { id: result.id, change: (r) => ({ step_marks: toggleMark(r.step_marks, i, 'passed') }), ...(typed?.id === result.id && { actual: typed.text }) },
-          { onError: (err) => toast.error(errorText(err)) },
-        )
+        markStep(result, i, 'passed', typed?.id === result.id ? typed.text : undefined)
       } else return
       e.preventDefault()
     }
@@ -181,13 +278,24 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
               {mayWrite && !open && failedCount > 0 && (
                 <Button
                   variant="outline"
-                  disabled={again.isPending}
+                  loading={again.isPending}
                   onClick={() =>
-                    again.mutate(
-                      { name: `${run.name} (failed again)`, run_type_id: null, environment: run.environment, build: run.build, case_numbers: [], repeat_run: run.number, repeat_only_failed: true, data_set_id: null,
-                pick_id: null, assignee_id: null, split_between: [] },
-                      { onSuccess: (r) => navigate(`/p/${key}/runs/${r.number}`), onError: (err) => toast.error(errorText(err)) },
-                    )
+                    again
+                      .mutateAsync({
+                        name: `${run.name} (failed again)`,
+                        run_type_id: null,
+                        environment: run.environment,
+                        build: run.build,
+                        case_numbers: [],
+                        repeat_run: run.number,
+                        repeat_only_failed: true,
+                        data_set_id: null,
+                        pick_id: null,
+                        assignee_id: null,
+                        split_between: [],
+                      })
+                      .then((r) => navigate(`/p/${key}/runs/${r.number}`))
+                      .catch(showError)
                   }
                 >
                   Rerun {failedCount} failed
@@ -199,11 +307,20 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
                 </Button>
               )}
               {mayWrite && !open && (
-                <Button variant="outline" onClick={() => actions.reopen.mutate()}>
+                <Button variant="outline" loading={actions.reopen.isPending} onClick={() => actions.reopen.mutateAsync().catch(showError)}>
                   Reopen run
                 </Button>
               )}
-              {mayWrite && open && <Button onClick={() => setConfirmClose(true)}>Close run &amp; report</Button>}
+              {mayWrite && open && (
+                <Button
+                  onClick={() => {
+                    actions.close.reset()
+                    setConfirmClose(true)
+                  }}
+                >
+                  Close run &amp; report
+                </Button>
+              )}
             </PageBar>
 
             <div className="border-b">
@@ -321,16 +438,31 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
               position={`${list.findIndex((i) => i.id === item.id) + 1} of ${list.length}`}
               onRow={setRowPos}
               onRecord={record}
+              onMark={(i, on) => markStep(result, i, on, typed?.id === result.id ? typed.text : undefined)}
               onType={(text) => setTyped({ id: result.id, text })}
+              passing={passingAll}
               onPassRest={async () => {
-                // Each row that has no result yet gets "passed".
-                for (const r of item.results.filter((x) => x.status === 'untested')) {
-                  await actions.setResult.mutateAsync({ id: r.id, status: 'passed' }).catch((err) => toast.error(errorText(err)))
+                // Each row that has no result yet gets "passed". A failure shows under the result buttons of this row.
+                setPassingAll(true)
+                try {
+                  for (const r of item.results.filter((x) => x.status === 'untested')) {
+                    const ok = await actions.setResult.mutateAsync({ id: r.id, status: 'passed' }).then(
+                      () => true,
+                      (err) => {
+                        setFailed({ id: result.id, kind: 'status', text: errorText(err) })
+                        return false
+                      },
+                    )
+                    if (!ok) break
+                  }
+                } finally {
+                  setPassingAll(false)
                 }
               }}
-              onSave={(patch) => actions.setResult.mutate({ id: result.id, ...patch })}
-              onAssign={(assignee_id) => actions.assign.mutate({ item: item.id, assignee_id })}
-              busy={actions.setResult.isPending}
+              onSave={(it, patch) => save({ ...it, id: result.id }, patch)}
+              flight={flight.filter((f) => f.id === result.id)}
+              failed={failed?.id === result.id ? failed : null}
+              recording={recording}
             />
           )}
         </div>
@@ -345,9 +477,31 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
               testgem judges the run by its pass rule: {ruleText(run)}. You can reopen the run later.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {actions.close.isError && (
+            <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
+              {errorText(actions.close.error)}
+            </p>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => actions.close.mutate(undefined, { onSuccess: () => setTab('failed') })}>Close run</AlertDialogAction>
+            {/* The dialog stays open while the run closes. It closes when the report is ready. */}
+            <Button
+              loading={actions.close.isPending}
+              onClick={() =>
+                actions.close
+                  .mutateAsync()
+                  .then(() => {
+                    setConfirmClose(false)
+                    setTab('failed')
+                  })
+                  .catch((err) => {
+                    // The open dialog shows the error itself. After a Cancel, the error shows as a message.
+                    if (!closeOpen.current) showError(err)
+                  })
+              }
+            >
+              Close run
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -406,6 +560,8 @@ function PrintedCases({ run, projectKey }: { run: Run; projectKey: string }) {
 /** The pass rate of the last closed runs of the same type, next to the report. */
 function Trend({ run, projectKey }: { run: Run; projectKey: string }) {
   const trend = useRunTrend(projectKey, run.number, run.status === 'closed')
+  // While the points load: one gray block of the height of the chart.
+  if (trend.isLoading) return <SkeletonBlock className="h-[188px]" label="Loading the pass rate of the last runs" />
   const points = trend.data ?? []
   if (points.length < 2) return null
   const kind = run.type_name ? `${run.type_name} runs` : 'runs with no type'
@@ -557,14 +713,19 @@ function RunPreconditions(props: {
   canEdit: boolean
   /** "row 2", or "this case" for a case with one row. */
   rowName: string
+  /** The marks on the screen: the saved marks, with the new marks that wait for the server. */
+  marks: Record<string, string>
+  /** The saves of this row that wait for the server, and the last one that failed. */
+  flight: Flight[]
+  failed: Failed | null
   /** Sets the mark of precondition i, or takes it away. */
   onToggle: (i: number, v: 'met' | 'not_met') => void
   onBlock: () => void
 }) {
-  const { item, result } = props
+  const { item, result, marks } = props
   const [shown, setShown] = useState<Record<number, boolean>>({})
   const [viewing, setViewing] = useState<{ title: string; step: RunStep; image: StepImage } | null>(null)
-  const marks = result.pre_marks ?? {}
+  const blocking = waiting(props.flight, result.id, ['block'])
   const pres = item.preconditions
   const met = pres.filter((_, i) => marks[i] === 'met').length
   const notMet = pres.filter((_, i) => marks[i] === 'not_met')
@@ -583,6 +744,7 @@ function RunPreconditions(props: {
       <ul className="flex flex-col gap-1.5">
         {pres.map((p, i) => {
           const v = marks[i]
+          const busy = waiting(props.flight, result.id, ['pre'], i)
           return (
             <li
               key={i}
@@ -619,7 +781,8 @@ function RunPreconditions(props: {
                           v === m && (m === 'met' ? 'border-green bg-green text-card' : 'border-red bg-red text-card'),
                         )}
                       >
-                        {m === 'met' ? <Check strokeWidth={2.2} aria-hidden /> : <X strokeWidth={2.2} aria-hidden />}
+                        {/* The clicked mark shows at once, with a turning circle until the server saved it. */}
+                        {busy?.on === m ? <Spin /> : m === 'met' ? <Check strokeWidth={2.2} aria-hidden /> : <X strokeWidth={2.2} aria-hidden />}
                       </button>
                     ))}
                   </span>
@@ -663,6 +826,11 @@ function RunPreconditions(props: {
           )
         })}
       </ul>
+      {props.failed?.kind === 'pre' && (
+        <p role="alert" className="text-[13px] leading-normal text-red">
+          The mark is not saved. {props.failed.text}
+        </p>
+      )}
       {viewing && (
         <StepImageDialog
           title={viewing.title}
@@ -681,9 +849,14 @@ function RunPreconditions(props: {
             {result.status === 'blocked' && ` ${Row} is blocked.`}
           </span>
           {props.canEdit && result.status !== 'blocked' && (
-            <Button type="button" variant="outline" size="sm" className="bg-card" onClick={props.onBlock}>
+            <Button type="button" variant="outline" size="sm" className="bg-card" loading={!!blocking} onClick={props.onBlock}>
               Mark {props.rowName} blocked
             </Button>
+          )}
+          {props.failed?.kind === 'block' && (
+            <span role="alert" className="basis-full text-red">
+              {props.failed.text}
+            </span>
           )}
         </div>
       )}
@@ -703,30 +876,89 @@ function ItemPane(props: {
   result: RunResult
   canEdit: boolean
   position: string
-  busy: boolean
+  /** A result button of the run waits for the server. */
+  recording: boolean
+  /** The saves of this row that wait for the server, and the last one that failed. */
+  flight: Flight[]
+  failed: Failed | null
   onRow: (pos: number) => void
   onRecord: (status: string) => void
+  /** Sets the mark of step i to `on`, or takes it away. */
+  onMark: (i: number, on: string) => void
   onType: (text: string) => void
-  onPassRest: () => void
-  onSave: (patch: Omit<ResultSave, 'id'>) => void
-  onAssign: (id: number | null) => void
+  /** "Pass all remaining rows" saves its rows. */
+  passing: boolean
+  onPassRest: () => Promise<void>
+  onSave: (it: Omit<Intent, 'id'>, patch: Omit<ResultSave, 'id'>) => Promise<unknown>
 }) {
-  const { item, result, canEdit } = props
+  const { item, result, canEdit, flight, failed } = props
   const users = useUsers()
   const [actual, setActual] = useState(result.actual)
   const [filing, setFiling] = useState(false)
   const failure = useFailureActions(props.projectKey, props.runNumber)
   const files = useAttachmentActions(props.projectKey, props.runNumber)
   const linkIssue = useResultIssue(props.projectKey, props.runNumber)
+  const { assign } = useRunActions(props.projectKey, props.runNumber)
   const history = useRowHistory(props.projectKey, props.runNumber, result.id)
   const [issueText, setIssueText] = useState('')
   // A value of the data row wins over the default of a shared step parameter.
   const values = { ...item.defaults, ...result.values }
   const many = item.results.length > 1
 
-  function mark(i: number, value: string) {
-    props.onSave({ change: (r) => ({ step_marks: toggleMark(r.step_marks, i, value) }), actual })
+  // What the screen shows: the saved result, with the new values that wait for the server.
+  const statusSave = waiting(flight, result.id, ['status', 'block'])
+  const shownStatus = statusSave ? statusSave.value : result.status
+  const clearing = statusSave?.kind === 'status' && statusSave.value === 'untested'
+  const stepMark = (i: number) => {
+    const w = waiting(flight, result.id, ['step'], i)
+    return w ? (w.value ?? undefined) : result.step_marks[i]
   }
+  const preMarks: Record<string, string> = { ...result.pre_marks }
+  for (const w of flight) {
+    if (w.kind !== 'pre' || w.index === undefined) continue
+    if (w.value) preMarks[w.index] = w.value
+    else delete preMarks[w.index]
+  }
+  const passing = props.passing
+
+  // The note saves when it loses the focus: "Saving…", then "Saved" for 2 seconds. A failed save keeps the text.
+  const noteSaving = !!waiting(flight, result.id, ['actual'])
+  const [noteSaved, setNoteSaved] = useState(0)
+  useEffect(() => {
+    if (!noteSaved) return
+    const t = setTimeout(() => setNoteSaved(0), 2000)
+    return () => clearTimeout(t)
+  }, [noteSaved])
+  function saveNote() {
+    if (actual === result.actual) return
+    props.onSave({ kind: 'actual' }, { actual }).then(
+      () => setNoteSaved(Date.now()),
+      () => {},
+    )
+  }
+
+  // The cause of a failure and the tester save at once: the new value shows at once, then "Saved".
+  const labelMine = failure.label.variables?.id === result.id
+  const cause = failure.label.isPending && labelMine ? failure.label.variables!.label || 'none' : (result.failure_label ?? 'none')
+  const causeState = useSaveState(failure.label, labelMine)
+  const assignMine = assign.variables?.item === item.id
+  const tester = assign.isPending && assignMine ? assign.variables!.assignee_id : (item.assignee?.id ?? null)
+  const testerState = useSaveState(assign, assignMine)
+  // The members for the tester list. Until they come, the list has the current tester only.
+  const testers = users.data?.filter((u) => (!u.disabled && u.role !== 'viewer') || u.id === item.assignee?.id) ?? (item.assignee ? [item.assignee] : [])
+
+  // "Link" and "Remove the link to the bug" use one request: the issue text says which one waits.
+  const linking = linkIssue.isPending && linkIssue.variables?.issue !== ''
+  const unlinking = linkIssue.isPending && linkIssue.variables?.issue === ''
+  function link() {
+    if (linkIssue.isPending || issueText.trim() === '') return
+    linkIssue.mutate({ id: result.id, issue: issueText })
+  }
+
+  // A file of the whole result (not a screenshot of a step) that uploads, and its problem.
+  const [fileUp, setFileUp] = useState(0)
+  const [fileProblem, setFileProblem] = useState('')
+  const removingFile = (id: string) => files.remove.isPending && files.remove.variables === id
 
   // Screenshots of what the tester saw at a step, for this data row. A result of Playwright has none: its files stay with the result.
   const canShoot = canEdit && result.source !== 'playwright'
@@ -764,7 +996,7 @@ function ItemPane(props: {
   /** Removes a screenshot of the tester after a question, from a thumbnail or from the full-size view. Gives false when the person said no. */
   function removeShot(f: Attachment) {
     if (!window.confirm(`Remove the screenshot ${f.name}?`)) return false
-    files.remove.mutate(f.id, { onError: (err) => toast.error(errorText(err)) })
+    files.remove.mutateAsync(f.id).catch(showError)
     return true
   }
   const pickShots = (n: number) => {
@@ -798,8 +1030,15 @@ function ItemPane(props: {
             values={values}
             canEdit={canEdit}
             rowName={many ? `row ${result.row_position + 1}` : 'this case'}
-            onToggle={(i, v) => props.onSave({ change: (r) => ({ pre_marks: toggleMark(r.pre_marks, i, v) }), actual })}
-            onBlock={() => props.onSave({ status: 'blocked', actual })}
+            marks={preMarks}
+            flight={flight}
+            failed={failed}
+            onToggle={(i, v) =>
+              props
+                .onSave({ kind: 'pre', index: i, value: preMarks[i] === v ? null : v, on: v }, { change: (r) => ({ pre_marks: toggleMark(r.pre_marks, i, v) }), actual })
+                .catch(() => {})
+            }
+            onBlock={() => props.onSave({ kind: 'block', value: 'blocked' }, { status: 'blocked', actual }).catch(() => {})}
           />
         )}
 
@@ -875,7 +1114,7 @@ function ItemPane(props: {
                     </span>
                   )}
                 </div>
-                {(canEdit || result.step_marks[i]) && (
+                {(canEdit || stepMark(i)) && (
                   <span className="flex items-center gap-1">
                     {canShoot && (shots.length === 0 && !upCount[n] ? <AddShotsButton n={n} onClick={() => pickShots(n)} /> : <span className="size-8 shrink-0" />)}
                     {(['passed', 'failed'] as const).map((v) => (
@@ -883,18 +1122,33 @@ function ItemPane(props: {
                         key={v}
                         type="button"
                         disabled={!canEdit}
-                        aria-pressed={result.step_marks[i] === v}
+                        aria-pressed={stepMark(i) === v}
                         aria-label={`Mark step ${n} ${v}`}
-                        onClick={() => mark(i, v)}
+                        onClick={() => props.onMark(i, v)}
                         className={cn(
-                          'h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
-                          result.step_marks[i] === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
+                          'relative h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
+                          stepMark(i) === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
                         )}
                       >
-                        {v === 'passed' ? 'Pass' : 'Fail'}
+                        {/* The new mark shows at once. Until the server saved it, a turning circle covers the word (same width). */}
+                        {waiting(flight, result.id, ['step'], i)?.on === v ? (
+                          <>
+                            <span className="text-transparent">{v === 'passed' ? 'Pass' : 'Fail'}</span>
+                            <Spin className="absolute inset-0 m-auto" />
+                          </>
+                        ) : v === 'passed' ? (
+                          'Pass'
+                        ) : (
+                          'Fail'
+                        )}
                       </button>
                     ))}
                   </span>
+                )}
+                {failed?.kind === 'step' && failed.index === i && (
+                  <p role="alert" className="col-span-2 col-start-2 text-[13px] leading-normal text-red">
+                    The mark of step {n} is not saved. {failed.text}
+                  </p>
                 )}
                 {/* The screenshots of the tester also use the width under Pass and Fail, so the add box stays next to them. */}
                 {(shots.length > 0 || (upCount[n] ?? 0) > 0 || dropStep === n || shotProblem[n]) && (
@@ -969,8 +1223,14 @@ function ItemPane(props: {
                     </span>
                     <span className="text-muted-foreground">{formatSize(f.size)}</span>
                     {canEdit && (
-                      <button type="button" aria-label={`Delete the file ${f.name}`} className="text-muted-foreground hover:text-red" onClick={() => window.confirm(`Delete ${f.name}?`) && files.remove.mutate(f.id)}>
-                        ×
+                      <button
+                        type="button"
+                        aria-label={`Delete the file ${f.name}`}
+                        aria-busy={removingFile(f.id) || undefined}
+                        className="flex w-3.5 justify-center text-muted-foreground hover:text-red"
+                        onClick={() => !removingFile(f.id) && window.confirm(`Delete ${f.name}?`) && files.remove.mutateAsync(f.id).catch(showError)}
+                      >
+                        {removingFile(f.id) ? <Spin /> : '×'}
                       </button>
                     )}
                   </span>
@@ -979,20 +1239,36 @@ function ItemPane(props: {
             </ul>
           )}
           {props.mayWrite && (
-            <label className="flex w-fit cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] font-medium hover:bg-accent/60">
-              {files.upload.isPending ? 'Saving the file…' : 'Attach screenshot or video'}
+            <label
+              aria-busy={fileUp > 0 || undefined}
+              className={cn('relative flex w-fit items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] font-medium', fileUp > 0 ? 'cursor-default' : 'cursor-pointer hover:bg-accent/60')}
+            >
+              {/* While the file uploads, a turning circle covers the words. The width and the name stay. */}
+              <span className={cn(fileUp > 0 && 'text-transparent')}>Attach screenshot or video</span>
+              {fileUp > 0 && <Spin className="absolute inset-0 m-auto size-4" />}
               <input
                 type="file"
                 className="sr-only"
                 accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,text/plain,application/zip"
-                disabled={files.upload.isPending}
+                disabled={fileUp > 0}
                 onChange={(e) => {
                   const file = e.target.files?.[0]
                   e.target.value = ''
-                  if (file) files.upload.mutate({ result: result.id, file }, { onError: (err) => toast.error(errorText(err)) })
+                  if (!file) return
+                  setFileUp((c) => c + 1)
+                  setFileProblem('')
+                  files.upload
+                    .mutateAsync({ result: result.id, file })
+                    .catch((err) => setFileProblem(`“${file.name}”: ${afterColon(errorText(err))}`))
+                    .finally(() => setFileUp((c) => c - 1))
                 }}
               />
             </label>
+          )}
+          {fileProblem && (
+            <p role="alert" className="text-[13px] leading-normal text-red">
+              The file is not saved. {fileProblem}
+            </p>
           )}
         </div>
 
@@ -1022,9 +1298,12 @@ function ItemPane(props: {
         )}
 
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="actual" className="text-[13px] font-medium">
-            Actual result{many && ` · row ${result.row_position + 1}`}
-          </label>
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="actual" className="text-[13px] font-medium">
+              Actual result{many && ` · row ${result.row_position + 1}`}
+            </label>
+            {canEdit && <SaveStatus state={noteSaving ? 'saving' : noteSaved ? 'saved' : null} className="justify-end" />}
+          </div>
           <textarea
             id="actual"
             rows={3}
@@ -1034,10 +1313,15 @@ function ItemPane(props: {
               setActual(e.target.value)
               props.onType(e.target.value)
             }}
-            onBlur={() => actual !== result.actual && props.onSave({ actual })}
+            onBlur={saveNote}
             placeholder="What happened? Leave empty if it matched."
             className="rounded-lg border border-input px-3 py-2 text-sm placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40 disabled:bg-muted"
           />
+          {failed?.kind === 'actual' && (
+            <p role="alert" className="text-[13px] leading-normal text-red">
+              The note is not saved. {failed.text}
+            </p>
+          )}
         </div>
       </div>
 
@@ -1057,33 +1341,60 @@ function ItemPane(props: {
                     ['skipped', 'Skip', 'S'],
                   ] as const
                 ).map(([status, label, keyHint]) => (
+                  // The chosen result shows pressed at once, with a turning circle over its key until the server
+                  // saved it. The four buttons take no click until then (they keep their colour).
                   <button
                     key={status}
                     type="button"
-                    disabled={props.busy}
-                    aria-pressed={result.status === status}
+                    disabled={props.recording || passing}
+                    aria-pressed={status === shownStatus}
+                    aria-busy={(statusSave?.kind === 'status' && statusSave.value === status) || undefined}
                     onClick={() => props.onRecord(status)}
                     className={cn(
                       'flex h-11 items-center justify-between rounded-lg border px-3 text-sm font-semibold hover:bg-accent/60',
-                      result.status === status && cn(resultPill[status], 'border-current'),
+                      status === shownStatus && cn(resultPill[status], 'border-current'),
                     )}
                   >
                     {label}
-                    <kbd className="rounded border px-1.5 font-mono text-[11px] font-normal text-muted-foreground">{keyHint}</kbd>
+                    <span className="relative flex">
+                      <kbd className={cn('rounded border px-1.5 font-mono text-[11px] font-normal text-muted-foreground', statusSave?.kind === 'status' && statusSave.value === status && 'opacity-0')}>
+                        {keyHint}
+                      </kbd>
+                      {statusSave?.kind === 'status' && statusSave.value === status && <Spin className="absolute inset-0 m-auto" />}
+                    </span>
                   </button>
                 ))}
               </div>
+              {failed?.kind === 'status' && (
+                <p role="alert" className="text-[13px] leading-normal text-red">
+                  The result is not saved. {failed.text}
+                </p>
+              )}
               <p className="text-xs text-muted-foreground">
                 {many ? "Saves this row and moves to the next row. The test's result is its worst row." : 'Saves the result and moves to the next case.'}
               </p>
               {many && item.results.some((r) => r.status === 'untested' && r.id !== result.id) && (
-                <Button type="button" variant="outline" size="sm" className="self-start" disabled={props.busy} onClick={props.onPassRest}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  loading={passing}
+                  disabled={props.recording}
+                  onClick={() => void props.onPassRest()}
+                >
                   Pass all remaining rows
                 </Button>
               )}
               {result.status !== 'untested' && (
-                <button type="button" className="self-start text-xs text-blue hover:underline" onClick={() => props.onRecord('untested')}>
+                <button
+                  type="button"
+                  aria-busy={clearing || undefined}
+                  className="flex items-center gap-1.5 self-start text-xs text-blue hover:underline"
+                  onClick={() => !clearing && props.onRecord('untested')}
+                >
                   Clear this result
+                  {clearing && <Spin className="size-3" />}
                 </button>
               )}
             </>
@@ -1102,22 +1413,26 @@ function ItemPane(props: {
             <label htmlFor="cause" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
               Cause of the failure
             </label>
-            <Select
-              value={result.failure_label ?? 'none'}
-              disabled={!props.mayWrite}
-              onValueChange={(v) => failure.label.mutate({ id: result.id, label: v === 'none' ? '' : v }, { onError: (err) => toast.error(errorText(err)) })}
-            >
-              <SelectTrigger id="cause" size="sm" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">No label</SelectItem>
-                <SelectItem value="product_bug">Product bug</SelectItem>
-                <SelectItem value="test_issue">Test issue</SelectItem>
-                <SelectItem value="environment">Environment</SelectItem>
-              </SelectContent>
-            </Select>
-            {result.failure_label === 'environment' && <p className="text-xs text-muted-foreground">This failure does not count against the pass rule.</p>}
+            <div className="flex items-center gap-2">
+              <Select value={cause} disabled={!props.mayWrite} onValueChange={(v) => failure.label.mutate({ id: result.id, label: v === 'none' ? '' : v })}>
+                <SelectTrigger id="cause" size="sm" className="min-w-0 flex-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No label</SelectItem>
+                  <SelectItem value="product_bug">Product bug</SelectItem>
+                  <SelectItem value="test_issue">Test issue</SelectItem>
+                  <SelectItem value="environment">Environment</SelectItem>
+                </SelectContent>
+              </Select>
+              {props.mayWrite && <SaveStatus state={causeState} />}
+            </div>
+            {failure.label.isError && labelMine && (
+              <p role="alert" className="text-[13px] leading-normal text-red">
+                The cause is not saved. {errorText(failure.label.error)}
+              </p>
+            )}
+            {cause === 'environment' && <p className="text-xs text-muted-foreground">This failure does not count against the pass rule.</p>}
             {result.issue_url ? (
               <a href={result.issue_url} target="_blank" rel="noreferrer" className="text-[13px] text-blue hover:underline">
                 Bug on GitHub: #{result.issue_url.split('/').pop()}
@@ -1134,15 +1449,16 @@ function ItemPane(props: {
                       placeholder="or link an issue: #12"
                       value={issueText}
                       onChange={(e) => setIssueText(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && issueText.trim() !== '' && linkIssue.mutate({ id: result.id, issue: issueText }, { onError: (err) => toast.error(errorText(err)) })}
+                      onKeyDown={(e) => e.key === 'Enter' && link()}
                       className="h-8 min-w-0 flex-1 rounded-md border border-input px-2 text-[13px] placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40"
                     />
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={issueText.trim() === '' || linkIssue.isPending}
-                      onClick={() => linkIssue.mutate({ id: result.id, issue: issueText }, { onError: (err) => toast.error(errorText(err)) })}
+                      loading={linking}
+                      disabled={issueText.trim() === ''}
+                      onClick={link}
                     >
                       Link
                     </Button>
@@ -1151,9 +1467,20 @@ function ItemPane(props: {
               )
             )}
             {result.issue_url && props.mayWrite && (
-              <button type="button" className="self-start text-xs text-muted-foreground hover:underline" onClick={() => linkIssue.mutate({ id: result.id, issue: '' })}>
+              <button
+                type="button"
+                aria-busy={unlinking || undefined}
+                className="flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:underline"
+                onClick={() => !linkIssue.isPending && linkIssue.mutate({ id: result.id, issue: '' })}
+              >
                 Remove the link to the bug
+                {unlinking && <Spin className="size-3" />}
               </button>
+            )}
+            {linkIssue.isError && linkIssue.variables?.id === result.id && (
+              <p role="alert" className="text-[13px] leading-normal text-red">
+                {errorText(linkIssue.error)}
+              </p>
             )}
           </div>
         )}
@@ -1162,23 +1489,35 @@ function ItemPane(props: {
           <label htmlFor="tester" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
             Tester
           </label>
-          <Select value={item.assignee ? String(item.assignee.id) : 'none'} disabled={!canEdit} onValueChange={(v) => props.onAssign(v === 'none' ? null : Number(v))}>
-            <SelectTrigger id="tester" size="sm" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Unassigned</SelectItem>
-              {users.data
-                ?.filter((u) => (!u.disabled && u.role !== 'viewer') || u.id === item.assignee?.id)
-                .map((u) => (
+          <div className="flex items-center gap-2">
+            <Select
+              value={tester === null ? 'none' : String(tester)}
+              disabled={!canEdit}
+              onValueChange={(v) => assign.mutate({ item: item.id, assignee_id: v === 'none' ? null : Number(v) })}
+            >
+              <SelectTrigger id="tester" size="sm" className="min-w-0 flex-1">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Unassigned</SelectItem>
+                {testers.map((u) => (
                   <SelectItem key={u.id} value={String(u.id)}>
                     {u.name}
                   </SelectItem>
                 ))}
-            </SelectContent>
-          </Select>
+              </SelectContent>
+            </Select>
+            {canEdit && <SaveStatus state={testerState} />}
+          </div>
+          {assign.isError && assignMine && (
+            <p role="alert" className="text-[13px] leading-normal text-red">
+              The tester is not saved. {errorText(assign.error)}
+            </p>
+          )}
         </div>
 
+        {/* The results of this row in earlier runs: one gray block while they load. */}
+        {history.isLoading && <SkeletonBlock className="h-16" label="Loading the results in previous runs" />}
         {history.data && history.data.length > 0 && (
           <div className="flex flex-col gap-1.5">
             <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{many ? 'This row in previous runs' : 'In previous runs'}</h3>

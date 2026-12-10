@@ -419,9 +419,9 @@ test('a member chooses the dark appearance and a time zone in "Your settings"', 
   await expect(html).not.toHaveClass(/dark/)
   expect(await background()).toBe('rgb(244, 244, 241)')
 
-  // The choice shows as checked when the server saved it, so the test clicks and then waits.
+  // The choice shows as checked at once, with "Saving…"; the test waits for "Saved" next to it.
   await prefs.getByRole('radio', { name: 'Dark' }).click()
-  await expect(dara.getByText('Saved the appearance')).toBeVisible()
+  await expect(prefs.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
   await expect(prefs.getByRole('radio', { name: 'Dark' })).toBeChecked()
   await expect(html).toHaveClass(/dark/)
   expect(await background()).toBe('rgb(17, 18, 21)')
@@ -449,7 +449,7 @@ test('a member chooses the dark appearance and a time zone in "Your settings"', 
   const zone = page.getByLabel('Time zone', { exact: true })
   const time = page.getByRole('table', { name: 'Audit log' }).getByRole('row').nth(1).getByRole('time')
   await zone.selectOption('Pacific/Kiritimati') // 14 hours after UTC
-  await expect(page.getByText('Saved the time zone')).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
   await page.goto('/admin/audit')
   const east = await time.innerText()
   // The time of a version in the case history uses the time zone too.
@@ -459,7 +459,7 @@ test('a member chooses the dark appearance and a time zone in "Your settings"', 
   const eastVersion = await versionTime.getAttribute('title')
   await page.goto('/settings')
   await zone.selectOption('Pacific/Pago_Pago') // 11 hours before UTC
-  await expect(page.getByText('Saved the time zone')).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
   await page.goto('/admin/audit')
   await expect(time).not.toHaveText(east)
   await page.goto('/p/DARK/cases/1')

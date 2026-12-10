@@ -1,11 +1,11 @@
 import { type Ref, useState } from 'react'
 import { toast } from 'sonner'
 
-import { ApiError, errorText } from '@/api/client'
+import { ApiError } from '@/api/client'
 import { useSaveFolderPreconditions } from '@/api/hooks'
 import type { Folder, FolderPrecondition, Precondition } from '@/api/types'
 import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
-import { sharedPrecondOf } from '@/lib/helpers'
+import { sharedPrecondOf, showError } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 /**
@@ -32,13 +32,15 @@ export function FolderPreconditions(props: {
   const save = useSaveFolderPreconditions(props.projectKey, folder.id)
   // The setup steps in the popup: an own precondition, or one of a folder above.
   const [setupOf, setSetupOf] = useState<{ own: boolean; index: number } | null>(null)
+  // The shared steps that are being added: the section shows with their lines while they save.
+  const [addingShared, setAddingShared] = useState(0)
 
   const above: FolderPrecondition[] = []
   for (let f = props.folders.find((x) => x.id === folder.parent_id); f && above.length < 500; f = props.folders.find((x) => x.id === f?.parent_id))
     above.unshift(...f.preconditions.map((p) => ({ ...p, folder_id: f!.id, folder_name: f!.name })))
 
   const own = folder.preconditions
-  const section = own.length > 0 || props.adding
+  const section = own.length > 0 || props.adding || addingShared > 0
   if (!section && above.length === 0 && !canEdit) return null
 
   // The saves run one after the other, each on the newest list. A save that
@@ -53,8 +55,17 @@ export function FolderPreconditions(props: {
       toast.success(`Precondition deleted from ${folder.name}`, {
         action: {
           label: 'Undo',
-          onClick: () =>
-            void save((list) => [...list.slice(0, i), gone, ...list.slice(i)]).catch((err) => toast.error(errorText(err))),
+          onClick: () => {
+            // The message closes at the click: a new one says that the line comes back.
+            const wait = toast.loading(`Putting the precondition back in ${folder.name}…`)
+            save((list) => [...list.slice(0, i), gone, ...list.slice(i)]).then(
+              () => toast.success(`Precondition put back in ${folder.name}`, { id: wait }),
+              (err) => {
+                toast.dismiss(wait)
+                showError(err)
+              },
+            )
+          },
         },
       })
     })
@@ -70,10 +81,13 @@ export function FolderPreconditions(props: {
         // A new precondition saves at once, at the end of the newest list. The list shows "Saved" at its place.
         onAddShared={(x) => {
           let at = 0
+          setAddingShared((n) => n + 1)
           return save((list) => {
             at = list.length
             return [...list, sharedPrecondOf(x)]
-          }).then(() => at)
+          })
+            .then(() => at)
+            .finally(() => setAddingShared((n) => n - 1))
         }}
         canEdit={canEdit}
         label={`Preconditions of ${folder.name}`}

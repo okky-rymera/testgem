@@ -7,6 +7,7 @@ import { errorText } from '@/api/client'
 import { canManage, useDataSetActions, useDataSets, useMe, useRowSuggestionActions, useRowSuggestions } from '@/api/hooks'
 import type { DataRow, DataSet, Param, ParamType } from '@/api/types'
 import { Field } from '@/components/Field'
+import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -14,7 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { paramKey, parseCSV, resultColor, resultName } from '@/lib/helpers'
+import { paramKey, parseCSV, resultColor, resultName, showError } from '@/lib/helpers'
 
 import { IconButton } from './Steps'
 
@@ -37,6 +38,8 @@ export function DataEditor(props: {
   onRename?: (from: string, to: string) => void
   /** The last result of each data row, by the key of the row. */
   lastRun?: Record<string, { status: string; run: number }>
+  /** The results of this case load for the first time: a row with no result yet is not "Not run". */
+  lastRunLoading?: boolean
   projectKey?: string
   /** The data set that the case uses, or null. Without onDataSet the table has no data set actions. */
   dataSet?: { id: number; name: string } | null
@@ -58,6 +61,7 @@ export function DataEditor(props: {
   const [editing, setEditing] = useState<Param | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const showLast = props.lastRun !== undefined && rows.some((r) => r.row_key !== '')
+  // The results of the case load for the first time: a row with no result yet is not "Not run".
 
   const moveParam = (i: number, by: number) => {
     const next = [...params]
@@ -88,11 +92,11 @@ export function DataEditor(props: {
     const lines = parseCSV(await file.text())
     const names = (lines[0] ?? []).map(paramKey)
     if (lines.length < 2 || names.every((n) => n === '')) {
-      toast.error('The file needs one line with the parameter names, and one line or more with values.')
+      showError('The file needs one line with the parameter names, and one line or more with values.')
       return
     }
     if (new Set(names.filter(Boolean)).size !== names.filter(Boolean).length) {
-      toast.error('The first line has the same parameter name two times.')
+      showError('The first line has the same parameter name two times.')
       return
     }
     const added: Param[] = names.filter((n) => n !== '' && !params.some((p) => p.key === n)).map((key) => ({ key, type: 'text', options: [] }))
@@ -290,7 +294,7 @@ export function DataEditor(props: {
                   ))}
                   {showLast && (
                     <td className="px-3 text-[13px] whitespace-nowrap">
-                      <LastRun last={props.lastRun?.[row.row_key]} projectKey={props.projectKey ?? ''} row={r + 1} />
+                      <LastRun last={props.lastRun?.[row.row_key]} loading={props.lastRunLoading ?? false} projectKey={props.projectKey ?? ''} row={r + 1} />
                     </td>
                   )}
                   <td className="pr-2 text-muted-foreground">
@@ -373,9 +377,10 @@ function FillButton(props: { projectKey: string; number: number; unsaved: boolea
       variant="outline"
       size="sm"
       className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark"
-      disabled={props.unsaved || waiting || ask.isPending}
+      disabled={props.unsaved || waiting}
+      loading={ask.isPending}
       title={props.unsaved ? 'Save the case first. The AI reads the saved case.' : 'The AI reads the steps and the rows of this case, without the secret values, and suggests new rows.'}
-      onClick={() => ask.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
+      onClick={() => ask.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => showError(err) })}
     >
       <Sparkles aria-hidden /> {waiting ? 'The AI looks for rows…' : 'Fill with AI'}
     </Button>
@@ -389,6 +394,10 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
   const rows = list.data?.rows ?? []
   if (rows.length === 0) return null
   const shown = props.params.filter((p) => p.type !== 'secret')
+  // One request at a time: each answer is the whole list, so two at once could bring back a decided row.
+  // The clicked button shows the spinner; the others wait.
+  const busy = decide.isPending ? decide.variables : undefined
+  const failed = decide.isError ? decide.variables?.id : undefined
   return (
     <section aria-label="Rows that the AI suggests" className="flex flex-col gap-2 rounded-xl border border-blue-line bg-blue-faint p-3">
       <div className="flex flex-wrap items-center gap-2 text-[13px] text-blue-dark">
@@ -409,13 +418,14 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
                 type="button"
                 size="sm"
                 aria-label={`Add the row ${text}`}
-                disabled={decide.isPending}
+                loading={busy?.id === row.id && busy.status === 'added'}
+                disabled={busy !== undefined && !(busy.id === row.id && busy.status === 'added')}
                 onClick={() =>
                   // The parent checks the values against the parameters as they are when the server answers.
                   decide
                     .mutateAsync({ id: row.id, status: 'added' })
                     .then(() => props.onAdd(row.values))
-                    .catch((err) => toast.error(errorText(err)))
+                    .catch(() => {}) // the row shows the error
                 }
               >
                 Add row
@@ -425,11 +435,17 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
                 variant="outline"
                 size="sm"
                 aria-label={`Dismiss the row ${text}`}
-                disabled={decide.isPending}
-                onClick={() => decide.mutate({ id: row.id, status: 'dismissed' }, { onError: (err) => toast.error(errorText(err)) })}
+                loading={busy?.id === row.id && busy.status === 'dismissed'}
+                disabled={busy !== undefined && !(busy.id === row.id && busy.status === 'dismissed')}
+                onClick={() => decide.mutate({ id: row.id, status: 'dismissed' })}
               >
                 Dismiss
               </Button>
+              {failed === row.id && (
+                <p role="alert" className="basis-full text-[13px] text-red">
+                  {errorText(decide.error)}
+                </p>
+              )}
             </li>
           )
         })}
@@ -442,7 +458,6 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
 function PickDataSet(props: { projectKey: string; replaces: boolean; onPick: (d: DataSet) => void; onClose: () => void }) {
   const me = useMe()
   const list = useDataSets(props.projectKey)
-  const { remove } = useDataSetActions(props.projectKey)
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent className="sm:max-w-lg">
@@ -455,42 +470,19 @@ function PickDataSet(props: { projectKey: string; replaces: boolean; onPick: (d:
         {list.data?.length === 0 && (
           <p className="text-sm text-muted-foreground">This project has no data sets yet. Add parameters and rows to a case, then select "Make reusable".</p>
         )}
+        {list.isPending && <SkeletonList rows={3} row="py-4" className="gap-2" label="Loading the data sets" />}
         <ul aria-label="Data sets" className="flex max-h-80 flex-col gap-2 overflow-y-auto">
           {list.data?.map((d) => (
-            <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate font-medium">{d.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {d.params.map((p) => p.key).join(', ')} · {d.rows.length} {d.rows.length === 1 ? 'row' : 'rows'} · used in {d.used_in}{' '}
-                  {d.used_in === 1 ? 'case' : 'cases'}
-                </span>
-              </span>
-              {canManage(me) && d.used_in === 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Delete the data set ${d.name}`}
-                  onClick={() => {
-                    if (confirm(`Delete the data set "${d.name}"? No case uses it.`)) remove.mutate(d.id, { onError: (err) => toast.error(errorText(err)) })
-                  }}
-                >
-                  Delete
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-label={`Use the data set ${d.name}`}
-                onClick={() => {
-                  props.onPick(d)
-                  props.onClose()
-                }}
-              >
-                Use
-              </Button>
-            </li>
+            <DataSetRow
+              key={d.id}
+              projectKey={props.projectKey}
+              set={d}
+              canDelete={canManage(me) && d.used_in === 0}
+              onUse={() => {
+                props.onPick(d)
+                props.onClose()
+              }}
+            />
           ))}
         </ul>
         {list.isError && <p className="text-[13px] text-red">{errorText(list.error)}</p>}
@@ -501,6 +493,45 @@ function PickDataSet(props: { projectKey: string; replaces: boolean; onPick: (d:
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** One data set in the list of the picker. Delete has its own request, so its spinner and its error stay on this row. */
+function DataSetRow(props: { projectKey: string; set: DataSet; canDelete: boolean; onUse: () => void }) {
+  const d = props.set
+  const { remove } = useDataSetActions(props.projectKey)
+  return (
+    <li className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">{d.name}</span>
+        <span className="text-xs text-muted-foreground">
+          {d.params.map((p) => p.key).join(', ')} · {d.rows.length} {d.rows.length === 1 ? 'row' : 'rows'} · used in {d.used_in}{' '}
+          {d.used_in === 1 ? 'case' : 'cases'}
+        </span>
+      </span>
+      {props.canDelete && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={`Delete the data set ${d.name}`}
+          loading={remove.isPending}
+          onClick={() => {
+            if (confirm(`Delete the data set "${d.name}"? No case uses it.`)) remove.mutate(d.id)
+          }}
+        >
+          Delete
+        </Button>
+      )}
+      <Button type="button" variant="outline" size="sm" aria-label={`Use the data set ${d.name}`} disabled={remove.isPending} onClick={props.onUse}>
+        Use
+      </Button>
+      {remove.isError && (
+        <p role="alert" className="basis-full text-[13px] text-red">
+          {errorText(remove.error)}
+        </p>
+      )}
+    </li>
   )
 }
 
@@ -515,8 +546,9 @@ function EditDataSet(props: { projectKey: string; id: number; onSaved: (d: DataS
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Edit data set</DialogTitle>
-            <DialogDescription>{list.isError ? errorText(list.error) : 'Loading…'}</DialogDescription>
+            <DialogDescription className={list.isError ? 'text-red' : 'sr-only'}>{list.isError ? errorText(list.error) : 'The data set loads.'}</DialogDescription>
           </DialogHeader>
+          {!list.isError && <SkeletonLines lines={4} label="Loading the data set" />}
         </DialogContent>
       </Dialog>
     )
@@ -566,7 +598,8 @@ function EditDataSetForm(props: { projectKey: string; start: DataSet; onSaved: (
           </Button>
           <Button
             type="button"
-            disabled={name.trim() === '' || params.length === 0 || save.isPending}
+            disabled={name.trim() === '' || params.length === 0}
+            loading={save.isPending}
             onClick={() =>
               save.mutate(
                 { id: props.start.id, name, params, rows },
@@ -589,7 +622,15 @@ function EditDataSetForm(props: { projectKey: string; start: DataSet; onSaved: (
 }
 
 /** The last result of one data row, with a link to its run. */
-function LastRun(props: { last?: { status: string; run: number }; projectKey: string; row: number }) {
+function LastRun(props: { last?: { status: string; run: number }; loading: boolean; projectKey: string; row: number }) {
+  if (!props.last && props.loading)
+    return (
+      <Late>
+        <span aria-busy="true" aria-label={`Row ${props.row} last run: loading`} className="flex h-5 items-center">
+          <Bar className="w-14" />
+        </span>
+      </Late>
+    )
   if (!props.last) return <span className="text-muted-foreground">Not run</span>
   return (
     <Link to={`/p/${props.projectKey}/runs/${props.last.run}`} aria-label={`Row ${props.row} last run: ${resultName[props.last.status]} in RUN-${props.last.run}`} className="flex items-center gap-1.5 hover:underline">

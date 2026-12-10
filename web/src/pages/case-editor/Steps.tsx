@@ -11,7 +11,7 @@ import { OpenImageButton, StepImageDialog, StepImageTool, StepNote } from '@/com
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
-import { addAtEnd, emptyStep, type ListChange, sharedStepOf, stepImageURL } from '@/lib/helpers'
+import { addAtEnd, emptyStep, sharedStepOf, stepImageURL, type ListChange } from '@/lib/helpers'
 import { type useStepImageEditing as UseEditing, useStepImageEditing, type Viewing } from '@/lib/stepImages'
 
 /** A text box that grows with its text. */
@@ -405,7 +405,7 @@ function AskSteps(props: { projectKey: string; number: number; unsaved: boolean;
             <Button type="button" variant="outline" onClick={props.onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={text.trim().length < 5 || ask.isPending}>
+            <Button type="submit" disabled={text.trim().length < 5} loading={ask.isPending}>
               Ask the AI
             </Button>
           </DialogFooter>
@@ -422,6 +422,11 @@ function SuggestedSteps(props: { projectKey: string; number: number; wait: boole
   const { decide } = useStepSuggestionActions(props.projectKey, props.number)
   const items = list.data?.items ?? []
   if (items.length === 0 && !list.data?.waiting) return null
+  // One request at a time: each answer is the whole list, so two at once could bring back a decided group.
+  // The clicked button shows the spinner; the others wait.
+  const busy = decide.isPending ? decide.variables : undefined
+  const failed = decide.isError ? decide.variables?.id : undefined
+  const isBusy = (id: number, status: 'added' | 'dismissed') => busy?.id === id && busy.status === status
   return (
     <section aria-label="Steps that the AI suggests" className="flex flex-col gap-2 rounded-xl border border-blue-line bg-blue-faint p-3">
       <div className="flex flex-wrap items-center gap-2 text-[13px] text-blue-dark">
@@ -444,12 +449,13 @@ function SuggestedSteps(props: { projectKey: string; number: number; wait: boole
             <Button
               type="button"
               size="sm"
-              disabled={decide.isPending || props.wait}
+              loading={isBusy(g.id, 'added')}
+              disabled={(busy !== undefined && !isBusy(g.id, 'added')) || props.wait}
               onClick={() =>
                 decide
                   .mutateAsync({ id: g.id, status: 'added' })
                   .then(() => props.onAdd(g.steps))
-                  .catch((err) => toast.error(errorText(err)))
+                  .catch(() => {}) // the group shows the error
               }
             >
               Add {g.steps.length} {g.steps.length === 1 ? 'step' : 'steps'}
@@ -458,13 +464,19 @@ function SuggestedSteps(props: { projectKey: string; number: number; wait: boole
               type="button"
               variant="outline"
               size="sm"
-              disabled={decide.isPending}
-              onClick={() => decide.mutate({ id: g.id, status: 'dismissed' }, { onError: (err) => toast.error(errorText(err)) })}
+              loading={isBusy(g.id, 'dismissed')}
+              disabled={busy !== undefined && !isBusy(g.id, 'dismissed')}
+              onClick={() => decide.mutate({ id: g.id, status: 'dismissed' })}
             >
               Dismiss
             </Button>
             {props.wait && <span className="self-center text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
           </div>
+          {failed === g.id && (
+            <p role="alert" className="text-[13px] text-red">
+              {errorText(decide.error)}
+            </p>
+          )}
         </div>
       ))}
     </section>

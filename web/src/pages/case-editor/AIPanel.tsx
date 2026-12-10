@@ -2,12 +2,12 @@ import { ArrowDown, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
-import { errorText } from '@/api/client'
 import { canManage, canWrite, useCaseProposals, useDecide, useMe } from '@/api/hooks'
 import type { Suggestion } from '@/api/types'
 import { Pill } from '@/components/case-bits'
 import { EditFirstDialog } from '@/components/EditFirstDialog'
 import { Button } from '@/components/ui/button'
+import { showError } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 const kindName: Record<string, string> = { draft: 'AI draft', gap: 'Coverage gap', stale: 'Story changed', label: 'Failure label', dup: 'Duplicate steps', drift: 'Test code' }
@@ -56,6 +56,10 @@ export function AIPanel(props: { projectKey: string; number: number; dirty: bool
   const [editing, setEditing] = useState<Suggestion | null>(null)
   const items = list.data?.items ?? []
   if (items.length === 0) return null
+  // The proposals change the same case, so one decision runs at a time: the clicked button shows
+  // the spinner, and the buttons of the other proposals wait.
+  const busy = decide.isPending ? decide.variables : undefined
+  const isBusy = (s: Suggestion, action: 'accept' | 'reject') => busy?.id === s.id && busy.action === action
 
   // The same rule as in the AI inbox: a tester decides new cases and failure labels.
   const mayDecide = (s: Suggestion) => canManage(me) || (canWrite(me) && ['case', 'label'].includes(s.type))
@@ -65,7 +69,7 @@ export function AIPanel(props: { projectKey: string; number: number; dirty: bool
     decide
       .mutateAsync({ id: s.id, action })
       .then(() => toast.success(`${action === 'accept' ? 'Accepted' : 'Rejected'}: ${s.title}`))
-      .catch((err) => toast.error(errorText(err)))
+      .catch((err) => showError(err))
 
   return (
     <section
@@ -108,18 +112,19 @@ export function AIPanel(props: { projectKey: string; number: number; dirty: bool
               <span className="flex-[1_1_220px] text-[13px] text-muted-foreground">{s.after}</span>
               {mayDecide(s) ? (
                 <>
-                  <Button type="button" variant="outline" size="sm" disabled={decide.isPending} onClick={() => act(s, 'reject')}>
+                  <Button type="button" variant="outline" size="sm" loading={isBusy(s, 'reject')} disabled={busy !== undefined && !isBusy(s, 'reject')} onClick={() => act(s, 'reject')}>
                     Reject
                   </Button>
                   {s.editable && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => setEditing(s)}>
+                    <Button type="button" variant="outline" size="sm" disabled={busy !== undefined} onClick={() => setEditing(s)}>
                       Edit first
                     </Button>
                   )}
                   <Button
                     type="button"
                     size="sm"
-                    disabled={decide.isPending || (props.dirty && s.type !== 'label')}
+                    loading={isBusy(s, 'accept')}
+                    disabled={(busy !== undefined && !isBusy(s, 'accept')) || (props.dirty && s.type !== 'label')}
                     title={props.dirty && s.type !== 'label' ? 'Save or discard your changes to the case first.' : undefined}
                     onClick={() => act(s, 'accept')}
                   >

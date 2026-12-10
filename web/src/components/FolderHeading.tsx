@@ -1,11 +1,9 @@
 import { Check, Loader2, Pencil } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
 
-import { errorText } from '@/api/client'
 import type { Folder } from '@/api/types'
 import { AddLink } from '@/components/Preconditions'
-import { charCount, cutText, maxFolderDescription } from '@/lib/helpers'
+import { charCount, cutText, maxFolderDescription, showError } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 type Field = 'name' | 'description'
@@ -95,7 +93,7 @@ export function FolderHeading(props: {
       window.clearTimeout(timers.current[field])
       timers.current[field] = window.setTimeout(() => setSavingField(field, null), 2000)
     } catch (err) {
-      toast.error(errorText(err))
+      showError(err)
       setSavingField(field, null)
       closing.current[field] = false
       // The field opens again with the text. A person who opened it again meanwhile keeps

@@ -43,7 +43,7 @@ export function NameDialog(props: {
             <Button type="button" variant="outline" onClick={props.onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={name.trim() === '' || busy}>
+            <Button type="submit" loading={busy} disabled={name.trim() === ''}>
               {props.action}
             </Button>
           </DialogFooter>

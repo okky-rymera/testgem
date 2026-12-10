@@ -7,9 +7,10 @@ import { errorText } from '@/api/client'
 import { canWrite, useAIStatus, useCaseCode, useCodeUpdate, useMe } from '@/api/hooks'
 import type { CaseCode, CodeRow, CodeStep } from '@/api/types'
 import { Pill } from '@/components/case-bits'
+import { SkeletonLines } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { caseId } from '@/lib/helpers'
+import { caseId, showError } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 const kindName: Record<string, string> = { playwright: 'Playwright', gherkin: 'Gherkin' }
@@ -259,8 +260,8 @@ function DiffDialog(props: { projectKey: string; c: CaseCode; count: number; can
             Close
           </Button>
           {props.canAsk && (
-            <Button type="button" variant="outline" className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark" disabled={props.asking || props.dirty} onClick={props.onAsk}>
-              <Sparkles aria-hidden /> {props.asking ? 'Asking the AI…' : 'Update the case from the code'}
+            <Button type="button" variant="outline" className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark" disabled={props.dirty} loading={props.asking} onClick={props.onAsk}>
+              <Sparkles aria-hidden /> Update the case from the code
             </Button>
           )}
         </DialogFooter>
@@ -280,7 +281,7 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
   const [codeOpen, setCodeOpen] = useState<boolean | null>(null)
   const tag = `@${caseId(props.projectKey, props.number)}`
 
-  if (code.isPending) return <p className="text-sm text-muted-foreground">Loading…</p>
+  if (code.isPending) return <SkeletonLines lines={5} className="max-w-2xl" label="Loading the test code" />
   if (code.isError) return <p className="text-sm text-red">{errorText(code.error)}</p>
   const c = code.data
 
@@ -313,7 +314,7 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
         toast.success(q.message)
         setDiffOpen(false)
       },
-      (err) => toast.error(errorText(err)),
+      (err) => showError(err),
     )
 
   return (

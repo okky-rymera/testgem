@@ -82,7 +82,7 @@ export function DraftDialog(props: { projectKey: string; folderId: number | null
             <Button type="button" variant="outline" onClick={props.onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={draft.isPending || (from === 'text' ? text.trim() === '' : issue.trim() === '')}>
+            <Button type="submit" loading={draft.isPending} disabled={from === 'text' ? text.trim() === '' : issue.trim() === ''}>
               Draft cases
             </Button>
           </DialogFooter>

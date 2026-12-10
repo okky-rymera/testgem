@@ -8,9 +8,10 @@ import { canManage, canWrite, useAIStatus, useInstallRole, useMe, useOverview, u
 import type { RepoAccess, SetupStep } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { GitHubBanner } from '@/components/GitHubNotice'
+import { Bar, Late } from '@/components/Loading'
 import { ResultBar, RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
-import { ago, passRate } from '@/lib/helpers'
+import { ago, passRate, showError } from '@/lib/helpers'
 
 /** The home page of a project. */
 export function OverviewPage() {
@@ -33,6 +34,7 @@ export function OverviewPage() {
       </PageBar>
       <GitHubBanner project={p} />
       {overview.isError && <p className="page-col p-6 text-sm text-red">{errorText(overview.error)}</p>}
+      {overview.isPending && <OverviewSkeleton />}
       {o && !o.setup_hidden && o.setup.some((st) => !st.optional && !st.done) && (
         <Setup projectKey={key} name={p?.name ?? key} steps={o.setup} aiOff={ai.data?.state === 'off'} access={p?.repo_access ?? null} />
       )}
@@ -149,6 +151,70 @@ export function OverviewPage() {
   )
 }
 
+/** A button that looks as a link in a line of text. The Button gives it the spinner of its request. */
+const textButton = 'h-auto p-0 align-baseline text-[13px] font-normal has-[>svg]:px-0'
+
+/**
+ * The overview while it loads, after LOAD_DELAY: gray bars in the shape of its parts. The titles are bars too,
+ * because a project with no runs shows other parts (the setup list, "After your first run").
+ */
+function OverviewSkeleton() {
+  return (
+    <Late>
+      <div aria-busy="true" aria-label="Loading the overview" className="page-col flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
+        <div className="flex min-w-0 flex-[2_1_520px] flex-col gap-7">
+          <div className="h-[76px] rounded-xl bg-accent" />
+          <section className="flex flex-col gap-3">
+            <span className="flex h-7 items-center">
+              <Bar className="h-4 w-52" />
+            </span>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
+              {[0, 1].map((i) => (
+                <div key={i} className="flex flex-col gap-3.5 rounded-xl border p-4">
+                  <Bar className="w-24" />
+                  <Bar className="h-2 w-full" />
+                  <Bar className="w-[60%]" />
+                  <Bar className="h-2 w-[40%]" />
+                </div>
+              ))}
+            </div>
+          </section>
+          <section className="flex flex-col gap-3">
+            <span className="flex h-7 items-center">
+              <Bar className="h-4 w-36" />
+            </span>
+            <div className="flex flex-col gap-5 rounded-xl border px-4 py-4">
+              {[55, 70, 45].map((w) => (
+                <Bar key={w} style={{ width: `${w}%` }} />
+              ))}
+            </div>
+          </section>
+        </div>
+        <aside className="flex min-w-0 flex-[1_1_280px] flex-col gap-5">
+          <section className="flex flex-col gap-3 rounded-xl border p-5">
+            <span className="flex h-6 items-center">
+              <Bar className="h-3 w-48" />
+            </span>
+            <div className="h-28 rounded-lg bg-accent" />
+          </section>
+          <section className="grid grid-cols-2 gap-3">
+            {[0, 1].map((i) => (
+              <div key={i} className="flex flex-col gap-1 rounded-xl border p-4">
+                <span className="flex h-9 items-center">
+                  <Bar className="h-5 w-12" />
+                </span>
+                <span className="flex h-5 items-center">
+                  <Bar className="w-20" />
+                </span>
+              </div>
+            ))}
+          </section>
+        </aside>
+      </div>
+    </Late>
+  )
+}
+
 /** The summary of the last 7 days that the AI wrote, with a button to write a new one. */
 function WeekSummary(props: { projectKey: string; text: string; at: string | null; waiting: boolean; aiOff: boolean; inbox: number }) {
   const me = useMe()
@@ -184,8 +250,9 @@ function WeekSummary(props: { projectKey: string; text: string; at: string | nul
           <Button
             variant="outline"
             size="sm"
-            disabled={props.waiting || write.isPending}
-            onClick={() => write.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
+            loading={write.isPending}
+            disabled={props.waiting}
+            onClick={() => write.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => showError(err) })}
           >
             {props.text === '' ? 'Write the summary' : 'Write again'}
           </Button>
@@ -284,13 +351,22 @@ function Setup(props: { projectKey: string; name: string; steps: SetupStep[]; ai
                 {done} of {needed.length} steps done
               </span>
               {canManage(me) && (
-                <button
+                <Button
                   type="button"
-                  className="hover:text-foreground hover:underline"
-                  onClick={() => update.mutate({ setup_hidden: true }, { onSuccess: () => toast.success('The setup list is hidden') })}
+                  variant="link"
+                  size="xs"
+                  className={textButton + ' text-muted-foreground hover:text-foreground'}
+                  loading={update.isPending}
+                  // The promise, not the callbacks of mutate: the setup list goes away when the overview loads again.
+                  onClick={() =>
+                    update
+                      .mutateAsync({ setup_hidden: true })
+                      .then(() => toast.success('The setup list is hidden'))
+                      .catch((err) => showError(err))
+                  }
                 >
                   Hide setup
-                </button>
+                </Button>
               )}
             </span>
           </div>
@@ -332,14 +408,21 @@ function SampleLink() {
   return (
     <p className="text-[13px] text-muted-foreground">
       Do you want to see this page with content?{' '}
-      <button
+      <Button
         type="button"
-        className="font-medium text-blue hover:underline disabled:opacity-60"
-        disabled={sample.isPending}
-        onClick={() => sample.mutate(undefined, { onSuccess: (p) => navigate(`/p/${p.key}`), onError: (err) => toast.error(errorText(err)) })}
+        variant="link"
+        size="xs"
+        className={textButton + ' font-medium text-blue'}
+        loading={sample.isPending}
+        onClick={() =>
+          sample
+            .mutateAsync()
+            .then((p) => navigate(`/p/${p.key}`))
+            .catch((err) => showError(err))
+        }
       >
-        {sample.isPending ? 'Making the sample project…' : 'Open the sample project'}
-      </button>
+        Open the sample project
+      </Button>
       . It is a project with 6 cases and 3 runs. You can delete it when you are done.
     </p>
   )

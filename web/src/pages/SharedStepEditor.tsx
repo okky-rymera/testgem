@@ -21,13 +21,14 @@ import {
 } from '@/api/hooks'
 import type { Folder, SharedContent, SharedParam, SharedStep, SharedSummary, SharedVersion } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
+import { Bar, SaveStatus, SkeletonCount, SkeletonLines, SkeletonList, SkeletonPage, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, applyChange, caseId, folderPath, resultColor, resultName } from '@/lib/helpers'
+import { ago, applyChange, caseId, folderPath, resultColor, resultName, showError, useLastChangeWins, useSaveState } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 import { GrowText, IconButton, ImageView } from './case-editor/Steps'
@@ -52,8 +53,11 @@ export function SharedStepEditor() {
   if (!isNew && !current.data) {
     return (
       <>
-        <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, name, <Link key="c3" to={`/p/${key}/shared`}>Shared steps</Link>, `${key}-S${param}`]} />
-        {current.isError && <p className="page-col p-6 text-sm text-red">{errorText(current.error)}</p>}
+        <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, name, <Link key="c3" to={`/p/${key}/shared`}>Shared steps</Link>, `${key}-S${param}`]}>
+          {/* In the place of the buttons, so the bar keeps its height when the shared step comes. */}
+          {!current.isError && <Bar className="h-9 w-24 rounded-md" />}
+        </PageBar>
+        {current.isError ? <p className="page-col p-6 text-sm text-red">{errorText(current.error)}</p> : <SkeletonPage label="Loading the shared step" tabs={3} />}
       </>
     )
   }
@@ -63,6 +67,7 @@ export function SharedStepEditor() {
     canEdit: canWrite(me),
     canConvert: canManage(me),
     folders: folders.data ?? [],
+    foldersReady: folders.data !== undefined,
     list: list.data ?? [],
     startFolder: Number(search.get('folder')) || null,
   }
@@ -132,6 +137,8 @@ type SharedFormProps = {
   canEdit: boolean
   canConvert: boolean
   folders: Folder[]
+  /** False while the folders load: the folder of the shared step is not known yet. */
+  foldersReady: boolean
   list: SharedSummary[]
   startFolder: number | null
   /** The notice below the top bar: another member saved a newer version. */
@@ -151,6 +158,7 @@ function SharedForm(props: SharedFormProps) {
   const [search, setSearch] = useSearchParams()
   const [editing, setEditing] = useState(saved === null)
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : props.startFolder)
+  const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
   const start: SharedContent = saved ? { title: saved.title, owner_id: saved.owner_id, steps: saved.steps, params: saved.params } : blank
   const [draft, setDraft] = useState(start)
   const dirty = JSON.stringify(draft) !== JSON.stringify(start)
@@ -163,6 +171,11 @@ function SharedForm(props: SharedFormProps) {
   const setTab = (t: string) => setSearch(t === 'steps' ? {} : { tab: t }, { replace: true })
 
   const id = saved ? `${key}-S${saved.number}` : 'New shared step'
+  // The More menu closes at the click, so its button shows the spinner of the action that it started.
+  const menuBusy = more.duplicate.isPending || more.inline.isPending || remove.isPending
+  const moveStatus = useSaveState(more.move)
+  // The name of the folder is not known until the folders came: a gray bar, never "No folder".
+  const folderUnknown = folderId !== null && !props.foldersReady
   const folder = folders.find((f) => f.id === folderId)
   const summary = saved ? props.list.find((x) => x.number === saved.number) : undefined
   // The shared steps of the same folder, in the order of their numbers.
@@ -228,26 +241,28 @@ function SharedForm(props: SharedFormProps) {
         {saved && canEdit && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="icon" aria-label="More actions">
+              <Button type="button" variant="outline" size="icon" aria-label="More actions" loading={menuBusy}>
                 <MoreHorizontal aria-hidden />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
+                disabled={menuBusy}
                 onSelect={() =>
-                  more.duplicate.mutate(saved.number, {
-                    onSuccess: (x) => {
+                  more.duplicate
+                    .mutateAsync(saved.number)
+                    .then((x) => {
                       toast.success(`Made the copy ${key}-S${x.number}`)
                       navigate(`/p/${key}/shared/${x.number}`)
-                    },
-                    onError: (err) => toast.error(errorText(err)),
-                  })
+                    })
+                    .catch((err) => showError(err))
                 }
               >
                 Duplicate
               </DropdownMenuItem>
               {props.canConvert && (
                 <DropdownMenuItem
+                  disabled={menuBusy}
                   onSelect={() => {
                     const n = saved.used_in
                     if (
@@ -262,7 +277,7 @@ function SharedForm(props: SharedFormProps) {
                         toast.success(`Wrote the steps out in ${res.cases} ${res.cases === 1 ? 'case' : 'cases'}`)
                         navigate(`/p/${key}/shared`)
                       })
-                      .catch((err) => toast.error(errorText(err)))
+                      .catch((err) => showError(err))
                   }}
                 >
                   Convert back to steps
@@ -271,7 +286,7 @@ function SharedForm(props: SharedFormProps) {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
-                disabled={remove.isPending}
+                disabled={menuBusy}
                 onSelect={() => {
                   if (!window.confirm(`Delete the shared step "${saved.title}"?`)) return
                   // The promise is used, not the callbacks of mutate: when the list loads
@@ -282,7 +297,7 @@ function SharedForm(props: SharedFormProps) {
                       toast.success('The shared step is deleted')
                       navigate(`/p/${key}/shared`)
                     })
-                    .catch((err) => toast.error(errorText(err)))
+                    .catch((err) => showError(err))
                 }}
               >
                 Delete
@@ -335,22 +350,16 @@ function SharedForm(props: SharedFormProps) {
                   value={folderId === null ? 'none' : String(folderId)}
                   onValueChange={(v) => {
                     const next = v === 'none' ? null : Number(v)
-                    const before = folderId
                     setFolderId(next)
                     // A move is not a version of the shared step. It is saved at once. A failed move
                     // puts the folder back, so the menu and the path show where the step is.
+                    // The message of a failed move shows next to the menu.
                     if (saved)
-                      more.move
-                        .mutateAsync({ number: saved.number, folder: next })
-                        .then(() => toast.success('Moved'))
-                        .catch((err) => {
-                          setFolderId(before)
-                          toast.error(errorText(err))
-                        })
+                      moveInOrder(next, more.move.mutateAsync({ number: saved.number, folder: next }), setFolderId)
                   }}
                 >
                   <SelectTrigger size="sm" aria-label="Folder" className="w-44 text-foreground">
-                    <SelectValue />
+                    <SelectValue>{folderUnknown ? <Bar className="w-24" /> : undefined}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">No folder</SelectItem>
@@ -361,10 +370,12 @@ function SharedForm(props: SharedFormProps) {
                     ))}
                   </SelectContent>
                 </Select>
+                {saved && <SaveStatus state={moveStatus} />}
+                {more.move.isError && <span className="text-red">{errorText(more.move.error)}</span>}
               </label>
             ) : (
               <span>
-                Folder <strong className="font-semibold text-foreground">{folder?.name ?? 'No folder'}</strong>
+                Folder <strong className="font-semibold text-foreground">{folderUnknown ? <SkeletonCount /> : (folder?.name ?? 'No folder')}</strong>
               </span>
             )}
           </div>
@@ -497,7 +508,7 @@ function SharedForm(props: SharedFormProps) {
                   Cancel
                 </Button>
                 {img.anyUploading && <span className="text-muted-foreground">Wait for the screenshot to upload.</span>}
-                <Button type="submit" size="sm" disabled={save.isPending || img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
+                <Button type="submit" size="sm" loading={save.isPending} disabled={img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
                   {saved ? `Save as version ${saved.version + 1}` : 'Create shared step'}
                 </Button>
               </div>
@@ -629,6 +640,7 @@ function SharedParams(props: { draft: SharedContent; onChange: (params: SharedPa
 }
 
 const usedPage = 50
+const usedRow = 'border-b border-line-soft last:border-b-0 [&>td]:px-3 [&>td]:py-2.5'
 
 /** The cases whose current version uses the shared step, with the result of each case in its newest run. */
 function UsedIn(props: { projectKey: string; projectName: string; shared: SharedStep }) {
@@ -639,13 +651,14 @@ function UsedIn(props: { projectKey: string; projectName: string; shared: Shared
   const rows = (usage.data ?? []).filter((c) => text === '' || `${caseId(key, c.number)} ${key}-${c.number} ${c.title}`.toLowerCase().includes(text.toLowerCase()))
   const shown = all ? rows : rows.slice(0, usedPage)
   if (usage.isError) return <p className="text-sm text-red">{errorText(usage.error)}</p>
+  const loading = usage.data === undefined
   if (usage.data?.length === 0)
     return <p className="text-[13px] text-muted-foreground">No test case uses this shared step yet. Open a case and choose "Insert shared steps".</p>
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-[13px] text-muted-foreground">
-          {usage.data?.length ?? 0} {usage.data?.length === 1 ? 'case' : 'cases'} in {props.projectName}
+          {loading ? <SkeletonCount /> : `${usage.data.length} ${usage.data.length === 1 ? 'case' : 'cases'}`} in {props.projectName}
         </span>
         <Input type="search" aria-label="Filter cases" placeholder="Filter cases" className="ml-auto h-8 w-60" value={text} onChange={(e) => setText(e.target.value)} />
       </div>
@@ -659,8 +672,9 @@ function UsedIn(props: { projectKey: string; projectName: string; shared: Shared
             </tr>
           </thead>
           <tbody>
+            {loading && <SkeletonRows columns={3} rows={4} label="Loading the cases" rowClass={usedRow} />}
             {shown.map((c) => (
-              <tr key={c.number} className="border-b border-line-soft last:border-b-0 [&>td]:px-3 [&>td]:py-2.5">
+              <tr key={c.number} className={usedRow}>
                 <td className="font-mono text-xs whitespace-nowrap text-muted-foreground">
                   {caseId(key, c.number)}
                 </td>
@@ -679,7 +693,7 @@ function UsedIn(props: { projectKey: string; projectName: string; shared: Shared
             ))}
           </tbody>
         </table>
-        {rows.length === 0 && <p className="px-3 py-3 text-[13px] text-muted-foreground">No case matches the filter.</p>}
+        {!loading && rows.length === 0 && <p className="px-3 py-3 text-[13px] text-muted-foreground">No case matches the filter.</p>}
         {!all && rows.length > usedPage && (
           <div className="border-t p-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => setAll(true)}>
@@ -699,6 +713,8 @@ function SharedHistory({ projectKey, shared, canRestore }: { projectKey: string;
   const [comparing, setComparing] = useState<SharedVersion | null>(null)
   return (
     <section className="flex flex-col gap-2">
+      {versions.isError && <p className="text-sm text-red">{errorText(versions.error)}</p>}
+      {versions.isPending && <SkeletonList rows={3} label="Loading the versions" row="py-4" />}
       <ol aria-label="Versions" className="flex flex-col">
         {versions.data?.map((v) => (
           <li key={v.version} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft py-2.5 text-sm last:border-b-0">
@@ -722,11 +738,17 @@ function SharedHistory({ projectKey, shared, canRestore }: { projectKey: string;
                     variant="outline"
                     size="sm"
                     aria-label={`Restore version ${v.version}`}
-                    disabled={restore.isPending}
+                    // Only the clicked row shows the spinner. Two restores at the same time would conflict, so the others are off.
+                    loading={restore.isPending && restore.variables?.version === v.version}
+                    disabled={restore.isPending && restore.variables?.version !== v.version}
                     onClick={() => {
                       const n = shared.used_in
                       if (!window.confirm(`Restore version ${v.version}? It becomes version ${shared.version + 1}.${n > 0 ? ` ${n} ${n === 1 ? 'case changes' : 'cases change'} with it.` : ''}`)) return
-                      restore.mutate({ number, version: v.version }, { onSuccess: (x) => toast.success(`Restored as version ${x.version}`), onError: (err) => toast.error(errorText(err)) })
+                      // The promise, not the callbacks of mutate: the new version makes a new form, and this part goes away.
+                      restore
+                        .mutateAsync({ number, version: v.version })
+                        .then((x) => toast.success(`Restored as version ${x.version}`))
+                        .catch((err) => showError(err))
                     }}
                   >
                     Restore
@@ -758,6 +780,7 @@ function Compare(props: { projectKey: string; shared: SharedStep; version: numbe
           <DialogDescription>The old version is on the left. The current version is on the right. A step that is different has a yellow mark.</DialogDescription>
         </DialogHeader>
         {old.isError && <p className="text-[13px] text-red">{errorText(old.error)}</p>}
+        {old.isPending && <SkeletonLines lines={5} label="Loading the old version" className="min-h-32" />}
         {old.data && (
           <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto text-sm">
             {old.data.title !== cur.title && (

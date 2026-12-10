@@ -4,10 +4,13 @@ import { useState } from 'react'
 import { errorText } from '@/api/client'
 import { useAudit, useProjects, useUsers } from '@/api/hooks'
 import type { Activity } from '@/api/types'
+import { Reloading, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatDateTime, useDebounced } from '@/lib/helpers'
+
+const rowClass = 'border-b border-line-soft align-top last:border-b-0 [&>td]:px-3 [&>td]:py-2'
 
 /** The audit log of the install: who did what, newest first. For admins. */
 export function AuditLog() {
@@ -75,9 +78,10 @@ export function AuditLog() {
       </div>
 
       {log.isError && <p className="text-sm text-red">{errorText(log.error)}</p>}
-      {log.isSuccess && entries.length === 0 && <p className="text-sm text-muted-foreground">{filter ? 'No entries match.' : 'Nothing yet.'}</p>}
-      {entries.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border">
+      {log.isSuccess && !log.isPlaceholderData && entries.length === 0 && <p className="text-sm text-muted-foreground">{filter ? 'No entries match.' : 'Nothing yet.'}</p>}
+      {(entries.length > 0 || log.isPending) && (
+        // A new filter keeps the old rows, lighter, until the new ones come.
+        <Reloading busy={log.isPlaceholderData} className="overflow-x-auto rounded-xl border">
           <table aria-label="Audit log" className="w-full min-w-[640px] border-collapse text-[13px]">
             <thead>
               <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
@@ -88,8 +92,9 @@ export function AuditLog() {
               </tr>
             </thead>
             <tbody>
+              {log.isPending && <SkeletonRows columns={4} rows={8} label="Loading the audit log" rowClass={rowClass} />}
               {entries.map((a) => (
-                <tr key={a.id} className="border-b border-line-soft align-top last:border-b-0 [&>td]:px-3 [&>td]:py-2">
+                <tr key={a.id} className={rowClass}>
                   <td className="whitespace-nowrap text-muted-foreground">
                     <time dateTime={a.created_at}>{formatDateTime(a.created_at)}</time>
                   </td>
@@ -109,11 +114,11 @@ export function AuditLog() {
               ))}
             </tbody>
           </table>
-        </div>
+        </Reloading>
       )}
-      {log.hasNextPage && (
+      {log.hasNextPage && !log.isPlaceholderData && (
         <div>
-          <Button variant="outline" size="sm" disabled={log.isFetchingNextPage} onClick={() => log.fetchNextPage()}>
+          <Button variant="outline" size="sm" loading={log.isFetchingNextPage} onClick={() => log.fetchNextPage()}>
             Show older entries
           </Button>
         </div>

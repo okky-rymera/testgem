@@ -1,16 +1,17 @@
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
 import { useFolders, useRunTypeActions, useRunTypes } from '@/api/hooks'
 import type { RunType } from '@/api/types'
 import { Field } from '@/components/Field'
+import { SkeletonList, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { folderPath, ruleText } from '@/lib/helpers'
+import { folderPath, ruleText, showError } from '@/lib/helpers'
 
 
 function scopeText(t: RunType) {
@@ -49,6 +50,14 @@ export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnl
             </tr>
           </thead>
           <tbody>
+            {types.isPending && <SkeletonRows columns={4} rows={3} label="Loading the run types" rowClass={rowClass} />}
+            {types.isError && (
+              <tr>
+                <td colSpan={4} className="px-4 py-5 text-red">
+                  {errorText(types.error)}
+                </td>
+              </tr>
+            )}
             {types.data?.length === 0 && (
               <tr>
                 <td colSpan={4} className="px-4 py-5 text-center text-muted-foreground">
@@ -57,7 +66,7 @@ export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnl
               </tr>
             )}
             {types.data?.map((t) => (
-              <tr key={t.id} className="border-b border-line-soft align-top last:border-b-0 [&>td]:px-4 [&>td]:py-3">
+              <tr key={t.id} className={rowClass}>
                 <td className="font-medium">{t.name}</td>
                 <td className="text-ink-soft">
                   {scopeText(t)}
@@ -86,6 +95,8 @@ export function RunTypes({ projectKey, readOnly }: { projectKey: string; readOnl
   )
 }
 
+const rowClass = 'border-b border-line-soft align-top last:border-b-0 [&>td]:px-4 [&>td]:py-3'
+
 const startNames: Record<string, string> = {
   person: 'A person, by hand',
   ci_schedule: 'CI, on a schedule',
@@ -96,6 +107,15 @@ const startNames: Record<string, string> = {
 function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type: RunType | null; onClose: () => void }) {
   const folders = useFolders(projectKey, 'case')
   const { save, remove } = useRunTypeActions(projectKey)
+  // False after Cancel or Esc. A save or a delete can still end after that: its error then shows as a message,
+  // and its end does not close a dialog that the person opened since.
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => {
+      shown.current = false
+    }
+  }, [])
   const [name, setName] = useState(type?.name ?? '')
   const [scope, setScope] = useState(type?.scope_kind ?? 'tags')
   const [tags, setTags] = useState(type?.scope_tags.join(', ') ?? '')
@@ -115,8 +135,8 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    save.mutate(
-      {
+    save
+      .mutateAsync({
         id: type?.id ?? null,
         name,
         scope_kind: scope,
@@ -128,14 +148,15 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
         started_by: start,
         branch: start === 'person' ? '' : branch,
         always_tags: scope === 'all' ? [] : always.split(',').map((t) => t.trim()).filter(Boolean),
-      },
-      {
-        onSuccess: () => {
+      })
+      .then(
+        () => {
           toast.success('Saved')
-          onClose()
+          if (shown.current) onClose()
         },
-      },
-    )
+        // The open dialog shows the error at its field.
+        (err) => !shown.current && showError(err),
+      )
   }
 
   return (
@@ -220,6 +241,8 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-1.5 text-[13px] font-medium">Folders</legend>
               <p className="text-[13px] text-muted-foreground">A folder includes the cases of the folders inside it.</p>
+              {folders.isPending && <SkeletonList rows={3} label="Loading the folders" className="-mx-2.5" row="py-1.5" />}
+              {folders.isError && <p className="text-[13px] text-red">{errorText(folders.error)}</p>}
               {folders.data?.length === 0 && <p className="text-[13px] text-muted-foreground">This project has no folders yet.</p>}
               {folders.data?.map((f) => (
                 <label key={f.id} className="flex items-center gap-2 text-sm">
@@ -274,6 +297,11 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
             A {name.trim() || 'new'} run passes when {ruleText({ pass_rule: rule, pass_share: Number(share) || 0, fail_on_high: high })}.
           </p>
           {error && !error.field && <p className="text-[13px] text-red">{error.message}</p>}
+          {remove.isError && (
+            <p role="alert" className="text-[13px] text-red">
+              {errorText(remove.error)}
+            </p>
+          )}
 
           <DialogFooter className="sm:justify-between">
             {type ? (
@@ -281,9 +309,12 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
                 type="button"
                 variant="ghost"
                 className="text-red hover:text-red"
+                loading={remove.isPending}
+                disabled={save.isPending}
                 onClick={() => {
                   if (!confirm(`Delete ${type.name}? The ${type.run_count} past runs keep their results.`)) return
-                  remove.mutate(type.id, { onSuccess: onClose, onError: (err) => toast.error(errorText(err)) })
+                  // The dialog stays open with the spinner until the list shows the change. A failure shows its message above.
+                  remove.mutateAsync(type.id).then(() => shown.current && onClose(), (err) => !shown.current && showError(err))
                 }}
               >
                 Delete
@@ -295,7 +326,7 @@ function RunTypeDialog({ projectKey, type, onClose }: { projectKey: string; type
               <Button type="button" variant="outline" onClick={onClose}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={save.isPending || name.trim() === ''}>
+              <Button type="submit" loading={save.isPending} disabled={name.trim() === '' || remove.isPending}>
                 Save
               </Button>
             </span>

@@ -1,6 +1,7 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
+import { Loader2 } from "lucide-react"
 import { Slot } from "radix-ui"
 
 const buttonVariants = cva(
@@ -37,26 +38,62 @@ const buttonVariants = cva(
   }
 )
 
+/**
+ * `loading`: the request of the button runs. The button keeps its width, its colour and its name, says
+ * "busy" to screen readers, and does nothing on a click. A spinner takes the place of the leading icon;
+ * with no icon, it takes the place of the label (GitHub Primer, Atlassian).
+ */
 function Button({
   className,
   variant = "default",
   size = "default",
   asChild = false,
+  loading = false,
+  children,
+  onClick,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
+    loading?: boolean
   }) {
   const Comp = asChild ? Slot.Root : "button"
+  let content = children
+  if (loading && !asChild) {
+    const parts = React.Children.toArray(children)
+    const first = parts[0]
+    const spinner = <Loader2 key="busy" aria-hidden className="animate-spin motion-reduce:animate-none" data-busy="" />
+    if (React.isValidElement(first) && typeof first.type !== "string") {
+      content = [spinner, ...parts.slice(1)]
+    } else {
+      content = (
+        <>
+          <span className="contents text-transparent">{children}</span>
+          <Loader2 aria-hidden className="absolute inset-0 m-auto animate-spin motion-reduce:animate-none" />
+        </>
+      )
+    }
+  }
 
   return (
     <Comp
       data-slot="button"
       data-variant={variant}
       data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
+      aria-busy={loading || undefined}
+      className={cn(buttonVariants({ variant, size, className }), loading && "relative cursor-default")}
+      onClick={
+        loading
+          ? (e: React.MouseEvent<HTMLButtonElement>) => {
+              // A second click, or Enter in a field of its form, sends nothing more.
+              e.preventDefault()
+            }
+          : onClick
+      }
       {...props}
-    />
+    >
+      {content}
+    </Comp>
   )
 }
 

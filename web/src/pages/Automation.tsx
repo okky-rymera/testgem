@@ -1,14 +1,16 @@
 import { Link, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
+import type { Automation } from '@/api/types'
 import { canManage, useAIStatus, useAutomation, useAutomationRating, useMe, useProject, useQuarantine, useRateAutomation, useSync, useUpdateProject } from '@/api/hooks'
 import { PageBar } from '@/components/AppShell'
 import { GitHubBanner } from '@/components/GitHubNotice'
+import { Bar, Late, SaveStatus, SkeletonCount } from '@/components/Loading'
 import { Pill } from '@/components/case-bits'
 import { RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { ago, caseId, passRate, resultName, resultPill } from '@/lib/helpers'
+import { ago, caseId, passRate, resultName, resultPill, showError, useSaveState } from '@/lib/helpers'
 import { toast } from 'sonner'
 
 export function AutomationPage() {
@@ -18,17 +20,21 @@ export function AutomationPage() {
   const me = useMe()
   const sync = useSync(key)
   const update = useUpdateProject(key)
-  const quarantine = useQuarantine(key)
   const a = auto.data
+  // The switch shows the new value at once, and "Saving…" until the page has it. A failed save shows the old value again.
+  const autoOn = update.isPending && update.variables.auto_quarantine !== undefined ? update.variables.auto_quarantine : a?.auto_quarantine
+  const switchStatus = useSaveState(update)
   const total = a ? a.automated + a.manual : 0
 
   return (
     <>
       <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Automation']}>
-        <span className="self-center text-[13px] text-muted-foreground">{project.data?.synced_at ? `Last sync with GitHub ${ago(project.data.synced_at)}` : 'No sync with GitHub yet'}</span>
+        <span className="self-center text-[13px] text-muted-foreground">
+          {!project.data ? <SkeletonCount className="w-40" /> : project.data.synced_at ? `Last sync with GitHub ${ago(project.data.synced_at)}` : 'No sync with GitHub yet'}
+        </span>
         {canManage(me) && (
-          <Button variant="outline" disabled={sync.isPending} onClick={() => sync.mutate()}>
-            {sync.isPending ? 'Syncing…' : 'Sync now'}
+          <Button variant="outline" loading={sync.isPending} onClick={() => sync.mutate()}>
+            Sync now
           </Button>
         )}
       </PageBar>
@@ -49,10 +55,28 @@ export function AutomationPage() {
             </div>
           )}
           <p className="text-[13px] text-muted-foreground">
-            A sync compares this project with GitHub ({project.data?.repo_url || 'no repository set'}): the code of the automated cases, the linked issues, and the issues with the story label. It also looks for steps
+            A sync compares this project with GitHub ({!project.data ? <SkeletonCount className="w-28" /> : project.data.repo_url || 'no repository set'}): the code of the automated cases, the linked issues, and the issues with the story label. It also looks for steps
             that repeat. testgem runs it every 15 minutes.
           </p>
 
+          {auto.isPending && (
+            <Late>
+              <div aria-busy="true" aria-label="Loading the automation" className="flex flex-col gap-8">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {['Automated', 'Manual only', 'In code, no case'].map((t) => (
+                    <div key={t} className="flex flex-col gap-1 rounded-xl border p-4">
+                      <span className="flex h-9 items-center">
+                        <Bar className="h-5 w-12" />
+                      </span>
+                      <span className="text-sm font-semibold">{t}</span>
+                      <Bar className="mt-1.5 w-[70%]" />
+                    </div>
+                  ))}
+                </div>
+                <div className="h-40 rounded-xl bg-accent" />
+              </div>
+            </Late>
+          )}
           {a && (
             <div className="grid gap-3 sm:grid-cols-3">
               <Tile n={a.automated} title="Automated" text="Cases that a Playwright test reports for" />
@@ -142,22 +166,22 @@ export function AutomationPage() {
                       When a run closes, testgem puts each flaky case in quarantine. A lead or an admin takes a case out again after the fix.
                     </span>
                   </span>
+                  <SaveStatus state={switchStatus} className="justify-end" />
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={a.auto_quarantine}
+                    aria-checked={!!autoOn}
                     aria-labelledby="auto-quarantine"
-                    disabled={!canManage(me) || update.isPending}
-                    onClick={() =>
-                      update.mutate(
-                        { auto_quarantine: !a.auto_quarantine },
-                        { onSuccess: () => toast.success(a.auto_quarantine ? 'Automatic quarantine is off' : 'Automatic quarantine is on'), onError: (err) => toast.error(errorText(err)) },
-                      )
-                    }
-                    className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60', a.auto_quarantine ? 'bg-blue' : 'bg-line-strong')}
+                    aria-busy={update.isPending || undefined}
+                    disabled={!canManage(me)}
+                    onClick={() => {
+                      if (!update.isPending) update.mutate({ auto_quarantine: !autoOn })
+                    }}
+                    className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60', autoOn ? 'bg-blue' : 'bg-line-strong')}
                   >
-                    <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform', a.auto_quarantine && 'translate-x-5')} />
+                    <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-knob transition-transform', autoOn && 'translate-x-5')} />
                   </button>
+                  {update.isError && <p className="basis-full text-right text-[13px] text-red">{errorText(update.error)}</p>}
                 </div>
                 <div className="flex flex-col gap-2 px-4 py-3">
                   <span>
@@ -166,28 +190,7 @@ export function AutomationPage() {
                   {a.quarantined.length > 0 && (
                     <ul aria-label="Cases in quarantine" className="flex flex-col gap-1.5">
                       {a.quarantined.map((c) => (
-                        <li key={c.number} className="flex flex-wrap items-center gap-2 text-[13px]">
-                          <Link to={`/p/${key}/cases/${c.number}`} className="font-medium hover:underline">
-                            <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
-                              {caseId(key, c.number)}
-                            </span>{' '}
-                            {c.title}
-                          </Link>
-                          <span className="flex-1 text-muted-foreground">
-                            {c.reason} · {ago(c.since)}
-                          </span>
-                          {canManage(me) && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              aria-label={`Take ${caseId(key, c.number)} out of quarantine`}
-                              disabled={quarantine.isPending}
-                              onClick={() => quarantine.mutate({ number: c.number, on: false }, { onSuccess: () => toast.success(`${caseId(key, c.number)} counts again`), onError: (err) => toast.error(errorText(err)) })}
-                            >
-                              Take out
-                            </Button>
-                          )}
-                        </li>
+                        <QuarantineRow key={c.number} projectKey={key} c={c} canManage={canManage(me)} />
                       ))}
                     </ul>
                   )}
@@ -223,7 +226,10 @@ export function AutomationPage() {
 
           <section className="flex flex-col gap-4">
             <div className="flex flex-col gap-1">
-              <h2 className="font-display text-xl font-semibold">{a?.last_run ? 'Playwright is connected' : 'Connect Playwright'}</h2>
+              <h2 className="font-display text-xl font-semibold">
+                {/* Not known until the page loads: a gray bar, never "Connect Playwright" for a project that is connected. */}
+                {!a ? <Bar className="my-2 h-5 w-56" /> : a.last_run ? 'Playwright is connected' : 'Connect Playwright'}
+              </h2>
               <p className="text-[13px] text-muted-foreground">
                 A small reporter sends the results of each Playwright run in CI to testgem. Your CI decides when the tests run.
               </p>
@@ -283,8 +289,9 @@ function ReadyToAutomate({ projectKey }: { projectKey: string }) {
         {canManage(me) && aiOn && (
           <Button
             variant="outline"
-            disabled={r.waiting || r.unrated === 0 || rate.isPending}
-            onClick={() => rate.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => toast.error(errorText(err)) })}
+            loading={rate.isPending}
+            disabled={r.waiting || r.unrated === 0}
+            onClick={() => rate.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => showError(err) })}
           >
             {r.waiting ? 'The AI rates the cases…' : r.unrated === 0 ? 'All manual cases have a rating' : `Rate ${r.unrated} manual ${r.unrated === 1 ? 'case' : 'cases'}`}
           </Button>
@@ -309,6 +316,43 @@ function ReadyToAutomate({ projectKey }: { projectKey: string }) {
         </ul>
       )}
     </section>
+  )
+}
+
+/**
+ * A case in quarantine. Each row has its own request, so only the clicked row shows the spinner. The
+ * message uses the promise, not the callbacks of mutate: the row leaves the list when the page loads again.
+ */
+function QuarantineRow({ projectKey: key, c, canManage }: { projectKey: string; c: Automation['quarantined'][number]; canManage: boolean }) {
+  const quarantine = useQuarantine(key)
+  return (
+    <li className="flex flex-wrap items-center gap-2 text-[13px]">
+      <Link to={`/p/${key}/cases/${c.number}`} className="font-medium hover:underline">
+        <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
+          {caseId(key, c.number)}
+        </span>{' '}
+        {c.title}
+      </Link>
+      <span className="flex-1 text-muted-foreground">
+        {c.reason} · {ago(c.since)}
+      </span>
+      {canManage && (
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Take ${caseId(key, c.number)} out of quarantine`}
+          loading={quarantine.isPending}
+          onClick={() =>
+            quarantine
+              .mutateAsync({ number: c.number, on: false })
+              .then(() => toast.success(`${caseId(key, c.number)} counts again`))
+              .catch((err) => showError(err))
+          }
+        >
+          Take out
+        </Button>
+      )}
+    </li>
   )
 }
 

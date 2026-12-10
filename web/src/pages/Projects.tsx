@@ -1,4 +1,4 @@
-import { FolderKanban, Star } from 'lucide-react'
+import { FolderKanban, Loader2, Star } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -9,6 +9,7 @@ import type { Group, Project } from '@/api/types'
 import { Empty } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
 import { Field } from '@/components/Field'
+import { Bar, Late, SkeletonCount } from '@/components/Loading'
 import { RepoField } from '@/components/GitHubNotice'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
@@ -17,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import { ago, keyStatus, useDebounced } from '@/lib/helpers'
+import { ago, keyStatus, showError, useDebounced } from '@/lib/helpers'
 
 const healthPill: Record<string, [string, string]> = {
   healthy: ['Healthy', 'bg-green-soft text-green'],
@@ -37,13 +38,17 @@ export function Projects() {
   const [newGroup, setNewGroup] = useState(false)
   const [renaming, setRenaming] = useState<Group | null>(null)
   const groupActions = useGroupActions()
-  const star = useStarProject()
   const move = useMoveProject()
   const [sort, setSort] = useState('name')
   // The key of the project that the person drags, and the group that it is over ("none": no group).
   const [dragged, setDragged] = useState<string | null>(null)
   const [over, setOver] = useState<number | 'none' | null>(null)
   const manage = canManage(me)
+  // The page shows the projects when both lists are there: a project shows in its group at once.
+  const loading = projects.isPending || groups.isPending
+  // A project that moves shows in its new group at once, lighter, until the server saved it.
+  const moving = move.isPending ? move.variables : undefined
+  const groupOf = (p: Project) => (moving?.key === p.key ? moving.group : p.group_id)
 
   const all = projects.data ?? []
   const shown = all
@@ -63,22 +68,20 @@ export function Projects() {
   // A group with no projects shows only as a place to drop a project.
   const dropTargets = manage && tab === 'active' && filter === ''
   const sections: { group: Group | null; projects: Project[] }[] = [
-    ...(groups.data ?? []).map((g) => ({ group: g, projects: shown.filter((p) => p.group_id === g.id) })),
-    { group: null, projects: shown.filter((p) => p.group_id === null) },
-  ].filter((s) => s.projects.length > 0 || (dropTargets && (s.group !== null || dragged !== null) && all.length > 0))
+    ...(groups.data ?? []).map((g) => ({ group: g, projects: shown.filter((p) => groupOf(p) === g.id) })),
+    { group: null, projects: shown.filter((p) => groupOf(p) === null) },
+  ].filter((s) => !loading && (s.projects.length > 0 || (dropTargets && (s.group !== null || dragged !== null) && all.length > 0)))
 
   function drop(group: number | null) {
     const p = all.find((x) => x.key === dragged)
     setDragged(null)
     setOver(null)
-    if (!p || p.group_id === group) return
-    move.mutate(
-      { key: p.key, group },
-      {
-        onSuccess: () => toast.success(`Moved ${p.name} to ${group === null ? 'no group' : (groups.data?.find((g) => g.id === group)?.name ?? 'the group')}`),
-        onError: (err) => toast.error(errorText(err)),
-      },
-    )
+    if (!p || p.group_id === group || move.isPending) return
+    // The promise, not the callbacks of mutate: the message shows also when the person left the page.
+    move
+      .mutateAsync({ key: p.key, group })
+      .then(() => toast.success(`Moved ${p.name} to ${group === null ? 'no group' : (groups.data?.find((g) => g.id === group)?.name ?? 'the group')}`))
+      .catch((err) => showError(err))
   }
 
   const activeCount = all.filter((p) => !p.archived).length
@@ -88,9 +91,17 @@ export function Projects() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
           <h1 className="font-display text-[28px] font-semibold tracking-tight">Projects</h1>
-          <p className="text-sm text-muted-foreground">
-            {activeCount} {activeCount === 1 ? 'project' : 'projects'} in {groups.data?.length ?? 0}{' '}
-            {groups.data?.length === 1 ? 'group' : 'groups'}.{manage && activeCount > 0 && (groups.data?.length ?? 0) > 0 && ' Drag a project onto a group to move it.'}
+          <p className="min-h-5 text-sm text-muted-foreground">
+            {loading ? (
+              <Late>
+                <SkeletonCount className="w-40" />
+              </Late>
+            ) : (
+              <>
+                {activeCount} {activeCount === 1 ? 'project' : 'projects'} in {groups.data?.length ?? 0}{' '}
+                {groups.data?.length === 1 ? 'group' : 'groups'}.{manage && activeCount > 0 && (groups.data?.length ?? 0) > 0 && ' Drag a project onto a group to move it.'}
+              </>
+            )}
           </p>
         </div>
         {canManage(me) && (
@@ -137,8 +148,10 @@ export function Projects() {
       </div>
 
       {projects.isError && <p className="text-sm text-red">{errorText(projects.error)}</p>}
+      {groups.isError && !projects.isError && <p className="text-sm text-red">{errorText(groups.error)}</p>}
+      {loading && !projects.isError && !groups.isError && <SkeletonCards />}
 
-      {projects.isSuccess && shown.length === 0 && (
+      {!loading && projects.isSuccess && shown.length === 0 && (
         <Empty icon={<FolderKanban aria-hidden />} title={all.length === 0 ? 'No projects yet' : 'No projects match'}>
           {all.length === 0 ? (
             <>
@@ -187,13 +200,7 @@ export function Projects() {
                 <button type="button" className="hover:text-foreground hover:underline" onClick={() => setRenaming(group)}>
                   Rename
                 </button>
-                <button
-                  type="button"
-                  className="hover:text-red hover:underline"
-                  onClick={() => window.confirm(`Delete the group "${group.name}"? Its ${projects.length} ${projects.length === 1 ? 'project stays' : 'projects stay'}, with no group.`) && groupActions.remove.mutate(group.id)}
-                >
-                  Delete group
-                </button>
+                <DeleteGroup group={group} count={projects.length} />
               </span>
             )}
           </div>
@@ -204,69 +211,18 @@ export function Projects() {
               </p>
             )}
             {projects.map((p) => (
-              <article
+              <ProjectCard
                 key={p.id}
-                aria-label={p.name}
-                draggable={manage && !p.archived}
-                onDragStart={(e) => {
-                  e.dataTransfer.effectAllowed = 'move'
-                  e.dataTransfer.setData('text/plain', p.key)
-                  setDragged(p.key)
-                }}
+                p={p}
+                draggable={manage && !p.archived && !move.isPending}
+                dragged={dragged === p.key}
+                moving={moving?.key === p.key}
+                onDragStart={() => setDragged(p.key)}
                 onDragEnd={() => {
                   setDragged(null)
                   setOver(null)
                 }}
-                className={cn('relative flex flex-col gap-3.5 rounded-xl border bg-card p-[18px] hover:border-line-strong', dragged === p.key && 'opacity-50')}
-              >
-                <div className="flex items-start gap-2">
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    {/* The link covers the card, so a click on the card opens the project. */}
-                    <Link to={`/p/${p.key}`} className="text-[15px] font-semibold after:absolute after:inset-0 after:rounded-xl">
-                      {p.name}
-                    </Link>
-                    <span className="truncate font-mono text-xs text-muted-foreground">
-                      {p.key}
-                      {p.repo_url && ` · ${p.repo_url.replace(/^https?:\/\/(www\.)?github\.com\//, '')}`}
-                    </span>
-                  </div>
-                  {p.card?.health && <Pill className={healthPill[p.card.health][1]}>{healthPill[p.card.health][0]}</Pill>}
-                  <button
-                    type="button"
-                    aria-pressed={p.card?.starred ?? false}
-                    aria-label={p.card?.starred ? `Remove the star from ${p.name}` : `Give ${p.name} a star`}
-                    title={p.card?.starred ? 'Remove the star' : 'Give a star'}
-                    onClick={() => star.mutate({ key: p.key, on: !p.card?.starred }, { onError: (err) => toast.error(errorText(err)) })}
-                    className="relative z-10 -m-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                  >
-                    <Star className={cn('size-4', p.card?.starred && 'fill-star text-star')} aria-hidden />
-                  </button>
-                </div>
-                {p.card?.last_run ? (
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex justify-between gap-2 text-xs text-muted-foreground">
-                      <span className="truncate">Last run · {ago(p.card.last_run.closed_at)}</span>
-                      <span className="shrink-0 font-medium text-foreground">{p.card.last_run.pass_rate}% passed</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-track" aria-hidden>
-                      <div className={cn('h-full rounded-full', p.card.last_run.rule_met ? 'bg-green' : 'bg-red')} style={{ width: `${p.card.last_run.pass_rate}%` }} />
-                    </div>
-                  </div>
-                ) : (
-                  <span className="text-xs text-muted-foreground">No closed run yet</span>
-                )}
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-soft">
-                  <span>
-                    <strong className="font-semibold">{p.case_count}</strong> {p.case_count === 1 ? 'case' : 'cases'}
-                  </span>
-                  <span>
-                    <strong className="font-semibold">{p.card?.automated ?? 0}%</strong> automated
-                  </span>
-                  <span>
-                    <strong className="font-semibold">{p.card?.flaky ?? 0}</strong> flaky
-                  </span>
-                </div>
-              </article>
+              />
             ))}
           </div>
         </section>
@@ -285,6 +241,126 @@ export function Projects() {
         />
       )}
     </div>
+  )
+}
+
+/** The cards of the projects while the page loads: gray bars in the shape of a group and its cards. */
+function SkeletonCards() {
+  return (
+    <Late>
+      <div aria-busy="true" aria-label="Loading the projects" className="flex flex-col gap-3">
+        <div className="flex h-[22.5px] items-center gap-2.5">
+          <Bar className="w-28" />
+          <span className="h-px flex-1 bg-accent" />
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3.5">
+          {[62, 48, 74].map((w) => (
+            <div key={w} className="flex h-[136px] flex-col gap-3.5 rounded-xl border bg-card p-[18px]">
+              <Bar className="h-3" style={{ width: `${w}%` }} />
+              <Bar className="w-16" />
+              <Bar className="mt-auto h-1.5 w-full" />
+              <Bar className="w-1/2" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </Late>
+  )
+}
+
+/**
+ * The card of one project. The star fills at once and goes back with a message when the save fails.
+ * A project that moves to another group shows there at once, lighter, with a small spinner.
+ */
+function ProjectCard(props: { p: Project; draggable: boolean; dragged: boolean; moving: boolean; onDragStart: () => void; onDragEnd: () => void }) {
+  const { p } = props
+  const star = useStarProject()
+  // The new state shows while the server saves it; a failed save shows the old state again.
+  const starred = star.isPending && star.variables ? star.variables.on : (p.card?.starred ?? false)
+  return (
+    <article
+      aria-label={p.name}
+      aria-busy={props.moving || undefined}
+      draggable={props.draggable}
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', p.key)
+        props.onDragStart()
+      }}
+      onDragEnd={props.onDragEnd}
+      className={cn('relative flex flex-col gap-3.5 rounded-xl border bg-card p-[18px] hover:border-line-strong', (props.dragged || props.moving) && 'opacity-50')}
+    >
+      <div className="flex items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          {/* The link covers the card, so a click on the card opens the project. */}
+          <Link to={`/p/${p.key}`} className="text-[15px] font-semibold after:absolute after:inset-0 after:rounded-xl">
+            {p.name}
+          </Link>
+          <span className="truncate font-mono text-xs text-muted-foreground">
+            {p.key}
+            {p.repo_url && ` · ${p.repo_url.replace(/^https?:\/\/(www\.)?github\.com\//, '')}`}
+          </span>
+        </div>
+        {props.moving && <Loader2 role="status" aria-label={`Moving ${p.name}`} className="mt-1 size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />}
+        {p.card?.health && <Pill className={healthPill[p.card.health][1]}>{healthPill[p.card.health][0]}</Pill>}
+        <button
+          type="button"
+          aria-pressed={starred}
+          aria-label={starred ? `Remove the star from ${p.name}` : `Give ${p.name} a star`}
+          title={starred ? 'Remove the star' : 'Give a star'}
+          onClick={() => star.mutate({ key: p.key, on: !starred }, { onError: (err) => showError(err) })}
+          className="relative z-10 -m-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <Star className={cn('size-4', starred && 'fill-star text-star')} aria-hidden />
+        </button>
+      </div>
+      {p.card?.last_run ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+            <span className="truncate">Last run · {ago(p.card.last_run.closed_at)}</span>
+            <span className="shrink-0 font-medium text-foreground">{p.card.last_run.pass_rate}% passed</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-track" aria-hidden>
+            <div className={cn('h-full rounded-full', p.card.last_run.rule_met ? 'bg-green' : 'bg-red')} style={{ width: `${p.card.last_run.pass_rate}%` }} />
+          </div>
+        </div>
+      ) : (
+        <span className="text-xs text-muted-foreground">No closed run yet</span>
+      )}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-soft">
+        <span>
+          <strong className="font-semibold">{p.case_count}</strong> {p.case_count === 1 ? 'case' : 'cases'}
+        </span>
+        <span>
+          <strong className="font-semibold">{p.card?.automated ?? 0}%</strong> automated
+        </span>
+        <span>
+          <strong className="font-semibold">{p.card?.flaky ?? 0}</strong> flaky
+        </span>
+      </div>
+    </article>
+  )
+}
+
+/** "Delete group" of the heading of a group: a spinner in its place while the server deletes the group. */
+function DeleteGroup({ group, count }: { group: Group; count: number }) {
+  const { remove } = useGroupActions()
+  const busy = remove.isPending
+  return (
+    <button
+      type="button"
+      aria-busy={busy || undefined}
+      className={cn('relative hover:text-red hover:underline', busy && 'cursor-default hover:no-underline')}
+      onClick={() => {
+        if (busy) return
+        if (!window.confirm(`Delete the group "${group.name}"? Its ${count} ${count === 1 ? 'project stays' : 'projects stay'}, with no group.`)) return
+        // The promise, not the callbacks of mutate: the heading is gone when the delete is done.
+        remove.mutateAsync(group.id).catch((err) => showError(err))
+      }}
+    >
+      <span className={cn(busy && 'text-transparent')}>Delete group</span>
+      {busy && <Loader2 aria-hidden className="absolute inset-0 m-auto size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" />}
+    </button>
   )
 }
 
@@ -392,7 +468,7 @@ function NewProjectDialog({ groups, onClose }: { groups: Group[]; onClose: () =>
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!status.ok || name.trim() === '' || create.isPending}>
+            <Button type="submit" loading={create.isPending} disabled={!status.ok || name.trim() === ''}>
               Create project
             </Button>
           </DialogFooter>
@@ -443,7 +519,7 @@ function NewGroupDialog({ onClose }: { onClose: () => void }) {
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={name.trim() === '' || create.isPending}>
+            <Button type="submit" loading={create.isPending} disabled={name.trim() === ''}>
               Create group
             </Button>
           </DialogFooter>

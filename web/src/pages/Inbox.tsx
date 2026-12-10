@@ -9,9 +9,10 @@ import type { Suggestion } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
 import { EditFirstDialog } from '@/components/EditFirstDialog'
+import { Bar, Late, Reloading, SkeletonCount } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { ago } from '@/lib/helpers'
+import { ago, showError } from '@/lib/helpers'
 
 const kinds: [string, string, string][] = [
   ['draft', 'Case drafts', 'Case draft'],
@@ -22,6 +23,9 @@ const kinds: [string, string, string][] = [
   ['drift', 'Test code', 'Test code'],
 ]
 const kindName = Object.fromEntries(kinds.map(([k, , one]) => [k, one]))
+
+/** True when the time is still to come. */
+const isFuture = (at: string) => new Date(at) > new Date()
 
 const statusText: Record<string, string> = {
   accepted: 'Accepted',
@@ -38,28 +42,17 @@ export function InboxPage() {
   const [show, setShow] = useState<'' | 'done'>('')
   const [kind, setKind] = useState('all')
   const inbox = useInbox(key, show)
-  const decide = useDecide(key)
   const [editing, setEditing] = useState<Suggestion | null>(null)
-  const seen = useMarkSeen(key)
 
   const all = inbox.data?.items ?? []
   const items = all.filter((i) => kind === 'all' || i.kind === kind)
   const waiting = Object.values(inbox.data?.counts ?? {}).reduce((a, b) => a + b, 0)
-  const oldest = show === '' && all.length > 0 ? all[all.length - 1].created_at : null
+  // While a new tab loads, the old cards stay: the oldest of them is not the oldest of the new tab.
+  const oldest = show === '' && !inbox.isPlaceholderData && all.length > 0 ? all[all.length - 1].created_at : null
 
   // A tester decides drafts of new cases and labels. The others change existing cases.
   // What counts is what the accept does: a draft for a Playwright test with no case has the kind "drift".
   const mayDecide = (s: Suggestion) => canManage(me) || (canWrite(me) && ['case', 'label'].includes(s.type))
-
-  function act(s: Suggestion, action: 'accept' | 'reject' | 'undo') {
-    decide.mutate(
-      { id: s.id, action },
-      {
-        onSuccess: () => toast.success({ accept: 'Accepted', reject: 'Rejected', undo: 'Undone' }[action] + ': ' + s.title),
-        onError: (err) => toast.error(errorText(err)),
-      },
-    )
-  }
 
   return (
     <>
@@ -75,7 +68,7 @@ export function InboxPage() {
         <div className="flex flex-col gap-1">
           <h1 className="font-display text-[26px] font-semibold tracking-tight">AI inbox</h1>
           <p className="text-sm text-muted-foreground">
-            {waiting} waiting
+            {inbox.data === undefined ? <SkeletonCount /> : waiting} waiting
             {oldest && ` · oldest is from ${ago(oldest)}`}
             {inbox.data && inbox.data.auto_today > 0 && ` · ${inbox.data.auto_today} accepted automatically today`}
           </p>
@@ -133,7 +126,25 @@ export function InboxPage() {
           </div>
         )}
 
-        {inbox.isSuccess && items.length === 0 && (
+        {inbox.isPending && (
+          <Late>
+            <ul aria-busy="true" aria-label="Loading the proposals" className="flex flex-col gap-4">
+              {[48, 62, 40].map((w, i) => (
+                <li key={i} className="flex flex-col gap-3.5 rounded-xl border p-4 sm:p-5">
+                  <Bar className="w-24" />
+                  <Bar className="h-3.5" style={{ width: `${w}%` }} />
+                  <Bar className="w-[70%]" />
+                  <span className="flex justify-end gap-2">
+                    <Bar className="h-8 w-20 rounded-md" />
+                    <Bar className="h-8 w-20 rounded-md" />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Late>
+        )}
+
+        {inbox.isSuccess && !inbox.isPlaceholderData && items.length === 0 && (
           <Empty icon={<InboxIcon aria-hidden />} title="Nothing waiting here.">
             {status.data?.state === 'off' ? (
               <p>The AI is off. {me.role === 'admin' ? <Link className="text-blue hover:underline" to="/admin/ai">Add an AI key</Link> : 'An admin can add an AI key in Admin › AI.'}</p>
@@ -143,116 +154,142 @@ export function InboxPage() {
           </Empty>
         )}
 
-        <ul className="flex flex-col gap-4">
-          {items.map((s) => (
-            <li key={s.id} className="flex flex-col gap-3 rounded-xl border p-4 sm:p-5">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <Pill className="bg-blue-soft text-blue-dark">{kindName[s.kind]}</Pill>
-                {s.confidence !== null && <Pill className="bg-accent text-ink-soft">{s.confidence}% sure</Pill>}
-                {s.status !== 'pending' && (
-                  <Pill className={s.status === 'rejected' || s.status === 'undone' ? 'bg-accent text-ink-soft' : 'bg-green-soft text-green'}>{statusText[s.status]}</Pill>
-                )}
-                <span>
-                  {s.source_url ? (
-                    <a href={s.source_url} target="_blank" rel="noreferrer" className="text-blue hover:underline">
-                      {s.source}
-                    </a>
-                  ) : (
-                    s.source
-                  )}
-                  {' · '}
-                  {ago(s.created_at)}
-                  {s.model && ` · ${s.model}`}
-                </span>
-              </div>
-              <h2 className="text-base font-semibold">{s.title}</h2>
-              {s.why && (
-                <p className="flex gap-2 text-[13px] text-ink-soft">
-                  <Sparkles className="mt-0.5 size-3.5 shrink-0 text-blue-dark" aria-hidden />
-                  {s.why}
-                </p>
-              )}
-              {s.change.length > 0 && (
-                <div className="overflow-x-auto rounded-lg border bg-surface-soft py-2 text-[13px]">
-                  {s.change.map((line, i) => (
-                    <div
-                      key={i}
-                      className={cn('flex gap-2 px-3 py-0.5', line.op === 'add' && 'bg-green-soft text-green', line.op === 'del' && 'bg-red-soft text-red', line.op === 'ctx' && 'font-medium text-muted-foreground')}
-                    >
-                      <span aria-hidden className="w-3 shrink-0 font-mono">
-                        {line.op === 'add' ? '+' : line.op === 'del' ? '−' : ''}
-                      </span>
-                      <span className="sr-only">{line.op === 'add' ? 'Added: ' : line.op === 'del' ? 'Removed: ' : ''}</span>
-                      <span className="break-words">{line.text}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {s.notice ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="flex-[1_1_240px] text-[13px] text-muted-foreground">A rule accepted this change {s.decided_at && ago(s.decided_at)}. It is done. You can undo it for 7 days.</span>
-                  {mayDecide(s) && (
-                    <>
-                      <Button variant="outline" size="sm" disabled={decide.isPending} onClick={() => act(s, 'undo')}>
-                        Undo
-                      </Button>
-                      <Button size="sm" disabled={seen.isPending} onClick={() => seen.mutate(s.id)}>
-                        Mark as seen
-                      </Button>
-                    </>
-                  )}
-                </div>
-              ) : s.status === 'pending' ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="flex-[1_1_240px] text-[13px] text-muted-foreground">{s.after}</span>
-                  {mayDecide(s) ? (
-                    <>
-                      <Button variant="outline" size="sm" disabled={decide.isPending} onClick={() => act(s, 'reject')}>
-                        Reject
-                      </Button>
-                      {s.case_number !== null && s.type === 'case' && (
-                        <Button asChild variant="outline" size="sm">
-                          <Link to={`/p/${key}/cases/${s.case_number}`}>Edit first</Link>
-                        </Button>
-                      )}
-                      {s.editable && (
-                        <Button variant="outline" size="sm" aria-label={`Edit first: ${s.title}`} onClick={() => setEditing(s)}>
-                          Edit first
-                        </Button>
-                      )}
-                      {s.run_number !== null && (
-                        <Button asChild variant="outline" size="sm">
-                          <Link to={`/p/${key}/runs/${s.run_number}`}>Open run</Link>
-                        </Button>
-                      )}
-                      <Button size="sm" disabled={decide.isPending} onClick={() => act(s, 'accept')}>
-                        {s.accept_label}
-                      </Button>
-                    </>
-                  ) : (
-                    <span className="text-[13px] text-muted-foreground">A lead or an admin decides this kind.</span>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-                  <span className="flex-1">
-                    {statusText[s.status]}
-                    {s.decided_by ? ` by ${s.decided_by.name}` : s.status === 'auto_accepted' ? ' by a rule' : ''}
-                    {s.decided_at && `, ${ago(s.decided_at)}`}
-                  </span>
-                  {(s.status === 'accepted' || s.status === 'auto_accepted') && s.undo_until && new Date(s.undo_until) > new Date() && s.kind !== 'dup' && mayDecide(s) && (
-                    <Button variant="outline" size="sm" disabled={decide.isPending} onClick={() => act(s, 'undo')}>
-                      Undo
-                    </Button>
-                  )}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+        <Reloading busy={inbox.isPlaceholderData}>
+          <ul className="flex flex-col gap-4">
+            {items.map((s) => (
+              <Card key={s.id} projectKey={key} s={s} mayDecide={mayDecide(s)} onEdit={() => setEditing(s)} />
+            ))}
+          </ul>
+        </Reloading>
       </div>
       {editing?.editable && <EditFirstDialog projectKey={key} suggestion={editing} start={editing.editable} onClose={() => setEditing(null)} />}
     </>
+  )
+}
+
+/**
+ * One proposal. Each card has its own requests, so only the clicked button shows the spinner. The other
+ * decisions on the same card are off while it runs: two decisions on one proposal would conflict.
+ */
+function Card({ projectKey: key, s, mayDecide, onEdit }: { projectKey: string; s: Suggestion; mayDecide: boolean; onEdit: () => void }) {
+  const decide = useDecide(key)
+  const seen = useMarkSeen(key)
+  const running = decide.isPending || seen.isPending
+  // The promise, not the callbacks of mutate: a decided card leaves the list, and the callbacks of a part that is gone do not run.
+  const act = (action: 'accept' | 'reject' | 'undo') =>
+    decide
+      .mutateAsync({ id: s.id, action })
+      .then(() => toast.success({ accept: 'Accepted', reject: 'Rejected', undo: 'Undone' }[action] + ': ' + s.title))
+      .catch((err) => showError(err))
+  const busy = (action: 'accept' | 'reject' | 'undo') => {
+    const mine = decide.isPending && decide.variables?.action === action
+    return { loading: mine, disabled: running && !mine, onClick: () => void act(action) }
+  }
+  const markSeen = () => void seen.mutateAsync(s.id).catch((err) => showError(err))
+  return (
+    <li className="flex flex-col gap-3 rounded-xl border p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <Pill className="bg-blue-soft text-blue-dark">{kindName[s.kind]}</Pill>
+        {s.confidence !== null && <Pill className="bg-accent text-ink-soft">{s.confidence}% sure</Pill>}
+        {s.status !== 'pending' && (
+          <Pill className={s.status === 'rejected' || s.status === 'undone' ? 'bg-accent text-ink-soft' : 'bg-green-soft text-green'}>{statusText[s.status]}</Pill>
+        )}
+        <span>
+          {s.source_url ? (
+            <a href={s.source_url} target="_blank" rel="noreferrer" className="text-blue hover:underline">
+              {s.source}
+            </a>
+          ) : (
+            s.source
+          )}
+          {' · '}
+          {ago(s.created_at)}
+          {s.model && ` · ${s.model}`}
+        </span>
+      </div>
+      <h2 className="text-base font-semibold">{s.title}</h2>
+      {s.why && (
+        <p className="flex gap-2 text-[13px] text-ink-soft">
+          <Sparkles className="mt-0.5 size-3.5 shrink-0 text-blue-dark" aria-hidden />
+          {s.why}
+        </p>
+      )}
+      {s.change.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border bg-surface-soft py-2 text-[13px]">
+          {s.change.map((line, i) => (
+            <div
+              key={i}
+              className={cn('flex gap-2 px-3 py-0.5', line.op === 'add' && 'bg-green-soft text-green', line.op === 'del' && 'bg-red-soft text-red', line.op === 'ctx' && 'font-medium text-muted-foreground')}
+            >
+              <span aria-hidden className="w-3 shrink-0 font-mono">
+                {line.op === 'add' ? '+' : line.op === 'del' ? '−' : ''}
+              </span>
+              <span className="sr-only">{line.op === 'add' ? 'Added: ' : line.op === 'del' ? 'Removed: ' : ''}</span>
+              <span className="break-words">{line.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {s.notice ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex-[1_1_240px] text-[13px] text-muted-foreground">A rule accepted this change {s.decided_at && ago(s.decided_at)}. It is done. You can undo it for 7 days.</span>
+          {mayDecide && (
+            <>
+              <Button variant="outline" size="sm" {...busy('undo')}>
+                Undo
+              </Button>
+              <Button size="sm" loading={seen.isPending} disabled={decide.isPending} onClick={markSeen}>
+                Mark as seen
+              </Button>
+            </>
+          )}
+        </div>
+      ) : s.status === 'pending' ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex-[1_1_240px] text-[13px] text-muted-foreground">{s.after}</span>
+          {mayDecide ? (
+            <>
+              <Button variant="outline" size="sm" {...busy('reject')}>
+                Reject
+              </Button>
+              {s.case_number !== null && s.type === 'case' && (
+                <Button asChild variant="outline" size="sm">
+                  <Link to={`/p/${key}/cases/${s.case_number}`}>Edit first</Link>
+                </Button>
+              )}
+              {s.editable && (
+                <Button variant="outline" size="sm" aria-label={`Edit first: ${s.title}`} onClick={onEdit}>
+                  Edit first
+                </Button>
+              )}
+              {s.run_number !== null && (
+                <Button asChild variant="outline" size="sm">
+                  <Link to={`/p/${key}/runs/${s.run_number}`}>Open run</Link>
+                </Button>
+              )}
+              <Button size="sm" {...busy('accept')}>
+                {s.accept_label}
+              </Button>
+            </>
+          ) : (
+            <span className="text-[13px] text-muted-foreground">A lead or an admin decides this kind.</span>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+          <span className="flex-1">
+            {statusText[s.status]}
+            {s.decided_by ? ` by ${s.decided_by.name}` : s.status === 'auto_accepted' ? ' by a rule' : ''}
+            {s.decided_at && `, ${ago(s.decided_at)}`}
+          </span>
+          {(s.status === 'accepted' || s.status === 'auto_accepted') && s.undo_until && isFuture(s.undo_until) && s.kind !== 'dup' && mayDecide && (
+            <Button variant="outline" size="sm" {...busy('undo')}>
+              Undo
+            </Button>
+          )}
+        </div>
+      )}
+    </li>
   )
 }

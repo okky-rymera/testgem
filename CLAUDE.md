@@ -23,6 +23,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 15. GitHub connection state (2026-12-09): the screens warn before a sync when GitHub is not connected, when GitHub refused the token, or when the token cannot see the repository of a project. The owner approved the design (canvas version 149), and it is built.
 16. A shared step in the compare (2026-12-09): the compare of a case with its test counts a shared step as one step, its title. The owner approved the design (canvas version 155), and it is built.
 17. A shared step as a precondition (2026-12-10): "Add a shared step" next to "Add a precondition", in a case and in a folder; the line shows the current title of the shared step as a link. The owner approved the design (canvas version 167), and it is built.
+18. Loading and busy states (2026-12-10): each click that sends a request shows a spinner or "Saving…" on its control, each load shows gray bars after 0.3 s, a line at the top of the page shows each other wait, and each failure shows a message. The owner approved the design (canvas version 168), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
@@ -196,7 +197,7 @@ These rules affect the data model across many screens.
 The detailed decisions of each build are in `docs/decisions/`, word for word as they were in this file until 2026-12-10. Claude Code does not load them at the start of a session. Before you change an area, read its file. Each heading says if the owner confirmed the decisions or did not review them.
 
 - `general.md`: the code review of 2026-11-30, the design gaps, and the general build log (cases, runs, data sets, projects, members, AI tasks, Admin, help, quarantine, the sample project).
-- `screens.md`: the design sync of 2026-12-02 (the folder heading, the shared step pages), the page width, the side lists.
+- `screens.md`: the design sync of 2026-12-02 (the folder heading, the shared step pages), the page width, the side lists, the loading and busy states.
 - `mcp.md`: the MCP server, secret values over MCP, screenshots over MCP (upload links).
 - `preconditions.md`: the preconditions of cases and folders, and their marks in a run.
 - `test-code.md`: the test code sync, the compare of code steps with case steps, the Gherkin Background, the Automation tab, a shared step in the compare, the rules for expected results.
@@ -227,4 +228,5 @@ These rules are in the decision logs too. They apply to each new change.
 - Use the date helpers of `helpers.ts` for each date that a screen shows (`general.md`).
 - When a behavior changes, change its help page in the same change (`general.md`).
 - A part of a screen that can leave the page when its request is done uses `mutateAsync().then(…)` for its message (`general.md`).
+- Each control that sends a request shows that it waits (`Button loading`, `SaveStatus`, or a spinner in the control), and each load shows gray bars from `components/Loading.tsx`, never a blank area or an empty text (`screens.md`).
 - A change that ends after a wait changes the newest draft with a function (`applyChange`), never a copy of the list from the click (`general.md`).

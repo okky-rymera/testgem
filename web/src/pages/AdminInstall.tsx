@@ -3,11 +3,12 @@ import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { useAllTokens, useInstall, useInstallActions, useUsers } from '@/api/hooks'
-import type { InstallSettings } from '@/api/types'
+import type { InstallSettings, MemberToken, User } from '@/api/types'
 import { Field } from '@/components/Field'
+import { SkeletonLines, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ago } from '@/lib/helpers'
+import { ago, showError } from '@/lib/helpers'
 
 function Card({ title, text, children }: { title: string; text?: string; children: React.ReactNode }) {
   return (
@@ -25,10 +26,15 @@ function Card({ title, text, children }: { title: string; text?: string; childre
 export function GeneralPanel() {
   const install = useInstall()
   if (install.isError) return <p className="p-6 text-sm text-red">{errorText(install.error)}</p>
-  if (!install.data) return null
   return (
     <div className="flex max-w-2xl flex-col gap-5 px-6 py-6 sm:px-9">
-      <NameForm key={install.data.name} saved={install.data} />
+      {install.data ? (
+        <NameForm key={install.data.name} saved={install.data} />
+      ) : (
+        <Card title="Name of this install">
+          <SkeletonLines lines={2} label="Loading the settings" />
+        </Card>
+      )}
     </div>
   )
 }
@@ -41,7 +47,7 @@ function NameForm({ saved }: { saved: InstallSettings }) {
     update
       .mutateAsync({ name })
       .then(() => toast.success('Saved the name'))
-      .catch((err) => toast.error(errorText(err)))
+      .catch((err) => showError(err))
   }
   return (
     <Card title="Name of this install" text="The name of your team or company. It shows in the menu and in the tab of the browser. With no name, they show “testgem”.">
@@ -49,7 +55,7 @@ function NameForm({ saved }: { saved: InstallSettings }) {
         <Field id="iname" label="Name">
           <Input id="iname" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="Acme QA" className="w-72" />
         </Field>
-        <Button type="submit" disabled={update.isPending || name.trim() === saved.name}>
+        <Button type="submit" loading={update.isPending} disabled={name.trim() === saved.name}>
           Save name
         </Button>
       </form>
@@ -61,10 +67,15 @@ function NameForm({ saved }: { saved: InstallSettings }) {
 export function SecurityPanel() {
   const install = useInstall()
   if (install.isError) return <p className="p-6 text-sm text-red">{errorText(install.error)}</p>
-  if (!install.data) return null
   return (
     <div className="flex max-w-3xl flex-col gap-5 px-6 py-6 sm:px-9">
-      <RulesForm key={`${install.data.min_password}-${install.data.session_days}`} saved={install.data} />
+      {install.data ? (
+        <RulesForm key={`${install.data.min_password}-${install.data.session_days}`} saved={install.data} />
+      ) : (
+        <Card title="Passwords and sign-in">
+          <SkeletonLines lines={3} label="Loading the sign-in rules" />
+        </Card>
+      )}
       <SignIns />
       <Tokens />
     </div>
@@ -81,7 +92,7 @@ function RulesForm({ saved }: { saved: InstallSettings }) {
     update
       .mutateAsync({ min_password: Number(min), session_days: Number(days) })
       .then(() => toast.success('Saved the sign-in rules'))
-      .catch((err) => toast.error(errorText(err)))
+      .catch((err) => showError(err))
   }
   return (
     <Card title="Passwords and sign-in" text="testgem sends no email. An admin sets a new password for a member who forgot it, in Admin › Members.">
@@ -95,7 +106,7 @@ function RulesForm({ saved }: { saved: InstallSettings }) {
           </Field>
         </div>
         <div>
-          <Button type="submit" disabled={!dirty || update.isPending}>
+          <Button type="submit" loading={update.isPending} disabled={!dirty}>
             Save rules
           </Button>
         </div>
@@ -106,47 +117,64 @@ function RulesForm({ saved }: { saved: InstallSettings }) {
 
 function SignIns() {
   const users = useUsers()
-  const { signOut } = useInstallActions()
   return (
     <Card title="Sign-ins of members" text="Sign a member out on all devices, for example after a lost laptop. The member signs in again with the password. The API tokens of the member stay: delete them below.">
-      <ul aria-label="Members" className="flex flex-col divide-y">
-        {users.data?.map((u) => (
-          <li key={u.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="font-medium">{u.name}</span>
-              <span className="text-xs text-muted-foreground">
-                {u.email}
-                {u.disabled && ' · account is off'}
-              </span>
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`Sign ${u.name} out on all devices`}
-              disabled={signOut.isPending}
-              onClick={() => {
-                if (!confirm(`Sign ${u.name} out on all devices?`)) return
-                signOut.mutate(u.id, {
-                  onSuccess: (r) => toast.success(r.sessions === 0 ? `${u.name} was not signed in` : `Ended ${r.sessions} ${r.sessions === 1 ? 'sign-in' : 'sign-ins'} of ${u.name}`),
-                  onError: (err) => toast.error(errorText(err)),
-                })
-              }}
-            >
-              Sign out on all devices
-            </Button>
-          </li>
-        ))}
-      </ul>
+      {users.isError && <p className="text-[13px] text-red">{errorText(users.error)}</p>}
+      {users.isPending && <SkeletonLines lines={3} label="Loading the members" />}
+      {users.data && (
+        <ul aria-label="Members" className="flex flex-col divide-y">
+          {users.data.map((u) => (
+            <SignInRow key={u.id} user={u} />
+          ))}
+        </ul>
+      )}
     </Card>
+  )
+}
+
+/** One member, with its own request for "Sign out on all devices": only the clicked row shows a wait. */
+function SignInRow({ user: u }: { user: User }) {
+  const { signOut } = useInstallActions()
+  return (
+    <li className="flex flex-wrap items-center gap-3 py-2 text-sm">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="font-medium">{u.name}</span>
+        <span className="text-xs text-muted-foreground">
+          {u.email}
+          {u.disabled && ' · account is off'}
+        </span>
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={`Sign ${u.name} out on all devices`}
+        loading={signOut.isPending}
+        onClick={() => {
+          if (!confirm(`Sign ${u.name} out on all devices?`)) return
+          signOut
+            .mutateAsync(u.id)
+            .then((r) => toast.success(r.sessions === 0 ? `${u.name} was not signed in` : `Ended ${r.sessions} ${r.sessions === 1 ? 'sign-in' : 'sign-ins'} of ${u.name}`))
+            .catch((err) => showError(err))
+        }}
+      >
+        Sign out on all devices
+      </Button>
+    </li>
   )
 }
 
 function Tokens() {
   const tokens = useAllTokens()
-  const { removeToken } = useInstallActions()
   return (
     <Card title="API tokens of all members" text="A token acts as its member. testgem never shows a token again: this list has its name and its last 4 characters.">
       {tokens.isError && <p className="text-[13px] text-red">{errorText(tokens.error)}</p>}
+      {tokens.isPending && (
+        <table className="w-full border-collapse text-[13px]">
+          <tbody>
+            <SkeletonRows columns={4} rows={3} label="Loading the API tokens" rowClass={tokenRow} />
+          </tbody>
+        </table>
+      )}
       {tokens.data?.length === 0 && <p className="text-[13px] text-muted-foreground">No member has an API token.</p>}
       {tokens.data && tokens.data.length > 0 && (
         <div className="overflow-x-auto">
@@ -162,36 +190,50 @@ function Tokens() {
             </thead>
             <tbody>
               {tokens.data.map((t) => (
-                <tr key={t.id} className="border-b border-line-soft last:border-b-0 [&>td]:py-2 [&>td]:pr-3">
-                  <td>
-                    <span className="font-medium">{t.name}</span> <span className="font-mono text-xs text-muted-foreground">tgm_…{t.hint}</span>
-                  </td>
-                  <td>
-                    {t.member.name}
-                    {t.member_disabled && <span className="text-muted-foreground"> (account is off)</span>}
-                  </td>
-                  <td className="text-muted-foreground">{t.last_used_at ? ago(t.last_used_at) : 'Never'}</td>
-                  <td className="text-muted-foreground">{ago(t.created_at)}</td>
-                  <td className="text-right">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-label={`Delete the token ${t.name} of ${t.member.name}`}
-                      disabled={removeToken.isPending}
-                      onClick={() => {
-                        if (!confirm(`Delete the token "${t.name}" of ${t.member.name}? A program that uses it stops to work.`)) return
-                        removeToken.mutate(t.id, { onSuccess: () => toast.success('Deleted the token'), onError: (err) => toast.error(errorText(err)) })
-                      }}
-                    >
-                      Delete
-                    </Button>
-                  </td>
-                </tr>
+                <TokenRow key={t.id} token={t} />
               ))}
             </tbody>
           </table>
         </div>
       )}
     </Card>
+  )
+}
+
+const tokenRow = 'border-b border-line-soft last:border-b-0 [&>td]:py-2 [&>td]:pr-3'
+
+/** One API token, with its own request for "Delete": only the clicked row shows a wait. */
+function TokenRow({ token: t }: { token: MemberToken }) {
+  const { removeToken } = useInstallActions()
+  return (
+    <tr className={tokenRow}>
+      <td>
+        <span className="font-medium">{t.name}</span> <span className="font-mono text-xs text-muted-foreground">tgm_…{t.hint}</span>
+      </td>
+      <td>
+        {t.member.name}
+        {t.member_disabled && <span className="text-muted-foreground"> (account is off)</span>}
+      </td>
+      <td className="text-muted-foreground">{t.last_used_at ? ago(t.last_used_at) : 'Never'}</td>
+      <td className="text-muted-foreground">{ago(t.created_at)}</td>
+      <td className="text-right">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Delete the token ${t.name} of ${t.member.name}`}
+          loading={removeToken.isPending}
+          onClick={() => {
+            if (!confirm(`Delete the token "${t.name}" of ${t.member.name}? A program that uses it stops to work.`)) return
+            // The promise, not the callbacks of mutate: the row is gone when the delete is done.
+            removeToken
+              .mutateAsync(t.id)
+              .then(() => toast.success('Deleted the token'))
+              .catch((err) => showError(err))
+          }}
+        >
+          Delete
+        </Button>
+      </td>
+    </tr>
   )
 }

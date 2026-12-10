@@ -1,3 +1,4 @@
+import { useMutationState } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Image as ImageIcon, ImagePlus, Loader2, RotateCw, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 
@@ -185,15 +186,27 @@ export function CompareImagesDialog(props: { title: string; old: StepImage | nul
   )
 }
 
-/** A thumbnail of a screenshot that a tester added in a run, with Remove on hover, on focus and on a touch screen. */
+/** True while the page of the run removes this file (DELETE /attachments/{id}): the variable of that request is the id of the file. */
+function useRemoving(id: string | undefined) {
+  return useMutationState({ filters: { status: 'pending', mutationKey: ['attachment-remove'] }, select: (m) => m.state.variables }).some((v) => id !== undefined && v === id)
+}
+
+/**
+ * A thumbnail of a screenshot that a tester added in a run, with Remove on hover, on focus and on a touch screen.
+ * While its remove runs, the thumbnail is lighter and its Remove button shows a spinner.
+ */
 function Thumb(props: { file: Attachment; label: string; onOpen: () => void; onRemove?: () => void }) {
+  const removing = useRemoving(props.file.id)
   return (
-    <span className="group relative block h-[60px] w-24 shrink-0">
+    <span className="group relative block h-[60px] w-24 shrink-0" aria-busy={removing || undefined}>
       <button
         type="button"
         aria-label={`Open the screenshot ${props.label} at full size`}
         onClick={props.onOpen}
-        className="block size-full cursor-zoom-in overflow-hidden rounded-lg border bg-card focus-visible:outline-2 focus-visible:outline-ring/60"
+        className={cn(
+          'block size-full cursor-zoom-in overflow-hidden rounded-lg border bg-card focus-visible:outline-2 focus-visible:outline-ring/60',
+          removing && 'opacity-55',
+        )}
       >
         <img src={`/api/attachments/${props.file.id}`} alt="" loading="lazy" className="size-full object-cover" />
       </button>
@@ -202,10 +215,15 @@ function Thumb(props: { file: Attachment; label: string; onOpen: () => void; onR
           type="button"
           aria-label={`Remove the screenshot ${props.label}`}
           title="Remove"
-          onClick={props.onRemove}
-          className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-md border bg-card text-muted-foreground opacity-0 shadow-sm group-hover:opacity-100 group-focus-within:opacity-100 hover:text-red focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [&_svg]:size-[13px]"
+          onClick={() => {
+            if (!removing) props.onRemove?.()
+          }}
+          className={cn(
+            'absolute top-1 right-1 flex size-6 items-center justify-center rounded-md border bg-card text-muted-foreground opacity-0 shadow-sm group-hover:opacity-100 group-focus-within:opacity-100 hover:text-red focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [&_svg]:size-[13px]',
+            removing && 'opacity-100',
+          )}
         >
-          <Trash2 aria-hidden />
+          {removing ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Trash2 aria-hidden />}
         </button>
       )}
     </span>
@@ -308,6 +326,7 @@ export function RunShotDialog(props: {
     return () => window.removeEventListener('keydown', key)
   }, [count])
   const both = props.expectedImage !== null && file !== null
+  const removing = useRemoving(file?.id)
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent className={both ? 'sm:max-w-5xl' : 'sm:max-w-3xl'}>
@@ -368,6 +387,7 @@ export function RunShotDialog(props: {
               type="button"
               variant="outline"
               size="sm"
+              loading={removing}
               onClick={() => {
                 if (!props.onRemove?.(file)) return
                 if (count <= 1) props.onClose()

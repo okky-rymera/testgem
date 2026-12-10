@@ -320,6 +320,8 @@ test('the Automation page lists the CI pipelines, and a flaky case goes into qua
   await expect(auto).toHaveAttribute('aria-checked', 'false')
   await auto.click()
   await expect(auto).toHaveAttribute('aria-checked', 'true')
+  // The switch moves at once; the report waits until the server saved it.
+  await expect(policy.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
   await report('passed')
   await page.reload()
   await expect(inQuarantine.getByRole('listitem')).toContainText('Flaky in its last 10 runs (automatic)')

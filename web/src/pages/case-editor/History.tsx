@@ -1,5 +1,5 @@
 import { CircleAlert, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -8,9 +8,9 @@ import { useCaseFolderChanges, useCaseSharedChanges, useCaseVersions, useRestore
 import type { FieldChange, FolderChange, SharedChange, Version } from '@/api/types'
 import { Avatar, Pill } from '@/components/case-bits'
 import { CompareImagesDialog, OpenImageButton } from '@/components/StepImages'
+import { SkeletonList } from '@/components/Loading'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { ago, daysLeft, formatDateTime, stepImageURL } from '@/lib/helpers'
+import { ago, daysLeft, formatDateTime, showError, stepImageURL } from '@/lib/helpers'
 
 const sourceName: Record<string, string> = {
   edit: 'Edit',
@@ -50,12 +50,33 @@ export function History(props: { projectKey: string; number: number; canRestore:
   // "v3" for a version, "s2.4" for version 4 of the shared step S2.
   const [open, setOpen] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Version | null>(null)
+  // True while the restore dialog is open. After a Cancel, an error of the restore shows as a message.
+  const dialogOpen = useRef(false)
+  useEffect(() => {
+    dialogOpen.current = confirm !== null
+  }, [confirm])
 
-  if (versions.isPending) return <p className="text-sm text-muted-foreground">Loading…</p>
   if (versions.isError) return <p className="text-sm text-red">{errorText(versions.error)}</p>
+  // The list waits for the changes of shared steps and folders too, so no line jumps in after it shows.
+  const loading = versions.isPending || sharedChanges.isPending || folderChanges.isPending
 
-  const all = versions.data
-  const next = all[0].version + 1
+  const all = versions.data ?? []
+  const next = (all[0]?.version ?? 0) + 1
+  // The version that a restore sends now. The dialog stays open until it is done; a Cancel only hides the dialog.
+  const restoring = restore.isPending ? restore.variables : null
+  function doRestore(v: number) {
+    // The promise is used, not the callbacks of mutate: the editor shows again with the new version.
+    restore
+      .mutateAsync(v)
+      .then((c) => {
+        toast.success(`Restored as v${c.version}`)
+        setConfirm(null)
+      })
+      .catch((err) => {
+        // The open dialog shows the error itself.
+        if (!dialogOpen.current) showError(err)
+      })
+  }
   // The versions of the case and the changes of its shared steps, newest first.
   const items: ({ kind: 'version'; at: string; v: Version } | { kind: 'shared'; at: string; c: SharedChange } | { kind: 'folder'; at: string; f: FolderChange })[] = [
     ...all.map((v) => ({ kind: 'version' as const, at: v.created_at, v })),
@@ -96,7 +117,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
           <CircleAlert className="size-4 shrink-0 text-red" aria-hidden />
           <span className="text-red">The changes of shared steps did not load, so this list can miss some.</span>
           {/* type="button": the History tab is inside the form of the case, and a submit would save it. */}
-          <Button type="button" variant="outline" size="sm" disabled={sharedChanges.isFetching} onClick={() => void sharedChanges.refetch()}>
+          <Button type="button" variant="outline" size="sm" loading={sharedChanges.isFetching} onClick={() => void sharedChanges.refetch()}>
             Try again
           </Button>
         </div>
@@ -106,16 +127,17 @@ export function History(props: { projectKey: string; number: number; canRestore:
         <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px]">
           <CircleAlert className="size-4 shrink-0 text-red" aria-hidden />
           <span className="text-red">The changes of the folder preconditions did not load, so this list can miss some.</span>
-          <Button type="button" variant="outline" size="sm" disabled={folderChanges.isFetching} onClick={() => void folderChanges.refetch()}>
+          <Button type="button" variant="outline" size="sm" loading={folderChanges.isFetching} onClick={() => void folderChanges.refetch()}>
             Try again
           </Button>
         </div>
       )}
 
-      {shown.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No changes match this filter.</p>}
+      {loading && <SkeletonList rows={4} row="py-4" label="Loading the history" />}
+      {!loading && shown.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No changes match this filter.</p>}
 
       <ol className="flex flex-col">
-        {shown.map((it) => {
+        {!loading && shown.map((it) => {
           if (it.kind === 'folder') {
             const id = `f${it.f.folder_id}.${it.f.created_at}`
             return <FolderLine key={id} projectKey={props.projectKey} change={it.f} expanded={open === id} onToggle={() => setOpen(open === id ? null : id)} />
@@ -168,7 +190,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={undo.isPending}
+                        loading={undo.isPending}
                         onClick={() => {
                           if (!window.confirm(`Undo this AI change? The case goes back to its v${v.version - 1} content, as a new version.`)) return
                           // The promise is used, not the callbacks of mutate: the editor shows again with
@@ -176,7 +198,7 @@ export function History(props: { projectKey: string; number: number; canRestore:
                           undo
                             .mutateAsync(v.version)
                             .then(() => toast.success('The change is undone'))
-                            .catch((err) => toast.error(errorText(err)))
+                            .catch((err) => showError(err))
                         }}
                       >
                         Undo this change
@@ -188,7 +210,17 @@ export function History(props: { projectKey: string; number: number; canRestore:
                   )}
                   {props.canRestore && !v.current && (
                     <div>
-                      <Button type="button" variant="outline" size="sm" onClick={() => setConfirm(v)}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        loading={restoring === v.version}
+                        disabled={restoring !== null && restoring !== v.version}
+                        onClick={() => {
+                          restore.reset()
+                          setConfirm(v)
+                        }}
+                      >
                         Restore this version
                       </Button>
                     </div>
@@ -208,18 +240,17 @@ export function History(props: { projectKey: string; number: number; canRestore:
               This adds v{next} with the content of v{confirm?.version}. The versions between them stay in the history.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {restore.isError && (
+            <p role="alert" className="text-[13px] text-red">
+              {errorText(restore.error)}
+            </p>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() =>
-                restore.mutate(confirm!.version, {
-                  onSuccess: (c) => toast.success(`Restored as v${c.version}`),
-                  onError: (err) => toast.error(errorText(err)),
-                })
-              }
-            >
+            {/* A plain button, not AlertDialogAction: the dialog stays open while the restore runs, and shows its error. */}
+            <Button type="button" loading={restore.isPending} onClick={() => confirm && doRestore(confirm.version)}>
               Restore as v{next}
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -1,17 +1,19 @@
-import { Folder as FolderIcon, MoreHorizontal, Plus, Repeat2 } from 'lucide-react'
+import { Folder as FolderIcon, Loader2, MoreHorizontal, Plus, Repeat2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
 import { canWrite, useFolderActions, useFolders, useMe, useProject, useSharedList } from '@/api/hooks'
+import type { Folder } from '@/api/types'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { FolderHeading } from '@/components/FolderHeading'
+import { Bar, SkeletonCount, SkeletonList } from '@/components/Loading'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { formatDate } from '@/lib/helpers'
+import { formatDate, showError } from '@/lib/helpers'
 
 const cols = 'grid grid-cols-[96px_minmax(200px,3fr)_80px_96px_minmax(150px,1.5fr)_150px]'
 
@@ -60,6 +62,7 @@ export function SharedSteps() {
                 </button>
               )}
             </div>
+            {folders.isPending && <SkeletonList rows={3} label="Loading the folders" row="py-2.5" />}
             {folders.data?.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>}
             {folders.data?.map((f) => (
               <FolderButton
@@ -68,30 +71,8 @@ export function SharedSteps() {
                 onClick={() => pickFolder(String(f.id))}
                 name={f.name}
                 count={list.data?.filter((x) => x.folder_id === f.id).length}
-                menu={
-                  canWrite(me) && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button type="button" aria-label={`Actions for folder ${f.name}`} className="flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100">
-                          <MoreHorizontal className="size-4" aria-hidden />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start">
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() => {
-                            if (confirm(`Delete the folder "${f.name}"? Its shared steps stay in the project, with no folder.`)) {
-                              folderActions.remove.mutate(f.id)
-                              if (String(f.id) === folder) pickFolder('')
-                            }
-                          }}
-                        >
-                          Delete folder
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )
-                }
+                // The open folder is gone: the list shows all shared steps. The address of now, not of the click.
+                menu={canWrite(me) && <FolderMenu projectKey={key} folder={f} onDeleted={() => new URLSearchParams(window.location.search).get('folder') === String(f.id) && pickFolder('')} />}
               />
             ))}
             <FolderButton active={folder === 'none'} onClick={() => pickFolder('none')} name="No folder" count={list.data?.filter((x) => x.folder_id === null).length} />
@@ -108,17 +89,28 @@ export function SharedSteps() {
                 onSave={(change) => folderActions.update.mutateAsync({ id: openFolder.id, ...change })}
               />
             ) : (
-              <h1 className="flex h-9 items-center font-display text-xl leading-tight font-semibold">{heading}</h1>
+              <h1 className="flex h-9 items-center font-display text-xl leading-tight font-semibold">
+                {/* A folder from the address: its name is not known until the folders came. */}
+                {heading || (folders.isPending ? <Bar className="h-4 w-40" /> : null)}
+              </h1>
             )}
           </header>
           <div role="search" className="flex flex-wrap items-center gap-2 border-b px-5 pb-3.5">
             <Input type="search" aria-label="Search shared steps" placeholder="Search shared steps by title" className="h-[34px] w-full sm:w-80" value={text} onChange={(e) => setText(e.target.value)} />
             <span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground">
-              {shown.length} {shown.length === 1 ? 'shared step' : 'shared steps'}
+              {list.data === undefined ? <SkeletonCount /> : `${shown.length} ${shown.length === 1 ? 'shared step' : 'shared steps'}`}
             </span>
           </div>
 
           {list.isError && <p className="p-5 text-sm text-red">{errorText(list.error)}</p>}
+          {list.isPending && (
+            <div className="overflow-x-auto">
+              <div className="min-w-[760px]">
+                <TableHead />
+                <SkeletonList rows={6} label="Loading the shared steps" row="border-b border-line-soft py-4 pl-5" />
+              </div>
+            </div>
+          )}
           {list.data?.length === 0 ? (
             <Empty icon={<Repeat2 aria-hidden />} title="No shared steps yet">
               <p>
@@ -133,14 +125,7 @@ export function SharedSteps() {
             ) : (
               <div className="overflow-x-auto">
                 <div className="min-w-[760px] text-[13px]">
-                  <div aria-hidden className={cn(cols, 'border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
-                    <span>ID</span>
-                    <span>Title</span>
-                    <span>Steps</span>
-                    <span>Used in</span>
-                    <span>Parameters</span>
-                    <span>Last change</span>
-                  </div>
+                  <TableHead />
                   {shown.map((x) => (
                     <Link
                       key={x.number}
@@ -193,6 +178,58 @@ export function SharedSteps() {
         />
       )}
     </>
+  )
+}
+
+function TableHead() {
+  return (
+    <div aria-hidden className={cn(cols, 'border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
+      <span>ID</span>
+      <span>Title</span>
+      <span>Steps</span>
+      <span>Used in</span>
+      <span>Parameters</span>
+      <span>Last change</span>
+    </div>
+  )
+}
+
+/**
+ * The menu of one folder. The menu closes at the click, so its button shows the spinner until the
+ * folder is deleted. Each folder has its own request, so the spinner shows only on the folder that the
+ * person deletes.
+ */
+function FolderMenu(props: { projectKey: string; folder: Folder; onDeleted: () => void }) {
+  const remove = useFolderActions(props.projectKey).remove
+  const f = props.folder
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild disabled={remove.isPending}>
+        <button
+          type="button"
+          aria-label={`Actions for folder ${f.name}`}
+          aria-busy={remove.isPending || undefined}
+          className={cn(
+            'flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100',
+            remove.isPending && 'opacity-100',
+          )}
+        >
+          {remove.isPending ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <MoreHorizontal className="size-4" aria-hidden />}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem
+          variant="destructive"
+          onSelect={() => {
+            if (confirm(`Delete the folder "${f.name}"? Its shared steps stay in the project, with no folder.`)) {
+              remove.mutateAsync(f.id).then(props.onDeleted, showError)
+            }
+          }}
+        >
+          Delete folder
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

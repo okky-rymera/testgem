@@ -445,7 +445,7 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await page.goto('/p/FOLD/cases/1')
   await page.getByRole('combobox', { name: 'Folder' }).click()
   await page.getByRole('option', { name: 'Checkout', exact: true }).click()
-  await expect(page.getByText('Moved')).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
   await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
 
   await page.goto('/p/FOLD/cases')
