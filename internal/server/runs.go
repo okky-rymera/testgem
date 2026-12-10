@@ -832,10 +832,10 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		return out
 	}
 	for _, p := range content.Preconditions {
-		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: p.Text, Steps: writeOut(p.Steps)})
+		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: p.Text, Steps: writeOut(p.Steps), SharedStep: p.SharedStep})
 	}
 	for _, p := range folder {
-		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: p.Text, Folder: p.FolderName, Steps: writeOut(p.Steps)})
+		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: p.Text, Folder: p.FolderName, Steps: writeOut(p.Steps), SharedStep: p.SharedStep})
 	}
 	snap.Steps = writeOut(content.Steps)
 	var itemID int64

@@ -5,6 +5,7 @@ import { ApiError, errorText } from '@/api/client'
 import { useSaveFolderPreconditions } from '@/api/hooks'
 import type { Folder, FolderPrecondition, Precondition } from '@/api/types'
 import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
+import { sharedPrecondOf } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 /**
@@ -13,9 +14,10 @@ import { cn } from '@/lib/utils'
  * Each line saves on its own, as the name and the description do. A delete
  * offers Undo. The preconditions of the folders above show in one closed line.
  *
- * With no own precondition, "Add a precondition" is in the folder heading
- * (next to "Add a description" when that is empty too). Its click sets adding,
- * and opens a new line through listRef.
+ * With no own precondition, "Add a precondition" and "Add a shared step" are
+ * in the folder heading (next to "Add a description" when that is empty too).
+ * "Add a precondition" sets adding, and opens a new line through listRef;
+ * "Add a shared step" opens the picker through listRef.
  */
 export function FolderPreconditions(props: {
   projectKey: string
@@ -24,7 +26,7 @@ export function FolderPreconditions(props: {
   canEdit: boolean
   adding: boolean
   onAddingEnd: (focusAdd: boolean) => void
-  listRef: Ref<{ addNew: () => void }>
+  listRef: Ref<{ addNew: () => void; addShared: () => void }>
 }) {
   const { folder, canEdit } = props
   const save = useSaveFolderPreconditions(props.projectKey, folder.id)
@@ -62,7 +64,17 @@ export function FolderPreconditions(props: {
     <div className={cn('flex flex-col', section ? 'mt-3' : 'mt-0.5')}>
       {section && <h2 className="mb-0.5 text-sm leading-normal font-semibold text-foreground">Preconditions</h2>}
       <PreconditionList
+        projectKey={props.projectKey}
         items={own}
+        addSharedTo={folder.name}
+        // A new precondition saves at once, at the end of the newest list. The list shows "Saved" at its place.
+        onAddShared={(x) => {
+          let at = 0
+          return save((list) => {
+            at = list.length
+            return [...list, sharedPrecondOf(x)]
+          }).then(() => at)
+        }}
         canEdit={canEdit}
         label={`Preconditions of ${folder.name}`}
         hideAdd={own.length === 0}
@@ -71,7 +83,7 @@ export function FolderPreconditions(props: {
         onCommit={(i, text) => {
           const seen = own[i]
           return save((list): Precondition[] => {
-            if (!seen) return [...list, { text, steps: [] }]
+            if (!seen) return [...list, { text, steps: [], shared_step: false }]
             const at = found(list, seen, i)
             return list.map((p, j) => (j === at ? { ...p, text } : p))
           })

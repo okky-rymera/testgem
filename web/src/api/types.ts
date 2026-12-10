@@ -390,10 +390,14 @@ export interface StepImageLink {
 /**
  * Precondition is a state that must be true before step 1, in one line. Steps
  * are optional setup steps: how a tester makes it true.
+ * With SharedStep, the precondition is a shared step: Steps is that one
+ * shared step, and Text is its current title. A save ignores the Text of such
+ * a precondition and stores the title.
  */
 export interface Precondition {
   text: string;
   steps: Step[];
+  shared_step: boolean;
 }
 /**
  * FolderPrecondition is a precondition that a case gets from one of its folders.
@@ -1040,6 +1044,11 @@ export interface RunPrecondition {
   text: string;
   folder: string;
   steps: RunStep[];
+  /**
+   * SharedStep: the precondition is a shared step (Text is its title, and
+   * Steps are its lines).
+   */
+  shared_step: boolean;
 }
 /**
  * RunStep is one step of a case as it was when the run started. The steps of

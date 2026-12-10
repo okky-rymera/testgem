@@ -198,6 +198,11 @@ const sections: { title: string; topics: Topic[] }[] = [
                 A precondition can have setup steps: how a tester makes it true. "Add setup steps" opens them in a popup. A setup step is an action (with an expected result when the tester must check
                 something), or a shared step.
               </li>
+              <li>
+                A precondition can also be a shared step. Click "Add a shared step", find the shared step, and click "Add precondition". The line shows the icon of a shared
+                step, its title as a link to the shared step, its ID and "N steps", which opens its steps below the line. The line always shows the current title: to change
+                the text, change the shared step. A shared step that a precondition uses cannot be deleted.
+              </li>
               <li>A change to the preconditions of a case is saved with "Save case", and makes a version.</li>
               <li>
                 A folder of cases can have preconditions too. Each case in the folder, and in the folders inside it, gets them. In a case they are in one closed line below its
@@ -303,7 +308,8 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>
                 "Convert back to steps" (a lead or an admin) writes the steps into each case that uses the shared step, as a new version of the case. Then the shared step goes away.
                 The history of a case still shows its old changes, with no link, because the shared step has no page any more. A folder whose setup steps use the shared
-                step gets the steps too. A <Code>{'{name}'}</Code> stays when each case in the folder has it as test data, and gets its default when no case has it. When
+                step gets the steps too. A precondition that is the shared step becomes a plain precondition: its text is the title, and the steps are its setup steps. A{' '}
+                <Code>{'{name}'}</Code> stays when each case in the folder has it as test data, and gets its default when no case has it. When
                 only some cases have it, testgem stops the convert and names a case to fix: one text in the folder cannot be right for all of them.
               </li>
             </ul>

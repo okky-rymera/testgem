@@ -700,8 +700,15 @@ func recheckProject(ctx context.Context, q dbtx, projectID int64) error {
 
 // recheckShared compares each case that uses the shared step again.
 func recheckShared(ctx context.Context, q dbtx, sharedID int64) error {
+	// The cases that use it in their steps, or as an own precondition: the
+	// text of such a precondition is the title of the shared step.
 	rows, err := q.Query(ctx, `
-		select distinct c.id from test_cases c join case_version_steps s on s.version_id = c.current_version_id
+		select c.id from test_cases c join case_version_steps s on s.version_id = c.current_version_id
+		where s.shared_step_id = $1 and c.automation = 'automated' and c.code_kind <> ''
+		union
+		select c.id from test_cases c
+		join case_version_preconds p on p.version_id = c.current_version_id and p.shared_step
+		join case_version_setup_steps s on s.version_id = p.version_id and s.precond = p.position
 		where s.shared_step_id = $1 and c.automation = 'automated' and c.code_kind <> ''`, sharedID)
 	if err != nil {
 		return err
@@ -710,5 +717,26 @@ func recheckShared(ctx context.Context, q dbtx, sharedID int64) error {
 	if err != nil {
 		return err
 	}
-	return recheckCode(ctx, q, ids...)
+	// The folders that have it as a precondition: each case in them and in
+	// the folders inside them gets that precondition.
+	rows, err = q.Query(ctx, `
+		select distinct p.folder_id from folder_preconds p
+		join folder_setup_steps s on s.folder_id = p.folder_id and s.precond = p.position
+		where s.shared_step_id = $1 and p.shared_step`, sharedID)
+	if err != nil {
+		return err
+	}
+	folders, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, f := range folders {
+		more, err := folderTreeCases(ctx, q, f)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, more...)
+	}
+	slices.Sort(ids)
+	return recheckCode(ctx, q, slices.Compact(ids)...)
 }

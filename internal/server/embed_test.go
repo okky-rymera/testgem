@@ -782,3 +782,28 @@ func TestWorkingSearchEndsTheWait(t *testing.T) {
 		t.Fatalf("after a search that works: %s, %d tries", st, tries)
 	}
 }
+
+// A precondition that is a shared step has the title of the shared step as its
+// text, so a new title makes the text of the case again.
+func TestEmbeddingsFollowSharedPreconditions(t *testing.T) {
+	a, fake := withEmbeddings(t, "")
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	var sh api.SharedStep
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "The customer is signed in",
+		Steps: []api.SharedLine{{Action: "Open the sign in page."}}}}, &sh)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay with a card",
+		Preconditions: []api.Precondition{{Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &sh.Number}}, SharedStep: true}},
+		Steps:         []api.Step{{Kind: api.StepInline, Action: "Pay."}}}}, nil)
+	a.srv.WorkAll(ctx)
+	_, texts := fake.sent()
+	if len(texts) != 1 || !strings.Contains(texts[0], "- The customer is signed in") {
+		t.Fatalf("the text of the case: %q", texts)
+	}
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/shared-steps/%d", sh.Number), api.SharedSave{BaseVersion: sh.Version,
+		SharedContent: api.SharedContent{Title: "The customer has an account", Steps: sh.Steps}}, nil)
+	a.srv.WorkAll(ctx)
+	_, texts = fake.sent()
+	if len(texts) != 2 || !strings.Contains(texts[1], "- The customer has an account") {
+		t.Fatalf("after the new title: %q", texts)
+	}
+}

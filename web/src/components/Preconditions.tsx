@@ -1,12 +1,12 @@
-import { Check, ChevronRight, ListPlus, ListTodo, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
+import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { useStepImageUploading } from '@/api/hooks'
 import type { FolderPrecondition, Precondition, SharedPick, Step } from '@/api/types'
-import { SharedPickerView } from '@/components/SharedPicker'
+import { SharedPickerDialog, SharedPickerView } from '@/components/SharedPicker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
@@ -86,6 +86,70 @@ function ToolButton(props: { label: string; title: string; onClick: () => void; 
   )
 }
 
+/**
+ * A precondition that is a shared step: the bullet, the icon of a shared step, the title as a link to the shared step,
+ * its ID, and "N steps", which opens its lines below the line (as the shared step row in a list of steps). It has no
+ * pencil: its text is the title of the shared step. after: the parts at the end of the line (the folder, "Delete").
+ * row: the classes of the line, with its hover background when the person can edit. The lines are below the row, out
+ * of that background, so it holds only the line.
+ */
+function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: string; status?: ReactNode; soft?: boolean; after?: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const linesId = useId()
+  const st = props.p.steps[0]
+  const id = `${props.projectKey}-S${st?.shared_number}`
+  const lines = st?.shared?.steps ?? []
+  const count = `${lines.length} ${lines.length === 1 ? 'step' : 'steps'}`
+  // A row with a hover background has the offset that puts the dot under the dots of the other lines; else the line has it.
+  const edit = props.row.includes('group/item')
+  return (
+    <>
+      <div className={props.row}>
+        <span className={cn(edit ? lineInner : lineBox, 'cursor-default', props.soft && 'text-ink-soft')}>
+          <span className={dot} aria-hidden />
+          <Repeat2 className="-mx-0.5 mt-[3.5px] size-3.5 shrink-0 text-blue-dark" role="img" aria-label="Shared step" />
+          <span className="min-w-0 wrap-anywhere">
+            <Link
+              to={`/p/${props.projectKey}/shared/${st?.shared_number}`}
+              className="rounded-sm font-medium text-blue-dark underline-offset-3 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              {props.p.text}
+            </Link>
+            <span className="ml-2 font-mono text-xs whitespace-nowrap text-muted-foreground">{id}</span>
+            {props.status}
+          </span>
+        </span>
+        {st?.shared && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={linesId}
+            aria-label={`${count} of ${id}`}
+            onClick={() => setOpen(!open)}
+            className="mt-1 flex h-6 shrink-0 items-center gap-1 rounded-[5px] pr-1 pl-1.5 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
+          >
+            {count}
+            <ChevronRight className={cn('size-3 transition-transform motion-reduce:transition-none', open && 'rotate-90')} aria-hidden />
+          </button>
+        )}
+        {props.after}
+      </div>
+      {/* The list stays in the page while it is closed, so that the toggle always names a list that exists. */}
+      <ol id={linesId} hidden={!open} className="mb-1.5 flex list-decimal flex-col gap-1 pl-[37px] text-[13px] leading-normal text-ink-soft">
+        {lines.map((line, j) => (
+          <li key={j}>
+            {line.action}
+            {line.expected && <span className="text-muted-foreground"> → {line.expected}</span>}
+          </li>
+        ))}
+      </ol>
+    </>
+  )
+}
+
+/** One hover background holds the whole line: the text, the pencil, the setup steps and the icons. */
+const editRow = 'group/item -ml-[9px] w-fit max-w-[calc(100%+9px)] gap-1 rounded-lg pr-0.5 focus-within:bg-accent/60 hover:bg-accent/60'
+
 /** A line that is open: its place (the length of the list for a new one), its text, and if its last save failed. */
 type Open = { index: number; draft: string; error: string }
 /** The save of a line: its place, and "Saving…" or "Saved". */
@@ -101,15 +165,24 @@ type Saving = { index: number; saved: boolean }
  * onCommit and onDelete can give a promise (a folder saves each line on its
  * own). Then the line shows "Saving…" and "Saved", and a failed save opens the
  * field again with the text and the message.
+ *
+ * "Add a shared step" opens the shared step picker, and onAddShared adds the
+ * picked shared step as a new precondition. A failed save shows its message
+ * below the links.
  */
 export function PreconditionList(props: {
+  projectKey: string
   items: Precondition[]
   canEdit: boolean
+  /** Where the new precondition of "Add a shared step" goes, for the description of the picker: "this case", a folder name. */
+  addSharedTo: string
+  /** A folder saves at once: the promise gives the place of the new line in the saved list. */
+  onAddShared: (x: SharedPick) => void | Promise<number>
   /** The name of the list for a screen reader. */
   label: string
-  /** No "Add a precondition" link: the parent shows it in another place, and opens a new line with ref.addNew(). */
+  /** No "Add" links: the parent shows them in another place, and calls ref.addNew() or ref.addShared(). */
   hideAdd?: boolean
-  ref?: Ref<{ addNew: () => void }>
+  ref?: Ref<{ addNew: () => void; addShared: () => void }>
   /** A new line closed with no saved text, or its text was saved. focusAdd: the person used the keyboard and nothing was saved. */
   onNewClosed?: (focusAdd: boolean) => void
   onCommit: (index: number, text: string) => void | Promise<unknown>
@@ -123,17 +196,45 @@ export function PreconditionList(props: {
   const closing = useRef(false)
   const timer = useRef<number | undefined>(undefined)
   const addRef = useRef<HTMLButtonElement>(null)
+  const addSharedRef = useRef<HTMLButtonElement>(null)
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([])
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  // The picker of "Add a shared step", and the message of a failed add.
+  const [picking, setPicking] = useState(false)
+  const [addError, setAddError] = useState('')
 
   const start = (index: number, text: string) => {
     window.clearTimeout(timer.current)
     closing.current = false
     setSaving(null)
+    setAddError('')
     setOpen({ index, draft: text, error: '' })
   }
-  // The parent opens a new line from its own "Add a precondition" link.
-  useImperativeHandle(props.ref, () => ({ addNew: () => start(items.length, '') }))
+  const pickShared = () => {
+    setAddError('')
+    setPicking(true)
+  }
+  // The parent opens a new line, or the picker, from its own links.
+  useImperativeHandle(props.ref, () => ({ addNew: () => start(items.length, ''), addShared: pickShared }))
+
+  async function addShared(x: SharedPick) {
+    setPicking(false)
+    const done = props.onAddShared(x)
+    if (!(done instanceof Promise)) return
+    try {
+      // The line is on the page only after the save, at the place that the save gives: other saves can run first.
+      const index = await done
+      window.clearTimeout(timer.current)
+      setSaving({ index, saved: true })
+      timer.current = window.setTimeout(() => setSaving(null), 2000)
+      // The links of the folder heading go away with the first precondition: the focus goes to the link below the list.
+      requestAnimationFrame(() => {
+        if (!document.activeElement || document.activeElement === document.body) addSharedRef.current?.focus()
+      })
+    } catch (err) {
+      setAddError(`The shared step was not added. ${errorText(err)}`)
+    }
+  }
   // After a keyboard end, the focus goes back to the line, or to "Add" for a line that is gone.
   const back = (index: number) =>
     requestAnimationFrame(() => {
@@ -247,16 +348,30 @@ export function PreconditionList(props: {
             <li
               key={i}
               className={cn(
-                'flex min-w-0 items-start',
-                open?.index === i
-                  ? ''
-                  : canEdit
-                    ? // One hover background holds the whole line: the text, the pencil, the setup steps and the icons.
-                      'group/item -ml-[9px] w-fit max-w-[calc(100%+9px)] gap-1 rounded-lg pr-0.5 focus-within:bg-accent/60 hover:bg-accent/60'
-                    : 'gap-1.5',
+                'flex min-w-0',
+                p.shared_step && open?.index !== i
+                  ? // The line has the hover background, and its lines are below it.
+                    'flex-col'
+                  : cn('items-start', open?.index === i ? '' : canEdit ? editRow : 'gap-1.5'),
               )}
             >
-              {open?.index === i ? (
+              {p.shared_step && open?.index !== i ? (
+                <SharedPrecondLine
+                  projectKey={props.projectKey}
+                  p={p}
+                  row={cn('flex min-w-0 items-start', canEdit ? editRow : 'gap-1.5')}
+                  status={status(i)}
+                  after={
+                    canEdit && (
+                      <span className="mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100">
+                        <ToolButton label={`Delete the precondition “${p.text}”`} title="Delete" onClick={() => void Promise.resolve(props.onDelete(i)).catch((err) => toast.error(errorText(err)))}>
+                          <Trash2 />
+                        </ToolButton>
+                      </span>
+                    )
+                  }
+                />
+              ) : open?.index === i ? (
                 <div className="min-w-0 flex-1">{field(open)}</div>
               ) : canEdit ? (
                 <>
@@ -309,11 +424,35 @@ export function PreconditionList(props: {
           <div className="max-w-[760px]">{field(open)}</div>
         ) : (
           !props.hideAdd && (
-            <AddLink ref={addRef} onClick={() => start(items.length, '')}>
-              Add a precondition
-            </AddLink>
+            <div className="flex flex-wrap gap-x-5">
+              <AddLink ref={addRef} onClick={() => start(items.length, '')}>
+                Add a precondition
+              </AddLink>
+              <AddLink ref={addSharedRef} onClick={pickShared}>
+                Add a shared step
+              </AddLink>
+            </div>
           )
         ))}
+      {addError && (
+        <p role="alert" className="flex max-w-[760px] items-start gap-1.5 text-[13px] leading-normal text-red">
+          <CircleAlert className="mt-[3px] size-3.5 shrink-0" aria-hidden />
+          {addError}
+        </p>
+      )}
+      {picking && (
+        <SharedPickerDialog
+          projectKey={props.projectKey}
+          words={{
+            title: 'Add a shared step as a precondition',
+            description: `The shared step becomes a new precondition of ${props.addSharedTo}.`,
+            button: 'Add precondition',
+            verb: 'add',
+          }}
+          onInsert={(x) => void addShared(x)}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </div>
   )
 }
@@ -349,24 +488,43 @@ export function FolderPreconditionList(props: {
       {open && (
         <ul aria-label="Preconditions from the folders" className="flex max-w-[760px] flex-col gap-0.5">
           {items.map((p, i) => (
-            <li key={i} className="flex min-w-0 items-start gap-1.5">
-              <span className={cn(lineBox, 'text-ink-soft')}>
-                <span className={dot} aria-hidden />
-                <span className="min-w-0 wrap-anywhere">{withParams(p.text)}</span>
-              </span>
-              {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
-              <Link
-                to={`/p/${props.projectKey}/cases?folder=${p.folder_id}`}
-                title={`Open the folder ${p.folder_name}. Change it there.`}
-                className="mt-[5px] shrink-0 text-xs leading-[21px] whitespace-nowrap text-muted-foreground underline-offset-3 hover:text-foreground hover:underline"
-              >
-                {p.folder_name}
-              </Link>
+            <li key={i} className={cn('flex min-w-0', p.shared_step ? 'flex-col' : 'items-start gap-1.5')}>
+              {p.shared_step ? (
+                <SharedPrecondLine
+                  projectKey={props.projectKey}
+                  p={p}
+                  row="flex min-w-0 items-start gap-1.5"
+                  soft
+                  after={<FolderLink projectKey={props.projectKey} p={p} />}
+                />
+              ) : (
+                <>
+                  <span className={cn(lineBox, 'text-ink-soft')}>
+                    <span className={dot} aria-hidden />
+                    <span className="min-w-0 wrap-anywhere">{withParams(p.text)}</span>
+                  </span>
+                  {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
+                  <FolderLink projectKey={props.projectKey} p={p} />
+                </>
+              )}
             </li>
           ))}
         </ul>
       )}
     </div>
+  )
+}
+
+/** The folder of a precondition of a folder: gray text at the end of the line, a link to the folder where it changes. */
+function FolderLink(props: { projectKey: string; p: FolderPrecondition }) {
+  return (
+    <Link
+      to={`/p/${props.projectKey}/cases?folder=${props.p.folder_id}`}
+      title={`Open the folder ${props.p.folder_name}. Change it there.`}
+      className="mt-[5px] shrink-0 text-xs leading-[21px] whitespace-nowrap text-muted-foreground underline-offset-3 hover:text-foreground hover:underline"
+    >
+      {props.p.folder_name}
+    </Link>
   )
 }
 

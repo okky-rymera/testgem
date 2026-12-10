@@ -508,7 +508,7 @@ func keepPrecondImages(old, cur []api.Precondition) []api.Precondition {
 	}
 	out := make([]api.Precondition, len(cur))
 	for i, p := range cur {
-		out[i] = api.Precondition{Text: p.Text, Steps: keepImages(byText[normText(p.Text)], p.Steps)}
+		out[i] = api.Precondition{Text: p.Text, Steps: keepImages(byText[normText(p.Text)], p.Steps), SharedStep: p.SharedStep}
 	}
 	return out
 }

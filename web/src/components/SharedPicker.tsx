@@ -17,14 +17,18 @@ import { cn } from '@/lib/utils'
 // keys move the highlight (the combobox pattern of WAI-ARIA, as the select
 // panel of GitHub).
 
-/** The picker as its own dialog: the case editor. */
-export function SharedPickerDialog(props: { projectKey: string; onInsert: (x: SharedPick) => void; onClose: () => void }) {
+/** The words of the picker for another use: "Add a shared step as a precondition". */
+type PickerWords = { title: string; description: string; button: string; verb: string }
+
+/** The picker as its own dialog: the steps of the case editor, or a new precondition (words). */
+export function SharedPickerDialog(props: { projectKey: string; words?: PickerWords; onInsert: (x: SharedPick) => void; onClose: () => void }) {
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent className={pickerFrame}>
         <Picker
           projectKey={props.projectKey}
           description="The case keeps a link to the shared step. When the shared step changes, this case changes too."
+          {...props.words}
           cancel="Cancel"
           onCancel={props.onClose}
           onInsert={props.onInsert}
@@ -60,6 +64,10 @@ export function SharedPickerView(props: {
 function Picker(props: {
   projectKey: string
   description: string
+  /** The title, the button and the verb of "Enter to …". By default: "Insert shared steps", "Insert shared step", "insert". */
+  title?: string
+  button?: string
+  verb?: string
   back?: { label: string; onClick: () => void }
   cancel: string
   onCancel: () => void
@@ -297,7 +305,7 @@ function Picker(props: {
           </button>
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <DialogTitle className="text-lg leading-[1.3]">Insert shared steps</DialogTitle>
+          <DialogTitle className="text-lg leading-[1.3]">{props.title ?? 'Insert shared steps'}</DialogTitle>
           <DialogDescription className="leading-normal">{props.description}</DialogDescription>
         </div>
       </div>
@@ -350,7 +358,7 @@ function Picker(props: {
       <div className="flex items-center gap-2 px-6 py-3.5">
         {!noShared && (
           <span className="mr-auto text-xs text-muted-foreground [@media(hover:none)]:hidden">
-            <Kbd>↑</Kbd> <Kbd>↓</Kbd> to move · <Kbd>Enter</Kbd> to insert
+            <Kbd>↑</Kbd> <Kbd>↓</Kbd> to move · <Kbd>Enter</Kbd> to {props.verb ?? 'insert'}
           </span>
         )}
         <Button type="button" variant="outline" className="ml-auto" onClick={props.onCancel}>
@@ -358,7 +366,7 @@ function Picker(props: {
         </Button>
         {!noShared && (
           <Button type="button" disabled={!canInsert || failed || noMatch} onClick={() => shown && props.onInsert(shown)}>
-            Insert shared step
+            {props.button ?? 'Insert shared step'}
           </Button>
         )}
       </div>

@@ -351,14 +351,14 @@ func (s *Server) deleteShared(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("%d %s this shared step. Take it out of those cases first.", x.UsedIn, plural(x.UsedIn, "case uses", "cases use")))
 		return
 	}
-	// A folder can use it in the setup steps of a precondition.
+	// A folder can use it as a precondition, or in the setup steps of one.
 	folders, err := sharedInFolders(r.Context(), s.pool, p.ID, x.Number)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	if len(folders) > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("The preconditions of the %s %s use this shared step. Take it out of the setup steps there first.",
+		writeError(w, http.StatusConflict, fmt.Sprintf("The preconditions of the %s %s use this shared step. First delete those preconditions, or take the shared step out of their setup steps.",
 			plural(len(folders), "folder", "folders"), strings.Join(folders, ", ")))
 		return
 	}

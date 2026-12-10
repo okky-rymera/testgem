@@ -494,3 +494,99 @@ func TestDeleteFolderOfAnotherProject(t *testing.T) {
 	a.must(404, "DELETE", fmt.Sprintf("/api/projects/OTH/folders/%d", checkout), nil, nil)
 	folderOf(t, a.client, checkout) // still there
 }
+
+// A precondition can be a shared step. It shows the current title of the
+// shared step, in a case, in a folder and in a run, and "Convert back to
+// steps" turns it into a plain precondition with the lines as setup steps.
+func TestSharedStepPrecondition(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	shared := func(text string) api.Precondition {
+		return api.Precondition{Text: text, SharedStep: true, Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}}
+	}
+
+	// In a case: the text that the request sends does not count; the title does.
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	in := c.CaseContent
+	in.Preconditions = append(in.Preconditions, shared("anything"))
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, &c)
+	if p := c.Preconditions; len(p) != 2 || !p[1].SharedStep || p[1].Text != "Sign in" || len(p[1].Steps) != 1 || p[1].Steps[0].Shared == nil {
+		t.Fatalf("the precondition that is a shared step: %+v", p)
+	}
+	version := c.Version
+
+	// Its setup steps must be that one shared step.
+	bad := []api.Precondition{
+		{Text: "Sign in", SharedStep: true, Steps: []api.Step{}},
+		{Text: "Sign in", SharedStep: true, Steps: []api.Step{{Kind: api.StepInline, Action: "Sign in."}}},
+		{Text: "Sign in", SharedStep: true, Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}, {Kind: api.StepShared, SharedNumber: one(1)}}},
+	}
+	for _, p := range bad {
+		in := c.CaseContent
+		in.Preconditions = []api.Precondition{p}
+		a.must(422, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, nil)
+	}
+
+	// In a folder.
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{shared("")})
+	if p := folderOf(t, a.client, checkout).Preconditions; len(p) != 1 || !p[0].SharedStep || p[0].Text != "Sign in" {
+		t.Fatalf("the folder precondition that is a shared step: %+v", p)
+	}
+
+	// A new title of the shared step shows at once, with no new version of the case.
+	var x api.SharedStep
+	a.must(200, "GET", "/api/projects/CHK/shared-steps/1", nil, &x)
+	x.Title = "Sign in as a customer"
+	a.must(200, "PUT", "/api/projects/CHK/shared-steps/1", api.SharedSave{BaseVersion: x.Version, SharedContent: x.SharedContent}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Version != version || c.Preconditions[1].Text != "Sign in as a customer" || c.FolderPreconditions[0].Text != "Sign in as a customer" {
+		t.Fatalf("after a new title: version %d (was %d), own %+v, folder %+v", c.Version, version, c.Preconditions, c.FolderPreconditions)
+	}
+	// A save with no change of the case makes no version, also with the new title.
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, &c)
+	if c.Version != version {
+		t.Errorf("a save with no change made version %d", c.Version)
+	}
+
+	// The shared step is in use, so it cannot be deleted.
+	a.must(409, "DELETE", "/api/projects/CHK/shared-steps/1", nil, nil)
+
+	// A run copies the title, the mark and the lines.
+	var run api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round"}, &run)
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number), nil, &run)
+	pre := run.Items[0].Preconditions
+	if len(pre) != 3 || !pre[1].SharedStep || pre[1].Text != "Sign in as a customer" || !pre[2].SharedStep || pre[2].Folder != "Checkout" ||
+		len(pre[1].Steps) != 1 || pre[1].Steps[0].Action != "Sign in with {password}." {
+		t.Fatalf("the preconditions of the run item: %+v", pre)
+	}
+	if pre[0].SharedStep {
+		t.Errorf("a plain precondition has the mark in the run: %+v", pre[0])
+	}
+
+	// Convert back to steps: the precondition keeps the title as its text, and gets the lines.
+	a.must(200, "POST", "/api/projects/CHK/shared-steps/1/inline", nil, nil)
+	var after api.Case // a new value: a field that the answer leaves out must not keep an old value
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &after)
+	if p := after.Preconditions[1]; p.SharedStep || p.Text != "Sign in as a customer" || len(p.Steps) != 1 || p.Steps[0].Kind != api.StepInline {
+		t.Errorf("the case precondition after the convert: %+v", p)
+	}
+	if p := folderOf(t, a.client, checkout).Preconditions[0]; p.SharedStep || p.Text != "Sign in as a customer" || len(p.Steps) != 1 || p.Steps[0].Kind != api.StepInline {
+		t.Errorf("the folder precondition after the convert: %+v", p)
+	}
+}
+
+// A shared step that only a folder uses as a precondition cannot be deleted,
+// and the refusal says what to do: the line has no setup steps to open.
+func TestDeleteSharedStepOfAFolderPrecondition(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	var x api.SharedStep
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Accept the cookies",
+		Steps: []api.SharedLine{{Action: "Click Accept."}}}}, &x)
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{{SharedStep: true, Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &x.Number}}}})
+	var refused struct{ Error string }
+	a.must(409, "DELETE", fmt.Sprintf("/api/projects/CHK/shared-steps/%d", x.Number), nil, &refused)
+	if want := "The preconditions of the folder Checkout use this shared step. First delete those preconditions, or take the shared step out of their setup steps."; refused.Error != want {
+		t.Fatalf("the refusal:\n got %q\nwant %q", refused.Error, want)
+	}
+}

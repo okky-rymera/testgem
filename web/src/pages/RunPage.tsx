@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Sparkles, X } from 'lucide-react'
+import { Check, ChevronRight, Repeat2, Sparkles, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
@@ -592,7 +592,11 @@ function RunPreconditions(props: {
               )}
             >
               <div className="flex items-start gap-2.5">
-                <span className={cn('min-w-0 flex-1 pt-[3px] text-sm leading-normal wrap-anywhere', p.folder && 'text-ink-soft')}>{fill(p.text, props.values)}</span>
+                <span className={cn('min-w-0 flex-1 pt-[3px] text-sm leading-normal wrap-anywhere', p.folder && 'text-ink-soft')}>
+                  {/* A precondition that is a shared step: the icon of a shared step, then its title. */}
+                  {p.shared_step && <Repeat2 className="mr-1.5 inline-block size-3.5 align-[-2px] text-blue-dark" role="img" aria-label="Shared step" />}
+                  {fill(p.text, props.values)}
+                </span>
                 {p.folder && (
                   <span title={`From the folder ${p.folder}`} className="mt-[3px] shrink-0 text-xs leading-[21px] whitespace-nowrap text-muted-foreground">
                     {p.folder}
@@ -630,13 +634,14 @@ function RunPreconditions(props: {
                     className="-ml-1 flex h-6 w-fit items-center gap-1 rounded-[5px] px-1 text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                   >
                     <ChevronRight className={cn('size-3.5 transition-transform duration-150', shown[i] && 'rotate-90')} aria-hidden />
-                    {shown[i] ? 'Hide' : 'Show'} {p.steps.length} setup {p.steps.length === 1 ? 'step' : 'steps'}
+                    {shown[i] ? 'Hide' : 'Show'} {p.steps.length} {p.shared_step ? '' : 'setup '}
+                    {p.steps.length === 1 ? 'step' : 'steps'}
                   </button>
                   {shown[i] && (
                     <ol className="mb-0.5 flex list-decimal flex-col gap-0.5 pl-5 text-[13px] leading-normal text-ink-soft">
                       {p.steps.map((st, j) => (
                         <li key={j}>
-                          {st.shared_title && (j === 0 || p.steps[j - 1].shared_title !== st.shared_title) && (
+                          {st.shared_title && !p.shared_step && (j === 0 || p.steps[j - 1].shared_title !== st.shared_title) && (
                             <span className="block text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
                           )}
                           {fill(st.action, props.values)}

@@ -617,3 +617,98 @@ test('the shared step picker keeps its list when a reload fails, and marks the w
   await expect(option).toHaveCount(0)
   await expect(picker.getByRole('button', { name: 'Insert shared step' })).toBeDisabled()
 })
+
+
+test('a shared step is a precondition of a folder and of a case, and shows its current title', async ({ page }) => {
+  await api.project('Shared Preconditions', 'SPC')
+  const folder = await api.call<T.Folder>('POST', '/projects/SPC/folders', { name: 'Checkout', kind: 'case' })
+  await api.call('POST', '/projects/SPC/shared-steps', {
+    title: 'Sign in as returning customer',
+    folder_id: null,
+    steps: [
+      { action: 'Open the sign-in page.', expected: 'The form shows.' },
+      { action: 'Sign in.', expected: 'The account page shows.' },
+    ],
+    params: [],
+  })
+  await api.newCase('SPC', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']], { folder_id: folder.id })
+
+  // A folder with no precondition: the link is in the heading, next to "Add a precondition".
+  await page.goto(`/p/SPC/cases?folder=${folder.id}`)
+  await page.getByRole('button', { name: 'Add a shared step' }).click()
+  const picker = page.getByRole('dialog', { name: 'Add a shared step as a precondition' })
+  await expect(picker).toContainText('The shared step becomes a new precondition of Checkout.')
+  await picker.getByRole('button', { name: 'Add precondition' }).click()
+  await expect(picker).toBeHidden()
+  // The line is the shared step: its title is a link, then its ID and "2 steps", which opens its lines.
+  const list = page.getByRole('list', { name: 'Preconditions of Checkout' })
+  await expect(list.getByRole('link', { name: 'Sign in as returning customer' })).toBeVisible()
+  await expect(list).toContainText('SPC-S1')
+  await expect(list.getByText('Open the sign-in page.')).toBeHidden()
+  await list.getByRole('button', { name: '2 steps of SPC-S1' }).click()
+  await expect(list.getByText('Open the sign-in page.')).toBeVisible()
+  // The heading row is gone; the links are below the list now.
+  await expect(page.getByRole('button', { name: 'Add a shared step' })).toHaveCount(1)
+
+  // A failed add says so below the links, and the list stays as it was.
+  await page.route(`**/api/projects/SPC/folders/${folder.id}`, (route) =>
+    route.request().method() === 'PATCH' ? route.fulfill({ status: 422, json: { error: 'Use 50 preconditions or less.', field: 'preconditions' } }) : route.fallback(),
+  )
+  await page.getByRole('button', { name: 'Add a shared step' }).click()
+  await picker.getByRole('button', { name: 'Add precondition' }).click()
+  await expect(page.getByRole('alert')).toHaveText('The shared step was not added. Use 50 preconditions or less.')
+  await expect(list.getByRole('link')).toHaveCount(1)
+  await page.unroute(`**/api/projects/SPC/folders/${folder.id}`)
+
+  // A case in the folder gets it in the folder line.
+  await page.goto('/p/SPC/cases/1')
+  await page.getByRole('button', { name: '1 from the folder Checkout' }).click()
+  await expect(page.getByRole('list', { name: 'Preconditions from the folders' }).getByRole('link', { name: 'Sign in as returning customer' })).toBeVisible()
+  // The case gets its own, with "Save case".
+  await page.getByRole('button', { name: 'Add a shared step' }).click()
+  await expect(picker).toContainText('The shared step becomes a new precondition of this case.')
+  await picker.getByRole('combobox', { name: 'Search shared steps' }).press('Enter')
+  const own = page.getByRole('list', { name: 'Preconditions of this case' })
+  await expect(own.getByRole('link', { name: 'Sign in as returning customer' })).toBeVisible()
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+
+  // A new title of the shared step shows at once, with no new version of the case.
+  const x = await api.call<T.SharedStep>('GET', '/projects/SPC/shared-steps/1')
+  await api.call('PUT', '/projects/SPC/shared-steps/1', { base_version: x.version, title: 'Sign in as a customer', owner_id: x.owner_id, steps: x.steps, params: x.params })
+  await page.reload()
+  await expect(own.getByRole('link', { name: 'Sign in as a customer' })).toBeVisible()
+  await expect(page.getByText(/Version 2 · saved/)).toBeVisible()
+  // The title opens the shared step.
+  await own.getByRole('link', { name: 'Sign in as a customer' }).click()
+  await expect(page).toHaveURL(/\/p\/SPC\/shared\/1$/)
+})
+
+test('two quick adds of shared steps to a folder each show "Saved" on their own line', async ({ page }) => {
+  await api.project('Shared Precondition Adds', 'SPA')
+  const folder = await api.call<T.Folder>('POST', '/projects/SPA/folders', { name: 'Checkout', kind: 'case' })
+  for (const title of ['Accept the cookies', 'Sign in as returning customer'])
+    await api.call('POST', '/projects/SPA/shared-steps', { title, folder_id: null, steps: [{ action: 'Open the shop.', expected: '' }], params: [] })
+  await page.goto(`/p/SPA/cases?folder=${folder.id}`)
+  // The first save waits until the second add is asked for.
+  let release = () => {}
+  const held = new Promise<void>((done) => (release = done))
+  let first = true
+  await page.route(`**/api/projects/SPA/folders/${folder.id}`, async (route) => {
+    if (route.request().method() === 'PATCH' && first) {
+      first = false
+      await held
+    }
+    await route.fallback()
+  })
+  const picker = page.getByRole('dialog', { name: 'Add a shared step as a precondition' })
+  await page.getByRole('button', { name: 'Add a shared step' }).click()
+  await picker.getByRole('option', { name: /SPA-S1/ }).dblclick()
+  await page.getByRole('button', { name: 'Add a shared step' }).click()
+  await picker.getByRole('option', { name: /SPA-S2/ }).dblclick()
+  release()
+  const list = page.getByRole('list', { name: 'Preconditions of Checkout' })
+  const second = list.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Sign in as returning customer' }) })
+  await expect(second.getByRole('status')).toHaveText('Saved')
+  await expect(list.getByRole('link')).toHaveText(['Accept the cookies', 'Sign in as returning customer'])
+})

@@ -31,8 +31,8 @@ export function FolderHeading(props: {
   /** A save sends only the field that changed: the server keeps the stored value of the other. */
   onSave: (change: { name?: string; description?: string }) => Promise<unknown>
   /**
-   * The link "Add a precondition" of a folder with no precondition. It shares one row with
-   * "Add a description" when the description is empty, else it is below the description.
+   * The links "Add a precondition" and "Add a shared step" of a folder with no precondition. They share one row
+   * with "Add a description" when the description is empty, else they are in one row below the description.
    */
   addPrecondition?: ReactNode
 }) {
@@ -276,7 +276,7 @@ export function FolderHeading(props: {
           </div>
         )}
       </div>
-      {props.addPrecondition && (desc || description) && <div className={cn(!desc && 'mt-1')}>{props.addPrecondition}</div>}
+      {props.addPrecondition && (desc || description) && <div className={cn('flex flex-wrap items-center gap-x-5', !desc && 'mt-1')}>{props.addPrecondition}</div>}
     </div>
   )
 }

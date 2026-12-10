@@ -22,6 +22,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 14. Side lists (2026-12-08): the folders of the test cases and the shared steps, the help topics and the cases of a run are at the left edge of the panel, from top to bottom. The owner approved the design (canvas version 140), and it is built.
 15. GitHub connection state (2026-12-09): the screens warn before a sync when GitHub is not connected, when GitHub refused the token, or when the token cannot see the repository of a project. The owner approved the design (canvas version 149), and it is built.
 16. A shared step in the compare (2026-12-09): the compare of a case with its test counts a shared step as one step, its title. The owner approved the design (canvas version 155), and it is built.
+17. A shared step as a precondition (2026-12-10): "Add a shared step" next to "Add a precondition", in a case and in a folder; the line shows the current title of the shared step as a link. The owner approved the design (canvas version 167), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 

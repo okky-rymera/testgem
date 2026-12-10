@@ -345,9 +345,14 @@ type StepImageLink struct {
 
 // Precondition is a state that must be true before step 1, in one line. Steps
 // are optional setup steps: how a tester makes it true.
+//
+// With SharedStep, the precondition is a shared step: Steps is that one
+// shared step, and Text is its current title. A save ignores the Text of such
+// a precondition and stores the title.
 type Precondition struct {
-	Text  string `json:"text"`
-	Steps []Step `json:"steps"`
+	Text       string `json:"text"`
+	Steps      []Step `json:"steps"`
+	SharedStep bool   `json:"shared_step"`
 }
 
 // FolderPrecondition is a precondition that a case gets from one of its folders.
@@ -918,6 +923,9 @@ type RunPrecondition struct {
 	Text   string    `json:"text"`
 	Folder string    `json:"folder"`
 	Steps  []RunStep `json:"steps"`
+	// SharedStep: the precondition is a shared step (Text is its title, and
+	// Steps are its lines).
+	SharedStep bool `json:"shared_step"`
 }
 
 // RunStep is one step of a case as it was when the run started. The steps of

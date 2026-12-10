@@ -248,6 +248,14 @@ func folderWriteOutParams(ctx context.Context, tx pgx.Tx, key string, folderID i
 	return keep, nil
 }
 
+// writeOutPrecond writes the shared step x out in the setup steps of a
+// precondition. A precondition that was the shared step x becomes a plain
+// precondition: its text (the title) with the lines as its setup steps.
+func writeOutPrecond(p api.Precondition, x api.SharedStep, params []api.Param) api.Precondition {
+	steps := replaceShared(p.Steps, x, params)
+	return api.Precondition{Text: p.Text, Steps: steps, SharedStep: p.SharedStep && len(steps) == 1 && steps[0].Kind == api.StepShared}
+}
+
 // replaceShared writes out each use of the shared step x in a list of steps.
 func replaceShared(in []api.Step, x api.SharedStep, params []api.Param) []api.Step {
 	out := []api.Step{}
@@ -306,7 +314,7 @@ func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
 			}
 			c.Steps = replaceShared(c.Steps, x, c.Params)
 			for i := range c.Preconditions {
-				c.Preconditions[i].Steps = replaceShared(c.Preconditions[i].Steps, x, c.Params)
+				c.Preconditions[i] = writeOutPrecond(c.Preconditions[i], x, c.Params)
 			}
 			sharedIDs, err := cleanContent(ctx, tx, p.ID, &c, c.Preconditions)
 			if err != nil {
@@ -354,7 +362,7 @@ func (s *Server) inlineShared(w http.ResponseWriter, r *http.Request) {
 			}
 			list := make([]api.Precondition, len(old))
 			for i, pre := range old {
-				list[i] = api.Precondition{Text: pre.Text, Steps: replaceShared(pre.Steps, x, keep)}
+				list[i] = writeOutPrecond(pre, x, keep)
 			}
 			if err := setFolderPreconds(ctx, tx, p, f.id, f.name, old, list, currentUser(r).ID); err != nil {
 				return err

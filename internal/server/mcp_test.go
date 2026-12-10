@@ -461,8 +461,8 @@ func TestMCPSearchHidesSecrets(t *testing.T) {
 	a.setup()
 	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
 	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{
-		Title: "Sign in with hunter22",
-		Steps: []api.SharedLine{{Action: "Open the sign-in page."}, {Action: "Type hunter22 in the password field."}},
+		Title:  "Sign in with hunter22",
+		Steps:  []api.SharedLine{{Action: "Open the sign-in page."}, {Action: "Type hunter22 in the password field."}},
 		Params: []api.SharedParam{{Key: "password", Type: api.ParamSecret, Default: "hunter22"}}}}, nil)
 	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{
 		Title: "Leave the shop", Steps: []api.SharedLine{{Action: "Type hunter22 at the end."}}}}, nil)

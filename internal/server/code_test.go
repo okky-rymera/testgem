@@ -805,3 +805,62 @@ func TestCompareAgainAfterARuleChange(t *testing.T) {
 		t.Fatalf("the second start compared again: %s", c.CodeCompare)
 	}
 }
+
+// A new title of a shared step that is a precondition changes the text of
+// that precondition, so the compare runs again at once: for a case that has it
+// as its own precondition, and for each case in a folder that has it.
+func TestCodeBackgroundSharedPrecondition(t *testing.T) {
+	a, _ := codeApp(t)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{GherkinDirs: &[]string{"features"}}, nil)
+	a.sync(t)
+	state := func() string {
+		t.Helper()
+		_, code := a.caseState(t, 3)
+		return code.Compare
+	}
+	var sh api.SharedStep
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "The shopper logs in",
+		Steps: []api.SharedLine{{Action: "Open the sign-in page."}}}}, &sh)
+	rename := func(title string) {
+		t.Helper()
+		a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/shared-steps/%d", sh.Number), nil, &sh)
+		a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/shared-steps/%d", sh.Number), api.SharedSave{BaseVersion: sh.Version,
+			SharedContent: api.SharedContent{Title: title, Steps: sh.Steps, Params: sh.Params}}, nil)
+	}
+	pre := []api.Precondition{{Text: "", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &sh.Number}}, SharedStep: true}}
+
+	// The own precondition of the case is the shared step.
+	c, _ := a.caseState(t, 3)
+	in := c.CaseContent
+	in.Preconditions = pre
+	a.must(200, "PUT", "/api/projects/CHK/cases/3", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, nil)
+	if got := state(); got != "same" {
+		t.Fatalf("the title matches the Background: %s", got)
+	}
+	rename("The shopper signs in")
+	if got := state(); got != "differs" {
+		t.Fatalf("a new title of the own precondition must compare at once: %s", got)
+	}
+	rename("The shopper logs in")
+	if got := state(); got != "same" {
+		t.Fatalf("the old title again: %s", got)
+	}
+
+	// The precondition of a folder of the case is the shared step.
+	c, _ = a.caseState(t, 3)
+	in = c.CaseContent
+	in.Preconditions = []api.Precondition{}
+	a.must(200, "PUT", "/api/projects/CHK/cases/3", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, nil)
+	var top, inner api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Checkout", Kind: api.FolderCase}, &top)
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase, ParentID: &top.ID}, &inner)
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{FolderID: &inner.ID}, nil)
+	setFolderPreconds(a.client, 204, top.ID, 0, pre)
+	if got := state(); got != "same" {
+		t.Fatalf("the folder precondition matches the Background: %s", got)
+	}
+	rename("The shopper signs in")
+	if got := state(); got != "differs" {
+		t.Fatalf("a new title of the folder precondition must compare at once: %s", got)
+	}
+}

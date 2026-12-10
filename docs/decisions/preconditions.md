@@ -23,3 +23,22 @@ Decisions about preconditions of cases and folders, and their marks in a run. Mo
 - The model gets the preconditions of the folders of a case, with the ones of the case, in each AI task that reads a case (update, rating, acceptance check, "/" command, "Fill with AI"). A bug draft reads the copy of the run, so it gets them too, with the mark of each one that the tester marked "not met". A draft of new cases gets the preconditions of its folder with "do not repeat them". A draft of the AI has preconditions as texts, with no setup steps. "Update the case from the code" changes the own preconditions of a Gherkin case only (see the Background build below). In "Edit first", each line is one precondition, and a line that keeps its text keeps its setup steps.
 - MCP: `update_folder` takes the preconditions. A folder description or a precondition that comes back unchanged with "[secret]" keeps its stored text (`mcpUnscrub`). Before, a folder description with "[secret]" was refused. A changed or new text with "[secret]" is still refused.
 - The backup has the preconditions of each folder, and of each case version.
+
+## Decisions from 2026-12-10 (owner confirmed): a shared step as a precondition
+
+- The owner asked for a shortcut on the precondition list: "Add a shared step" next to "Add a precondition". The owner approved the design (canvas version 167, board "Preconditions · states", states F to J): "the design is ok. Let's do it".
+- The line of such a precondition has the bullet, the icon of a shared step, the title as a link to the shared step, its ID and "N steps", which opens its lines below the line (as the shared step row of a list of steps). It has no pencil and no "setup steps" link: to change the text, change the shared step. The owner asked for the bullet and the icon, and for no box around the line.
+- The owner decided to keep setup steps of plain preconditions. A shared step as a precondition is one more way, not a replacement.
+
+## Decisions made in that build (the owner has not reviewed these)
+
+- Storage (migration `0033`): a mark `shared_step` on `case_version_preconds` and `folder_preconds`, and the shared step as the one setup step of the precondition. So the delete check of a shared step, "Used in", "Convert back to steps", the run copy and the backup work as for a shared step in setup steps. A save with the mark and other setup steps than one shared step is refused (422).
+- The text of such a precondition is the current title of the shared step, at each read (`loadPreconds`). The stored text is the title at the save; a save ignores the text that it gets. A new title shows in each case and folder with no new version, and the compare of a save sees no change.
+- The run copy keeps the mark (`RunPrecondition.shared_step`). The run screen shows the icon, and "Show N steps" in place of "Show N setup steps".
+- The model gets the line as "Title (a shared step)", with no lines. The history of a folder and the compare texts write "Title (shared step KEY-Sn)".
+- "Convert back to steps" makes the precondition a plain one: the title is its text, and the lines are its setup steps.
+- "Add a shared step" adds at the end of the list. The same shared step can be added more than one time: no rule stops it (not asked for).
+- In a folder, the add saves at once, as each line does. The line shows only when the save is done, with "Saved" at the place that the save gave it (another save can run first). A failed add shows its message below the links, and the list stays. In a case, the add changes the draft, and "Save case" saves it.
+- A new version of a shared step compares the test code again at once (`recheckShared`) for each case that has it as its own precondition, and for each case in a folder (or in a folder inside it) that has it. It also makes the search text of each case that has it as its own precondition again (`markSharedStale`). The search text has no folder preconditions.
+- "Edit first" and the AI tasks match each line by its text (`withTexts`). A text that is in the old list two times keeps both old lines, in their order: the same shared step two times keeps both marks.
+- The picker is the shared step picker of the case editor, with its own title ("Add a shared step as a precondition"), description and button ("Add precondition").

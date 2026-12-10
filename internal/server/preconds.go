@@ -54,6 +54,20 @@ func cleanPreconds(ctx context.Context, q querier, projectID int64, in, kept []a
 		if err != nil {
 			return nil, nil, err
 		}
+		if p.SharedStep {
+			// The precondition is a shared step: its text is the title.
+			if len(steps) != 1 || steps[0].Kind != api.StepShared {
+				return nil, nil, errField("preconditions", fmt.Sprintf("Precondition %d is a shared step, so its setup steps must be that one shared step.", len(out)+1))
+			}
+			if err := q.QueryRow(ctx, `select v.title from shared_steps x join shared_step_versions v on v.id = x.current_version_id where x.id = $1`,
+				ids[0]).Scan(&p.Text); err != nil {
+				return nil, nil, err
+			}
+			p.Steps = steps
+			out = append(out, p)
+			refs = append(refs, ids)
+			continue
+		}
 		if p.Text == "" {
 			if len(steps) > 0 {
 				return nil, nil, errField("preconditions", fmt.Sprintf("Precondition %d has setup steps but no text. Write the state that the steps make true.", len(out)+1))
@@ -84,7 +98,7 @@ var (
 // queuePreconds adds the inserts of a list of preconditions to the batch.
 func queuePreconds(b *pgx.Batch, t precondTables, owner int64, list []api.Precondition, refs [][]int64) {
 	for i, p := range list {
-		b.Queue(`insert into `+t.list+` (`+t.owner+`, position, text) values ($1, $2, $3)`, owner, i, p.Text)
+		b.Queue(`insert into `+t.list+` (`+t.owner+`, position, text, shared_step) values ($1, $2, $3, $4)`, owner, i, p.Text, p.SharedStep)
 		for j, st := range p.Steps {
 			b.Queue(`insert into `+t.steps+` (`+t.owner+`, precond, position, kind, action, expected, shared_step_id, image_id)
 				values ($1, $2, $3, $4, $5, $6, $7, $8)`, owner, i, j, st.Kind, st.Action, st.Expected, refID(refs[i][j]), imageID(st.Image))
@@ -93,26 +107,27 @@ func queuePreconds(b *pgx.Batch, t precondTables, owner int64, list []api.Precon
 }
 
 // loadPreconds reads the preconditions of a case version or of a folder, with
-// the number of each shared step in the setup steps.
+// the number of each shared step in the setup steps. A precondition that is a
+// shared step gets the current title of the shared step as its text.
 func loadPreconds(ctx context.Context, q querier, t precondTables, owner int64) ([]api.Precondition, error) {
-	rows, err := q.Query(ctx, `select text from `+t.list+` where `+t.owner+` = $1 order by position`, owner)
+	rows, err := q.Query(ctx, `select text, shared_step from `+t.list+` where `+t.owner+` = $1 order by position`, owner)
 	if err != nil {
 		return nil, err
 	}
-	texts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Precondition, error) {
+		p := api.Precondition{Steps: []api.Step{}}
+		return p, row.Scan(&p.Text, &p.SharedStep)
+	})
 	if err != nil {
 		return nil, err
-	}
-	out := make([]api.Precondition, len(texts))
-	for i, t := range texts {
-		out[i] = api.Precondition{Text: t, Steps: []api.Step{}}
 	}
 	if len(out) == 0 {
 		return out, nil
 	}
 	rows, err = q.Query(ctx, `
-		select s.precond, s.kind, s.action, s.expected, x.number, `+imageSelect+`
+		select s.precond, s.kind, s.action, s.expected, x.number, sv.title, `+imageSelect+`
 		from `+t.steps+` s left join shared_steps x on x.id = s.shared_step_id
+		left join shared_step_versions sv on sv.id = x.current_version_id
 		left join step_images im on im.id = s.image_id
 		where s.`+t.owner+` = $1 order by s.precond, s.position`, owner)
 	if err != nil {
@@ -122,12 +137,16 @@ func loadPreconds(ctx context.Context, q querier, t precondTables, owner int64) 
 	for rows.Next() {
 		var i int
 		var st api.Step
+		var title *string
 		var img imageCols
-		if err := rows.Scan(append([]any{&i, &st.Kind, &st.Action, &st.Expected, &st.SharedNumber}, img.dest()...)...); err != nil {
+		if err := rows.Scan(append([]any{&i, &st.Kind, &st.Action, &st.Expected, &st.SharedNumber, &title}, img.dest()...)...); err != nil {
 			return nil, err
 		}
 		st.Image = img.image()
 		if i >= 0 && i < len(out) {
+			if out[i].SharedStep && len(out[i].Steps) == 0 && title != nil {
+				out[i].Text = *title
+			}
 			out[i].Steps = append(out[i].Steps, st)
 		}
 	}
@@ -202,24 +221,24 @@ func precondTexts(list []api.Precondition) []string {
 
 // withTexts gives preconditions with the new texts. A text that one of the
 // old preconditions has keeps the setup steps of that precondition, so an
-// update that changes only the texts does not drop setup steps.
+// update that changes only the texts does not drop setup steps. Each old
+// precondition goes to one new text only: a text that is in the old list two
+// times (the same shared step two times) keeps both, in their order.
 func withTexts(old []api.Precondition, texts []string) []api.Precondition {
-	steps := map[string][]api.Step{}
+	known := map[string][]api.Precondition{}
 	for _, p := range old {
 		k := strings.ToLower(strings.Join(strings.Fields(p.Text), " "))
-		if _, ok := steps[k]; !ok {
-			steps[k] = p.Steps
-		}
+		known[k] = append(known[k], p)
 	}
 	out := []api.Precondition{}
 	for _, t := range texts {
 		k := strings.ToLower(strings.Join(strings.Fields(t), " "))
-		st := steps[k]
-		if st == nil {
-			st = []api.Step{}
+		p := api.Precondition{Steps: []api.Step{}}
+		if list := known[k]; len(list) > 0 {
+			p, known[k] = list[0], list[1:]
 		}
-		delete(steps, k)
-		out = append(out, api.Precondition{Text: t, Steps: st})
+		p.Text = t
+		out = append(out, p)
 	}
 	return out
 }
@@ -230,6 +249,10 @@ func withTexts(old []api.Precondition, texts []string) []api.Precondition {
 func precondsForModel(own []api.Precondition, folder []api.FolderPrecondition) string {
 	var b strings.Builder
 	line := func(p api.Precondition, from string) {
+		if p.SharedStep {
+			fmt.Fprintf(&b, "- %s (a shared step)%s\n", p.Text, from)
+			return
+		}
 		fmt.Fprintf(&b, "- %s%s\n", p.Text, from)
 		for j, st := range p.Steps {
 			if st.Kind == api.StepShared {
@@ -264,6 +287,9 @@ func precondsForModel(own []api.Precondition, folder []api.FolderPrecondition) s
 // precondText is a precondition in words for the history: the text, then
 // each setup step on its own line.
 func precondText(key string, p api.Precondition) string {
+	if head, ok := sharedPrecondText(key, p); ok {
+		return head
+	}
 	var b strings.Builder
 	b.WriteString(p.Text)
 	for j, st := range p.Steps {
@@ -314,7 +340,7 @@ func modelPreconds(ctx context.Context, q querier, projectID, caseID int64, c ap
 	// not go back into the case (a proposal stores the case).
 	own := make([]api.Precondition, len(c.Preconditions))
 	for i, p := range c.Preconditions {
-		own[i] = api.Precondition{Text: p.Text, Steps: append([]api.Step{}, p.Steps...)}
+		own[i] = api.Precondition{Text: p.Text, Steps: append([]api.Step{}, p.Steps...), SharedStep: p.SharedStep}
 	}
 	if err := attachSharedPreconds(ctx, q, projectID, own); err != nil {
 		return "", err
@@ -382,7 +408,7 @@ func precondsEqual(a, b []api.Precondition) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Text != b[i].Text || len(a[i].Steps) != len(b[i].Steps) {
+		if a[i].Text != b[i].Text || a[i].SharedStep != b[i].SharedStep || len(a[i].Steps) != len(b[i].Steps) {
 			return false
 		}
 		for j := range a[i].Steps {
@@ -393,6 +419,15 @@ func precondsEqual(a, b []api.Precondition) bool {
 		}
 	}
 	return true
+}
+
+// sharedPrecondText is a precondition that is a shared step in words, for
+// the history: "Sign in (shared step CHK-S4)". ok is false for each other precondition.
+func sharedPrecondText(key string, p api.Precondition) (string, bool) {
+	if !p.SharedStep || len(p.Steps) != 1 || p.Steps[0].SharedNumber == nil {
+		return "", false
+	}
+	return fmt.Sprintf("%s (shared step %s-S%d)", p.Text, key, *p.Steps[0].SharedNumber), true
 }
 
 func sameInt(a, b *int) bool {
@@ -406,6 +441,10 @@ func sameInt(a, b *int) bool {
 func precondChangeTexts(key string, list []api.Precondition) []string {
 	out := make([]string, len(list))
 	for i, p := range list {
+		if head, ok := sharedPrecondText(key, p); ok {
+			out[i] = head
+			continue
+		}
 		var b strings.Builder
 		b.WriteString(p.Text)
 		for j, st := range p.Steps {

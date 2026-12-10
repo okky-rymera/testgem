@@ -594,7 +594,13 @@ func (s *Server) embedPending(ctx context.Context) bool {
 func markSharedStale(ctx context.Context, q dbtx, sharedID int64) error {
 	_, err := q.Exec(ctx, `
 		update embeddings set stale = true where case_id in (
-			select c.id from test_cases c join case_version_steps s on s.version_id = c.current_version_id where s.shared_step_id = $1)`, sharedID)
+			select c.id from test_cases c join case_version_steps s on s.version_id = c.current_version_id where s.shared_step_id = $1
+			union
+			-- An own precondition that is the shared step has its title as its text.
+			select c.id from test_cases c
+			join case_version_preconds p on p.version_id = c.current_version_id and p.shared_step
+			join case_version_setup_steps s on s.version_id = p.version_id and s.precond = p.position
+			where s.shared_step_id = $1)`, sharedID)
 	return err
 }
 

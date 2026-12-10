@@ -1403,6 +1403,39 @@ func TestPrecondSummaryAndEqual(t *testing.T) {
 	}
 }
 
+// A precondition that is a shared step is one line for the model and for the
+// history, keeps its mark through an edit of the texts, and its mark counts as a change.
+func TestSharedStepPrecondHelpers(t *testing.T) {
+	n := 4
+	sh := api.Precondition{Text: "Sign in", SharedStep: true, Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &n, Shared: &api.SharedStepRef{Title: "Sign in"}}}}
+	if got, want := precondsForModel([]api.Precondition{sh}, nil), "- Sign in (a shared step)\n"; got != want {
+		t.Errorf("for the model: %q, want %q", got, want)
+	}
+	if got, want := precondText("CHK", sh), "Sign in (shared step CHK-S4)"; got != want {
+		t.Errorf("for the history: %q, want %q", got, want)
+	}
+	if got := precondChangeTexts("CHK", []api.Precondition{sh}); len(got) != 1 || got[0] != "Sign in (shared step CHK-S4)" {
+		t.Errorf("for the folder history: %q", got)
+	}
+	plain := sh
+	plain.SharedStep = false
+	if precondsEqual([]api.Precondition{sh}, []api.Precondition{plain}) {
+		t.Error("precondsEqual must compare the shared step mark")
+	}
+	out := withTexts([]api.Precondition{sh}, []string{"sign in", "New."})
+	if len(out) != 2 || !out[0].SharedStep || len(out[0].Steps) != 1 || out[1].SharedStep || len(out[1].Steps) != 0 {
+		t.Errorf("withTexts must keep the mark of a kept line only: %+v", out)
+	}
+	// The same shared step two times: each line keeps its mark and its shared step.
+	m := 5
+	sh2 := api.Precondition{Text: "Sign in", SharedStep: true, Steps: []api.Step{{Kind: api.StepShared, SharedNumber: &m}}}
+	out = withTexts([]api.Precondition{sh, sh2}, []string{"Sign in", "Sign in", "Sign in"})
+	if len(out) != 3 || !out[0].SharedStep || *out[0].Steps[0].SharedNumber != 4 || !out[1].SharedStep || *out[1].Steps[0].SharedNumber != 5 ||
+		out[2].SharedStep || len(out[2].Steps) != 0 {
+		t.Errorf("each old line must go to one new line, in order: %+v", out)
+	}
+}
+
 func TestUnscrubPreconds(t *testing.T) {
 	old := []api.Precondition{{Text: "The PIN is 9731.", Steps: []api.Step{{Kind: api.StepInline, Action: "Type 9731.", Expected: "9731 works."}}}}
 	in := []api.Precondition{

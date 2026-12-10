@@ -30,7 +30,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, applyChange, caseId, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder, suggestedValues } from '@/lib/helpers'
+import { ago, applyChange, caseId, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder, sharedPrecondOf, suggestedValues } from '@/lib/helpers'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
@@ -558,16 +558,19 @@ function Editor(props: {
             <Block title="Preconditions" hint="What must be true before step 1.">
               <div className="flex flex-col">
                 <PreconditionList
+                  projectKey={key}
                   items={draft.preconditions}
                   canEdit={!readOnly}
                   label="Preconditions of this case"
+                  addSharedTo="this case"
+                  onAddShared={(x) => setDraft((d) => ({ ...d, preconditions: [...d.preconditions, sharedPrecondOf(x)] }))}
                   onCommit={(i, text) =>
                     setDraft((d) => ({
                       ...d,
                       preconditions:
                         i < d.preconditions.length
                           ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
-                          : [...d.preconditions, { text, steps: [] }],
+                          : [...d.preconditions, { text, steps: [], shared_step: false }],
                     }))
                   }
                   onDelete={(i) => setDraft((d) => ({ ...d, preconditions: d.preconditions.filter((_, j) => j !== i) }))}
@@ -646,7 +649,7 @@ function Editor(props: {
                   // A new name also changes the {name} in the preconditions and their setup steps.
                   setDraft((d) => ({
                     ...d,
-                    preconditions: d.preconditions.map((p) => ({ text: renamePlaceholder(p.text, from, to), steps: rename(p.steps) })),
+                    preconditions: d.preconditions.map((p) => ({ ...p, text: renamePlaceholder(p.text, from, to), steps: rename(p.steps) })),
                     steps: rename(d.steps),
                   }))
                 }}

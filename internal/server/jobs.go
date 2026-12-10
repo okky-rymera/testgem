@@ -1099,7 +1099,7 @@ func withoutSharedContent(c api.CaseContent) api.CaseContent {
 	c.Steps = strip(c.Steps)
 	pres := make([]api.Precondition, len(c.Preconditions))
 	for i, p := range c.Preconditions {
-		pres[i] = api.Precondition{Text: p.Text, Steps: strip(p.Steps)}
+		pres[i] = api.Precondition{Text: p.Text, Steps: strip(p.Steps), SharedStep: p.SharedStep}
 	}
 	c.Preconditions = pres
 	return c

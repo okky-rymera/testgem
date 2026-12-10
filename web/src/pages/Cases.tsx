@@ -45,7 +45,7 @@ export function Cases() {
   // The folder whose first precondition is open in a new line, from the link in the heading.
   const [addingPre, setAddingPre] = useState<number | null>(null)
   const addPreButton = useRef<HTMLButtonElement>(null)
-  const preList = useRef<{ addNew: () => void }>(null)
+  const preList = useRef<{ addNew: () => void; addShared: () => void }>(null)
 
   const folder = search.get('folder') ?? ''
   const text = search.get('q') ?? ''
@@ -228,15 +228,18 @@ export function Cases() {
                   onSave={(change) => actions.update.mutateAsync({ id: current.id, ...change })}
                   addPrecondition={
                     canWrite(me) && current.preconditions.length === 0 && addingPre !== current.id ? (
-                      <AddLink
-                        ref={addPreButton}
-                        onClick={() => {
-                          setAddingPre(current.id)
-                          preList.current?.addNew()
-                        }}
-                      >
-                        Add a precondition
-                      </AddLink>
+                      <>
+                        <AddLink
+                          ref={addPreButton}
+                          onClick={() => {
+                            setAddingPre(current.id)
+                            preList.current?.addNew()
+                          }}
+                        >
+                          Add a precondition
+                        </AddLink>
+                        <AddLink onClick={() => preList.current?.addShared()}>Add a shared step</AddLink>
+                      </>
                     ) : undefined
                   }
                 />

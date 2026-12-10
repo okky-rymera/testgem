@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 
-import type { Folder, KeyCheck, Param, RunCounts, SharedPick, Step } from '@/api/types'
+import type { Folder, KeyCheck, Param, Precondition, RunCounts, SharedPick, Step } from '@/api/types'
 
 export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string }
 
@@ -162,6 +162,9 @@ export const emptyStep = (): Step => ({ kind: 'inline', action: '', expected: ''
 
 /** The classes of a dialog while it shows the picker "Insert shared steps" (SharedPicker.tsx). */
 export const pickerFrame = 'max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-[860px]'
+
+/** A precondition that a picked shared step makes: the shared step is its one setup step, and its title is its text. */
+export const sharedPrecondOf = (x: SharedPick): Precondition => ({ text: x.title, steps: [sharedStepOf(x)], shared_step: true })
 
 /** A step that uses a shared step, from the picker. It has the lines of the shared step, so the row shows them before the save. */
 export const sharedStepOf = (x: SharedPick): Step => ({
