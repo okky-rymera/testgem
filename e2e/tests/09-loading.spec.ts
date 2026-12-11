@@ -138,9 +138,11 @@ test('a list page shows gray bars while it loads, never "0 cases", and keeps its
   await expect(page.getByLabel('Loading the cases')).toHaveCount(0)
   await page.unrouteAll({ behavior: 'wait' })
 
-  // A search keeps the old rows, lighter, under a moving line, until the new rows come.
-  const releaseSearch = await hold(page, 'GET', /\/api\/projects\/LDG\/cases$/)
-  await page.getByLabel('Search cases').fill('refund')
+  // A new search keeps the old results, lighter, under a moving line, until the new results come.
+  await page.goto('/p/LDG/search?q=pay')
+  await expect(page.getByRole('link', { name: /Pay with a saved card/ })).toBeVisible()
+  const releaseSearch = await hold(page, 'GET', /\/api\/projects\/LDG\/search$/)
+  await page.getByLabel('Search folders and cases').fill('refund')
   await expect(page.getByRole('progressbar', { name: 'Loading the list' })).toBeVisible()
   await expect(page.getByRole('link', { name: /Pay with a saved card/ })).toBeVisible()
   releaseSearch()
@@ -296,7 +298,7 @@ test('a new folder loads the list of folders one time', async ({ page }) => {
   })
   await dialog.getByRole('button', { name: 'Create folder' }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(folders.getByRole('button', { name: /^Checkout/ })).toBeVisible()
+  await expect(folders.getByRole('treeitem', { name: 'Checkout' })).toBeVisible()
   // A second read would start at once after the first one.
   await page.waitForTimeout(1000)
   expect(reads).toBe(1)

@@ -1,0 +1,339 @@
+package server_test
+
+// API tests of the search of a project (the search page and the quick search
+// of the sidebar), and of the case list with the folders inside a folder.
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"reflect"
+	"testing"
+
+	"github.com/testgem/testgem/internal/api"
+)
+
+// searchProject makes folders and cases where the word "variable" is in a
+// folder name, a folder description, a case title, and only in the folder of
+// a case.
+//
+//	Wholesale Price                  (description: none)
+//	  Variable products              case 2 "Customer picks a size", case 3 (title has the word)
+//	    Range                        case 4 "Shop shows the range"
+//	  Wholesale price text           description has "variable"; case 5
+//	Payment gateways
+//	  Variable subscriptions         (no case)
+//	case 1 "Variable price column" with no folder, high, owner Lena, tag column
+func searchProject(t *testing.T) (*app, map[string]int64) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Wholesale", Key: "CHK"}, nil)
+	a.tester(t) // Lena
+	var users []api.User
+	a.must(200, "GET", "/api/users", nil, &users)
+	var lena int64
+	for _, u := range users {
+		if u.Name == "Lena" {
+			lena = u.ID
+		}
+	}
+	ids := map[string]int64{}
+	folder := func(name, desc, parent string) {
+		in := api.FolderInput{Name: name, Kind: api.FolderCase}
+		if parent != "" {
+			p := ids[parent]
+			in.ParentID = &p
+		}
+		var f api.Folder
+		a.must(201, "POST", "/api/projects/CHK/folders", in, &f)
+		if desc != "" {
+			a.must(204, "PATCH", fmt.Sprintf("/api/projects/CHK/folders/%d", f.ID), map[string]any{"description": desc}, nil)
+		}
+		ids[name] = f.ID
+	}
+	folder("Wholesale Price", "", "")
+	folder("Variable products", "", "Wholesale Price")
+	folder("Range", "", "Variable products")
+	folder("Wholesale price text", "The text before the price, on simple and variable products.", "Wholesale Price")
+	folder("Payment gateways", "", "")
+	folder("Variable subscriptions", "", "Payment gateways")
+	newCase := func(title, priority, folder string, tags []string, owner *int64) {
+		c := api.CaseContent{Title: title, Priority: priority, Tags: tags, OwnerID: owner,
+			Steps: []api.Step{{Kind: api.StepInline, Action: "Do it.", Expected: "It works."}}}
+		in := api.CaseCreate{CaseContent: c}
+		if folder != "" {
+			id := ids[folder]
+			in.FolderID = &id
+		}
+		a.must(201, "POST", "/api/projects/CHK/cases", in, nil)
+	}
+	newCase("Variable price column", "high", "", []string{"column"}, &lena)
+	newCase("Customer picks a size", "high", "Variable products", []string{"variations"}, nil)
+	newCase("Customer picks a variable item", "medium", "Variable products", []string{"variations"}, nil)
+	newCase("Shop shows the range", "low", "Range", nil, nil)
+	newCase("Text shows before the price", "high", "Wholesale price text", nil, nil)
+	return a, ids
+}
+
+// results gives each result as "F:name" or "C:number", in the order of the answer.
+func results(r api.SearchResult) []string {
+	out := []string{}
+	for _, it := range r.Items {
+		if it.Kind == "folder" {
+			out = append(out, "F:"+it.Folder.Name)
+		} else {
+			out = append(out, fmt.Sprintf("C:%d", it.Case.Number))
+		}
+	}
+	return out
+}
+
+func facet(r api.SearchResult, name string) map[string]int {
+	out := map[string]int{}
+	for _, f := range r.Facets {
+		if f.Name == name {
+			for _, o := range f.Options {
+				out[o.Label] = o.Count
+			}
+		}
+	}
+	return out
+}
+
+func TestProjectSearchFindsFoldersAndCases(t *testing.T) {
+	a, ids := searchProject(t)
+	search := func(query string) api.SearchResult {
+		t.Helper()
+		var r api.SearchResult
+		a.must(200, "GET", "/api/projects/CHK/search?"+query, nil, &r)
+		return r
+	}
+
+	// Best match: titles and names first (folders before cases), then the
+	// description, then the cases that only their folder names.
+	r := search("q=variable")
+	want := []string{"F:Variable products", "F:Variable subscriptions", "C:1", "C:3", "F:Wholesale price text", "C:2", "C:4"}
+	if got := results(r); !reflect.DeepEqual(got, want) {
+		t.Errorf("q=variable: %v, want %v", got, want)
+	}
+	if r.Folders != 3 || r.Cases != 4 {
+		t.Errorf("q=variable: %d folders and %d cases, want 3 and 4", r.Folders, r.Cases)
+	}
+	for _, it := range r.Items {
+		if it.Kind != "folder" {
+			continue
+		}
+		switch it.Folder.Name {
+		case "Variable products":
+			// The count takes in the cases of the folder inside it.
+			if it.Folder.CaseCount != 3 || it.Folder.FolderCount != 1 || it.Folder.DescriptionMatch {
+				t.Errorf("Variable products: %+v", *it.Folder)
+			}
+		case "Wholesale price text":
+			if !it.Folder.DescriptionMatch {
+				t.Errorf("Wholesale price text is found by its description: %+v", *it.Folder)
+			}
+		}
+	}
+	if got := facet(r, "priority"); !reflect.DeepEqual(got, map[string]int{"High": 2, "Medium": 1, "Low": 1}) {
+		t.Errorf("priority counts: %v", got)
+	}
+
+	// One kind: the list has only that kind, the counts stay for both.
+	r = search("q=variable&kind=cases")
+	if got := results(r); !reflect.DeepEqual(got, []string{"C:1", "C:3", "C:2", "C:4"}) || r.Folders != 3 {
+		t.Errorf("kind=cases: %v (folders %d)", got, r.Folders)
+	}
+	r = search("q=variable&kind=folders&limit=2")
+	if got := results(r); !reflect.DeepEqual(got, []string{"F:Variable products", "F:Variable subscriptions"}) {
+		t.Errorf("kind=folders&limit=2: %v", got)
+	}
+
+	// A filter of cases hides the folders. The options of a group are "or",
+	// and the count of a group does not use its own choice.
+	r = search("q=variable&priority=high,low")
+	if got := results(r); !reflect.DeepEqual(got, []string{"C:1", "C:2", "C:4"}) || r.Folders != 0 {
+		t.Errorf("priority=high,low: %v (folders %d)", got, r.Folders)
+	}
+	if got := facet(r, "priority"); got["Medium"] != 1 || got["High"] != 2 {
+		t.Errorf("the priority counts must not use the priority choice: %v", got)
+	}
+	r = search("q=variable&priority=high&tag=variations")
+	if got := results(r); !reflect.DeepEqual(got, []string{"C:2"}) {
+		t.Errorf("priority=high&tag=variations: %v", got)
+	}
+	if got := facet(r, "tag"); got["variations"] != 1 || got["column"] != 1 {
+		t.Errorf("tag counts with priority high: %v", got)
+	}
+	r = search("q=variable&owner=none&status=manual")
+	if got := results(r); !reflect.DeepEqual(got, []string{"C:3", "C:2", "C:4"}) {
+		t.Errorf("owner=none: %v", got)
+	}
+	if got := facet(r, "owner"); got["Lena"] != 1 || got["No owner"] != 3 {
+		t.Errorf("owner counts: %v", got)
+	}
+	// A chosen owner with no case in the results keeps the name of the member, not the ID.
+	var users []api.User
+	a.must(200, "GET", "/api/users", nil, &users)
+	for _, u := range users {
+		if u.Name != "Lena" {
+			continue
+		}
+		r = search(fmt.Sprintf("q=shop&owner=%d", u.ID))
+		if got, ok := facet(r, "owner")["Lena"]; !ok || got != 0 {
+			t.Errorf("chosen owner with no case: %v", facet(r, "owner"))
+		}
+	}
+
+	// folder_limit: the most folders in the results; the cases fill the rest.
+	kinds := func(r api.SearchResult) (folders, cases int) {
+		for _, it := range r.Items {
+			if it.Kind == "folder" {
+				folders++
+			} else {
+				cases++
+			}
+		}
+		return
+	}
+	if f, c := kinds(search("q=variable&folder_limit=1&limit=4")); f != 1 || c != 3 {
+		t.Errorf("folder_limit=1&limit=4: %d folders, %d cases", f, c)
+	}
+	a.must(400, "GET", "/api/projects/CHK/search?q=x&folder_limit=201", nil, nil)
+
+	// The folder filter takes in the folders inside it, and not the folder itself.
+	r = search(fmt.Sprintf("q=variable&folder=%d", ids["Wholesale Price"]))
+	if got := results(r); !reflect.DeepEqual(got, []string{"F:Variable products", "C:3", "F:Wholesale price text", "C:2", "C:4"}) {
+		t.Errorf("folder=Wholesale Price: %v", got)
+	}
+	// Filters with no words: the cases, no folders.
+	r = search(fmt.Sprintf("folder=%d", ids["Variable products"]))
+	if got := results(r); !reflect.DeepEqual(got, []string{"C:2", "C:3", "C:4"}) {
+		t.Errorf("folder only: %v", got)
+	}
+	r = search("folder=none")
+	if got := results(r); !reflect.DeepEqual(got, []string{"C:1"}) {
+		t.Errorf("folder=none: %v", got)
+	}
+	// The words take the filters of the search box, and a case ID.
+	if got := results(search("q=" + url.QueryEscape("priority:low variable"))); !reflect.DeepEqual(got, []string{"C:4"}) {
+		t.Errorf("priority:low variable: %v", got)
+	}
+	if got := results(search("q=CHK-TC4")); !reflect.DeepEqual(got, []string{"C:4"}) {
+		t.Errorf("q=CHK-TC4: %v", got)
+	}
+	// Other orders.
+	if got := results(search("q=variable&kind=cases&sort=id")); !reflect.DeepEqual(got, []string{"C:1", "C:2", "C:3", "C:4"}) {
+		t.Errorf("sort=id: %v", got)
+	}
+	if got := results(search("q=variable&kind=cases&sort=title")); !reflect.DeepEqual(got, []string{"C:2", "C:3", "C:4", "C:1"}) {
+		t.Errorf("sort=title: %v", got)
+	}
+
+	// With no words and no filter, nothing.
+	r = search("")
+	if len(r.Items) != 0 || r.Cases != 0 || r.Folders != 0 {
+		t.Errorf("no words: %+v", r)
+	}
+	// An archived case is not found.
+	yes := true
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{1}, Archived: &yes}, nil)
+	if got := results(search("q=variable&kind=cases")); !reflect.DeepEqual(got, []string{"C:3", "C:2", "C:4"}) {
+		t.Errorf("after the archive: %v", got)
+	}
+	// Bad input gets a message.
+	a.must(400, "GET", "/api/projects/CHK/search?q=x&kind=steps", nil, nil)
+	a.must(400, "GET", "/api/projects/CHK/search?q=x&sort=size", nil, nil)
+	a.must(400, "GET", "/api/projects/CHK/search?folder=999999", nil, nil)
+}
+
+// subfolders=1 adds the cases of the folders inside the folder to the case list.
+func TestCaseListWithSubfolders(t *testing.T) {
+	a, ids := searchProject(t)
+	numbers := func(query string) []int {
+		var list api.CaseList
+		a.must(200, "GET", "/api/projects/CHK/cases?"+query, nil, &list)
+		out := []int{}
+		for _, c := range list.Cases {
+			out = append(out, c.Number)
+		}
+		if list.Total != len(out) {
+			t.Fatalf("%s: total %d, but %d cases", query, list.Total, len(out))
+		}
+		return out
+	}
+	top := ids["Wholesale Price"]
+	if got := numbers(fmt.Sprintf("folder=%d", top)); len(got) != 0 {
+		t.Errorf("the folder alone: %v, want no case", got)
+	}
+	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1", top)); !reflect.DeepEqual(got, []int{2, 3, 4, 5}) {
+		t.Errorf("with subfolders: %v", got)
+	}
+	// The cases directly in the folder come first.
+	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1", ids["Range"])); !reflect.DeepEqual(got, []int{4}) {
+		t.Errorf("a folder with no folder inside: %v", got)
+	}
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{5}, FolderID: &top}, nil)
+	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1", top)); !reflect.DeepEqual(got, []int{5, 2, 3, 4}) {
+		t.Errorf("the own case first: %v", got)
+	}
+	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1&priority=high", ids["Variable products"])); !reflect.DeepEqual(got, []int{2}) {
+		t.Errorf("with subfolders and a filter: %v", got)
+	}
+}
+
+// Over MCP the search reads the text with "[secret]" in place of each secret
+// value, so a tool cannot find a case by a guess of a secret value.
+func TestProjectSearchOverMCPHidesSecrets(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{
+		Title:  "Log in as hunter22",
+		Params: []api.Param{{Key: "password", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"password": "hunter22"}}},
+	}}, nil)
+	var r api.SearchResult
+	a.must(200, "GET", "/api/projects/CHK/search?q=hunter22", nil, &r)
+	if r.Cases != 1 {
+		t.Fatalf("the search of a member in the browser: %+v", r)
+	}
+	m := connectMCP(t, a.base, a.newToken())
+	for _, q := range []string{"hunter22", "HUNTER", "as hunt"} {
+		text := m.must("search_project", map[string]any{"project": "CHK", "q": q}, &r)
+		if r.Cases != 0 {
+			t.Fatalf("search_project %q over MCP found a secret value: %s", q, text)
+		}
+	}
+	m.must("search_project", map[string]any{"project": "CHK", "q": "log in"}, &r)
+	if r.Cases != 1 {
+		t.Fatalf("search_project finds the words that are not secret: %+v", r)
+	}
+}
+
+// The Overview line of the drifted cases opens the search page with the filter of drifted cases.
+func TestOverviewDriftedLinksToSearch(t *testing.T) {
+	a, _ := searchProject(t)
+	if _, err := a.pool.Exec(context.Background(), `update test_cases set sync_state = 'drifted' where number = 2`); err != nil {
+		t.Fatal(err)
+	}
+	var o api.Overview
+	a.must(200, "GET", "/api/projects/CHK/overview", nil, &o)
+	found := false
+	for _, it := range o.Attention {
+		if it.Title == "Case drifted from code" {
+			found = true
+			if it.Link != "/search?status=drifted" {
+				t.Errorf("link: %q", it.Link)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no line for the drifted case: %+v", o.Attention)
+	}
+	var r api.SearchResult
+	a.must(200, "GET", "/api/projects/CHK/search?status=drifted", nil, &r)
+	if got := results(r); !reflect.DeepEqual(got, []string{"C:2"}) {
+		t.Errorf("status=drifted: %v", got)
+	}
+}

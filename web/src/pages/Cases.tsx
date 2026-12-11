@@ -1,26 +1,25 @@
-import { ChevronRight, Folder as FolderIcon, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
+import { Folder as FolderIcon, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { Link, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, useBulkCases, useCaseCounts, useCases, useFolderActions, useFolders, useMe, useProject, useTags, useUsers } from '@/api/hooks'
-import type { CaseBulk, Folder } from '@/api/types'
+import { canWrite, useCases, useFolderActions, useFolders, useMe, useProject } from '@/api/hooks'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { Bar, Late, Reloading, SkeletonCount, SkeletonList } from '@/components/Loading'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
+import { BulkBar } from '@/components/BulkBar'
 import { DraftDialog } from '@/components/DraftDialog'
 import { FolderHeading } from '@/components/FolderHeading'
 import { FolderPreconditions } from '@/components/FolderPreconditions'
+import { FolderTree } from '@/components/FolderTree'
 import { AddLink } from '@/components/Preconditions'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
-import { caseId, folderPath, priorityName, resultColor, resultName, showError, useDebounced } from '@/lib/helpers'
+import { caseId, folderPath, folderTotals, priorityName, resultColor, resultName, showError, useSearchChange } from '@/lib/helpers'
 
 
 const PAGE = 50
@@ -33,98 +32,64 @@ export function Cases() {
   const me = useMe()
   const project = useProject(key)
   const folders = useFolders(key, 'case')
-  const tags = useTags(key)
-  const counts = useCaseCounts(key)
   const actions = useFolderActions(key)
-  const [search, setSearch] = useSearchParams()
+  const [search, change] = useSearchChange()
   const [dialog, setDialog] = useState<FolderDialog>(null)
   const [drafting, setDrafting] = useState(false)
-  const users = useUsers()
-  const bulk = useBulkCases(key)
   const [picked, setPicked] = useState<{ view: string; numbers: number[] }>({ view: '', numbers: [] })
-  const [addingTag, setAddingTag] = useState(false)
   // The folder whose first precondition is open in a new line, from the link in the heading.
   const [addingPre, setAddingPre] = useState<number | null>(null)
   const addPreButton = useRef<HTMLButtonElement>(null)
   const preList = useRef<{ addNew: () => void; addShared: () => void }>(null)
 
   const folder = search.get('folder') ?? ''
-  const text = search.get('q') ?? ''
   const page = Number(search.get('page') ?? '1')
   const set = (name: string, value: string) =>
-    setSearch(
-      (prev) => {
-        const next = new URLSearchParams(prev)
-        if (value) next.set(name, value)
-        else next.delete(name)
-        if (name !== 'page') next.delete('page')
-        return next
-      },
-      { replace: true },
-    )
-
-  const params: Record<string, string> = { limit: String(PAGE), offset: String((page - 1) * PAGE) }
-  const q = useDebounced(text)
-  if (q) params.q = q
-  for (const name of ['folder', 'priority', 'tag', 'status', 'owner'])
-    if (search.get(name)) params[name] = search.get(name)!
-  // "status" is one filter on the screen, and three separate fields on the server.
-  if (params.status) {
-    const s = params.status
-    delete params.status
-    if (s === 'flaky') params.flaky = '1'
-    else if (s === 'quarantined') params.quarantined = '1'
-    else if (s === 'ready') params.ready = '1'
-    else if (s === 'draft') params.review_state = 'draft'
-    else if (s === 'drifted') params.sync_state = 'drifted'
-    else params.automation = s
-  }
-  const cases = useCases(key, params)
+    change((next) => {
+      if (value) next.set(name, value)
+      else next.delete(name)
+      if (name !== 'page') next.delete('page')
+      // Another folder starts with its own cases only.
+      if (name === 'folder') next.delete('sub')
+    })
 
   const list = folders.data ?? []
   const current = list.find((f) => String(f.id) === folder)
-  // A folder in the address waits for the list of folders: its name is not known yet.
+  // "Include subfolders" is for a folder of the tree, not for "All test cases" or "No folder".
+  const sub = current !== undefined && search.get('sub') === '1'
+  const params: Record<string, string> = { limit: String(PAGE), offset: String((page - 1) * PAGE) }
+  if (folder) params.folder = folder
+  if (sub) params.subfolders = '1'
+  // A folder in the address waits for the list of folders: the switch needs it.
   const folderWaits = folder !== '' && folder !== 'none' && folders.isPending
+  // An old address with a search or a filter goes to the search page (below), with no request of the list.
+  const moved = ['q', 'status', 'priority', 'owner', 'tag'].filter((n) => search.get(n))
+  const cases = useCases(key, params, !folderWaits && moved.length === 0)
+
   const heading = folder === 'none' ? 'No folder' : (current?.name ?? (folderWaits ? 'Test cases' : 'All test cases'))
   const total = cases.data?.total ?? 0
-  // The rows wait for the first answer, and for the folder of the address (the folders inside it are rows too).
+  // The rows wait for the first answer, and for the folder of the address.
   // An empty old view is no guide to the new one: "No test cases" and "0 cases" wait for the answer too.
   const rowsWait = cases.isPending || folderWaits || (cases.isPlaceholderData && total === 0)
-  // The delayed search text, as the server gets it: the folder rows and the cases change at the same moment.
-  const filtered = Boolean(q || search.get('priority') || search.get('tag') || search.get('status') || search.get('owner'))
-  // An open folder shows the folders inside it above its own cases, as a file manager does.
-  // A search or a filter is for cases only, so it hides them.
-  const subfolders = current && !filtered ? list.filter((f) => f.parent_id === current.id) : []
-  const children = page === 1 ? subfolders : []
-  // The heading counts what the folder holds: the folders inside, then the cases. It is for the whole
-  // folder, not for one page, so page 2 still counts the folders that page 1 shows.
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-  const shownCount = [
-    subfolders.length > 0 && plural(subfolders.length, 'folder'),
-    (total > 0 || subfolders.length === 0) && plural(total, 'case'),
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const totals = folderTotals(list)
+  // The cases of the folders inside the open one, for the empty list of a folder with no own case.
+  const inside = current ? (totals.get(current.id) ?? 0) - current.count : 0
+  const noFolderCount = project.data ? project.data.case_count - list.reduce((n, f) => n + f.count, 0) : undefined
 
-  // The selection is for one view of the list. Another folder, filter or page starts with no selection.
+  // The selection is for one view of the list. Another folder or page starts with no selection.
   const view = search.toString()
   const shown = (cases.data?.cases ?? []).map((c) => c.number)
   const selected = picked.view === view ? picked.numbers.filter((n) => shown.includes(n)) : []
   const select = (numbers: number[]) => setPicked({ view, numbers })
   const pickedTags = [...new Set((cases.data?.cases ?? []).filter((c) => selected.includes(c.number)).flatMap((c) => c.tags))].sort()
   const editable = canWrite(me)
-  // The name of the bulk change that runs, for the bar: "Moving 12 cases…".
-  const [doing, setDoing] = useState('')
-  const change = (what: Partial<CaseBulk>, done: string, work: string) => {
-    setDoing(work)
-    return bulk.mutateAsync({ numbers: selected, ...what }).then(() => {
-      toast.success(`${done} ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}`)
-      select([])
-    })
+
+  // The search and the filters are on the search page now: an old address with them goes there.
+  if (moved.length > 0) {
+    const to = new URLSearchParams()
+    for (const n of [...moved, 'folder']) if (search.get(n)) to.set(n, search.get(n)!)
+    return <Navigate to={`/p/${key}/search?${to}`} replace />
   }
-  const bulkCount = bulk.variables?.numbers?.length ?? selected.length
-  // A change from the bar or a menu says a failure in a red message. The dialog "Add tag" says it inside.
-  const run = (what: Partial<CaseBulk>, done: string, work: string) => void change(what, done, work).catch(showError)
 
   return (
     <>
@@ -146,39 +111,27 @@ export function Cases() {
         pane={
           <aside aria-label="Folders" className="flex flex-col gap-0.5 px-3 py-4 text-[13px] lg:w-[clamp(260px,20vw,360px)]">
             <FolderRow active={folder === ''} onClick={() => set('folder', '')} icon={<ListChecks />} name="All test cases" count={project.data?.case_count} />
-
-            <div className="mt-4 flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">
-              FOLDERS
-              {canWrite(me) && (
-                <button
-                  type="button"
-                  aria-label="New folder"
-                  className="flex size-6 items-center justify-center rounded hover:bg-accent"
-                  onClick={() => setDialog({ mode: 'new', parent: null })}
-                >
-                  <Plus className="size-4" aria-hidden />
-                </button>
-              )}
-            </div>
-            {folders.data === undefined ? (
-              folders.isError ? (
-                // The case list shows the same error (a project that the member cannot open): say it one time.
-                !cases.isError && <p className="px-2 py-1 text-red">{errorText(folders.error)}</p>
-              ) : (
-                <SkeletonList rows={4} label="Loading the folders" row="py-2.5" />
-              )
-            ) : (
-              list.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>
-            )}
             <FolderTree
+              projectKey={key}
               folders={list}
-              parent={null}
-              depth={0}
               active={folder}
               onPick={(id) => set('folder', String(id))}
+              actions={
+                canWrite(me) && (
+                  <button
+                    type="button"
+                    aria-label="New folder"
+                    title="New folder"
+                    className="flex size-6 items-center justify-center rounded hover:bg-accent hover:text-foreground"
+                    onClick={() => setDialog({ mode: 'new', parent: null })}
+                  >
+                    <Plus className="size-4" aria-hidden />
+                  </button>
+                )
+              }
               menu={
                 canWrite(me)
-                  ? (f) => {
+                  ? (f, tabIndex) => {
                       // The menu closes at the click: its button shows the spinner until the folder is gone.
                       const deleting = actions.remove.isPending && actions.remove.variables === f.id
                       return (
@@ -186,10 +139,11 @@ export function Cases() {
                         <DropdownMenuTrigger asChild>
                           <button
                             type="button"
+                            tabIndex={tabIndex}
                             aria-label={`Actions for folder ${f.name}`}
                             aria-busy={deleting || undefined}
                             className={cn(
-                              'flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100',
+                              'flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100',
                               deleting && 'opacity-100',
                             )}
                           >
@@ -223,33 +177,22 @@ export function Cases() {
                   : undefined
               }
             />
-            <FolderRow active={folder === 'none'} onClick={() => set('folder', 'none')} icon={<FolderIcon />} name="No folder" muted />
-
-            <div className="mt-4 px-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">SMART VIEWS</div>
-            {(
-              [
-                ['draft', 'AI drafts to review', counts.data?.drafts, 'bg-blue'],
-                ['drifted', 'Drifted from code', counts.data?.drifted, 'bg-amber'],
-                ['flaky', 'Flaky', counts.data?.flaky, 'bg-purple'],
-                ['manual', 'Manual only', counts.data?.manual, 'bg-muted-foreground'],
-              ] as const
-            ).map(([value, name, n, dot]) => (
-              <FolderRow
-                key={value}
-                active={search.get('status') === value && folder === ''}
-                onClick={() =>
-                  setSearch(search.get('status') === value && folder === '' ? {} : { status: value }, { replace: true })
-                }
-                icon={<span className={cn('size-2 rounded-full', dot)} />}
-                name={name}
-                count={n}
-              />
-            ))}
+            {folders.data === undefined ? (
+              folders.isError ? (
+                // The case list shows the same error (a project that the member cannot open): say it one time.
+                !cases.isError && <p className="px-2 py-1 text-red">{errorText(folders.error)}</p>
+              ) : (
+                <SkeletonList rows={4} label="Loading the folders" row="py-2.5" />
+              )
+            ) : (
+              list.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>
+            )}
+            <FolderRow active={folder === 'none'} onClick={() => set('folder', 'none')} icon={<FolderIcon />} name="No folder" count={noFolderCount} muted indent />
           </aside>
         }
       >
         <section aria-label={heading} className="page-col flex min-w-0 flex-col">
-          <header className="px-5 pt-[18px] pb-4">
+          <header className="px-5 pt-[18px] pb-2">
             {current ? (
               <>
                 <FolderHeading
@@ -299,107 +242,34 @@ export function Cases() {
               <h1 className="flex h-9 items-center font-display text-xl leading-tight font-semibold">{heading}</h1>
             )}
           </header>
-          <div role="search" className="flex flex-wrap items-center gap-2 border-b px-5 pb-3.5">
-            <Input
-              type="search"
-              aria-label="Search cases"
-              placeholder="Search, or try “priority:high automated:no”"
-              title="Filters in the search: priority:high, automated:no, status:draft, status:quarantined, tag:smoke, owner:me, owner:none"
-              className="h-[34px] w-full sm:w-72"
-              value={text}
-              onChange={(e) => set('q', e.target.value)}
-            />
-            <Filter label="Status" value={search.get('status')} onChange={(v) => set('status', v)}
-              options={[['manual', 'Manual'], ['automated', 'Automated'], ['draft', 'AI draft'], ['drifted', 'Drifted'], ['flaky', 'Flaky'], ['quarantined', 'Quarantined'], ['ready', 'Ready to automate']]} />
-            <Filter label="Priority" value={search.get('priority')} onChange={(v) => set('priority', v)}
-              options={[['high', 'High'], ['medium', 'Medium'], ['low', 'Low']]} />
-            <Filter label="Owner" value={search.get('owner')} onChange={(v) => set('owner', v)}
-              options={[...(users.data ?? []).filter((u) => !u.disabled || search.get('owner') === String(u.id)).map((u) => [String(u.id), u.name]), ['none', 'No owner']]} />
-            <Filter label="Tag" value={search.get('tag')} onChange={(v) => set('tag', v)} options={(tags.data ?? []).map((t) => [t, t])} />
+          <div className="flex min-h-[34px] flex-wrap items-center gap-2 border-b px-5 pb-3.5">
+            {current && (
+              <label className="flex items-center gap-2 text-[13px] whitespace-nowrap text-ink-soft">
+                <Switch checked={sub} onCheckedChange={(on) => set('sub', on ? '1' : '')} />
+                Include subfolders
+              </label>
+            )}
             <span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground">
-              {cases.isError ? null : rowsWait ? <Late><SkeletonCount /></Late> : shownCount}
+              {cases.isError ? null : rowsWait ? <Late><SkeletonCount /></Late> : `${total} ${total === 1 ? 'case' : 'cases'}`}
             </span>
           </div>
 
           {cases.isError && <p className="p-5 text-sm text-red">{errorText(cases.error)}</p>}
 
-          {(selected.length > 0 || bulk.isPending) && (
-            <div role="toolbar" aria-label="Actions for the selected cases" aria-busy={bulk.isPending || undefined} className="flex flex-wrap items-center gap-2 border-b bg-blue-soft px-5 py-2.5 text-[13px]">
-              {/* While a change runs, the count names the work. The buttons wait for it. */}
-              <span aria-live="polite" className="mr-1 flex items-center gap-1.5 font-semibold">
-                {bulk.isPending ? (
-                  <>
-                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-                    {doing} {bulkCount} {bulkCount === 1 ? 'case' : 'cases'}…
-                  </>
-                ) : (
-                  `${selected.length} selected`
-                )}
-              </span>
-              <BulkMenu label="Move to folder" busy={bulk.isPending}>
-                {list.map((f) => (
-                  <DropdownMenuItem key={f.id} onSelect={() => run({ folder_id: f.id }, 'Moved', 'Moving')}>
-                    {folderPath(list, f.id)}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuItem onSelect={() => run({ no_folder: true }, 'Moved', 'Moving')}>No folder</DropdownMenuItem>
-              </BulkMenu>
-              <BulkMenu label="Set priority" busy={bulk.isPending}>
-                {Object.entries(priorityName).map(([value, name]) => (
-                  <DropdownMenuItem key={value} onSelect={() => run({ priority: value }, 'Changed', 'Changing')}>
-                    {name}
-                  </DropdownMenuItem>
-                ))}
-              </BulkMenu>
-              <BulkMenu label="Set owner" busy={bulk.isPending}>
-                {(users.data ?? []).filter((u) => !u.disabled).map((u) => (
-                  <DropdownMenuItem key={u.id} onSelect={() => run({ owner_id: u.id }, 'Changed', 'Changing')}>
-                    {u.name}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuItem onSelect={() => run({ no_owner: true }, 'Changed', 'Changing')}>No owner</DropdownMenuItem>
-              </BulkMenu>
-              <Button variant="outline" size="sm" disabled={bulk.isPending} onClick={() => setAddingTag(true)}>
-                Add tag
-              </Button>
-              {pickedTags.length > 0 && (
-                <BulkMenu label="Remove tag" busy={bulk.isPending}>
-                  {pickedTags.map((t) => (
-                    <DropdownMenuItem key={t} onSelect={() => run({ remove_tags: [t] }, 'Changed', 'Changing')}>
-                      {t}
-                    </DropdownMenuItem>
-                  ))}
-                </BulkMenu>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={bulk.isPending}
-                onClick={() => {
-                  if (confirm(`Archive ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}? Runs do not take an archived case. You can restore it from the case.`))
-                    run({ archived: true }, 'Archived', 'Archiving')
-                }}
-              >
-                Archive
-              </Button>
-              <Button variant="ghost" size="sm" className="ml-auto" disabled={bulk.isPending} onClick={() => select([])}>
-                Clear selection
-              </Button>
-            </div>
-          )}
+          <BulkBar projectKey={key} selected={selected} tags={pickedTags} onDone={() => select([])} />
 
-          {/* A new search, filter, folder or page keeps the old rows, lighter, until the new ones come. */}
+          {/* Another folder or page keeps the old rows, lighter, until the new ones come. */}
           <Reloading busy={cases.isPlaceholderData}>
-          {cases.isSuccess && !rowsWait && total === 0 && children.length === 0 ? (
-            <Empty icon={<ListChecks aria-hidden />} title={filtered ? 'No cases match' : 'No test cases here yet'}>
-              {filtered ? (
+          {cases.isSuccess && !rowsWait && total === 0 ? (
+            <Empty icon={<ListChecks aria-hidden />} title={inside > 0 && !sub ? 'No cases directly in this folder' : 'No test cases here yet'}>
+              {inside > 0 && !sub ? (
                 <>
-                  <p>Change the search or the filters.{current && ' They look in this folder only, not in the folders inside it.'}</p>
-                  {folder && (
-                    <Button variant="outline" onClick={() => set('folder', '')}>
-                      Look in all folders
-                    </Button>
-                  )}
+                  <p>
+                    The folders inside it have {inside} {inside === 1 ? 'case' : 'cases'}.
+                  </p>
+                  <Button variant="outline" onClick={() => set('sub', '1')}>
+                    Include subfolders
+                  </Button>
                 </>
               ) : (
                 <>
@@ -438,25 +308,11 @@ export function Cases() {
                 </div>
                 </div>
                 {rowsWait && <CaseRowsSkeleton editable={editable} />}
-                {!rowsWait && children.map((f) => (
-                  <div key={`folder-${f.id}`} className="flex items-center border-b border-line-soft hover:bg-surface-soft">
-                    {editable && <span className="w-11 shrink-0" />}
-                    <button
-                      type="button"
-                      onClick={() => set('folder', String(f.id))}
-                      className={cn(cols, 'min-h-[52px] flex-1 items-center text-left text-[13px] [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}
-                    >
-                      <span className="text-muted-foreground">
-                        <FolderIcon className="size-4" aria-hidden />
-                        <span className="sr-only">Folder</span>
-                      </span>
-                      {/* Only the name: the tree on the left has the count. The columns of a case stay empty. */}
-                      <span className="truncate text-sm font-medium">{f.name}</span>
-                    </button>
-                  </div>
-                ))}
-                {!rowsWait && cases.data?.cases.map((c) => (
-                  <div key={c.number} className={cn('flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
+                {!rowsWait && cases.data?.cases.map((c) => {
+                  // With "Include subfolders", a case of a folder inside names that folder under its title.
+                  const other = sub && c.folder_id !== null && c.folder_id !== current?.id ? list.find((f) => f.id === c.folder_id) : undefined
+                  return (
+                  <div key={c.number} className={cn('relative flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
                       <Checkbox
@@ -473,7 +329,7 @@ export function Cases() {
                     <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
                       {caseId(key, c.number)}
                     </span>
-                    <span className="truncate text-sm font-medium">{c.title}</span>
+                    <span className={cn('truncate text-sm font-medium', other && 'pb-4')}>{c.title}</span>
                     <span className="flex flex-wrap items-center gap-1">
                       <StatusPill c={c} />
                       {c.quarantined && <Pill className="bg-purple-soft text-purple">Quarantined</Pill>}
@@ -509,8 +365,30 @@ export function Cases() {
                       )}
                     </span>
                   </Link>
+                  {other && (
+                    // The folder line is a button of its own, over the link of the row (no link inside a link). A grid
+                    // with the columns of the row puts it under the title, in the width of the title column.
+                    <div className="pointer-events-none absolute inset-0 flex">
+                      {editable && <span className="w-11 shrink-0" />}
+                      <span className={cn(cols, 'flex-1 [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}>
+                        <span />
+                        <span className="flex min-w-0 items-end pb-[7px]">
+                          <button
+                            type="button"
+                            onClick={() => set('folder', String(other.id))}
+                            title={folderPath(list, other.id)}
+                            className="pointer-events-auto flex max-w-full min-w-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            <FolderIcon className="size-3 shrink-0" aria-hidden />
+                            <span className="truncate">{other.name}</span>
+                          </button>
+                        </span>
+                      </span>
+                    </div>
+                  )}
                   </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
           )}
@@ -534,22 +412,14 @@ export function Cases() {
       </SplitPage>
 
       {drafting && <DraftDialog projectKey={key} folderId={current?.id ?? null} onClose={() => setDrafting(false)} />}
-      {addingTag && (
-        <NameDialog
-          title={`Add a tag to ${selected.length} ${selected.length === 1 ? 'case' : 'cases'}`}
-          label="Tag"
-          action="Add tag"
-          onClose={() => setAddingTag(false)}
-          onSubmit={(tag) => change({ add_tags: [tag] }, 'Changed', 'Changing')}
-        />
-      )}
       {dialog?.mode === 'new' && (
         <NameDialog
           title="New folder"
           label="Folder name"
           action="Create folder"
           onClose={() => setDialog(null)}
-          onSubmit={(name) => actions.create.mutateAsync({ name, description: null, parent_id: dialog.parent, kind: 'case' })}
+          // The new folder opens, so the tree also opens the folders above it.
+          onSubmit={(name) => actions.create.mutateAsync({ name, description: null, parent_id: dialog.parent, kind: 'case' }).then((f) => set('folder', String(f.id)))}
         />
       )}
     </>
@@ -562,9 +432,9 @@ function FolderRow(props: {
   icon: React.ReactNode
   name: string
   count?: number
-  depth?: number
   muted?: boolean
-  menu?: React.ReactNode
+  /** Under the folders of the tree: the icon lines up with their icons. */
+  indent?: boolean
 }) {
   return (
     <div
@@ -573,42 +443,15 @@ function FolderRow(props: {
         props.active ? 'bg-sidebar-accent font-semibold text-foreground' : 'text-ink-soft hover:bg-accent/60',
         props.muted && !props.active && 'text-muted-foreground',
       )}
-      style={{ paddingLeft: 8 + (props.depth ?? 0) * 14 }}
+      style={{ paddingLeft: props.indent ? 25 : 8 }}
     >
       <button type="button" onClick={props.onClick} aria-current={props.active} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left [&_svg]:size-3.5 [&_svg]:shrink-0">
         {props.icon}
         <span className="flex-1 truncate" title={props.name}>{props.name}</span>
       </button>
-      {props.menu}
-      {props.count !== undefined && <span className="px-1 text-xs font-normal text-muted-foreground">{props.count}</span>}
+      {props.count !== undefined && <span className="min-w-6 text-right text-xs font-normal text-muted-foreground tabular-nums">{props.count}</span>}
     </div>
   )
-}
-
-function FolderTree(props: {
-  folders: Folder[]
-  parent: number | null
-  depth: number
-  active: string
-  onPick: (id: number) => void
-  menu?: (f: Folder) => React.ReactNode
-}) {
-  return props.folders
-    .filter((f) => f.parent_id === props.parent)
-    .map((f) => (
-      <div key={f.id}>
-        <FolderRow
-          active={String(f.id) === props.active}
-          onClick={() => props.onPick(f.id)}
-          icon={props.folders.some((x) => x.parent_id === f.id) ? <ChevronRight className="rotate-90" /> : <FolderIcon />}
-          name={f.name}
-          count={f.count}
-          depth={props.depth}
-          menu={props.menu?.(f)}
-        />
-        <FolderTree {...props} parent={f.id} depth={props.depth + 1} />
-      </div>
-    ))
 }
 
 /** The rows of the case list while it loads for the first time: gray bars in the columns of a case. */
@@ -633,39 +476,5 @@ function CaseRowsSkeleton({ editable }: { editable: boolean }) {
         ))}
       </div>
     </Late>
-  )
-}
-
-/** A button of the bulk action bar that opens a list of choices. */
-function BulkMenu(props: { label: string; busy: boolean; children: React.ReactNode }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" disabled={props.busy}>
-          {props.label}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
-        {props.children}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function Filter(props: { label: string; value: string | null; options: string[][]; onChange: (v: string) => void }) {
-  return (
-    <Select value={props.value ?? 'all'} onValueChange={(v) => props.onChange(v === 'all' ? '' : v)}>
-      <SelectTrigger size="sm" aria-label={props.label} className="h-[34px] text-[13px]">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="all">{props.label}: all</SelectItem>
-        {props.options.map(([value, label]) => (
-          <SelectItem key={value} value={value}>
-            {label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   )
 }

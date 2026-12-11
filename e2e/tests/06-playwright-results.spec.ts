@@ -160,11 +160,12 @@ test('the reporter sends a CI run, and testgem shows its results on each case', 
   // ---- The case list: the cases are automated now, and one is flaky ----
   await page.goto('/p/PW/cases')
   for (const n of [1, 2, 3, 4]) await expect(page.getByRole('link', { name: new RegExp(`^PW-TC${n}\\b`) })).toContainText('Automated')
-  const flakyView = page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'Flaky' })
-  await expect(flakyView.locator('..')).toContainText('1')
-  await flakyView.click()
-  await expect(page.getByRole('link', { name: /^PW-TC4\b/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /^PW-TC1\b/ })).toBeHidden()
+  // The search page has a filter for the flaky cases, with its count.
+  await page.goto('/p/PW/search')
+  const flaky = page.getByRole('group', { name: 'Status' }).getByRole('checkbox', { name: /^Flaky/ })
+  await flaky.click()
+  await expect(page.getByRole('group', { name: 'Status' }).locator('label', { hasText: 'Flaky' })).toContainText('1')
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/PW-TC4/])
 
   // The case shows the test file that reports for it.
   await page.goto('/p/PW/cases/1')
@@ -292,13 +293,13 @@ test('the Automation page lists the CI pipelines, and a flaky case goes into qua
   await page.getByRole('menuitem', { name: 'Put in quarantine' }).click()
   await expect(page.getByText('In quarantine: the case does not count for the pass rule')).toBeVisible()
   await expect(page.getByText('Quarantined', { exact: true })).toBeVisible()
-  // The case list shows it, and has a filter for it.
+  // The case list shows it, and the search page has a filter for it.
   await page.goto('/p/QUAR/cases')
   await expect(page.getByRole('link', { name: /^QUAR-TC2/ })).toContainText('Quarantined')
-  await page.getByRole('combobox', { name: 'Status' }).click()
-  await page.getByRole('option', { name: 'Quarantined' }).click()
-  await expect(page.getByRole('link', { name: /^QUAR-TC2/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /^QUAR-TC1/ })).toBeHidden()
+  await page.goto('/p/QUAR/search')
+  await page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Show 2 more' }).click()
+  await page.getByRole('group', { name: 'Status' }).getByRole('checkbox', { name: /^Quarantined/ }).click()
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/QUAR-TC2.*Quarantined/])
 
   // The next run still shows the failure, and meets its rule.
   await report('failed')

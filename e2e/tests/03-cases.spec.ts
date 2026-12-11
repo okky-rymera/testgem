@@ -424,16 +424,18 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await dialog.getByRole('button', { name: 'Create folder' }).click()
 
   // A folder inside the folder.
-  await folders.getByRole('button', { name: 'Checkout', exact: true }).hover()
+  await folders.getByRole('treeitem', { name: 'Checkout', exact: true }).hover()
   await folders.getByRole('button', { name: 'Actions for folder Checkout' }).click()
   await page.getByRole('menuitem', { name: 'New folder inside' }).click()
   dialog = page.getByRole('dialog', { name: 'New folder' })
   await dialog.getByLabel('Folder name').fill('Cards')
   await dialog.getByRole('button', { name: 'Create folder' }).click()
-  await expect(folders.getByRole('button', { name: 'Cards', exact: true })).toBeVisible()
+  // The new folder opens, and the tree opens the folder above it.
+  await expect(folders.getByRole('treeitem', { name: 'Checkout', exact: true })).toHaveAttribute('aria-expanded', 'true')
+  await expect(folders.getByRole('treeitem', { name: 'Cards', exact: true })).toHaveAttribute('aria-selected', 'true')
 
   // A new case from inside a folder starts in that folder.
-  await folders.getByRole('button', { name: 'Cards', exact: true }).click()
+  await folders.getByRole('treeitem', { name: 'Cards', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'New case' }).click()
   await expect(page.getByRole('combobox', { name: 'Folder' })).toHaveText('Checkout › Cards')
@@ -450,7 +452,7 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
 
   await page.goto('/p/FOLD/cases')
   // A folder shows its own cases, and the folder inside it as a row, not the cases of that folder.
-  await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
+  await folders.getByRole('treeitem', { name: 'Checkout', exact: true }).click()
   await expect(caseRow(page, 'FOLD-TC1')).toBeVisible()
   // Add a description in place, below the name of the folder. Enter saves it, and "Saved" shows.
   const section = page.getByRole('region', { name: 'Checkout' })
@@ -469,21 +471,19 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await section.getByLabel('Folder description').press('Escape')
   await expect(section.getByLabel('Folder description')).toHaveCount(0)
   await expect(section.getByText('Second line')).toHaveCount(0)
-  // The heading counts the folder inside and the own case.
-  await expect(page.getByText('1 folder · 1 case', { exact: true })).toBeVisible()
-  const cardsRow = page.getByRole('button', { name: 'Folder Cards', exact: true })
-  await expect(cardsRow).toBeVisible()
+  // The list shows the own cases of the folder. The tree counts the cases of the folders inside it too.
+  await expect(section.getByText('1 case', { exact: true })).toBeVisible()
   await expect(caseRow(page, 'FOLD-TC2')).toHaveCount(0)
-
-  // A search in a folder looks in that folder only, and offers a search of all cases.
-  await page.getByLabel('Search cases').fill('saved card')
-  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
-  await page.getByRole('button', { name: 'Look in all folders' }).click()
+  await expect(folders.getByRole('treeitem', { name: 'Checkout', exact: true })).toContainText('2')
+  // "Include subfolders" adds the cases of the folders inside, with the name of their folder.
+  await section.getByRole('switch', { name: 'Include subfolders' }).click()
+  await expect(section.getByText('2 cases', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/sub=1/)
   await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
-  await page.getByLabel('Search cases').fill('')
-  await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
-  await cardsRow.click()
+  // A click on that name opens the folder.
+  await section.getByRole('button', { name: 'Cards', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
+  await expect(page).not.toHaveURL(/sub=1/)
   await expect(page.getByText('The cases of the checkout pages.')).toHaveCount(0)
   await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
   await expect(caseRow(page, 'FOLD-TC1')).toHaveCount(0)
@@ -491,7 +491,7 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await expect(page.getByRole('heading', { name: 'No test cases here yet' })).toBeVisible()
 
   // Click the name to change it in place. Esc keeps the old name.
-  await folders.getByRole('button', { name: 'Checkout', exact: true }).click()
+  await folders.getByRole('treeitem', { name: 'Checkout', exact: true }).click()
   const heading = page.getByRole('heading', { level: 1 })
   await heading.getByRole('button', { name: 'Checkout' }).click()
   await page.getByLabel('Folder name').fill('Something else')
@@ -505,20 +505,20 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   // A click outside the field saves the name. The description stays.
   await heading.getByRole('button', { name: 'Checkout' }).click()
   await page.getByLabel('Folder name').fill('Payments')
-  await page.getByLabel('Search cases').click()
+  await page.getByRole('region', { name: 'Checkout' }).getByText('1 case', { exact: true }).click()
   await expect(heading.getByRole('status')).toHaveText('Saved')
   await expect(heading).toHaveText(/^Payments/)
-  await expect(folders.getByRole('button', { name: 'Payments', exact: true })).toBeVisible()
+  await expect(folders.getByRole('treeitem', { name: 'Payments', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: /^The cases of the checkout pages\./ })).toBeVisible()
   // The name changes in the heading only. The menu of the folder has no "Rename".
-  await folders.getByRole('button', { name: 'Payments', exact: true }).hover()
+  await folders.getByRole('treeitem', { name: 'Payments', exact: true }).hover()
   await folders.getByRole('button', { name: 'Actions for folder Payments' }).click()
   await expect(page.getByRole('menuitem', { name: 'New folder inside' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Rename' })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
   // Delete the folder. The folder inside it goes too. The cases stay, with no folder.
-  await folders.getByRole('button', { name: 'Payments', exact: true }).hover()
+  await folders.getByRole('treeitem', { name: 'Payments', exact: true }).hover()
   await folders.getByRole('button', { name: 'Actions for folder Payments' }).click()
   page.once('dialog', (d) => d.accept())
   await page.getByRole('menuitem', { name: 'Delete folder' }).click()
@@ -795,65 +795,239 @@ test('the history of a case puts a shared step change and a case version in the 
   await expect(lines.nth(1)).toContainText('v1')
 })
 
-test('the search and the filters choose which cases show', async ({ page }) => {
+test('the search page finds folders and cases, and its filters choose the cases', async ({ page }) => {
   await api.project('Search', 'FIND')
-  await api.newCase('FIND', 'Pay with a saved card', [], { priority: 'high', tags: ['smoke'] })
-  await api.newCase('FIND', 'Pay with a gift card', [], { priority: 'low', tags: ['regression'] })
+  const pay = await api.call<T.Folder>('POST', '/projects/FIND/folders', { name: 'Payments', description: null, parent_id: null, kind: 'case' })
+  const cards = await api.call<T.Folder>('POST', '/projects/FIND/folders', { name: 'Saved cards', description: null, parent_id: pay.id, kind: 'case' })
+  await api.call('PATCH', `/projects/FIND/folders/${pay.id}`, { description: 'Card and gift card payments.' })
+  await api.newCase('FIND', 'Pay with a saved card', [], { priority: 'high', tags: ['smoke'], folder_id: cards.id })
+  await api.newCase('FIND', 'Pay with a gift card', [], { priority: 'low', tags: ['regression'], folder_id: pay.id })
   await api.newCase('FIND', 'Refund an order', [], { priority: 'medium', tags: ['smoke', 'refund'] })
 
+  // The case list has no search box and no filters. The sidebar box opens the search.
   await page.goto('/p/FIND/cases')
   await expect(page.getByText('3 cases')).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Priority' })).toHaveCount(0)
+  // "Advanced search" is below the box. It shows on focus, in a row of its own.
+  const advanced = page.getByRole('link', { name: 'Advanced search' })
+  await expect(advanced).toHaveCSS('opacity', '0')
+  await page.getByRole('button', { name: /^Search or jump to/ }).focus()
+  await page.keyboard.press('Tab')
+  await expect(advanced).toBeFocused()
+  await expect(advanced).toHaveCSS('opacity', '1')
+  await advanced.click()
+  await expect(page).toHaveURL(/\/p\/FIND\/search$/)
+  await expect(page.getByText('Type words, or pick a filter on the left')).toBeVisible()
 
-  // By words in the title.
-  await page.getByLabel('Search cases').fill('gift')
-  await expect(caseRow(page, 'FIND-TC2')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC1')).toBeHidden()
-  await expect(page.getByText('1 case', { exact: true })).toBeVisible()
+  const results = page.getByRole('list', { name: 'Results' })
+  const result = (text: string) => results.getByRole('listitem').filter({ hasText: text })
+  const folderResult = (text: string) => result(text).filter({ has: page.getByRole('img', { name: 'Folder' }) })
+  const field = page.getByLabel('Search folders and cases')
+  // Fast typing keeps each letter, although each key changes the address.
+  await field.pressSequentially('saved card')
+  await expect(field).toHaveValue('saved card')
+  await expect(result('FIND-TC1')).toBeVisible()
+  // Words find folders by name and description, and cases by title, ID and folder.
+  await field.fill('card')
+  await expect(page.getByRole('status').filter({ hasText: 'results for' })).toHaveText('4 results for “card”')
+  await expect(folderResult('Saved cards')).toContainText('Payments')
+  await expect(folderResult('Saved cards')).toContainText('1 case')
+  await expect(result('Card and gift card payments.')).toBeVisible()
+  await expect(result('FIND-TC1')).toContainText('Pay with a saved card')
+  await expect(result('FIND-TC2')).toBeVisible()
+  await expect(result('FIND-TC3')).toHaveCount(0)
+  // The kind of result.
+  await page.getByRole('radio', { name: /^Folders/ }).click()
+  await expect(results.getByRole('listitem')).toHaveCount(2)
+  // A filter of cases hides the folders, so "Folders" shows as "All" while the filter is on.
+  await page.getByRole('group', { name: 'Priority' }).getByRole('checkbox', { name: /^High/ }).click()
+  await expect(page.getByRole('radio', { name: /^All/ })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('radio', { name: /^Folders/ })).toBeDisabled()
+  await expect(result('FIND-TC1')).toBeVisible()
+  await page.getByRole('button', { name: 'Remove the filter Priority: High' }).click()
+  await expect(page.getByRole('radio', { name: /^Folders/ })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('radio', { name: /^All/ }).click()
+  // Two changes before the page draws again keep both: here a click on "Cases", then on the priority "High".
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((e) => e.textContent?.startsWith('Cases'))!.click()
+    const priority = [...document.querySelectorAll('fieldset')].find((f) => f.querySelector('legend')?.textContent === 'Priority')!
+    ;[...priority.querySelectorAll('label')].find((l) => l.textContent?.startsWith('High'))!.querySelector<HTMLElement>('[role="checkbox"]')!.click()
+  })
+  await expect(page).toHaveURL(/kind=cases/)
+  await expect(page).toHaveURL(/priority=high/)
+  await page.getByRole('button', { name: 'Remove the filter Priority: High' }).click()
+  await page.getByRole('radio', { name: /^All/ }).click()
   // By ID.
-  await page.getByLabel('Search cases').fill('FIND-TC3')
-  await expect(caseRow(page, 'FIND-TC3')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
-  await page.getByLabel('Search cases').fill('no such words')
-  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
-  // Filters in the search text, together with words.
-  await page.getByLabel('Search cases').fill('priority:low automated:no pay')
-  await expect(caseRow(page, 'FIND-TC2')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC1')).toBeHidden()
-  await page.getByLabel('Search cases').fill('tag:smoke owner:none')
-  await expect(caseRow(page, 'FIND-TC1')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC3')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
-  await page.getByLabel('Search cases').fill('owner:me')
-  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
-  await page.getByLabel('Search cases').fill('')
+  await field.fill('FIND-TC3')
+  await expect(result('FIND-TC3')).toContainText('Refund an order')
+  await expect(results.getByRole('listitem')).toHaveCount(1)
+  // No match.
+  await field.fill('no such words')
+  await expect(page.getByText('No results for “no such words”')).toBeVisible()
+  // Filters in the words still work.
+  await field.fill('priority:low pay')
+  await expect(result('FIND-TC2')).toBeVisible()
+  await expect(results.getByRole('listitem')).toHaveCount(1)
+  await field.fill('')
 
-  await page.getByRole('combobox', { name: 'Priority' }).click()
-  await page.getByRole('option', { name: 'High' }).click()
-  await expect(caseRow(page, 'FIND-TC1')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
-  await expect(caseRow(page, 'FIND-TC3')).toBeHidden()
-  await page.getByRole('combobox', { name: 'Priority' }).click()
-  await page.getByRole('option', { name: 'Priority: all' }).click()
-
-  await page.getByRole('combobox', { name: 'Tag' }).click()
-  await page.getByRole('option', { name: 'smoke' }).click()
-  await expect(caseRow(page, 'FIND-TC1')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC3')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
-  // The filter is in the address, so a reload keeps it.
+  // A filter of the column, with no words: the counts are of the other filters, and a chip can remove it.
+  const priority = page.getByRole('group', { name: 'Priority' })
+  await priority.getByRole('checkbox', { name: /^High/ }).click()
+  await expect(result('FIND-TC1')).toBeVisible()
+  await expect(results.getByRole('listitem')).toHaveCount(1)
+  await expect(page.getByRole('radio', { name: /^Folders/ })).toBeDisabled()
+  await priority.getByRole('checkbox', { name: /^Low/ }).click()
+  await expect(results.getByRole('listitem')).toHaveCount(2)
+  // The filters are in the address, so a reload keeps them.
   await page.reload()
-  await expect(caseRow(page, 'FIND-TC3')).toBeVisible()
-  await expect(caseRow(page, 'FIND-TC2')).toBeHidden()
-  await page.getByRole('combobox', { name: 'Tag' }).click()
-  await page.getByRole('option', { name: 'Tag: all' }).click()
+  await expect(results.getByRole('listitem')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Remove the filter Priority: Low' }).click()
+  await expect(results.getByRole('listitem')).toHaveCount(1)
+  // A tag with no case for the other filters is not in the list. The address can still name it.
+  await expect(page.getByRole('group', { name: 'Tag' }).getByRole('checkbox', { name: /^refund/ })).toHaveCount(0)
+  await page.goto('/p/FIND/search?priority=high&tag=refund')
+  await expect(page.getByText('No results with 2 filters')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(page.getByText('Type words, or pick a filter on the left')).toBeVisible()
 
-  // The smart view "Manual only" counts and shows the manual cases.
-  const manual = page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'Manual only' })
-  await manual.click()
-  await expect(page.getByText('3 cases')).toBeVisible()
-  await page.getByRole('combobox', { name: 'Status' }).click()
-  await page.getByRole('option', { name: 'Automated' }).click()
-  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
+  // The folder filter looks in the folders inside it too.
+  await page.getByRole('combobox', { name: 'Folder' }).click()
+  await page.getByRole('option', { name: 'Payments', exact: true }).click()
+  await expect(result('FIND-TC1')).toBeVisible()
+  await expect(result('FIND-TC2')).toBeVisible()
+  await expect(results.getByRole('listitem')).toHaveCount(2)
+  // A click on a folder opens it in the case list.
+  await page.getByRole('combobox', { name: 'Folder' }).click()
+  await page.getByRole('option', { name: 'Any folder' }).click()
+  await field.fill('saved cards')
+  await folderResult('Saved cards').getByRole('link', { name: 'Saved cards' }).click()
+  await expect(page.getByRole('heading', { name: 'Saved cards', level: 1 })).toBeVisible()
+  await expect(page.getByRole('complementary', { name: 'Folders' }).getByRole('treeitem', { name: 'Saved cards' })).toHaveAttribute('aria-selected', 'true')
+
+  // An old address of the case list with a filter opens the search page with the filter.
+  await page.goto(`/p/FIND/cases?folder=${pay.id}&priority=low`)
+  await expect(page).toHaveURL(new RegExp(`/p/FIND/search\\?.*priority=low`))
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/FIND-TC2/])
+
+  // The bulk actions work on the search page too.
+  await page.goto('/p/FIND/search?tag=smoke')
+  await page.getByRole('checkbox', { name: 'Select FIND-TC3' }).click()
+  const bar = page.getByRole('toolbar', { name: 'Actions for the selected cases' })
+  await bar.getByRole('button', { name: 'Set priority' }).click()
+  await page.getByRole('menuitem', { name: 'Low' }).click()
+  await expect(page.getByText('Changed 1 case')).toBeVisible()
+  await expect(result('FIND-TC3')).toContainText('Low')
+  await expect(bar).toBeHidden()
+})
+
+test('the quick search jumps to a folder or a case, and opens all results', async ({ page }) => {
+  await api.project('Quick Search', 'QUICK')
+  const pay = await api.call<T.Folder>('POST', '/projects/QUICK/folders', { name: 'Payments', description: null, parent_id: null, kind: 'case' })
+  await api.newCase('QUICK', 'Pay with a saved card', [], { folder_id: pay.id })
+  await api.newCase('QUICK', 'Refund an order')
+
+  await page.goto('/p/QUICK/cases')
+  const dialog = page.getByRole('dialog', { name: 'Search or jump to' })
+  // Not on top of another dialog.
+  await page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'New folder' }).click()
+  await expect(page.getByRole('dialog', { name: 'New folder' })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+k')
+  await expect(dialog).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'New folder' })).toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+k')
+  const box = dialog.getByRole('combobox', { name: 'Search or jump to' })
+  await expect(box).toBeFocused()
+  await expect(dialog).toContainText('Type a case ID, words of a title, or a folder name.')
+  // Folders first, then cases. Enter opens the first result.
+  await box.fill('pay')
+  await expect(dialog.getByRole('group', { name: 'Folders' }).getByRole('option')).toHaveText([/Payments/])
+  await expect(dialog.getByRole('group', { name: 'Cases' }).getByRole('option')).toHaveText([/QUICK-TC1/])
+  await box.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Payments', level: 1 })).toBeVisible()
+  // The arrow keys move to a case.
+  await page.getByRole('button', { name: /^Search or jump to/ }).click()
+  await box.fill('pay')
+  await expect(dialog.getByRole('group', { name: 'Cases' }).getByRole('option')).toHaveCount(1)
+  await box.press('ArrowDown')
+  await expect(dialog.getByRole('option', { name: /QUICK-TC1/ })).toHaveAttribute('aria-selected', 'true')
+  await box.press('Enter')
+  await expect(page).toHaveURL(/\/p\/QUICK\/cases\/1$/)
+  // No match.
+  await page.keyboard.press('ControlOrMeta+k')
+  await box.fill('nothing like it')
+  await expect(dialog).toContainText('No folders or cases match “nothing like it”')
+  // While the list is for older words, Enter shows all results of the typed words, not an old result.
+  await box.fill('pay')
+  await expect(dialog.getByRole('option', { name: /QUICK-TC1/ })).toBeVisible()
+  await page.route(
+    (u) => u.pathname === '/api/projects/QUICK/search' && u.searchParams.has('folder_limit'),
+    () => {},
+  )
+  await box.fill('refund')
+  await box.press('Enter')
+  await expect(page).toHaveURL(/\/p\/QUICK\/search\?q=refund$/)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  // Ctrl+Enter (⌘Enter on a Mac) opens the search page with the words.
+  await page.keyboard.press('ControlOrMeta+k')
+  await box.fill('refund')
+  await expect(dialog.getByRole('option', { name: /QUICK-TC2/ })).toBeVisible()
+  await box.press('ControlOrMeta+Enter')
+  await expect(page).toHaveURL(/\/p\/QUICK\/search\?q=refund$/)
+  await expect(page.getByLabel('Search folders and cases')).toHaveValue('refund')
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveCount(1)
+})
+
+test('the folder tree opens and closes with the mouse and the keyboard', async ({ page }) => {
+  await api.project('Tree', 'TREE')
+  const top = await api.call<T.Folder>('POST', '/projects/TREE/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })
+  const mid = await api.call<T.Folder>('POST', '/projects/TREE/folders', { name: 'Cards', description: null, parent_id: top.id, kind: 'case' })
+  await api.call('POST', '/projects/TREE/folders', { name: 'Saved cards', description: null, parent_id: mid.id, kind: 'case' })
+  await api.call('POST', '/projects/TREE/folders', { name: 'Shipping', description: null, parent_id: null, kind: 'case' })
+  await api.newCase('TREE', 'Pay with a saved card', [], { folder_id: mid.id })
+
+  await page.goto('/p/TREE/cases')
+  const tree = page.getByRole('tree', { name: 'Folders' })
+  const item = (name: string) => tree.getByRole('treeitem', { name, exact: true })
+  // The folders start closed. The count of a folder includes the folders inside it.
+  await expect(item('Cards')).toHaveCount(0)
+  await expect(item('Checkout')).toHaveAttribute('aria-expanded', 'false')
+  await expect(item('Checkout')).toContainText('1')
+  await expect(item('Shipping')).not.toHaveAttribute('aria-expanded')
+  // The arrow opens a folder, and does not select it.
+  await item('Checkout').locator('[aria-hidden="true"]').first().click()
+  await expect(item('Cards')).toBeVisible()
+  await expect(item('Checkout')).toHaveAttribute('aria-selected', 'false')
+
+  // The keyboard: Down moves, Right opens, Left closes, Enter selects.
+  await item('Checkout').focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(item('Cards')).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(item('Saved cards')).toBeVisible()
+  await page.keyboard.press('ArrowLeft')
+  await expect(item('Saved cards')).toHaveCount(0)
+  await page.keyboard.press('ArrowLeft')
+  await expect(item('Checkout')).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(item('Shipping')).toBeFocused()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Cards', level: 1 })).toBeVisible()
+  await expect(item('Cards')).toHaveAttribute('aria-selected', 'true')
+
+  // The open folders stay open after a reload.
+  await page.reload()
+  await expect(item('Cards')).toBeVisible()
+  // "Collapse all folders" keeps the folders above the selected one open.
+  await item('Cards').locator('[aria-hidden="true"]').first().click()
+  await expect(item('Saved cards')).toBeVisible()
+  await page.getByRole('button', { name: 'Collapse all folders' }).click()
+  await expect(item('Saved cards')).toHaveCount(0)
+  await expect(item('Cards')).toBeVisible()
+  await page.getByRole('button', { name: 'Expand all folders' }).click()
+  await expect(item('Saved cards')).toBeVisible()
 })
 
 test('a member changes many cases at one time from the case list', async ({ page }) => {
@@ -908,7 +1082,7 @@ test('a member changes many cases at one time from the case list', async ({ page
   await page.getByRole('menuitem', { name: 'Payment' }).click()
   await expect(page.getByText('Moved 2 cases')).toBeVisible()
   const folders = page.getByRole('complementary', { name: 'Folders' })
-  await folders.getByRole('button', { name: 'Payment', exact: true }).click()
+  await folders.getByRole('treeitem', { name: 'Payment', exact: true }).click()
   await expect(page.getByText('2 cases', { exact: true })).toBeVisible()
   await expect(caseRow(page, 'BULK-TC2')).toBeHidden()
 
@@ -919,14 +1093,17 @@ test('a member changes many cases at one time from the case list', async ({ page
   await expect(page.getByText('Archived 2 cases')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'No test cases here yet' })).toBeVisible()
 
-  // The owner filter.
-  await folders.getByRole('button', { name: 'All test cases' }).click()
-  await page.getByRole('combobox', { name: 'Owner' }).click()
-  await page.getByRole('option', { name: 'No owner' }).click()
-  await expect(page.getByRole('heading', { name: 'No cases match' })).toBeVisible()
-  await page.getByRole('combobox', { name: 'Owner' }).click()
-  await page.getByRole('option', { name: 'Maya Admin' }).click()
-  await expect(caseRow(page, 'BULK-TC2')).toBeVisible()
+  // The owner filter of the search page.
+  await page.goto('/p/BULK/search?owner=none')
+  await expect(page.getByText('No results with 1 filter')).toBeVisible()
+  await page.getByRole('group', { name: 'Owner' }).getByRole('checkbox', { name: /^Maya Admin/ }).click()
+  await page.getByRole('button', { name: 'Remove the filter Owner: No owner' }).click()
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem').filter({ hasText: 'BULK-TC2' })).toBeVisible()
+  // With words that match none of the cases of the owner, the owner keeps the name.
+  await page.getByLabel('Search folders and cases').fill('nothing like it')
+  await expect(page.getByText('No results for “nothing like it” with 1 filter')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove the filter Owner: Maya Admin' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Owner' }).locator('label', { hasText: 'Maya Admin' })).toContainText('0')
 })
 
 test('a viewer has no checkboxes in the case list', async ({ browser }) => {

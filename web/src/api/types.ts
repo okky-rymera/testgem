@@ -523,7 +523,68 @@ export interface CaseSummary {
   last_runs: string[];
 }
 /**
- * CaseCounts are the numbers for the smart views of the case list.
+ * SearchResult is one page of the search of a project: folders and cases in
+ * one list, with the count of each filter option.
+ */
+export interface SearchResult {
+  items: SearchItem[];
+  /**
+   * Folders and Cases count all results of each kind, not only this page.
+   */
+  folders: number /* int */;
+  cases: number /* int */;
+  facets: SearchFacet[];
+}
+/**
+ * SearchItem is a folder or a case: Kind says which field is set.
+ */
+export interface SearchItem {
+  kind: string; // folder | case
+  folder: SearchFolder | null;
+  case: SearchCase | null;
+}
+export interface SearchFolder {
+  id: number /* int64 */;
+  parent_id: number /* int64 */ | null;
+  name: string;
+  description: string;
+  /**
+   * DescriptionMatch is true when the words are in the description, not in the name.
+   */
+  description_match: boolean;
+  case_count: number /* int */; // with the cases of the folders inside
+  folder_count: number /* int */; // the folders directly inside
+}
+export interface SearchCase {
+  number: number /* int */;
+  title: string;
+  folder_id: number /* int64 */ | null;
+  priority: string;
+  tags: string[];
+  automation: string;
+  review_state: string;
+  sync_state: string;
+  code_compare: string;
+  quarantined: boolean;
+  owner: UserRef | null;
+  updated_at: string;
+}
+/**
+ * SearchFacet is a filter of the search page (status, priority, owner, tag)
+ * with its options. The count of an option is the number of cases that the
+ * search gives with that option, and with the other filters as they are.
+ */
+export interface SearchFacet {
+  name: string;
+  options: SearchOption[];
+}
+export interface SearchOption {
+  value: string;
+  label: string;
+  count: number /* int */;
+}
+/**
+ * CaseCounts are the numbers of drafts, drifted, manual and flaky cases.
  */
 export interface CaseCounts {
   drafts: number /* int */;

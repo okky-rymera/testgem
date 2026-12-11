@@ -658,6 +658,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	where := []string{"c.project_id = $1"}
 	args := []any{p.ID}
+	order := "c.number"
 	arg := func(v any) string {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
@@ -670,9 +671,21 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	if f := q.Get("folder"); f == "none" {
 		where = append(where, "c.folder_id is null")
 	} else if id, err := strconv.ParseInt(f, 10, 64); err == nil {
-		// The cases of this folder only. A folder inside it shows as a folder
-		// on the screen, as in the folder list and the counts of the folders.
-		where = append(where, "c.folder_id = "+arg(id))
+		if q.Get("subfolders") == "1" {
+			// The cases of the folder and of the folders inside it.
+			folders, err := s.loadCaseFolders(r.Context(), p.ID)
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			where = append(where, "c.folder_id = any("+arg(folders.inside(id))+")")
+			// The cases directly in the folder come first. The ID is a parsed number, not a value
+			// of the request: the count query below uses the same values and has no order.
+			order = "case when c.folder_id = " + strconv.FormatInt(id, 10) + " then 0 else 1 end, c.number"
+		} else {
+			// The cases directly in this folder.
+			where = append(where, "c.folder_id = "+arg(id))
+		}
 	}
 	for _, f := range []struct{ name, col string }{
 		{"priority", "v.priority"}, {"automation", "c.automation"},
@@ -733,17 +746,6 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "u.name ilike "+arg("%"+likeEscape(find.Owner)+"%"))
 	}
 	if text := find.Text; text != "" {
-		// "CHK-TC128", "TC128", "128", the tag "@CHK-TC128" and the old form
-		// "CHK-128" find the case with that number, in any letter case, with
-		// the key of the project or an old key.
-		num := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(text)), "@")
-		for _, k := range append([]string{p.Key}, p.OldKeys...) {
-			if rest, ok := strings.CutPrefix(num, k+"-"); ok {
-				num = rest
-				break
-			}
-		}
-		num = strings.TrimPrefix(num, "TC")
 		var titleMatch string
 		if fromMCP(r.Context()) == nil {
 			titleMatch = "v.title ilike " + arg("%"+likeEscape(text)+"%")
@@ -758,7 +760,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 			}
 			titleMatch = "c.id = any(" + arg(ids) + ")"
 		}
-		if n, err := strconv.Atoi(num); err == nil {
+		if n, ok := caseNumberOf(text, p); ok {
 			where = append(where, "(c.number = "+arg(n)+" or "+titleMatch+")")
 		} else {
 			where = append(where, titleMatch)
@@ -788,7 +790,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		       v.created_at, c.quarantined_at is not null,
 		       coalesce((select array_agg(st order by num) from (
 		           select x.number as num, `+itemStatus+` as st from run_items i join runs x on x.id = i.run_id
-		           where i.case_id = c.id order by x.number desc limit 5) last), '{}')`+from+` order by c.number limit `+arg(limit)+` offset `+arg(offset), args...)
+		           where i.case_id = c.id order by x.number desc limit 5) last), '{}')`+from+` order by `+order+` limit `+arg(limit)+` offset `+arg(offset), args...)
 	if err != nil {
 		fail(w, r, err)
 		return

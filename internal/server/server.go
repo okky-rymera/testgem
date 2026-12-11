@@ -206,6 +206,7 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/runs/{number}/trend", s.runTrend)
 				r.With(write).Put("/runs/{number}/results/{result}/issue", s.putResultIssue)
 				r.Get("/cases", s.listCases)
+				r.Get("/search", s.searchProject)
 				r.Get("/cases/similar", s.similarCases)
 				r.With(write).Post("/cases", s.createCase)
 				r.With(write).Post("/cases/bulk", s.bulkCases)

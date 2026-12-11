@@ -1,15 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Code2, FileText, Home, Inbox, LayoutGrid, LifeBuoy, ListChecks, Loader2, LogOut, Play, Repeat2, Settings2, ShieldCheck } from 'lucide-react'
+import { Code2, FileText, Home, Inbox, LayoutGrid, LifeBuoy, ListChecks, Loader2, LogOut, Play, Repeat2, Search, Settings2, ShieldCheck } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import { NavLink, useMatch, useNavigate } from 'react-router'
+import { Link, NavLink, useMatch, useNavigate } from 'react-router'
 
 import { api } from '@/api/client'
 import { useAIStatus, useMe, useProject, useSession } from '@/api/hooks'
 import { cn } from '@/lib/utils'
-import { initials, roleName, showError } from '@/lib/helpers'
+import { initials, modKey, roleName, showError } from '@/lib/helpers'
 
 import { TopLine } from './Loading'
 import { LogoMark } from './Logo'
+import { QuickSearch } from './QuickSearch'
 
 export function AppShell({ children }: { children: ReactNode }) {
   const me = useMe()
@@ -25,6 +26,22 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.title = installName ? `${installName} · testgem` : 'testgem'
   }, [installName])
+
+  // "Search or jump to…" is for the project that the page is in. ⌘K (Ctrl+K) opens it from each page of it.
+  const [searching, setSearching] = useState(false)
+  useEffect(() => {
+    if (!key) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        // Not on top of another dialog: it would take the focus from a form that is half done.
+        if (document.querySelector('[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])')) return
+        e.preventDefault()
+        setSearching(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [key])
 
   const [leaving, setLeaving] = useState(false)
   async function signOut() {
@@ -52,6 +69,30 @@ export function AppShell({ children }: { children: ReactNode }) {
             {installName && <span className="truncate text-xs text-muted-foreground">{installName}</span>}
           </span>
         </div>
+
+        {key && (
+          // "Advanced search" has its own row under the box, always there and empty until the pointer or the
+          // focus is on the box or the link, so it moves and covers nothing. On a touch screen it always shows.
+          <div className="group/search flex flex-col">
+            <button
+              type="button"
+              onClick={() => setSearching(true)}
+              className="flex h-9 items-center gap-1.5 rounded-lg border bg-card px-2 text-[13px] text-muted-foreground hover:border-line-strong hover:bg-surface-soft focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            >
+              <Search className="size-[15px] shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-left">Search or jump to…</span>
+              <kbd className="shrink-0 rounded border px-1 py-px font-sans text-[11px] whitespace-nowrap">{modKey === '⌘' ? '⌘K' : 'Ctrl K'}</kbd>
+            </button>
+            <div className="mt-0.5 mb-1.5 flex h-5 justify-end">
+              <Link
+                to={`/p/${key}/search`}
+                className="rounded px-1 text-xs leading-5 font-medium text-blue opacity-0 group-hover/search:opacity-100 group-focus-within/search:opacity-100 hover:underline focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring [@media(hover:none)]:opacity-100"
+              >
+                Advanced search
+              </Link>
+            </div>
+          </div>
+        )}
 
         <Item to="/" end icon={<LayoutGrid />}>
           All projects
@@ -129,6 +170,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <AIBanner admin={me.role === 'admin'} />
         {children}
       </main>
+      {key && <QuickSearch projectKey={key} projectName={project.data?.name ?? key} open={searching} onOpenChange={setSearching} />}
     </div>
   )
 }

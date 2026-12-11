@@ -10,6 +10,7 @@ import { AutomationPage } from './pages/Automation'
 import { CaseEditor } from './pages/CaseEditor'
 import { OverviewPage } from './pages/Overview'
 import { Cases } from './pages/Cases'
+import { SearchPage } from './pages/Search'
 import { Login } from './pages/Login'
 import { Projects } from './pages/Projects'
 import { ProjectSettings } from './pages/ProjectSettings'
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="/p/:key/inbox" element={<InboxPage />} />
         <Route path="/p/:key" element={<OverviewPage />} />
         <Route path="/p/:key/cases" element={<Cases />} />
+        <Route path="/p/:key/search" element={<SearchPage />} />
         <Route path="/p/:key/cases/new" element={<CaseEditor />} />
         <Route path="/p/:key/cases/:number" element={<CaseEditor />} />
         <Route path="/p/:key/runs" element={<Runs />} />

@@ -134,7 +134,11 @@ test('the AI drafts cases from a text, and a member accepts one and rejects one'
   // ---- A draft is a real case, but it is not in runs until someone accepts it ----
   await page.goto('/p/AID/cases')
   await expect(page.getByRole('link', { name: /^AID-TC1\b/ })).toContainText('AI draft')
-  await expect(page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'AI drafts to review' }).locator('..')).toContainText('2')
+  // The search page has a filter for the drafts, with their count.
+  await page.goto('/p/AID/search?status=draft')
+  await expect(page.getByRole('group', { name: 'Status' }).locator('label', { hasText: 'AI draft' })).toContainText('2')
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveCount(2)
+  await page.goto('/p/AID/cases')
   await page.getByRole('link', { name: /^AID-TC1\b/ }).click()
   await expect(page.getByText('The AI wrote this case.')).toBeVisible()
   await page.goto('/p/AID/runs')
@@ -727,15 +731,14 @@ test('a lead asks the AI which manual cases are ready to automate', async ({ pag
   await expect(list.getByRole('listitem')).toHaveText([/AIRAT-TC1 Apply a discount code.*Each step is exact/])
   await expect(ready.getByRole('button', { name: 'All manual cases have a rating' })).toBeDisabled()
 
-  // The overview counts the ready cases, and the case list has a filter for them.
+  // The overview counts the ready cases, and the search page has a filter for them.
   await page.goto('/p/AIRAT')
   await page.getByRole('link', { name: '1 manual case is ready to automate' }).click()
   await expect(page).toHaveURL(/\/p\/AIRAT\/automation#ready$/)
-  await page.goto('/p/AIRAT/cases')
-  await page.getByRole('combobox', { name: 'Status' }).click()
-  await page.getByRole('option', { name: 'Ready to automate' }).click()
-  await expect(page.getByRole('link', { name: /^AIRAT-TC1/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /^AIRAT-TC2/ })).toBeHidden()
+  await page.goto('/p/AIRAT/search')
+  await page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Show 2 more' }).click()
+  await page.getByRole('group', { name: 'Status' }).getByRole('checkbox', { name: /^Ready to automate/ }).click()
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/AIRAT-TC1/])
 })
 
 test('a key that stops to work pauses the AI, and the waiting work runs after the fix', async ({ page, browser }) => {

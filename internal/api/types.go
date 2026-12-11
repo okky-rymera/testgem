@@ -469,7 +469,64 @@ type CaseSummary struct {
 	LastRuns []string `json:"last_runs"`
 }
 
-// CaseCounts are the numbers for the smart views of the case list.
+// SearchResult is one page of the search of a project: folders and cases in
+// one list, with the count of each filter option.
+type SearchResult struct {
+	Items []SearchItem `json:"items"`
+	// Folders and Cases count all results of each kind, not only this page.
+	Folders int           `json:"folders"`
+	Cases   int           `json:"cases"`
+	Facets  []SearchFacet `json:"facets"`
+}
+
+// SearchItem is a folder or a case: Kind says which field is set.
+type SearchItem struct {
+	Kind   string        `json:"kind"` // folder | case
+	Folder *SearchFolder `json:"folder"`
+	Case   *SearchCase   `json:"case"`
+}
+
+type SearchFolder struct {
+	ID          int64  `json:"id"`
+	ParentID    *int64 `json:"parent_id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// DescriptionMatch is true when the words are in the description, not in the name.
+	DescriptionMatch bool `json:"description_match"`
+	CaseCount        int  `json:"case_count"`   // with the cases of the folders inside
+	FolderCount      int  `json:"folder_count"` // the folders directly inside
+}
+
+type SearchCase struct {
+	Number      int       `json:"number"`
+	Title       string    `json:"title"`
+	FolderID    *int64    `json:"folder_id"`
+	Priority    string    `json:"priority"`
+	Tags        []string  `json:"tags"`
+	Automation  string    `json:"automation"`
+	ReviewState string    `json:"review_state"`
+	SyncState   string    `json:"sync_state"`
+	CodeCompare string    `json:"code_compare"`
+	Quarantined bool      `json:"quarantined"`
+	Owner       *UserRef  `json:"owner"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// SearchFacet is a filter of the search page (status, priority, owner, tag)
+// with its options. The count of an option is the number of cases that the
+// search gives with that option, and with the other filters as they are.
+type SearchFacet struct {
+	Name    string         `json:"name"`
+	Options []SearchOption `json:"options"`
+}
+
+type SearchOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+	Count int    `json:"count"`
+}
+
+// CaseCounts are the numbers of drafts, drifted, manual and flaky cases.
 type CaseCounts struct {
 	Drafts  int `json:"drafts"`
 	Drifted int `json:"drifted"`

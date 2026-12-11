@@ -107,7 +107,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	add(drifted, plural(drifted, "Case drifted", "Cases drifted")+" from code", "The test code changed, the case did not.", "/cases?status=drifted")
+	add(drifted, plural(drifted, "Case drifted", "Cases drifted")+" from code", "The test code changed, the case did not.", "/search?status=drifted")
 
 	work, err := codeMapWorkCounts(ctx, s.pool, p.ID)
 	if err != nil {

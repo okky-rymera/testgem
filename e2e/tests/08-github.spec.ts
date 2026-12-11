@@ -294,7 +294,11 @@ test('the code does not follow the steps: the Automation tab shows it, and a lea
   // The case shows that its code does not follow it.
   await page.goto('/p/GHC/cases')
   await expect(page.getByRole('link', { name: /^GHC-TC1\b/ })).toContainText('Drifted')
-  await expect(page.getByRole('complementary', { name: 'Folders' }).getByRole('button', { name: 'Drifted from code' }).locator('..')).toContainText('1')
+  // The search page has a filter for the drifted cases, with their count.
+  await page.goto('/p/GHC/search?status=drifted')
+  await expect(page.getByRole('group', { name: 'Status' }).locator('label', { hasText: 'Drifted' })).toContainText('1')
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/GHC-TC1/])
+  await page.goto('/p/GHC/cases')
   await page.getByRole('link', { name: /^GHC-TC1\b/ }).click()
   await expect(page.getByText('The automated test of this case does not follow its steps, or testgem cannot find the test.')).toBeVisible()
   await page.getByRole('tab', { name: 'Automation' }).click()

@@ -1,7 +1,8 @@
 // Small helpers with no screen parts of their own. They are in one file so
 // that the component files export components only (live reload needs that).
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
@@ -121,6 +122,88 @@ export function folderPath(folders: Folder[], id: number): string {
   const f = folders.find((x) => x.id === id)
   if (!f) return ''
   return f.parent_id === null ? f.name : `${folderPath(folders, f.parent_id)} › ${f.name}`
+}
+
+/** "⌘" on a Mac, "Ctrl" elsewhere: the key that goes with K and Enter. */
+export const modKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
+
+/** The text in parts, with the places of the words marked (any letter case), for bold matches. */
+export function matchParts(text: string, words: string): { text: string; hit: boolean }[] {
+  const w = words.trim().toLowerCase()
+  if (!w) return [{ text, hit: false }]
+  const low = text.toLowerCase()
+  const out: { text: string; hit: boolean }[] = []
+  let i = 0
+  while (i < text.length) {
+    const j = low.indexOf(w, i)
+    if (j < 0) {
+      out.push({ text: text.slice(i), hit: false })
+      break
+    }
+    if (j > i) out.push({ text: text.slice(i, j), hit: false })
+    out.push({ text: text.slice(j, j + w.length), hit: true })
+    i = j + w.length
+  }
+  return out
+}
+
+/** The case count of each folder with the cases of the folders inside it, from the own counts of the list. */
+export function folderTotals(folders: Folder[]): Map<number, number> {
+  const out = new Map<number, number>()
+  const total = (id: number, seen: Set<number>): number => {
+    if (seen.has(id)) return 0
+    seen.add(id)
+    const own = folders.find((f) => f.id === id)?.count ?? 0
+    return own + folders.filter((f) => f.parent_id === id).reduce((n, f) => n + total(f.id, seen), 0)
+  }
+  for (const f of folders) out.set(f.id, total(f.id, new Set()))
+  return out
+}
+
+/** The folders above a folder, top first. */
+export function folderAncestors(folders: Folder[], id: number): number[] {
+  const out: number[] = []
+  const seen = new Set<number>()
+  let f = folders.find((x) => x.id === id)
+  while (f?.parent_id != null && !seen.has(f.parent_id)) {
+    seen.add(f.parent_id)
+    out.unshift(f.parent_id)
+    const parent: number = f.parent_id
+    f = folders.find((x) => x.id === parent)
+  }
+  return out
+}
+
+/**
+ * The params of the address, and a function that changes some of them and keeps the others. React Router gives
+ * its change function the params of the last draw (react-router, dom/lib.js, useSearchParams), so a second change
+ * before the next draw loses the first one: a click, then a key at once. This one starts from the newest params.
+ */
+export function useSearchChange(): [URLSearchParams, (change: (next: URLSearchParams) => void) => void] {
+  const [search, setSearch] = useSearchParams()
+  // The params of the last change, until the page draws them.
+  const pending = useRef<string | null>(null)
+  useEffect(() => {
+    pending.current = null
+  }, [search])
+  const change = useCallback(
+    (fn: (next: URLSearchParams) => void) => {
+      const next = new URLSearchParams(pending.current ?? window.location.search)
+      fn(next)
+      pending.current = next.toString()
+      setSearch(next, { replace: true })
+    },
+    [setSearch],
+  )
+  return [search, change]
+}
+
+/**
+ * True when the words hold a filter of cases that the search understands ("priority:high", "tag:smoke"). The same
+ * rules as `parseCaseSearch` of the server: such a filter hides the folders of the results.
+ */
+export function hasCaseFilter(words: string): boolean {
+  return /(^|\s)(priority:(high|medium|low)|automated:(yes|no|true|false)|(status|is):(manual|automated|draft|drifted|flaky|quarantined)|tag:\S|owner:\S)/i.test(words)
 }
 
 /** Gives the value some time after the last change, so that typing does not send a request for each letter. */

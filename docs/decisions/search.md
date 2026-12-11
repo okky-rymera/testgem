@@ -1,0 +1,44 @@
+# Decisions: the folder tree and the search
+
+## Owner decisions of 2026-12-11 (design canvas version 187)
+
+The owner approved the design of the artboard "FolderTreeSearchStates" and these changes:
+
+- The folders of the case list are a tree that opens and closes. Each folder has the same folder icon. The number of a folder counts its cases and the cases of the folders inside it. Before (2026-12-01), the list showed the folders inside a folder as rows, and the tree showed the own cases only.
+- The case list has no search box, no filters, no folder rows and no smart views ("Manual only", "AI drafts to review", "Drifted from code", "Flaky"). The owner removed the smart views on 2026-12-11. The status filter of the search page does the same work.
+- A folder shows its own cases. The switch "Include subfolders" adds the cases of the folders inside it.
+- The search starts in the box "Search or jump to" at the top of the menu (⌘K or Ctrl+K). The link "Advanced search" is below the box, at the right, in a row of its own that is always there. The link shows on hover, on focus, and always on touch screens. It never covers another control (UI guide rule of the owner).
+- The search page has a full-width field, the filters in a column at the left, the count and the sort above the results, and one list of folders and cases. Each result shows where it is, its title, and its details.
+
+## Build decisions (the owner has not reviewed these)
+
+Server:
+
+- The route is `GET /api/projects/{key}/search` (`project_search.go`), and the MCP tool `search_project`. Its params: `q`, `kind` (all, folders, cases), `folder` (an ID or `none`; the folders inside it count too), and the comma lists `status`, `priority`, `owner` (IDs or `none`) and `tag`. Also `sort` (best, id, title, updated), `limit` (1 to 200, 50 by default), `offset`, and `folder_limit` (0 to 200: the most folders in the results; the cases fill the rest).
+- With no words, no filter in the words, no filter and no folder, the answer is empty. The page then asks for words or a filter.
+- The words can hold the filters of `parseCaseSearch` (`priority:high` and the others), as in the old search box.
+- The server reads all cases of the project that are not archived, and matches in Go, not in SQL. Reason: the match also uses the folder path of each case, and the two databases need one query. Cost: each search reads all cases of the project. Look at this again for a project with more than about 10,000 cases.
+- The words match as one phrase, with no regard to letter case ("saved card" finds "Pay with a saved card", not "card saved"). Points: a case ID gives 100. A case title with the phrase gives 3. The phrase in the name of the folder of a case, or of a folder above it, gives 1. A folder name gives 3, a folder description 2. "Best match" sorts by the points, then folders before cases, then by number or name.
+- The folders show only for words, when no filter of cases is on, and not with `folder=none`. With a folder filter, that folder itself is not a result.
+- The counts of a filter group use the choices of the other groups only (a "disjunctive" count, as in most shops). An option shows when its count is more than 0, or when it is chosen.
+- A chosen owner with no case in the results keeps the name of the member: the server reads the names of the chosen owners from the members.
+- Over MCP, the search matches the text with the secret values hidden, so a search cannot find a secret.
+- The case list takes `subfolders=1` with a folder. It then shows the own cases of the folder first, then the cases of the folders inside it, each part by number.
+
+Screens:
+
+- The quick search shows 3 folders and 5 cases, from one request (`folder_limit=3`). It waits 150 ms after the last key. Enter opens the result. While the list is for older words (the request waits, or the pause is not over), Enter opens the search page with the typed words, so it never opens an old result. ⌘Enter or Ctrl+Enter opens the search page with the words.
+- ⌘K (Ctrl+K) does nothing while another dialog is open, so it does not take the focus from a form.
+- The box "Search or jump to" shows only inside a project, because the search is for one project.
+- An old address of the case list with a search or a filter (`q`, `status`, `priority`, `owner`, `tag`) goes to the search page with the same values. The case list sends no request of its list first. An old address with a folder and words now also finds the cases of the folders inside that folder, as the folder filter of the search page does. The Automation page (flaky cases) and the Overview (drifted cases) link to the search page.
+- A folder with no own cases, but with cases in the folders inside it, says "No cases directly in this folder" and offers "Include subfolders".
+- With "Include subfolders", a case of a folder inside shows the name of its folder on a second line. A click opens that folder. Another folder starts with the switch off.
+- A new folder opens after "Create folder", so the tree opens the folders above it.
+- The tree keeps the open folders of each project in the browser (`localStorage`). The folders above the selected folder open by themselves. "Collapse all folders" keeps the folders above the selected folder open, so it stays in view.
+- The keys of the tree follow the tree pattern of the WAI-ARIA practices: Up, Down, Home, End, Right, Left, Enter, Space, and a letter for type-ahead.
+- With "Folders" chosen, a filter of cases (in the column or in the words) shows "All" while it is on, and "Folders" is off. The address keeps "Folders", so it comes back when the filter goes.
+- The status filter shows 5 options, then "Show 2 more", as the design shows for each group.
+- The two pages change the address with `useSearchChange` (`helpers.ts`). React Router gives its change function the params of the last draw, so two changes before the next draw lost the first one. A browser test in `03-cases` checks it.
+- The search field keeps its own text, and writes it to the address 250 ms after the last key. A field that showed the address lost letters of fast typing (a browser test types key by key). A change of the address from outside (a link, Back, the quick search) shows in the field.
+- While the members or the tags load, the Owner and the Tag groups show gray bars, not "None".
+- The tree of the shared steps did not change. It is not in this design.

@@ -20,10 +20,10 @@ import type {
   CaseBulkResult,
   CaseCode,
   CaseCodeMap,
-  CaseCounts,
   CaseCreate,
   CaseIssue,
   CaseList,
+  SearchResult,
   CaseMove,
   CaseNeighbors,
   CaseRunResult,
@@ -352,11 +352,24 @@ export function useSaveFolderPreconditions(key: string, folderId: number) {
 
 // ---- Test cases ------------------------------------------------------------
 
-export const useCases = (key: string, params: Record<string, string>) =>
+export const useCases = (key: string, params: Record<string, string>, enabled = true) =>
   useQuery({
     queryKey: ['cases', key, params],
     queryFn: () => api<CaseList>('GET', `/projects/${key}/cases?${new URLSearchParams(params)}`),
+    enabled,
     // A new filter keeps the old rows on the screen until the new ones come; never the rows of another project.
+    placeholderData: (prev, q) => (q?.queryKey[1] === key ? prev : undefined),
+  })
+
+/**
+ * The search of a project: folders and cases in one list. The key starts with "cases", so each change of a case
+ * (which reads the case lists again) reads the search again too.
+ */
+export const useSearch = (key: string, params: Record<string, string>, enabled = true) =>
+  useQuery({
+    queryKey: ['cases', key, 'search', params],
+    queryFn: () => api<SearchResult>('GET', `/projects/${key}/search?${new URLSearchParams(params)}`),
+    enabled,
     placeholderData: (prev, q) => (q?.queryKey[1] === key ? prev : undefined),
   })
 
@@ -1170,9 +1183,6 @@ export function useUpdateProfile() {
     },
   })
 }
-
-export const useCaseCounts = (key: string) =>
-  useQuery({ queryKey: ['cases', key, 'counts'], queryFn: () => api<CaseCounts>('GET', `/projects/${key}/case-counts`) })
 
 export function useResultIssue(key: string, run: number) {
   const qc = useQueryClient()

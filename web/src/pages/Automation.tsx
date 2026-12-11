@@ -155,7 +155,7 @@ export function AutomationPage() {
               <div className="flex flex-col divide-y rounded-xl border text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                   <span>Flaky cases now</span>
-                  <Link to={`/p/${key}/cases?status=flaky`} className="font-semibold text-blue hover:underline">
+                  <Link to={`/p/${key}/search?status=flaky`} className="font-semibold text-blue hover:underline">
                     {a.flaky}
                   </Link>
                 </div>

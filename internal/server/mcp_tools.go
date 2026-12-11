@@ -52,7 +52,8 @@ Roles: a viewer can only read. A tester can change cases, shared steps and runs.
 // that listCases reads.
 var caseListQuery = []mcpQuery{
 	{name: "q", desc: `Search text. It also takes filters: priority:high, automated:yes|no, status:manual|automated|draft|drifted|flaky, tag:smoke, owner:me, owner:none, owner:"part of a name".`},
-	{name: "folder", desc: `A folder ID (the cases of that folder only, not of the folders in it: list_folders gives them), or "none" for cases with no folder.`},
+	{name: "folder", desc: `A folder ID (the cases directly in that folder; add subfolders "1" for the cases of the folders inside it too), or "none" for cases with no folder.`},
+	{name: "subfolders", desc: `"1": with folder, also the cases of the folders inside it.`, enum: []string{"1"}},
 	{name: "priority", desc: "Only cases with this priority.", enum: []string{"high", "medium", "low"}},
 	{name: "automation", desc: "Only manual or only automated cases.", enum: []string{"manual", "automated"}},
 	{name: "review_state", desc: "Only AI drafts or only accepted cases.", enum: []string{"draft", "accepted"}},
@@ -143,6 +144,21 @@ var mcpTools = []mcpTool{
 	// ---- cases -------------------------------------------------------------
 	{name: "list_cases", method: mGet, path: "/projects/{key}/cases", query: caseListQuery,
 		desc: "List the cases of a project, one page at a time, with the total. Each case has its number, title, priority, tags, folder, owner and states. Use get_case for the steps."},
+	{name: "search_project", method: mGet, path: "/projects/{key}/search",
+		desc: "Search the folders and the cases of a project in one list, as the search page does. A folder is found by its name or description; a case by its ID, its title, or the name of its folder or a folder above it. Best match first. The answer has the count of each kind and of each filter option (facets). Folders show only for words with no filter of status, priority, owner or tag. With no words and no filter the answer is empty.",
+		query: []mcpQuery{
+			{name: "q", desc: `Search words. They also take the filters of list_cases: priority:high, status:flaky, tag:smoke, owner:me.`},
+			{name: "kind", desc: "Which results to list (the counts are for both).", enum: []string{"all", "folders", "cases"}},
+			{name: "folder", desc: `A folder ID: only what is inside that folder, also in the folders inside it. "none": only cases with no folder.`},
+			{name: "status", desc: "A comma list of: manual, automated, draft, drifted, flaky, quarantined, ready. A case with one of them."},
+			{name: "priority", desc: "A comma list of: high, medium, low."},
+			{name: "owner", desc: `A comma list of member IDs, or "none" for no owner.`},
+			{name: "tag", desc: "A comma list of tags. A case with one of them."},
+			{name: "sort", desc: "The order (default best: best match).", enum: []string{"best", "id", "title", "updated"}},
+			{name: "limit", desc: "How many results (1 to 200, default 50)."},
+			{name: "offset", desc: "How many results to skip, for the next page."},
+			{name: "folder_limit", desc: "The most folders in the results (0 to 200), for a few folders and a few cases in one answer."},
+		}},
 	{name: "find_similar_cases", method: mGet, path: "/projects/{key}/cases/similar",
 		query: []mcpQuery{
 			{name: "q", desc: "A text: find the cases whose meaning is near it. Give q or case, not both."},

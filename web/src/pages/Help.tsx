@@ -4,6 +4,7 @@ import { Link, NavLink, useParams } from 'react-router'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { modKey } from '@/lib/helpers'
 
 // The help of testgem. Each page says what the app does today. When a
 // behavior changes, change its page here in the same change.
@@ -229,15 +230,31 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>A tester, a lead or an admin changes them. A viewer reads them.</li>
             </ul>
             <H>The case list</H>
-            <p>The search box takes words and filters together:</p>
+            <p>
+              The folders are a tree at the left. Click the arrow of a folder, or press Right and Left, to open and close it. The tree keeps the open folders for the
+              next visit. The button next to "Folders" closes or opens all folders. The number of a folder counts its cases and the cases of the folders inside it.
+            </p>
+            <ul>
+              <li>A folder shows its own cases. Turn on "Include subfolders" to add the cases of the folders inside it. Such a case shows the name of its folder: click it to open that folder.</li>
+              <li>"All test cases" shows the cases of all folders. "No folder" shows the cases that are in no folder.</li>
+              <li>With the keyboard: Up and Down move in the tree, Home and End go to the first and the last folder, Enter opens the folder, and a letter goes to the next folder with that letter.</li>
+            </ul>
+            <H>Search</H>
+            <p>
+              The box "Search or jump to" at the top of the menu ({modKey === '⌘' ? '⌘K' : 'Ctrl+K'}) finds folders and cases of the project. Type a case ID, words of a title, or
+              a folder name. Enter opens the result. {modKey === '⌘' ? '⌘Enter' : 'Ctrl+Enter'} opens all results on the search page.
+            </p>
+            <p>
+              "Advanced search" below the box opens the search page. It looks at case titles and IDs, folder names and descriptions, and the folder of each case. It
+              does not look in the steps of a case. The filters at the left choose the kind (folders or cases), a folder (with the folders inside it), the status, the
+              priority, the owner and the tags. A filter of cases hides the folders. The number next to an option says how many results it gives with the other
+              filters. The address keeps the words and the filters, so you can share the link.
+            </p>
+            <p>The search field also takes filters with the words:</p>
             <Block label="Examples of searches">{`priority:high automated:no saved card
 status:draft          (also: manual, automated, drifted, flaky)
 tag:smoke owner:me    (also: owner:none, owner:"Maya Reyes")
 CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
-            <p>
-              A folder shows its own cases. The folders inside it show as rows above the cases: open one to see its cases. "All test cases" shows the cases of all
-              folders. A search or a filter in a folder looks at the cases of that folder only.
-            </p>
             <p>
               A folder can have a description, for example what its cases test. It shows below the name of the open folder. To change the name or the description, click it
               and type. Each one saves on its own:
@@ -250,7 +267,10 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>A description has 2,000 characters at most. An emoji counts as one character.</li>
             </ul>
             <p>With no description, choose "Add a description". A folder of shared steps has the same, above its list.</p>
-            <p>Select cases with the checkboxes to move them to a folder, set the priority or the owner, add or remove a tag, or archive them. A change of a field makes a version of each case.</p>
+            <p>
+              Select cases with the checkboxes, in the case list or on the search page, to move them to a folder, set the priority or the owner, add or remove a tag, or
+              archive them. A change of a field makes a version of each case.
+            </p>
           </>
         ),
       },
