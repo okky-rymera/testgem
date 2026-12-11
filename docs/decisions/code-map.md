@@ -16,10 +16,11 @@ The code map links parts of the product code to the cases that cover them. The p
 
 - One map for each project. A part of the code is (file, hash). The hash is opaque: testgem only compares it.
 - Tables (migration 0034): `code_map_files` (path, blob sha, commit, state current, changed or gone), `code_units` (hash, symbol, range, size, decision `library` or `unused`, note, state), `code_unit_cases` (the case and the case version when the tool saved the link), `code_map_uploads` (a log of each save and check).
-- A save has 3 kinds (`replace`):
+- A save has 4 kinds (`replace`):
   - `list`: the list of all files, with no parts. A file not in the list goes. The parts of a file that stays are kept.
   - `files`: the parts of the listed files replace their old parts.
   - `cases`: the links of the named cases (in the parts and in `ran`) are replaced. The stored blob sha of each file must match, else 422 "Send a check of the file first".
+  - `parts` (see the section below): only the sent parts and the parts in `remove` change.
 - A check (`POST …/code-map/check`) gives the hashes of a changed file now. A part with the same hash keeps its cases and takes the new range. A part with no hash now is "changed". A hash of a part of a gone file moves that part to the checked file. Then the file is current.
 - What counts: each part with a case is covered. A changed part, and a part of a file that changed on GitHub, still count with their cases until the tool sends a new map. A part of a gone file does not count. A library or unused part does not count.
 - A newer version of a case than the version of its link marks the link "Case changed".
@@ -42,3 +43,21 @@ The code map links parts of the product code to the cases that cover them. The p
 - A refused save names the field "map". Each problem in the message starts with its own field.
 - Not changed: the review said that a case can be deleted during a save. A case is only archived; cases are deleted only with their project.
 - Tests: `TestCodeMapReviewFixes`. It uses a hook of the sync (`SetAfterCodeMapRead` in `export_test.go`) to check a file between the read and the write, and to make the check fail.
+
+## The "parts" save (2026-12-11, the owner said "yes")
+
+- The problem: after a check, the tool had to save the new and changed parts of a file. A `files` save deletes all parts of the file first, so the tool had to send all of them again, with links that no route gives back. A `cases` save removes the links of a case in all files.
+- The owner chose a fourth kind of save over a route that reads the parts of one file: that route still makes the tool send each part of the file for each small change.
+- `replace: "parts"`: each sent part is added, or replaces the stored part with its hash (its cases, decision and note are the ones of the save; testgem deletes the old part and adds the new one). The parts in `remove` (`file`, `hash`) go with their links. The other parts of the file stay with their cases and lines.
+- The stored blob sha of each file must match, as for `cases`, because the lines of the other parts are for that version.
+- A hash in `remove` that the map does not have is skipped (safe to send the same save again). The answer has `removed`, the count of parts that went, so a tool can see a wrong hash.
+- Refused: `remove` with another kind of save, a part in `units` and in `remove`, a `parts` save with no part and no `remove`.
+- `replace_mode` of `code_map_uploads` is free text, so "parts" needs no change there.
+- Tests: `TestCodeMapPartsSave`.
+
+### Fixes of the code review of the "parts" save (2026-12-11, the owner said "fix all")
+
+- A "parts" save refuses a file with no parts in the map (a new file, or a file of a list that is not mapped yet): "Send all its units with replace "files"". Some of the parts of such a file would take it out of "not mapped yet", and its other parts would never show in the case gap.
+- A "parts" or "cases" save refuses a file that is gone from the branch: its parts do not count, so the save would report links that no screen shows. A check of the file, when it is back, makes it current again.
+- The checks of a large save use lookup tables, not a search in a list for each entry. A 4 MB save holds the code map lock (and, on SQLite, the one write connection) for a short time only.
+- The log of saves keeps the count of removed parts: the column `code_map_uploads.removed` (migration 0035, both databases). No screen reads the counts of the log yet; the review said that one did, which is not the case.

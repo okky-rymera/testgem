@@ -1243,12 +1243,27 @@ type CodeMapSave struct {
 	// "files": all units of the files in the save.
 	// "cases": the links of the cases in ran and in the units (for example
 	// after a run of some of the tests). The links of the other cases stay.
+	// "parts": the units of the save and the units in remove (for example
+	// after a check found new and changed units). Each unit of the save is
+	// added, or replaces the unit with its hash (with its cases, decision and
+	// note). The other units of the files stay.
 	Replace string          `json:"replace"`
 	Files   []CodeMapFileIn `json:"files"`
 	Units   []CodeUnitIn    `json:"units"`
 	// Ran are more cases whose links a save with replace "cases" replaces:
 	// case IDs or tags. A case in ran and in no unit loses its links.
 	Ran []string `json:"ran,omitempty"`
+	// Remove are units that a save with replace "parts" removes, with their
+	// links: an old unit that a check marked changed, or code that is gone
+	// from the file. A unit that the map does not have is skipped, so the
+	// same save can be sent again.
+	Remove []CodeUnitRef `json:"remove,omitempty"`
+}
+
+// CodeUnitRef names a unit of a save: File is the place of its file in files.
+type CodeUnitRef struct {
+	File int    `json:"file"`
+	Hash string `json:"hash"`
 }
 
 // CodeMapFileIn is a file of a save or a check: the path in the repository and
@@ -1280,6 +1295,8 @@ type CodeMapSaved struct {
 	Files int `json:"files"`
 	Units int `json:"units"`
 	Links int `json:"links"`
+	// Removed counts the units of remove that the map had.
+	Removed int `json:"removed"`
 	// Skipped are cases that get no link: drafts and archived cases.
 	Skipped []CodeMapSkip `json:"skipped"`
 }

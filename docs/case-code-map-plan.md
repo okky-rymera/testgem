@@ -100,6 +100,7 @@ Other rules:
   - `list`: the full list of the files, with no units. testgem removes the files that are not in the list, keeps the units of the files that stay, and adds the new files as "not mapped yet". A file with units and a new `sha` becomes `changed`. A tool sends this first.
   - `files`: all units of the files in the upload.
   - `cases`: new links for some cases only (for example after a run of some of the tests). testgem removes the old links of those cases (named in `ran` or in the units), then adds the new ones. The links of other cases stay. The `sha` of each file must be the stored one; else testgem asks for a check of the file first.
+  - `parts`: some units of the files only (added 2026-12-11, after a check). Each unit of the upload is added, or replaces the stored unit with its hash, with its cases, decision and note. The units in `remove` (`{ "file": 0, "hash": "…" }`) go with their links. The other units of the file stay. The `sha` of each file must be the stored one, as for `cases`. The file must have units in the map already: a few units of a new file would hide its other units from the case gap, so a new file needs a `files` upload. A `cases` or `parts` upload to a `gone` file is refused, because its units do not count. A hash in `remove` that the map does not have is skipped, so the same upload can be sent again; the answer counts the units that went (`removed`).
 - testgem refuses the whole upload, and names each problem, when:
   - a case ID is not of this project, or the case does not exist
   - a range is not valid
@@ -143,6 +144,8 @@ The file becomes `current`. The answer lists:
 
 - the new hashes: the units that need a decision (a save)
 - the `changed` units, with their old symbol and cases, as a hint for the tool
+
+Then the tool sends a `parts` save: the new units with their cases, and the hashes of the changed units in `remove`. So a change of one function in a file of 60 functions sends 1 unit, not 60, and the tool does not need the links of the 59 others.
 
 The plugin must make the hash in one way for all its tools. testgem does not check how the hash is made.
 
@@ -211,7 +214,7 @@ Design first (owner rule of 2026-12-02): these go on the design canvas first, an
 ## 10. Tests
 
 - API tests (`internal/server`, real database, SQLite and PostgreSQL):
-  - a save of each replace mode
+  - a save of each replace mode (`parts`: `TestCodeMapPartsSave`)
   - each refused save, with its message
   - a new case version marks the AI link
   - a check: the same hash keeps the cases and takes the new lines; a missing hash makes the unit `changed`; a hash of a `gone` file moves the unit

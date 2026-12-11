@@ -474,3 +474,155 @@ func TestCodeMapReviewFixes(t *testing.T) {
 		}
 	})
 }
+
+// A save with replace "parts" changes only the units that it names: after a
+// check, the tool sends the new and changed units, not each unit of the file.
+func TestCodeMapPartsSave(t *testing.T) {
+	a, gh := mapApp(t)
+	a.saveMap(t, api.CodeMapSave{Replace: "files", Files: []api.CodeMapFileIn{leadFile()},
+		Units: []api.CodeUnitIn{unit(0, "h-save", "10-20", "CHK-TC1"), unit(0, "h-mail", "22-30", "CHK-TC2"),
+			{File: 0, Hash: "h-export", Range: "32-40", Note: "Exports the leads."},
+			{File: 0, Hash: "h-lib", Range: "1-5", Decision: "library"}}})
+
+	// The file changes: 1 line at the top, and export() changes.
+	newPHP := "<?php\n// a new line\nclass Lead {\n  function save() {}\n  function export() { return 1; }\n}\n"
+	newFile := api.CodeMapFileIn{Path: "src/lead.php", SHA: blobSHA(newPHP)}
+	gh.mu.Lock()
+	gh.files["src/lead.php"] = newPHP
+	gh.mu.Unlock()
+	a.sync(t)
+	var res api.CodeMapChecked
+	a.must(200, "POST", "/api/projects/CHK/code-map/check", api.CodeMapCheck{Commit: commitB, Files: []api.CodeCheckFile{{
+		Path: newFile.Path, SHA: newFile.SHA,
+		Units: []api.CodeCheckUnit{{Hash: "h-save", Range: "11-21"}, {Hash: "h-mail", Range: "23-31"}, {Hash: "h-lib", Range: "1-6"},
+			{Hash: "h-export2", Range: "33-42"}},
+	}}}, &res)
+	if f := res.Files[0]; f.Kept != 3 || len(f.New) != 1 || len(f.Changed) != 1 {
+		t.Fatalf("the check: %+v", f)
+	}
+
+	// Only the changed function: the new copy comes, the old copy goes.
+	got := a.saveMap(t, api.CodeMapSave{Commit: commitB, Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Units:  []api.CodeUnitIn{{File: 0, Hash: "h-export2", Symbol: "Lead::export", Range: "33-42", Cases: []string{"CHK-TC3"}}},
+		Remove: []api.CodeUnitRef{{File: 0, Hash: "h-export"}}})
+	if got.Files != 1 || got.Units != 1 || got.Links != 1 || got.Removed != 1 {
+		t.Fatalf("the parts save: %+v", got)
+	}
+	m := a.codeMap(t)
+	if m.Totals.Units != 3 || m.Totals.CoveredUnits != 3 || m.Totals.Lines != 11+9+10 || m.GapCount != 0 || m.Work.ChangedUnits != 0 {
+		t.Fatalf("the other units stay, with their cases and lines: %+v", m)
+	}
+	if cm := a.caseMap(t, 1); len(cm.Units) != 1 || cm.Units[0].Hash != "h-save" || cm.Units[0].Range != "11-21" {
+		t.Fatalf("case 1 keeps its unit: %+v", cm.Units)
+	}
+	if cm := a.caseMap(t, 2); len(cm.Units) != 1 || cm.Units[0].Range != "23-31" {
+		t.Fatalf("case 2 keeps its unit: %+v", cm.Units)
+	}
+	if cm := a.caseMap(t, 3); len(cm.Units) != 1 || cm.Units[0].Hash != "h-export2" || cm.Units[0].Symbol != "Lead::export" || cm.Units[0].State != "current" {
+		t.Fatalf("case 3 has the new unit: %+v", cm.Units)
+	}
+
+	// A unit of the save replaces the stored unit with its hash: its cases,
+	// decision and note are the ones of the save. The library code is now
+	// feature code with no case, and h-mail moves from case 2 to case 4.
+	got = a.saveMap(t, api.CodeMapSave{Commit: commitB, Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Units: []api.CodeUnitIn{{File: 0, Hash: "h-lib", Range: "1-6", Note: "Starts the lead form."}, unit(0, "h-mail", "23-31", "CHK-TC4")}})
+	if got.Units != 2 || got.Links != 1 || got.Removed != 0 {
+		t.Fatalf("a save that replaces units: %+v", got)
+	}
+	m = a.codeMap(t)
+	if m.Totals.Units != 4 || m.GapCount != 1 || m.Gap[0].Hash != "h-lib" || m.Gap[0].Decision != "" || m.Gap[0].Note != "Starts the lead form." {
+		t.Fatalf("the library unit is in the gap now: %+v", m)
+	}
+	if len(a.caseMap(t, 2).Units) != 0 || len(a.caseMap(t, 4).Units) != 1 || len(a.caseMap(t, 1).Units) != 1 {
+		t.Fatal("h-mail must have case 4 only, and h-save keeps case 1")
+	}
+
+	// The same save again is safe: the removed unit is not there any more.
+	got = a.saveMap(t, api.CodeMapSave{Commit: commitB, Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Remove: []api.CodeUnitRef{{File: 0, Hash: "h-export"}}})
+	if got.Removed != 0 || a.codeMap(t).Totals.Units != 4 {
+		t.Fatalf("a remove of a unit that is gone: %+v", got)
+	}
+
+	// The log of saves keeps the count of removed units, also for a save
+	// that only removes.
+	a.saveMap(t, api.CodeMapSave{Commit: commitB, Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Remove: []api.CodeUnitRef{{File: 0, Hash: "h-mail"}, {File: 0, Hash: "h-mail"}}})
+	var logged []int
+	rows, err := a.pool.Query(t.Context(), `select removed from code_map_uploads where replace_mode = 'parts' order by id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		logged = append(logged, n)
+	}
+	rows.Close()
+	if !slices.Equal(logged, []int{1, 0, 0, 1}) {
+		t.Fatalf("the removed counts of the log: %v", logged)
+	}
+	a.saveMap(t, api.CodeMapSave{Commit: commitB, Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Units: []api.CodeUnitIn{unit(0, "h-mail", "23-31", "CHK-TC4")}})
+
+	// Refused saves change nothing.
+	refused := func(name string, in api.CodeMapSave, want string) {
+		t.Helper()
+		var e api.Error
+		in.Commit = commitB
+		a.must(422, "POST", "/api/projects/CHK/code-map", in, &e)
+		if !strings.Contains(e.Error, want) {
+			t.Errorf("%s: the message must name %q: %s", name, want, e.Error)
+		}
+	}
+	refused("a file that changed since the check", api.CodeMapSave{Replace: "parts",
+		Files: []api.CodeMapFileIn{{Path: "src/lead.php", SHA: blobSHA("other")}}, Units: []api.CodeUnitIn{unit(0, "h-x", "1")}},
+		"Send a check of the file first")
+	refused("remove in another save", api.CodeMapSave{Replace: "files", Files: []api.CodeMapFileIn{newFile},
+		Units: []api.CodeUnitIn{unit(0, "h-x", "1")}, Remove: []api.CodeUnitRef{{File: 0, Hash: "h-save"}}},
+		`only a save with replace "parts" removes units`)
+	refused("a unit in units and in remove", api.CodeMapSave{Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Units: []api.CodeUnitIn{unit(0, "h-save", "11-21")}, Remove: []api.CodeUnitRef{{File: 0, Hash: "h-save"}}},
+		"is in units and in remove")
+	refused("an empty parts save", api.CodeMapSave{Replace: "parts", Files: []api.CodeMapFileIn{newFile}},
+		`a save with replace "parts" has at least one unit or one entry in remove`)
+	refused("a remove with a wrong file and hash", api.CodeMapSave{Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Remove: []api.CodeUnitRef{{File: 3, Hash: "h-save"}, {File: 0, Hash: "bad hash!"}}},
+		"remove[0]: file 3 is not in files")
+	refused("a remove with a bad hash", api.CodeMapSave{Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Remove: []api.CodeUnitRef{{File: 0, Hash: "bad hash!"}}},
+		`remove[0]: the hash "bad hash!"`)
+	// Only some units of a file with no units would hide the others from the
+	// case gap: a new file, and a file of the list that is not mapped yet.
+	util := api.CodeMapFileIn{Path: "src/util.php", SHA: blobSHA("<?php\n")}
+	refused("a new file", api.CodeMapSave{Replace: "parts", Files: []api.CodeMapFileIn{util},
+		Units: []api.CodeUnitIn{unit(0, "h-util", "1", "CHK-TC1")}},
+		`The file src/util.php has no units in the map yet. Send all its units with replace "files".`)
+	a.saveMap(t, api.CodeMapSave{Commit: commitB, Replace: "list", Files: []api.CodeMapFileIn{newFile, util}})
+	refused("a file that is not mapped yet", api.CodeMapSave{Replace: "parts", Files: []api.CodeMapFileIn{util},
+		Units: []api.CodeUnitIn{unit(0, "h-util", "1", "CHK-TC1")}},
+		`The file src/util.php has no units in the map yet.`)
+	if m := a.codeMap(t); m.Totals.Units != 4 || m.Work.NotMapped != 1 || len(a.caseMap(t, 1).Units) != 1 {
+		t.Fatalf("a refused save changed the map: %+v", m)
+	}
+
+	// A file that is not on the branch: its units do not count, so a save
+	// to it is refused, with replace "parts" and with replace "cases".
+	gh.mu.Lock()
+	delete(gh.files, "src/lead.php")
+	gh.mu.Unlock()
+	a.sync(t)
+	refused("parts of a gone file", api.CodeMapSave{Replace: "parts", Files: []api.CodeMapFileIn{newFile},
+		Units: []api.CodeUnitIn{unit(0, "h-save", "11-21", "CHK-TC2")}},
+		"The file src/lead.php is not on the branch, so its units do not count. When the file is back, send a check of it first.")
+	refused("cases of a gone file", api.CodeMapSave{Replace: "cases", Files: []api.CodeMapFileIn{newFile},
+		Units: []api.CodeUnitIn{unit(0, "h-save", "11-21", "CHK-TC2")}},
+		"The file src/lead.php is not on the branch")
+	var units int
+	if err := a.pool.QueryRow(t.Context(), `select count(*) from code_unit_cases where case_id = (select id from test_cases where number = 2)`).Scan(&units); err != nil || units != 0 {
+		t.Fatalf("a refused save to a gone file added a link: %d %v", units, err)
+	}
+}

@@ -680,7 +680,9 @@ J  K           next and previous case
               <li>
                 After a sync, <Code>GET /api/projects/KEY/code-map/work</Code> lists what to do. For a changed file, send{' '}
                 <Code>POST /api/projects/KEY/code-map/check</Code> with the hash of each part now: a part with the same hash keeps its cases and takes the new lines. Then
-                save the new and the changed parts.
+                save only the new and the changed parts with <Code>"replace": "parts"</Code>: each part of the save is added, or replaces the part with its hash (with
+                its cases, decision and note), and the parts in <Code>remove</Code> go. The other parts of the file stay. The file must have the hash of the check, and it
+                must have parts in the map already: send a new file with <Code>"replace": "files"</Code>.
               </li>
               <li>
                 To give new links to some cases only (for example after a run of some of the tests), send <Code>"replace": "cases"</Code>: the old links of those cases go
@@ -703,8 +705,19 @@ J  K           next and previous case
   "files": [{
     "path": "src/checkout/pay.ts",
     "sha": "d3a0…",
-    "units": [{ "hash": "a81f…", "symbol": "payWithSavedCard", "range": "131-159" }]
+    "units": [
+      { "hash": "a81f…", "symbol": "payWithSavedCard", "range": "131-159" },
+      { "hash": "7c52…", "symbol": "applyGiftCard", "range": "161-230" }
+    ]
   }]
+}`}</Block>
+            <Block label="A save of the changed parts only">{`{
+  "commit": "9b07e2…",
+  "tool": "code-map 0.3",
+  "replace": "parts",
+  "files": [{ "path": "src/checkout/pay.ts", "sha": "d3a0…" }],
+  "units": [{ "file": 0, "hash": "7c52…", "symbol": "applyGiftCard", "range": "161-230", "cases": ["CHK-TC31"] }],
+  "remove": [{ "file": 0, "hash": "e410…" }]
 }`}</Block>
             <p>
               testgem refuses the whole save, and names each problem, when a case does not exist or a value is not valid. An AI draft or an archived case gets no link; the

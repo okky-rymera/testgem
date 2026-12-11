@@ -1402,6 +1402,10 @@ export interface CodeMapSave {
    * "files": all units of the files in the save.
    * "cases": the links of the cases in ran and in the units (for example
    * after a run of some of the tests). The links of the other cases stay.
+   * "parts": the units of the save and the units in remove (for example
+   * after a check found new and changed units). Each unit of the save is
+   * added, or replaces the unit with its hash (with its cases, decision and
+   * note). The other units of the files stay.
    */
   replace: string;
   files: CodeMapFileIn[];
@@ -1411,6 +1415,20 @@ export interface CodeMapSave {
    * case IDs or tags. A case in ran and in no unit loses its links.
    */
   ran: string[] | null;
+  /**
+   * Remove are units that a save with replace "parts" removes, with their
+   * links: an old unit that a check marked changed, or code that is gone
+   * from the file. A unit that the map does not have is skipped, so the
+   * same save can be sent again.
+   */
+  remove: CodeUnitRef[] | null;
+}
+/**
+ * CodeUnitRef names a unit of a save: File is the place of its file in files.
+ */
+export interface CodeUnitRef {
+  file: number /* int */;
+  hash: string;
 }
 /**
  * CodeMapFileIn is a file of a save or a check: the path in the repository and
@@ -1453,6 +1471,10 @@ export interface CodeMapSaved {
   files: number /* int */;
   units: number /* int */;
   links: number /* int */;
+  /**
+   * Removed counts the units of remove that the map had.
+   */
+  removed: number /* int */;
   /**
    * Skipped are cases that get no link: drafts and archived cases.
    */

@@ -245,8 +245,8 @@ func (s *Server) saveCodeMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var errs problems
-	if !slices.Contains([]string{"list", "files", "cases"}, in.Replace) {
-		errs.add(`replace: use "list", "files" or "cases".`)
+	if !slices.Contains([]string{"list", "files", "cases", "parts"}, in.Replace) {
+		errs.add(`replace: use "list", "files", "cases" or "parts".`)
 	}
 	in.Commit = checkGitHash(&errs, "commit", "commit", in.Commit)
 	in.Tool = strings.TrimSpace(in.Tool)
@@ -274,6 +274,12 @@ func (s *Server) saveCodeMap(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Replace != "cases" && len(in.Ran) > 0 {
 		errs.add(`ran: only a save with replace "cases" names more cases in ran.`)
+	}
+	if in.Replace != "parts" && len(in.Remove) > 0 {
+		errs.add(`remove: only a save with replace "parts" removes units.`)
+	}
+	if in.Replace == "parts" && len(in.Units) == 0 && len(in.Remove) == 0 {
+		errs.add(`units: a save with replace "parts" has at least one unit or one entry in remove.`)
 	}
 
 	cr, err := newCaseResolver(ctx, s.pool, p)
@@ -329,6 +335,29 @@ func (s *Server) saveCodeMap(w http.ResponseWriter, r *http.Request) {
 		}
 		units = append(units, x)
 	}
+	// The units that a save with replace "parts" removes, by file.
+	remove := make([][]string, len(in.Files))
+	removeSet := map[[2]string]bool{}
+	for i, u := range in.Remove {
+		where := fmt.Sprintf("remove[%d]", i)
+		hash := strings.TrimSpace(u.Hash)
+		if u.File < 0 || u.File >= len(in.Files) {
+			errs.add("%s: file %d is not in files.", where, u.File)
+			continue
+		}
+		if !unitHashRe.MatchString(hash) {
+			errs.add("%s: the hash %q must have 1 to 128 letters, digits or the signs : _ + / = . and -.", where, hash)
+			continue
+		}
+		if hashes[[2]string{in.Files[u.File].Path, hash}] {
+			errs.add("%s: the unit %s of %s is in units and in remove. Send it in one of them.", where, hash, in.Files[u.File].Path)
+			continue
+		}
+		if key := [2]string{in.Files[u.File].Path, hash}; !removeSet[key] {
+			removeSet[key] = true
+			remove[u.File] = append(remove[u.File], hash)
+		}
+	}
 	// The cases of a save with replace "cases": their old links go.
 	ran := map[int64]*mapCase{}
 	for _, ref := range in.Ran {
@@ -378,21 +407,33 @@ func (s *Server) saveCodeMap(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
+		case "parts":
+			if err := storedMapFiles(ctx, tx, p.ID, in, fileIDs, true); err != nil {
+				return err
+			}
+			// A unit of the save replaces the unit with its hash, so its old
+			// links, decision and note go with it.
+			sent := make([][]string, len(in.Files))
+			for _, u := range units {
+				sent[u.file] = append(sent[u.file], u.hash)
+			}
+			for i := range in.Files {
+				if len(remove[i]) > 0 {
+					tag, err := tx.Exec(ctx, `delete from code_units where file_id = $1 and hash = any($2)`, fileIDs[i], remove[i])
+					if err != nil {
+						return err
+					}
+					out.Removed += int(tag.RowsAffected())
+				}
+				if len(sent[i]) > 0 {
+					if _, err := tx.Exec(ctx, `delete from code_units where file_id = $1 and hash = any($2)`, fileIDs[i], sent[i]); err != nil {
+						return err
+					}
+				}
+			}
 		case "cases":
-			for i, f := range in.Files {
-				var sha string
-				err := tx.QueryRow(ctx, `select id, sha from code_map_files where project_id = $1 and path = $2`,
-					p.ID, f.Path).Scan(&fileIDs[i], &sha)
-				if errors.Is(err, pgx.ErrNoRows) {
-					err = tx.QueryRow(ctx, `
-						insert into code_map_files (project_id, path, sha, commit_sha) values ($1, $2, $3, $4)
-						returning id`, p.ID, f.Path, f.SHA, in.Commit).Scan(&fileIDs[i])
-				} else if err == nil && sha != f.SHA {
-					return errField("files", fmt.Sprintf("The file %s changed since the map has it. Send a check of the file first, or a save with replace \"files\".", f.Path))
-				}
-				if err != nil {
-					return err
-				}
+			if err := storedMapFiles(ctx, tx, p.ID, in, fileIDs, false); err != nil {
+				return err
 			}
 			ids := make([]int64, 0, len(ran))
 			for id := range ran {
@@ -444,14 +485,18 @@ func (s *Server) saveCodeMap(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Files, out.Units = len(in.Files), len(units)
 		if _, err := tx.Exec(ctx, `
-			insert into code_map_uploads (project_id, kind, replace_mode, commit_sha, tool, user_id, files, units, links)
-			values ($1, 'save', $2, $3, $4, $5, $6, $7, $8)`,
-			p.ID, in.Replace, in.Commit, in.Tool, me, out.Files, out.Units, out.Links); err != nil {
+			insert into code_map_uploads (project_id, kind, replace_mode, commit_sha, tool, user_id, files, units, links, removed)
+			values ($1, 'save', $2, $3, $4, $5, $6, $7, $8, $9)`,
+			p.ID, in.Replace, in.Commit, in.Tool, me, out.Files, out.Units, out.Links, out.Removed); err != nil {
 			return err
 		}
-		logActivity(ctx, tx, &p.ID, &me, fmt.Sprintf("Saved the code map: %d %s, %d %s, %d %s",
+		removed := ""
+		if in.Replace == "parts" {
+			removed = fmt.Sprintf(", %d %s removed", out.Removed, plural(out.Removed, "unit", "units"))
+		}
+		logActivity(ctx, tx, &p.ID, &me, fmt.Sprintf("Saved the code map: %d %s, %d %s, %d %s%s",
 			out.Files, plural(out.Files, "file", "files"), out.Units, plural(out.Units, "unit", "units"),
-			out.Links, plural(out.Links, "link to a case", "links to cases")))
+			out.Links, plural(out.Links, "link to a case", "links to cases"), removed))
 		return nil
 	})
 	if err != nil {
@@ -459,6 +504,40 @@ func (s *Server) saveCodeMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// storedMapFiles finds the files of a save that changes some units only
+// (replace "cases" or "parts"). The units of a file are for its stored hash,
+// so a file with another hash is refused, and so is a file that is gone: its
+// units do not count. With needUnits (replace "parts"), a file with no units
+// is refused: some of its units only would hide the others from the case
+// gap. Else a new file is added.
+func storedMapFiles(ctx context.Context, tx pgx.Tx, projectID int64, in api.CodeMapSave, fileIDs []int64, needUnits bool) error {
+	for i, f := range in.Files {
+		var sha, state string
+		var hasUnits bool
+		err := tx.QueryRow(ctx, `
+			select id, sha, state, exists(select 1 from code_units u where u.file_id = f.id)
+			from code_map_files f where project_id = $1 and path = $2`,
+			projectID, f.Path).Scan(&fileIDs[i], &sha, &state, &hasUnits)
+		switch {
+		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+			return err
+		case needUnits && !hasUnits: // also a new file
+			return errField("files", fmt.Sprintf("The file %s has no units in the map yet. Send all its units with replace \"files\".", f.Path))
+		case errors.Is(err, pgx.ErrNoRows):
+			if err := tx.QueryRow(ctx, `
+				insert into code_map_files (project_id, path, sha, commit_sha) values ($1, $2, $3, $4)
+				returning id`, projectID, f.Path, f.SHA, in.Commit).Scan(&fileIDs[i]); err != nil {
+				return err
+			}
+		case state == "gone":
+			return errField("files", fmt.Sprintf("The file %s is not on the branch, so its units do not count. When the file is back, send a check of it first.", f.Path))
+		case sha != f.SHA:
+			return errField("files", fmt.Sprintf("The file %s changed since the map has it. Send a check of the file first, or a save with replace \"files\".", f.Path))
+		}
+	}
+	return nil
 }
 
 // saveMapList makes the list of files of the map the list of the save. A
