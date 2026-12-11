@@ -450,6 +450,40 @@ func TestSecretParameterToText(t *testing.T) {
 	}
 }
 
+// A value of a data row keeps its new lines: in a case, in a data set and in a run.
+func TestDataRowValueKeepsNewLines(t *testing.T) {
+	c, _ := newApp(t)
+	c.setup()
+	c.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	const value = "12 Main St\nFlat 3\r\nBack door"
+	params := []api.Param{{Key: "address", Type: api.ParamText}}
+	rows := []api.DataRow{{Values: map[string]string{"address": value}}}
+
+	var made api.Case
+	c.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Ship to an address",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Enter {address}."}}, Params: params, Rows: rows}}, &made)
+	var got api.Case
+	c.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases/%d", made.Number), nil, &got)
+	if len(got.Rows) != 1 || got.Rows[0].Values["address"] != value {
+		t.Fatalf("the case must keep the new lines of a value: %+v", got.Rows)
+	}
+
+	var set api.DataSet
+	c.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Addresses", Params: params, Rows: rows}, &set)
+	var sets []api.DataSet
+	c.must(200, "GET", "/api/projects/CHK/data-sets", nil, &sets)
+	if len(sets) != 1 || len(sets[0].Rows) != 1 || sets[0].Rows[0].Values["address"] != value {
+		t.Fatalf("the data set must keep the new lines of a value: %+v", sets)
+	}
+
+	var run api.Run
+	c.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round", CaseNumbers: []int{made.Number}}, &run)
+	c.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number), nil, &run)
+	if len(run.Items) != 1 || len(run.Items[0].Results) != 1 || run.Items[0].Results[0].Values["address"] != value {
+		t.Fatalf("the run must keep the new lines of a value: %+v", run.Items)
+	}
+}
+
 // A data set is test data that more than one case uses.
 func TestDataSets(t *testing.T) {
 	a, gh := driftApp(t) // project CHK with case 1, its test code holds "Pay now"

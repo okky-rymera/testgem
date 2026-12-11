@@ -286,9 +286,10 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             </p>
             <ul>
               <li>A parameter is a text, a list (each row picks one option) or a secret.</li>
+              <li>A text value can have more than one line: Enter adds a new line. A secret value is one line.</li>
               <li>A secret value shows as a mask to viewers and in the history, and it never goes to the AI model.</li>
               <li>A secret that becomes a text or a list loses its values. Type them again.</li>
-              <li>"Import CSV" adds the lines of a file as rows. The first line holds the parameter names.</li>
+              <li>"Import CSV" adds the lines of a file as rows. The first line holds the parameter names. A value in quotes can hold new lines.</li>
               <li>"Fill with AI" asks the AI for new rows. The AI gets the rows of that case without the secret values. You add a row, then save the case.</li>
             </ul>
             <H>Data sets</H>

@@ -348,7 +348,7 @@ export function parseCSV(text: string): string[][] {
         cell += '"'
         i++
       } else if (ch === '"') quoted = false
-      else cell += ch
+      else if (ch !== '\r' || t[i + 1] !== '\n') cell += ch
     } else if (ch === '"' && cell === '') quoted = true
     else if (ch === ',') {
       line.push(cell)
