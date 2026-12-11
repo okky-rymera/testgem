@@ -318,8 +318,9 @@ type fakeGitHub struct {
 	refuse atomic.Bool
 }
 
-// blobSHA is the content hash that the fake gives a file.
-func blobSHA(text string) string { return fmt.Sprintf("b%x", sha256.Sum256([]byte(text)))[:17] }
+// blobSHA is the content hash that the fake gives a file: 40 hex
+// characters, as a git blob hash.
+func blobSHA(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))[:40] }
 
 func (g *fakeGitHub) handler() http.Handler {
 	mux := http.NewServeMux()

@@ -401,3 +401,13 @@ export function useLastChangeWins<T>(stored: T) {
 export function showError(err: unknown) {
   toast.error(typeof err === 'string' ? err : errorText(err), { duration: Infinity, closeButton: true })
 }
+
+/** The lines of a part of the code map for the screen: "120-148" is "120–148", "3-5,9" is "3–5, 9". */
+export function rangeText(range: string) {
+  return range.replaceAll('-', '–').replaceAll(',', ', ')
+}
+
+/** The address of the file on GitHub, from the address of its lines (with no "#L…" part). */
+export function fileURL(linesURL: string) {
+  return linesURL.split('#')[0]
+}

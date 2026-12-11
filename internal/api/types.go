@@ -1165,6 +1165,227 @@ type UnlinkedTest struct {
 	Status string `json:"status"`
 }
 
+// ---- Code map --------------------------------------------------------------
+//
+// The map of test cases to code. Tools outside testgem decide which code
+// belongs to which case and send it. How a tool finds the links (an AI that
+// reads the code, a script that runs the tests) is its own business: testgem
+// keeps one map for each project. A unit is one function, or the code outside
+// all functions of a file. Its hash is the content hash that the tool made:
+// testgem only compares it.
+
+// CodeMapSave is a save of the map (POST …/code-map).
+type CodeMapSave struct {
+	// Commit is the commit that the tool read (40 or 64 hex characters).
+	Commit string `json:"commit"`
+	// Tool is a free name of the tool, for the screens.
+	Tool string `json:"tool"`
+	// Replace says what the save replaces:
+	// "list": the list of files (no units): a file that is not in the list
+	// goes, a new file is "not mapped yet", the units of the other files stay.
+	// "files": all units of the files in the save.
+	// "cases": the links of the cases in ran and in the units (for example
+	// after a run of some of the tests). The links of the other cases stay.
+	Replace string          `json:"replace"`
+	Files   []CodeMapFileIn `json:"files"`
+	Units   []CodeUnitIn    `json:"units"`
+	// Ran are more cases whose links a save with replace "cases" replaces:
+	// case IDs or tags. A case in ran and in no unit loses its links.
+	Ran []string `json:"ran,omitempty"`
+}
+
+// CodeMapFileIn is a file of a save or a check: the path in the repository and
+// the git blob hash of the file at the commit.
+type CodeMapFileIn struct {
+	Path string `json:"path"`
+	SHA  string `json:"sha"`
+}
+
+// CodeUnitIn is a unit of a save. File is the place of its file in files.
+// A unit has cases, or a decision, or neither: then it is feature code with
+// no case.
+type CodeUnitIn struct {
+	File   int    `json:"file"`
+	Hash   string `json:"hash"`
+	Symbol string `json:"symbol"`
+	// Range is the lines at the commit, for example "120-148" or "3-5,9".
+	Range string `json:"range"`
+	// Cases are case IDs or tags: CHK-TC12, @CHK-TC12, CHK-12.
+	Cases []string `json:"cases,omitempty"`
+	// Decision is "", "library" (start-up, helpers, glue) or "unused".
+	Decision string `json:"decision"`
+	// Note is one sentence about what the code does.
+	Note string `json:"note"`
+}
+
+// CodeMapSaved is the answer of a save.
+type CodeMapSaved struct {
+	Files int `json:"files"`
+	Units int `json:"units"`
+	Links int `json:"links"`
+	// Skipped are cases that get no link: drafts and archived cases.
+	Skipped []CodeMapSkip `json:"skipped"`
+}
+
+// CodeMapSkip is a case of a save that got no link, with the reason.
+type CodeMapSkip struct {
+	Case string `json:"case"`
+	Why  string `json:"why"`
+}
+
+// CodeMapCheck tells testgem the units of files that changed
+// (POST …/code-map/check). No AI and no test run is needed for it.
+type CodeMapCheck struct {
+	Commit string          `json:"commit"`
+	Files  []CodeCheckFile `json:"files"`
+}
+
+// CodeCheckFile is a file of a check, with all its units now.
+type CodeCheckFile struct {
+	Path  string          `json:"path"`
+	SHA   string          `json:"sha"`
+	Units []CodeCheckUnit `json:"units"`
+}
+
+// CodeCheckUnit is a unit of a check: its hash, and where it is now.
+type CodeCheckUnit struct {
+	Hash   string `json:"hash"`
+	Symbol string `json:"symbol"`
+	Range  string `json:"range"`
+}
+
+// CodeMapChecked is the answer of a check, one entry for each file.
+type CodeMapChecked struct {
+	Files []CodeCheckResult `json:"files"`
+}
+
+// CodeCheckResult is what a check found in one file.
+type CodeCheckResult struct {
+	Path string `json:"path"`
+	// Mapped is false when the map does not have the file (and no unit moved
+	// to it).
+	Mapped bool `json:"mapped"`
+	// Kept counts the units with the same hash: they keep their cases.
+	Kept int `json:"kept"`
+	// Moved counts the units that came from a file that is gone.
+	Moved int `json:"moved"`
+	// New are the units of the check that the map does not have in this file:
+	// they need a save.
+	New []CodeCheckUnit `json:"new"`
+	// Changed are the units whose hash the check did not have, with their old
+	// symbol and cases, as a hint for the tool.
+	Changed []CodeUnitView `json:"changed"`
+}
+
+// CodeUnitView is a unit as the screens and the tools see it.
+type CodeUnitView struct {
+	Path      string `json:"path"`
+	Hash      string `json:"hash"`
+	Symbol    string `json:"symbol"`
+	Range     string `json:"range"`
+	LineCount int    `json:"line_count"`
+	Commit    string `json:"commit"`
+	Decision  string `json:"decision"`
+	Note      string `json:"note"`
+	// State is "current", or "changed" (a check did not find its hash).
+	State string `json:"state"`
+	// FileState is "current", "changed" (not checked since the file changed)
+	// or "gone".
+	FileState string         `json:"file_state"`
+	Cases     []CodeUnitCase `json:"cases"`
+	// URL is the lines on GitHub at the commit, or "" with no repository.
+	URL string `json:"url"`
+}
+
+// CodeUnitCase is a case of a unit.
+type CodeUnitCase struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	// CaseChanged: the case has a newer version than when the tool saved the
+	// link.
+	CaseChanged bool `json:"case_changed"`
+}
+
+// CodeMapPath is a file of a list.
+type CodeMapPath struct {
+	Path string `json:"path"`
+	// Units counts the units of the list entry, for example the changed ones.
+	Units int `json:"units"`
+}
+
+// CodeMapLastSave is the last save of the map.
+type CodeMapLastSave struct {
+	Commit string    `json:"commit"`
+	Tool   string    `json:"tool"`
+	By     *UserRef  `json:"by"`
+	At     time.Time `json:"at"`
+}
+
+// CodeMapTotals are the counts of the map. Units with the decision "library"
+// or "unused", and the units of files that are gone, do not count. A unit
+// that changed still counts, and waits for the tool.
+type CodeMapTotals struct {
+	Files        int `json:"files"`
+	Units        int `json:"units"`
+	Lines        int `json:"lines"`
+	CoveredUnits int `json:"covered_units"`
+	CoveredLines int `json:"covered_lines"`
+}
+
+// CodeMap is the map of a project (GET …/code-map).
+type CodeMap struct {
+	// HasMap: the project has a map.
+	HasMap   bool             `json:"has_map"`
+	LastSave *CodeMapLastSave `json:"last_save"`
+	Totals   CodeMapTotals    `json:"totals"`
+	// Gap is the feature code with no case, the most lines first, 200 at
+	// most. GapCount counts all.
+	Gap      []CodeUnitView `json:"gap"`
+	GapCount int            `json:"gap_count"`
+	// NotMapped are the files of a list with no unit yet.
+	NotMapped []CodeMapPath `json:"not_mapped"`
+	// Work counts what waits for a tool: files to check, changed units,
+	// links whose case changed after the map, and files that are gone.
+	Work CodeMapWorkCounts `json:"work"`
+	// CasesWithNoCode are the accepted cases with no unit, 200 at most.
+	CasesWithNoCode      []CodeUnitCase `json:"cases_with_no_code"`
+	CasesWithNoCodeCount int            `json:"cases_with_no_code_count"`
+}
+
+// CodeMapWorkCounts counts the work of the tools.
+type CodeMapWorkCounts struct {
+	FilesToCheck int `json:"files_to_check"`
+	ChangedUnits int `json:"changed_units"`
+	// CaseChanged counts the cases with a newer version than their links.
+	CaseChanged int `json:"case_changed"`
+	GoneFiles   int `json:"gone_files"`
+	NotMapped   int `json:"not_mapped"`
+}
+
+// CodeMapWork is the work of the tools (GET …/code-map/work), 500 entries at
+// most in each list.
+type CodeMapWork struct {
+	// Check are the files that changed on the branch: send a check for each.
+	Check []CodeMapPath `json:"check"`
+	// NotMapped are the files of a list with no unit yet: send a save.
+	NotMapped []CodeMapPath `json:"not_mapped"`
+	// Changed are the files with units that changed: send a save.
+	Changed []CodeMapPath `json:"changed"`
+	// CaseChanged are the units whose case has a newer version than when the
+	// tool saved the link: check the links again.
+	CaseChanged []CodeUnitView `json:"case_changed"`
+	// Gone are the files that are not on the branch now.
+	Gone []CodeMapPath `json:"gone"`
+}
+
+// CaseCodeMap is the code of one case (GET …/cases/{n}/code-map).
+type CaseCodeMap struct {
+	Units []CodeUnitView `json:"units"`
+	// HasMap: the project has a map.
+	HasMap   bool             `json:"has_map"`
+	LastSave *CodeMapLastSave `json:"last_save"`
+}
+
 // ---- Admin: AI and GitHub settings -----------------------------------------
 
 type AIModel struct {
@@ -1487,7 +1708,7 @@ type Attention struct {
 	Count int    `json:"count"`
 	Title string `json:"title"`
 	Text  string `json:"text"`
-	Link  string `json:"link"` // path in the app, below /p/KEY
+	Link  string `json:"link"` // path in the app, below /p/KEY; a help page starts with /help/
 }
 
 type TrendPoint struct {

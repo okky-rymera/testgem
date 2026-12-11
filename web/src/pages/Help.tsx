@@ -612,6 +612,87 @@ J  K           next and previous case
           </>
         ),
       },
+      {
+        id: 'code-map',
+        title: 'Code map: which code each case covers',
+        summary: 'A map tool links parts of the product code to cases. The Overview shows the code with no case.',
+        body: (
+          <>
+            <p>
+              The code map links parts of the product code (a function, or the code outside all functions of a file) to the cases that cover them. With it, testgem shows
+              the share of the code that has a case, and the case gap: the code that no case covers.
+            </p>
+            <p>
+              testgem does not make the map. A map tool on your computer or in CI makes it and sends it with an API token, through the API or the MCP tools. How the tool
+              finds the links is its own choice: it can read the code, or run the tests and record the code that the test of each case runs. testgem keeps one map for each
+              project, and does not use its own AI key for it. testgem stores no code: each range of lines opens GitHub at the commit of the map.
+            </p>
+            <H>Where it shows</H>
+            <ul>
+              <li>Overview: the bar "Code with a case" (the lines of the map with a case), and the part "Case gap", the largest parts with no case first, with the note of the tool. "Cases with no code" lists the accepted cases that no part points to.</li>
+              <li>Overview, "Needs attention": "The code map needs an update" when files changed on GitHub, parts changed, a case changed after the map, or a file is not on the branch any more.</li>
+              <li>The tab "Code" of a case: the parts of the case, by file.</li>
+            </ul>
+            <H>States</H>
+            <ul>
+              <li>"File changed on GitHub": the sync found a new version of the file. The tool must check it. Its parts still count. A file with no parts needs no check.</li>
+              <li>"Changed · check again": the tool checked the file, and the part is not the same code any more. It still counts with its cases until the next map.</li>
+              <li>"Case changed": the case has a newer version than when the tool linked the part.</li>
+              <li>"Not on the branch": the file is gone. Its parts do not count. A check moves a part of a gone file to the file that has the same hash now, but not when two gone parts have that hash.</li>
+              <li>Parts that the tool marks as a library or as unused code do not count.</li>
+            </ul>
+            <H>How a tool sends a map</H>
+            <p>
+              Each part has a <Code>hash</Code>: a hash of its content that the tool makes, the same way each time. testgem only compares it. <Code>sha</Code> is the git
+              blob hash of the file at the commit (<Code>git rev-parse &lt;commit&gt;:&lt;path&gt;</Code>). The MCP tools are <Code>save_code_map</Code>,{' '}
+              <Code>check_code_map</Code>, <Code>get_code_map_work</Code>, <Code>get_code_map</Code> and <Code>get_case_code_map</Code>. A tester, a lead or an admin can
+              send a map.
+            </p>
+            <ol>
+              <li>
+                Send the list of all files: <Code>POST /api/projects/KEY/code-map</Code> with <Code>"replace": "list"</Code> and no parts. A file that is not in the list
+                goes; a new file is "not mapped yet".
+              </li>
+              <li>
+                Send the parts of the files with <Code>"replace": "files"</Code>. Each part has cases, or a decision (<Code>library</Code>, <Code>unused</Code>), or
+                neither: then it is code with no case, and a <Code>note</Code> says what it does.
+              </li>
+              <li>
+                After a sync, <Code>GET /api/projects/KEY/code-map/work</Code> lists what to do. For a changed file, send{' '}
+                <Code>POST /api/projects/KEY/code-map/check</Code> with the hash of each part now: a part with the same hash keeps its cases and takes the new lines. Then
+                save the new and the changed parts.
+              </li>
+              <li>
+                To give new links to some cases only (for example after a run of some of the tests), send <Code>"replace": "cases"</Code>: the old links of those cases go
+                (the cases in the parts, and in <Code>ran</Code>).
+              </li>
+            </ol>
+            <Block label="A save of the code map">{`{
+  "commit": "4f2a1c9…",
+  "tool": "code-map 0.3",
+  "replace": "files",
+  "files": [{ "path": "src/checkout/pay.ts", "sha": "9c1e…" }],
+  "units": [
+    { "file": 0, "hash": "a81f…", "symbol": "payWithSavedCard", "range": "120-148", "cases": ["CHK-TC12"] },
+    { "file": 0, "hash": "03bd…", "range": "1-18", "decision": "library" },
+    { "file": 0, "hash": "e410…", "symbol": "applyGiftCard", "range": "150-210", "note": "Takes a gift card at checkout." }
+  ]
+}`}</Block>
+            <Block label="A check of a changed file">{`{
+  "commit": "9b07e2…",
+  "files": [{
+    "path": "src/checkout/pay.ts",
+    "sha": "d3a0…",
+    "units": [{ "hash": "a81f…", "symbol": "payWithSavedCard", "range": "131-159" }]
+  }]
+}`}</Block>
+            <p>
+              testgem refuses the whole save, and names each problem, when a case does not exist or a value is not valid. An AI draft or an archived case gets no link; the
+              answer names it. A save is 4 MB at most: send a large map in more saves.
+            </p>
+          </>
+        ),
+      },
     ],
   },
   {

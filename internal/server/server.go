@@ -263,6 +263,11 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Post("/runs/{number}/results/{result}/bug", s.postBug)
 
 				r.Get("/automation", s.getAutomation)
+				r.Get("/code-map", s.getCodeMap)
+				r.With(write).Post("/code-map", s.saveCodeMap)
+				r.With(write).Post("/code-map/check", s.checkCodeMapFiles)
+				r.Get("/code-map/work", s.getCodeMapWork)
+				r.Get("/cases/{number}/code-map", s.getCaseCodeMap)
 				r.With(write, s.bigTransfer).Post("/playwright", s.receivePlaywright)
 
 				r.Get("/shared-steps", s.listShared)

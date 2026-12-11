@@ -109,6 +109,14 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	add(drifted, plural(drifted, "Case drifted", "Cases drifted")+" from code", "The test code changed, the case did not.", "/cases?status=drifted")
 
+	work, err := codeMapWorkCounts(ctx, s.pool, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	n, text := codeMapAttention(work)
+	add(n, "The code map needs an update", text, "/help/code-map")
+
 	// Manual cases with no result in the open runs, by tester.
 	rows, err = s.pool.Query(ctx, `
 		select coalesce(u.name, 'Unassigned'), count(*) from run_items i join runs x on x.id = i.run_id

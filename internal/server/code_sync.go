@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"regexp"
 	"slices"
@@ -179,18 +180,23 @@ func (s *Server) syncCode(ctx context.Context, projectID int64, gh *github.Clien
 		projectID).Scan(&cs.Branch, &cs.PlaywrightDirs, &cs.GherkinDirs, &cs.ComparePW, &cs.CompareGherk); err != nil {
 		return nil, 0, err
 	}
-	// Nothing to read: no folders, and no case with a linked test. No call to
-	// GitHub, so a token that can read issues only gives no message.
-	if len(cs.PlaywrightDirs)+len(cs.GherkinDirs) == 0 {
-		var linked bool
+	// Nothing to read: no folders, no case with a linked test, and no code
+	// map. No call to GitHub, so a token that can read issues only gives no
+	// message.
+	tests := len(cs.PlaywrightDirs)+len(cs.GherkinDirs) > 0
+	if !tests {
 		if err := s.pool.QueryRow(ctx, `
 			select exists(select 1 from test_cases where project_id = $1 and automation = 'automated' and code_file <> ''
-			              and review_state = 'accepted' and archived_at is null)`, projectID).Scan(&linked); err != nil {
+			              and review_state = 'accepted' and archived_at is null)`, projectID).Scan(&tests); err != nil {
 			return nil, 0, err
 		}
-		if !linked {
-			return msgs, 0, nil
-		}
+	}
+	hasMap, err := hasCodeMap(ctx, s.pool, projectID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !tests && !hasMap {
+		return msgs, 0, nil
 	}
 	branchName := "the default branch"
 	if cs.Branch != "" {
@@ -201,7 +207,18 @@ func (s *Server) syncCode(ctx context.Context, projectID int64, gh *github.Clien
 		var tree []github.TreeEntry
 		var truncated bool
 		if tree, truncated, err = gh.Tree(ctx, repo, head); err == nil {
-			return s.syncTree(ctx, projectID, gh, repo, key, oldKeys, cs, branchName, tree, truncated)
+			// The code map: the files that changed (no more GitHub calls).
+			mapMsgs, err := s.checkCodeMap(ctx, projectID, tree, truncated)
+			if !tests {
+				return mapMsgs, 0, err
+			}
+			if err != nil {
+				// The compare of the test code does not need the map.
+				slog.Error("code map check failed", "project", projectID, "err", err)
+				mapMsgs = []string{"testgem could not check the files of the code map. It tries again at the next sync."}
+			}
+			out, n, err := s.syncTree(ctx, projectID, gh, repo, key, oldKeys, cs, branchName, tree, truncated)
+			return append(out, mapMsgs...), n, err
 		}
 	}
 	// No file is gone when testgem cannot read the list of files.

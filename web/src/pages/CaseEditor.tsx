@@ -35,6 +35,7 @@ import { ago, applyChange, caseId, emptyStep, folderPath, placeholders, priority
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
+import { CodeMapTab } from './case-editor/CodeMap'
 import { DataEditor } from './case-editor/Data'
 import { History } from './case-editor/History'
 import { Issues } from './case-editor/Issues'
@@ -574,6 +575,7 @@ function Editor(props: {
           <TabsList>
             <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
             {saved && <TabsTrigger value="code">Automation</TabsTrigger>}
+            {saved && <TabsTrigger value="map">Code</TabsTrigger>}
             {saved && <TabsTrigger value="results">Results{results.data && results.data.length > 0 ? ` · ${results.data.length}` : ''}</TabsTrigger>}
             {saved && <TabsTrigger value="history">History · {saved.versions}</TabsTrigger>}
           </TabsList>
@@ -695,6 +697,11 @@ function Editor(props: {
           {saved && (
             <TabsContent value="code" className="pt-4">
               <Code projectKey={key} number={saved.number} dirty={dirty} />
+            </TabsContent>
+          )}
+          {saved && (
+            <TabsContent value="map" className="pt-4">
+              <CodeMapTab projectKey={key} number={saved.number} />
             </TabsContent>
           )}
           {saved && (

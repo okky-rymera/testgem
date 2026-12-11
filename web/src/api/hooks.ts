@@ -19,6 +19,7 @@ import type {
   CaseBulk,
   CaseBulkResult,
   CaseCode,
+  CaseCodeMap,
   CaseCounts,
   CaseCreate,
   CaseIssue,
@@ -27,6 +28,7 @@ import type {
   CaseNeighbors,
   CaseRunResult,
   CaseSave,
+  CodeMap,
   DataSet,
   DataSetInput,
   DraftRequest,
@@ -473,6 +475,13 @@ export const useCaseNeighbors = (key: string, number: number | null) =>
 export const useCaseCode = (key: string, number: number) =>
   useQuery({ queryKey: ['case-code', key, number], queryFn: () => api<CaseCode>('GET', `/projects/${key}/cases/${number}/code`) })
 
+/** The code map of a project: its totals, the case gap, the cases with no code and the work of the map tool. */
+export const useCodeMap = (key: string) => useQuery({ queryKey: ['code-map', key], queryFn: () => api<CodeMap>('GET', `/projects/${key}/code-map`) })
+
+/** The parts of the code that the code map gives one case. */
+export const useCaseCodeMap = (key: string, number: number) =>
+  useQuery({ queryKey: ['case-code-map', key, number], queryFn: () => api<CaseCodeMap>('GET', `/projects/${key}/cases/${number}/code-map`) })
+
 /** Asks the AI to change the case so that it says what its test code does. The proposal comes to the AI inbox. */
 export function useCodeUpdate(key: string, number: number) {
   const qc = useQueryClient()
@@ -498,7 +507,8 @@ function useCaseChanged(key: string) {
   return (c: Case) => {
     qc.setQueryData(['case', key, c.number], c)
     // case-code: the steps of the case are compared with the code of its test.
-    for (const k of ['cases', 'case-versions', 'case-neighbors', 'case-code', 'data-sets', 'folders', 'tags', 'shared', 'shared-usage', 'project'])
+    // code-map, case-code-map: a new version of a case marks its links of the code map.
+    for (const k of ['cases', 'case-versions', 'case-neighbors', 'case-code', 'code-map', 'case-code-map', 'data-sets', 'folders', 'tags', 'shared', 'shared-usage', 'project', 'overview'])
       qc.invalidateQueries({ queryKey: [k, key] })
     qc.invalidateQueries({ queryKey: ['projects'] })
   }

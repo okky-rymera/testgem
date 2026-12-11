@@ -1322,6 +1322,299 @@ export interface UnlinkedTest {
   line: number /* int */ | null;
   status: string;
 }
+/**
+ * CodeMapSave is a save of the map (POST …/code-map).
+ */
+export interface CodeMapSave {
+  /**
+   * Commit is the commit that the tool read (40 or 64 hex characters).
+   */
+  commit: string;
+  /**
+   * Tool is a free name of the tool, for the screens.
+   */
+  tool: string;
+  /**
+   * Replace says what the save replaces:
+   * "list": the list of files (no units): a file that is not in the list
+   * goes, a new file is "not mapped yet", the units of the other files stay.
+   * "files": all units of the files in the save.
+   * "cases": the links of the cases in ran and in the units (for example
+   * after a run of some of the tests). The links of the other cases stay.
+   */
+  replace: string;
+  files: CodeMapFileIn[];
+  units: CodeUnitIn[];
+  /**
+   * Ran are more cases whose links a save with replace "cases" replaces:
+   * case IDs or tags. A case in ran and in no unit loses its links.
+   */
+  ran: string[] | null;
+}
+/**
+ * CodeMapFileIn is a file of a save or a check: the path in the repository and
+ * the git blob hash of the file at the commit.
+ */
+export interface CodeMapFileIn {
+  path: string;
+  sha: string;
+}
+/**
+ * CodeUnitIn is a unit of a save. File is the place of its file in files.
+ * A unit has cases, or a decision, or neither: then it is feature code with
+ * no case.
+ */
+export interface CodeUnitIn {
+  file: number /* int */;
+  hash: string;
+  symbol: string;
+  /**
+   * Range is the lines at the commit, for example "120-148" or "3-5,9".
+   */
+  range: string;
+  /**
+   * Cases are case IDs or tags: CHK-TC12, @CHK-TC12, CHK-12.
+   */
+  cases: string[] | null;
+  /**
+   * Decision is "", "library" (start-up, helpers, glue) or "unused".
+   */
+  decision: string;
+  /**
+   * Note is one sentence about what the code does.
+   */
+  note: string;
+}
+/**
+ * CodeMapSaved is the answer of a save.
+ */
+export interface CodeMapSaved {
+  files: number /* int */;
+  units: number /* int */;
+  links: number /* int */;
+  /**
+   * Skipped are cases that get no link: drafts and archived cases.
+   */
+  skipped: CodeMapSkip[];
+}
+/**
+ * CodeMapSkip is a case of a save that got no link, with the reason.
+ */
+export interface CodeMapSkip {
+  case: string;
+  why: string;
+}
+/**
+ * CodeMapCheck tells testgem the units of files that changed
+ * (POST …/code-map/check). No AI and no test run is needed for it.
+ */
+export interface CodeMapCheck {
+  commit: string;
+  files: CodeCheckFile[];
+}
+/**
+ * CodeCheckFile is a file of a check, with all its units now.
+ */
+export interface CodeCheckFile {
+  path: string;
+  sha: string;
+  units: CodeCheckUnit[];
+}
+/**
+ * CodeCheckUnit is a unit of a check: its hash, and where it is now.
+ */
+export interface CodeCheckUnit {
+  hash: string;
+  symbol: string;
+  range: string;
+}
+/**
+ * CodeMapChecked is the answer of a check, one entry for each file.
+ */
+export interface CodeMapChecked {
+  files: CodeCheckResult[];
+}
+/**
+ * CodeCheckResult is what a check found in one file.
+ */
+export interface CodeCheckResult {
+  path: string;
+  /**
+   * Mapped is false when the map does not have the file (and no unit moved
+   * to it).
+   */
+  mapped: boolean;
+  /**
+   * Kept counts the units with the same hash: they keep their cases.
+   */
+  kept: number /* int */;
+  /**
+   * Moved counts the units that came from a file that is gone.
+   */
+  moved: number /* int */;
+  /**
+   * New are the units of the check that the map does not have in this file:
+   * they need a save.
+   */
+  new: CodeCheckUnit[];
+  /**
+   * Changed are the units whose hash the check did not have, with their old
+   * symbol and cases, as a hint for the tool.
+   */
+  changed: CodeUnitView[];
+}
+/**
+ * CodeUnitView is a unit as the screens and the tools see it.
+ */
+export interface CodeUnitView {
+  path: string;
+  hash: string;
+  symbol: string;
+  range: string;
+  line_count: number /* int */;
+  commit: string;
+  decision: string;
+  note: string;
+  /**
+   * State is "current", or "changed" (a check did not find its hash).
+   */
+  state: string;
+  /**
+   * FileState is "current", "changed" (not checked since the file changed)
+   * or "gone".
+   */
+  file_state: string;
+  cases: CodeUnitCase[];
+  /**
+   * URL is the lines on GitHub at the commit, or "" with no repository.
+   */
+  url: string;
+}
+/**
+ * CodeUnitCase is a case of a unit.
+ */
+export interface CodeUnitCase {
+  number: number /* int */;
+  title: string;
+  /**
+   * CaseChanged: the case has a newer version than when the tool saved the
+   * link.
+   */
+  case_changed: boolean;
+}
+/**
+ * CodeMapPath is a file of a list.
+ */
+export interface CodeMapPath {
+  path: string;
+  /**
+   * Units counts the units of the list entry, for example the changed ones.
+   */
+  units: number /* int */;
+}
+/**
+ * CodeMapLastSave is the last save of the map.
+ */
+export interface CodeMapLastSave {
+  commit: string;
+  tool: string;
+  by: UserRef | null;
+  at: string;
+}
+/**
+ * CodeMapTotals are the counts of the map. Units with the decision "library"
+ * or "unused", and the units of files that are gone, do not count. A unit
+ * that changed still counts, and waits for the tool.
+ */
+export interface CodeMapTotals {
+  files: number /* int */;
+  units: number /* int */;
+  lines: number /* int */;
+  covered_units: number /* int */;
+  covered_lines: number /* int */;
+}
+/**
+ * CodeMap is the map of a project (GET …/code-map).
+ */
+export interface CodeMap {
+  /**
+   * HasMap: the project has a map.
+   */
+  has_map: boolean;
+  last_save: CodeMapLastSave | null;
+  totals: CodeMapTotals;
+  /**
+   * Gap is the feature code with no case, the most lines first, 200 at
+   * most. GapCount counts all.
+   */
+  gap: CodeUnitView[];
+  gap_count: number /* int */;
+  /**
+   * NotMapped are the files of a list with no unit yet.
+   */
+  not_mapped: CodeMapPath[];
+  /**
+   * Work counts what waits for a tool: files to check, changed units,
+   * links whose case changed after the map, and files that are gone.
+   */
+  work: CodeMapWorkCounts;
+  /**
+   * CasesWithNoCode are the accepted cases with no unit, 200 at most.
+   */
+  cases_with_no_code: CodeUnitCase[];
+  cases_with_no_code_count: number /* int */;
+}
+/**
+ * CodeMapWorkCounts counts the work of the tools.
+ */
+export interface CodeMapWorkCounts {
+  files_to_check: number /* int */;
+  changed_units: number /* int */;
+  /**
+   * CaseChanged counts the cases with a newer version than their links.
+   */
+  case_changed: number /* int */;
+  gone_files: number /* int */;
+  not_mapped: number /* int */;
+}
+/**
+ * CodeMapWork is the work of the tools (GET …/code-map/work), 500 entries at
+ * most in each list.
+ */
+export interface CodeMapWork {
+  /**
+   * Check are the files that changed on the branch: send a check for each.
+   */
+  check: CodeMapPath[];
+  /**
+   * NotMapped are the files of a list with no unit yet: send a save.
+   */
+  not_mapped: CodeMapPath[];
+  /**
+   * Changed are the files with units that changed: send a save.
+   */
+  changed: CodeMapPath[];
+  /**
+   * CaseChanged are the units whose case has a newer version than when the
+   * tool saved the link: check the links again.
+   */
+  case_changed: CodeUnitView[];
+  /**
+   * Gone are the files that are not on the branch now.
+   */
+  gone: CodeMapPath[];
+}
+/**
+ * CaseCodeMap is the code of one case (GET …/cases/{n}/code-map).
+ */
+export interface CaseCodeMap {
+  units: CodeUnitView[];
+  /**
+   * HasMap: the project has a map.
+   */
+  has_map: boolean;
+  last_save: CodeMapLastSave | null;
+}
 export interface AIModel {
   id: string;
   name: string;
@@ -1693,7 +1986,7 @@ export interface Attention {
   count: number /* int */;
   title: string;
   text: string;
-  link: string; // path in the app, below /p/KEY
+  link: string; // path in the app, below /p/KEY; a help page starts with /help/
 }
 export interface TrendPoint {
   run: number /* int */;

@@ -35,6 +35,13 @@ Analysis:
 - To find duplicate or weak cases, read the cases with list_cases (pages of up to 200: use "limit" and "offset"), then get_case for the cases that you want to compare.
 - get_case_results, get_case_code, get_automation and get_overview give results, test code and health.
 
+Code map (which code each case covers):
+- A tool outside testgem decides which code belongs to which case, and sends it with save_code_map. How the tool finds the links (it reads the code, or it runs the tests and records the code that the test of each case runs) is its own choice. testgem keeps one map for each project, and each sync marks the files that changed on GitHub.
+- A unit is one function, or the code outside all functions of a file. Its "hash" is a content hash that the tool makes (the same way each time): testgem only compares it. "range" is the lines at the commit, for example "120-148". "sha" of a file is its git blob hash at the commit (git rev-parse <commit>:<path>).
+- Each unit has cases, or a decision ("library", "unused"), or neither: that is feature code with no case (the case gap); give it a "note" that says what the code does.
+- Send each unit of a file. First a save with replace "list" (all the files, no units), then saves with replace "files". A save is 4 MB at most.
+- get_code_map_work says what to do next: files to check, files with changed units, files not mapped yet, links whose case changed. For a changed file, send check_code_map with the hash of each unit now: units with the same hash keep their cases, and the answer lists the new and the changed units. Then save those.
+
 The AI of testgem:
 - testgem has its own AI. Tools whose name starts with "ask_ai" put a task in its queue. The result comes later: read it with the matching list tool.
 - Proposals of that AI wait in the AI inbox: list_ai_inbox, then decide_ai_proposal.
@@ -109,6 +116,14 @@ var mcpTools = []mcpTool{
 		desc: "Get the state of the \"ready to automate\" rating of the manual cases."},
 	{name: "rate_automation", method: mPost, path: "/projects/{key}/automation/rating",
 		desc: "Ask the AI of testgem to rate which manual cases are ready to automate (ready or not ready, with a reason). Lead or admin."},
+	{name: "get_code_map", method: mGet, path: "/projects/{key}/code-map",
+		desc: "Get the code map of a project: the last save, the totals (units and lines with a case), the case gap (units with no case, the most lines first), the files not mapped yet, the counts of the work, and the cases with no code."},
+	{name: "save_code_map", method: mPost, path: "/projects/{key}/code-map", body: api.CodeMapSave{},
+		desc: `Save a part of the code map. commit is the full commit hash that the tool read. replace: "list" (the full list of files, no units: a file not in the list goes, a new file is "not mapped yet", the other files keep their units), "files" (all units of the files of the save), or "cases" (new links for some cases only: the old links of the cases in ran and in the units go, then the links of the units are added). Each unit has file (its place in files), hash, range (the lines, for example "120-148"), and cases (case IDs such as CHK-TC12), or a decision ("library", "unused"), or neither with a note. testgem refuses the whole save when a case does not exist or an input is not valid. Drafts and archived cases get no link (see skipped). Tester, lead or admin.`},
+	{name: "check_code_map", method: mPost, path: "/projects/{key}/code-map/check", body: api.CodeMapCheck{},
+		desc: "Tell testgem the units of files that changed: for each file its new blob hash (sha) and each unit now (hash, symbol, range). A unit with the same hash keeps its cases and takes the new range; a unit whose hash is not in the check becomes changed; a unit of a file that is gone moves to the file with its hash, when only one gone unit has that hash and its file is not in the check. The answer lists for each file the new units (they need a save) and the changed units with their old cases. Tester, lead or admin."},
+	{name: "get_code_map_work", method: mGet, path: "/projects/{key}/code-map/work",
+		desc: "Get the work of the code map tools: check (files that changed on GitHub: send check_code_map), changed (files with changed units: save them), not_mapped (files with no unit yet: save them), case_changed (units whose case has a newer version than when the link was saved: check the links), gone (files not on the branch now). 500 entries at most in each list."},
 	{name: "sync_with_github", method: mPost, path: "/projects/{key}/sync",
 		desc: "Compare the project with its GitHub repository now: linked issues, story issues, test code and repeated steps. Lead or admin."},
 
@@ -172,6 +187,8 @@ var mcpTools = []mcpTool{
 		desc: "Get the previous and next case in the folder of a case."},
 	{name: "get_case_code", method: mGet, path: "/projects/{key}/cases/{number}/code",
 		desc: "Get the test code of an automated case (Playwright or a Gherkin scenario), as the last sync stored it, with a link to the file on GitHub. steps are the steps of the code; background is the lines of the Background of a Gherkin scenario. compare says if the code follows the case (same, differs, off, no_steps, gone). pre_diffs and step_diffs are only the rows that differ: the preconditions of the case (with the ones of its folders, in any order) next to the lines of the Background, and the steps of the case next to the steps of the code. same_rows counts the rows that are the same."},
+	{name: "get_case_code_map", method: mGet, path: "/projects/{key}/cases/{number}/code-map",
+		desc: "Get the code of a case in the code map: each unit that links the case, with its range of lines, state, the other cases of the unit and a link to the lines on GitHub, and the last save of the map."},
 	{name: "update_case_from_code", method: mPost, path: "/projects/{key}/cases/{number}/code-update",
 		desc: "Ask the AI of testgem to change a case so that it says what its test code does. The own preconditions of the case come from the Background of a Gherkin scenario, with no model call when only they differ. The proposal comes to the AI inbox. Tester, lead or admin."},
 	{name: "get_case_results", method: mGet, path: "/projects/{key}/cases/{number}/results",

@@ -122,3 +122,11 @@ func fillGuard(g *loginGuard) {
 		g.tries[fmt.Sprintf("filler-%d@example.test", i)] = &loginTry{tries: loginFreeTries, last: now, until: now.Add(loginFirstWait)}
 	}
 }
+
+// SetAfterCodeMapRead runs f in the sync after it reads the files of the code
+// map. An error of f is an error of that check. It gives the function that
+// takes f away.
+func SetAfterCodeMapRead(f func() error) (restore func()) {
+	afterCodeMapRead = f
+	return func() { afterCodeMapRead = nil }
+}

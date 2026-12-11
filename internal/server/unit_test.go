@@ -1662,3 +1662,53 @@ func TestLoginGuard(t *testing.T) {
 		t.Fatal("no turn after a release")
 	}
 }
+
+func TestParseRanges(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+		count    int
+	}{
+		{"120-148", "120-148", 29},
+		{"7", "7", 1},
+		{" 3-5 , 9 ", "3-5,9", 4},
+		{"1-2,3-4", "1-4", 4}, // ranges that touch become one
+		{"5-5", "5", 1},
+	} {
+		_, got, n, err := parseRanges(c.in)
+		if err != nil || got != c.want || n != c.count {
+			t.Errorf("parseRanges(%q) = %q, %d, %v; want %q, %d", c.in, got, n, err, c.want, c.count)
+		}
+	}
+	for _, bad := range []string{"", "0", "-3", "10-2", "a", "1,1", "5-9,7", "3-", "1.5", "1-20000000"} {
+		if _, _, _, err := parseRanges(bad); err == nil {
+			t.Errorf("parseRanges(%q) must fail", bad)
+		}
+	}
+}
+
+func TestGitHubLinesURL(t *testing.T) {
+	commit := strings.Repeat("c", 40)
+	for _, c := range []struct{ repo, file, lines, want string }{
+		{"github.com/acme/shop", "src/lead.php", "10-20", "https://github.com/acme/shop/blob/" + commit + "/src/lead.php#L10-L20"},
+		{"https://github.com/acme/shop", "src/a b.php", "7", "https://github.com/acme/shop/blob/" + commit + "/src/a%20b.php#L7"},
+		{"github.com/acme/shop", "x.go", "3-5,9-12", "https://github.com/acme/shop/blob/" + commit + "/x.go#L3-L12"},
+		{"", "x.go", "1", ""},
+	} {
+		if got := githubLinesURL(c.repo, commit, c.file, c.lines); got != c.want {
+			t.Errorf("githubLinesURL(%q, %q, %q) = %q, want %q", c.repo, c.file, c.lines, got, c.want)
+		}
+	}
+}
+
+func TestCleanPath(t *testing.T) {
+	for _, ok := range []string{"src/lead.php", "a", "e2e/pay & go.feature"} {
+		if _, good := cleanPath(ok); !good {
+			t.Errorf("cleanPath(%q) must pass", ok)
+		}
+	}
+	for _, bad := range []string{"", "/etc/passwd", "../x", "a/./b", "a//b", `a\b`, "a/"} {
+		if _, good := cleanPath(bad); good {
+			t.Errorf("cleanPath(%q) must fail", bad)
+		}
+	}
+}

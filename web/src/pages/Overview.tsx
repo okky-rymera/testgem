@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { canManage, canWrite, useAIStatus, useInstallRole, useMe, useOverview, useProject, useSampleProject, useUpdateProject, useWriteSummary } from '@/api/hooks'
 import type { RepoAccess, SetupStep } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
+import { CaseGap, CodeCoverage } from '@/components/CodeMap'
 import { GitHubBanner } from '@/components/GitHubNotice'
 import { Bar, Late } from '@/components/Loading'
 import { ResultBar, RunStatus } from '@/components/run-bits'
@@ -92,7 +93,7 @@ export function OverviewPage() {
                   <ul className="flex flex-col overflow-hidden rounded-xl border">
                     {o.attention.map((a, i) => (
                       <li key={i} className="border-b border-line-soft last:border-b-0">
-                        <Link to={`/p/${key}${a.link}`} className="flex items-center gap-4 px-4 py-3 hover:bg-surface-soft">
+                        <Link to={a.link.startsWith('/help/') ? a.link : `/p/${key}${a.link}`} className="flex items-center gap-4 px-4 py-3 hover:bg-surface-soft">
                           <span className="w-10 text-right font-display text-2xl font-semibold">{a.count}</span>
                           <span className="flex min-w-0 flex-col">
                             <span className="text-sm font-medium">{a.title}</span>
@@ -104,6 +105,7 @@ export function OverviewPage() {
                   </ul>
                 )}
               </section>
+              <CaseGap projectKey={key} />
             </div>
 
             <aside className="flex min-w-0 flex-[1_1_280px] flex-col gap-5">
@@ -138,6 +140,7 @@ export function OverviewPage() {
                   <span className="text-[13px] text-muted-foreground">Automated</span>
                 </Link>
               </section>
+              <CodeCoverage projectKey={key} />
               {o.ready_to_automate > 0 && (
                 <Link to={`/p/${key}/automation#ready`} className="text-[13px] font-medium text-blue hover:underline">
                   {o.ready_to_automate} manual {o.ready_to_automate === 1 ? 'case is' : 'cases are'} ready to automate

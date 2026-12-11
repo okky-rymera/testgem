@@ -379,6 +379,9 @@ var plainFields = map[string]bool{
 	"priority": true, "automation": true, "review_state": true, "sync_state": true, "source": true,
 	"visibility": true, "pass_rule": true, "scope_kind": true, "started_by": true, "failure_label": true,
 	"content_type": true, "commit": true, "commit_sha": true, "base_sha": true, "head_sha": true, "automation_rating": true,
+	// The code map: the tools match units by path and hash, and the lines and
+	// names come from the code, not from a person.
+	"path": true, "hash": true, "sha": true, "range": true, "symbol": true, "decision": true, "file_state": true,
 	// Addresses that testgem or GitHub makes: a link with "[secret]" in it
 	// does not work, and the AI cannot tell which part is a secret value.
 	"url": true, "repo_url": true, "repo": true, "issue_url": true, "source_url": true, "api_url": true, "photo": true, "link": true,
