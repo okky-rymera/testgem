@@ -236,6 +236,7 @@ const sections: { title: string; topics: Topic[] }[] = [
             </p>
             <ul>
               <li>A folder shows its own cases. Turn on "Include subfolders" to add the cases of the folders inside it. Such a case shows the name of its folder: click it to open that folder.</li>
+              <li>A long title shows on up to two lines. When it is longer, point at it or move to the row with the keyboard to see the full title. The cases of a run show their titles the same way.</li>
               <li>"All test cases" shows the cases of all folders. "No folder" shows the cases that are in no folder.</li>
               <li>With the keyboard: Up and Down move in the tree, Home and End go to the first and the last folder, Enter opens the folder, and a letter goes to the next folder with that letter.</li>
             </ul>
