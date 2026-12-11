@@ -149,17 +149,16 @@ The design is a claude.ai Design canvas with 29 screens: https://claude.ai/artif
 - The design is a guide, not a contract. The owner said the design can change as development decisions are made.
 - The sample data in the design has mismatches between screens (counts, issue titles). Ignore them.
 
-## UI changes: design first (owner rule of 2026-12-02)
+## UI changes (owner rule of 2026-12-02, changed on 2026-12-11)
 
-For each change to a screen, do these steps in this order:
+Since 2026-12-11, do not draw a screen change in the design canvas before the code. The owner wants faster work.
 
-1. Change the design canvas first. Change the screen (artboard) that the change is on, or add a state of it (for example, the edit state of a control).
-2. Follow UI and UX best practice: the `ui-design` skill (`~/.claude/skills/ui-design/SKILL.md`) holds the default rules. Research the usual pattern in modern products before you draw it. Do not invent a pattern when a known one fits. In testgem: the components are in `web/src/components/ui`, the color tokens in `web/src/index.css`, messages use sonner, and dates use the date helpers of `helpers.ts`.
-3. Give the owner the link to the changed screen (`<canvas url>#artboard-<name>`). Then stop and wait for the OK of the owner.
-4. Change the code only after the OK. The code must look and behave as the approved design.
-5. Keep the design up to date. When the code differs from the design for a reason, change the design to match, or ask the owner which one to follow.
+For each change to a screen:
 
-Do not change the code of a screen before step 3. A screenshot of the built screen does not replace the design step.
+1. Follow UI and UX best practice: the `ui-design` skill (`~/.claude/skills/ui-design/SKILL.md`) holds the default rules. Research the usual pattern in modern products before you build it. Do not invent a pattern when a known one fits. In testgem: the components are in `web/src/components/ui`, the color tokens in `web/src/index.css`, messages use sonner, and dates use the date helpers of `helpers.ts`.
+2. In the plan, write in words what changes on each screen, and each state (empty, loading, error, edit).
+3. Build it after the plan is approved. Then take screenshots of the important states, and compare them with the `ui-design` rules.
+4. Do not update the canvas. It shows the screens up to canvas version 187. For later changes, the built app is the reference.
 
 ## Decisions for version one (owner confirmed)
 
