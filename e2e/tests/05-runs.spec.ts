@@ -899,6 +899,23 @@ test('a quick second click does not undo the click before it', async ({ page }) 
     .toEqual({ status: 'passed', steps: { '0': 'passed' }, pre: { '0': 'met', '1': 'met' } })
 })
 
+test('a long case title in the list of a run shows in full in a tooltip', async ({ page }) => {
+  await api.project('Run Long Titles', 'RLT')
+  const long =
+    'Regular customer and guest view a product with a wholesale price, see the retail price in the cart, ' +
+    'and then pay with a saved card and see the order in the list of orders'
+  await api.newCase('RLT', 'Login works', [['Sign in.', 'Signed in.']])
+  await api.newCase('RLT', long, [['Pay.', 'Paid.']])
+  await startRun('RLT', [1, 2])
+
+  await page.goto('/p/RLT/runs/1')
+  await runList(page).getByText('Login works', { exact: true }).hover()
+  await page.waitForTimeout(800)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await runList(page).getByText(long, { exact: true }).hover()
+  await expect(page.getByRole('tooltip')).toHaveText(long)
+})
+
 test('a side list stays at the left edge of the panel, and a case picked in a closed run comes into view', async ({ page }) => {
   await api.project('Side Lists', 'SIDE')
   await api.call('POST', '/projects/SIDE/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })

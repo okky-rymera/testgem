@@ -24,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils'
 import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, toggleMark, useSaveState } from '@/lib/helpers'
 import { AddShotsButton, OpenImageButton, RunShotDialog, RunStepShots, StepImageDialog } from '@/components/StepImages'
+import { ClampedTitle } from '@/components/ClampedTitle'
 
 /** The step text with the values of one data row in place of the {names}. */
 function fill(text: string, values: Record<string, string>): ReactNode[] {
@@ -405,7 +406,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
                   >
                     <span className={cn('mt-1.5 size-2.5 shrink-0 rounded-sm', resultColor[i.status])} title={resultName[i.status]} />
                     <span className="flex min-w-0 flex-col">
-                      <span className="truncate text-sm font-medium">{i.title}</span>
+                      <ClampedTitle text={i.title} className="text-sm font-medium" />
                       <span className="truncate text-xs text-muted-foreground">
                         <span className="font-mono">
                           {caseId(key, i.case_number)}

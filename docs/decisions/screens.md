@@ -66,3 +66,10 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
   - A folder create, rename or delete loads the list of folders one time, not two times.
   - The thumbnail of a screenshot in a run shows "removing" only for the remove of that file (the request has the key `attachment-remove`). The "Not run" cells of a case wait only for the results of that case.
   - The knob of a switch uses the new colour name `knob` of `index.css` (white in light, `#ECECE8` in dark), not a fixed white.
+
+## Decisions made in the long title build, 2026-12-11 (the owner has not reviewed these)
+
+- The case list and the list "Cases in this run" show a case title on up to 2 lines (`line-clamp-2`), not one cut line. A title that is still cut ends in "…" and shows in full in a tooltip. `components/ClampedTitle.tsx` measures `scrollHeight > clientHeight + 1` with a `ResizeObserver`, so a title that fits gets no tooltip, and a narrower window can add one.
+- The tooltip is the Radix one of `components/ui/tooltip.tsx` (0.5 s delay, above the title, aligned left, at most 420 px wide), not the browser `title`, because the browser `title` never shows on keyboard focus. It opens on hover of the title (not of the whole row, which would be noisy) and when the row (the closest link or button) gets the keyboard focus (`:focus-visible`, so not after a mouse click). Escape closes it. The full title stays in the DOM, so the name of the row link is the full title.
+- The other columns of the case list stay centered in a taller row. With "Include subfolders", the title cell gets `pb-[26px]` (folder line + its gap + 3 px), so a 2-line title never covers the folder line.
+- Left as they are: the search results and the shared step list (the title already wraps in full), and the "Add …" and "By hand" pick lists of the new-run dialog (dense lists in a 224 px box, where 2-line rows would halve what fits).

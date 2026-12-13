@@ -1377,6 +1377,40 @@ test('a long case list shows 50 cases for each page', async ({ page }) => {
   await expect(pages.getByRole('button', { name: 'Next' })).toBeDisabled()
 })
 
+test('a long case title shows on two lines, with the full title in a tooltip only when it is cut', async ({ page }) => {
+  await api.project('Long Titles', 'LONG')
+  const long =
+    'Regular customer and guest view a product with a wholesale price, see the retail price in the cart, ' +
+    'apply a coupon that is only for wholesale customers, get a clear message that the coupon does not apply, ' +
+    'and then pay with a saved card and see the order in the list of orders'
+  await api.newCase('LONG', 'Login works')
+  await api.newCase('LONG', long)
+
+  await page.goto('/p/LONG/cases')
+  // A short title has no tooltip.
+  await page.getByText('Login works', { exact: true }).hover()
+  await page.waitForTimeout(800)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+
+  // A title that does not fit in two lines shows in full in a tooltip, on hover of the title. The hover of the short
+  // title before it does not skip the delay.
+  await page.getByText(long, { exact: true }).hover()
+  await page.waitForTimeout(200)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await expect(page.getByRole('tooltip')).toHaveText(long)
+  await page.mouse.move(0, 0, { steps: 5 })
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+
+  // And on keyboard focus of the row. Escape closes it.
+  await page.getByRole('link', { name: /^LONG-TC1 / }).focus()
+  await page.keyboard.press('Tab') // the checkbox of the next row
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: /^LONG-TC2 / })).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText(long)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+})
+
 test('a case can be duplicated and archived', async ({ page }) => {
   await api.project('Copy Archive', 'COPY')
   await api.newCase('COPY', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']], { tags: ['smoke'] })

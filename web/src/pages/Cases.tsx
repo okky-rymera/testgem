@@ -19,6 +19,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import { ClampedTitle } from '@/components/ClampedTitle'
 import { caseId, folderPath, folderTotals, priorityName, resultColor, resultName, showError, useSearchChange } from '@/lib/helpers'
 
 
@@ -329,7 +330,9 @@ export function Cases() {
                     <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
                       {caseId(key, c.number)}
                     </span>
-                    <span className={cn('truncate text-sm font-medium', other && 'pb-4')}>{c.title}</span>
+                    <span className={cn('min-w-0 py-2', other && 'pb-[26px]')}>
+                      <ClampedTitle text={c.title} className="text-sm font-medium" />
+                    </span>
                     <span className="flex flex-wrap items-center gap-1">
                       <StatusPill c={c} />
                       {c.quarantined && <Pill className="bg-purple-soft text-purple">Quarantined</Pill>}
