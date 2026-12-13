@@ -32,7 +32,7 @@ function fill(text: string, values: Record<string, string>): ReactNode[] {
     if (!key) return part
     const v = values[key]
     return v ? (
-      <b key={i} className="rounded bg-blue-soft px-1 font-semibold text-blue-dark">
+      <b key={i} className="rounded bg-blue-soft px-1 font-semibold whitespace-pre-wrap text-blue-dark">
         {v}
       </b>
     ) : (
@@ -1057,7 +1057,9 @@ function ItemPane(props: {
                   Row {r.row_position + 1}
                   <Pill className={resultPill[r.status]}>{resultName[r.status]}</Pill>
                 </span>
-                <span className="text-xs text-muted-foreground">{rowSummary(item, r) || 'No values'}</span>
+                <span className="line-clamp-3 max-w-72 text-xs whitespace-pre-line text-muted-foreground" title={rowSummary(item, r) || undefined}>
+                  {rowSummary(item, r) || 'No values'}
+                </span>
               </button>
             ))}
           </div>

@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils'
 import { paramKey, parseCSV, resultColor, resultName, showError } from '@/lib/helpers'
 
-import { IconButton } from './Steps'
+import { GrowText, IconButton } from './Steps'
 
 const typeHelp: Record<string, string> = {
   text: 'Any value.',
@@ -106,7 +106,9 @@ export function DataEditor(props: {
       const values: Record<string, string> = {}
       names.forEach((name, i) => {
         const p = all.find((x) => x.key === name)
-        const v = (cells[i] ?? '').trim()
+        let v = (cells[i] ?? '').trim()
+        // A secret is a one-line masked field, so a new line becomes a space.
+        if (p?.type === 'secret') v = v.replace(/\s*\r?\n\s*/g, ' ')
         if (!p || v === '') return
         if (p.type === 'list' && !p.options.includes(v)) dropped++
         else values[name] = v
@@ -262,9 +264,9 @@ export function DataEditor(props: {
               )}
               {rows.map((row, r) => (
                 <tr key={r} className="border-b border-line-soft last:border-b-0">
-                  <td className="px-3 text-[13px] text-muted-foreground">{r + 1}</td>
+                  <td className="px-3 pt-3 align-top text-[13px] text-muted-foreground">{r + 1}</td>
                   {params.map((p) => (
-                    <td key={p.key} className="p-1.5">
+                    <td key={p.key} className="p-1.5 align-top">
                       {p.type === 'list' ? (
                         <Select value={row.values[p.key] || undefined} disabled={readOnly} onValueChange={(v) => setCell(r, p.key, v)}>
                           <SelectTrigger size="sm" aria-label={`Row ${r + 1} ${p.key}`} className="min-w-32">
@@ -278,13 +280,23 @@ export function DataEditor(props: {
                             ))}
                           </SelectContent>
                         </Select>
-                      ) : (
+                      ) : p.type === 'secret' ? (
                         <Input
                           aria-label={`Row ${r + 1} ${p.key}`}
-                          type={p.type === 'secret' ? 'password' : 'text'}
+                          type="password"
                           autoComplete="off"
                           placeholder="Add value"
                           className="h-8 min-w-32 border-transparent shadow-none hover:border-border"
+                          value={row.values[p.key] ?? ''}
+                          disabled={readOnly}
+                          onChange={(e) => setCell(r, p.key, e.target.value)}
+                        />
+                      ) : (
+                        <GrowText
+                          aria-label={`Row ${r + 1} ${p.key}`}
+                          autoComplete="off"
+                          placeholder="Add value"
+                          className="block min-h-8 min-w-32 py-1.5"
                           value={row.values[p.key] ?? ''}
                           disabled={readOnly}
                           onChange={(e) => setCell(r, p.key, e.target.value)}
@@ -293,11 +305,11 @@ export function DataEditor(props: {
                     </td>
                   ))}
                   {showLast && (
-                    <td className="px-3 text-[13px] whitespace-nowrap">
+                    <td className="px-3 pt-3 align-top text-[13px] whitespace-nowrap">
                       <LastRun last={props.lastRun?.[row.row_key]} loading={props.lastRunLoading ?? false} projectKey={props.projectKey ?? ''} row={r + 1} />
                     </td>
                   )}
-                  <td className="pr-2 text-muted-foreground">
+                  <td className="pt-1.5 pr-2 align-top text-muted-foreground">
                     {!readOnly && (
                       <IconButton label={`Delete row ${r + 1}`} onClick={() => onChange(params, rows.filter((_, i) => i !== r))}>
                         <Trash2 />
@@ -411,7 +423,7 @@ function SuggestedRows(props: { projectKey: string; number: number; params: Para
           return (
             <li key={row.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="font-medium">{text}</span>
+                <span className="font-medium whitespace-pre-line">{text}</span>
                 {row.why && <span className="text-[13px] text-muted-foreground">{row.why}</span>}
               </span>
               <Button

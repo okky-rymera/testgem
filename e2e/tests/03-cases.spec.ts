@@ -1207,7 +1207,7 @@ test('a parameter can get another name, place and type, and a CSV file adds rows
   await expect(dialog.getByRole('status')).toContainText('The secret values of this parameter are removed.')
   await dialog.getByRole('button', { name: 'Change parameter' }).click()
   await expect(page.getByLabel('Row 1 pin')).toHaveValue('')
-  await expect(page.getByLabel('Row 1 pin')).toHaveAttribute('type', 'text')
+  await expect(page.getByLabel('Row 1 pin')).toHaveJSProperty('type', 'textarea')
 
   // A CSV file: the first line holds the names. A name that is new becomes a parameter.
   await page.getByLabel('CSV file with data rows').setInputFiles({
@@ -1234,6 +1234,58 @@ test('a parameter can get another name, place and type, and a CSV file adds rows
   // A file with no values is refused.
   await page.getByLabel('CSV file with data rows').setInputFiles({ name: 'empty.csv', mimeType: 'text/csv', buffer: Buffer.from('card_brand,country\n') })
   await expect(page.getByText('The file needs one line with the parameter names')).toBeVisible()
+})
+
+test('a text value of a data row can have more than one line, from the keyboard and from a CSV file', async ({ page }) => {
+  await api.project('Multi Line', 'MLT')
+  await api.newCase('MLT', 'Ship to an address', [['Enter {address}.', 'The address shows.']], {
+    params: [
+      { key: 'address', type: 'text', options: [] },
+      { key: 'code', type: 'secret', options: [] },
+    ],
+    rows: [
+      { row_key: '', values: {} },
+      { row_key: '', values: { address: 'One line' } },
+    ],
+  })
+
+  await page.goto('/p/MLT/cases/1')
+  const cell = page.getByLabel('Row 1 address')
+  await cell.click()
+  await page.keyboard.type('Line one')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Line two')
+  await expect(cell).toHaveValue('Line one\nLine two')
+  // The cell grows with its lines.
+  const tall = (await cell.boundingBox())!.height
+  const short = (await page.getByLabel('Row 2 address').boundingBox())!.height
+  expect(tall).toBeGreaterThan(short + 10)
+  // A one-line row is as tall as its cell and the padding: no gap below the text area.
+  const row = (await page.getByRole('row').filter({ has: page.getByLabel('Row 2 address') }).boundingBox())!.height
+  expect(row).toBeLessThanOrEqual(short + 14)
+  // Tab goes to the next field, and adds no tab to the value. A secret stays a one-line masked field.
+  await page.keyboard.press('Tab')
+  await expect(page.getByLabel('Row 1 code')).toBeFocused()
+  await expect(page.getByLabel('Row 1 code')).toHaveAttribute('type', 'password')
+
+  // A quoted value of a CSV file keeps its new lines, also with the line ends of Windows.
+  await page.getByLabel('CSV file with data rows').setInputFiles({
+    name: 'addresses.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('address,code\r\n"12 Main St\r\nFlat 3","12\r\n34"\r\n'),
+  })
+  await expect(page.getByText('Added 1 row.')).toBeVisible()
+  await expect(page.getByLabel('Row 3 address')).toHaveValue('12 Main St\nFlat 3')
+  await expect(page.getByLabel('Row 3 code')).toHaveValue('12 34')
+
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Row 1 address')).toHaveValue('Line one\nLine two')
+  await expect(page.getByLabel('Row 3 address')).toHaveValue('12 Main St\nFlat 3')
+  // A text area shows \r\n as \n, so the saved value tells if the import kept a \r.
+  const saved = await api.call<T.Case>('GET', '/projects/MLT/cases/1')
+  expect(saved.rows.map((r) => r.values.address)).toEqual(['Line one\nLine two', 'One line', '12 Main St\nFlat 3'])
 })
 
 test('test data becomes a data set that a second case uses, and a change shows in the two cases', async ({ page }) => {

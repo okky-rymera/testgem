@@ -296,8 +296,8 @@ function Changes({ projectKey, changes }: { projectKey: string; changes: FieldCh
             </dd>
           ) : (
             <dd className="flex min-w-0 flex-col gap-0.5">
-              {ch.old && <span className={cn('break-words text-red', 'line-through decoration-red/50')}>{ch.old}</span>}
-              {ch.new && <span className="break-words text-green">{ch.new}</span>}
+              {ch.old && <span className={cn('break-words whitespace-pre-wrap text-red', 'line-through decoration-red/50')}>{ch.old}</span>}
+              {ch.new && <span className="break-words whitespace-pre-wrap text-green">{ch.new}</span>}
             </dd>
           )}
         </div>
