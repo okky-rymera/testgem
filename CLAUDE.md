@@ -68,12 +68,12 @@ go test ./internal/server -run TestCaseVersions -count=1   # one test
 make e2e                    # browser tests (Playwright) of the whole app on SQLite, in e2e/
 make e2e-postgres           # the same on PostgreSQL (needs `make db`)
 make e2e ARGS=03-cases      # one file of the browser tests
-./scripts/publish.sh        # publish to a server: asks for the SSH address, then tests, builds, backs up, installs, restarts and checks
+./scripts/publish.sh        # publish to a server: takes the SSH address from .env or asks, then tests, builds, backs up, installs, restarts and checks
 ```
 
 `scripts/publish.sh`:
 
-- It keeps no server details. It asks for the SSH address each time.
+- It reads the SSH address (`PUBLISH_SSH`) and the site to check (`PUBLISH_SITE`) from `.env` at the top of the repository, which git ignores. A note after ` #` is not part of a value. With no value, it asks. With a value for `PUBLISH_SSH`, it stops before it connects when no terminal is open (a job or a Claude session). It keeps no server details in git.
 - The top of the script lists what the server must have.
 - Its tests are `./scripts/publish.test.sh`. They take about a minute and are not part of `make test`. Run them after each change to `publish.sh`.
 - The tests run a fake server with stand-ins for `ssh`, `sudo` and `systemctl`. `TESTGEM_TEST_ROOT` moves the server paths into a test folder.

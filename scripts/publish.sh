@@ -4,9 +4,22 @@
 #   ./scripts/publish.sh               test, build, back up, install, restart, check
 #   ./scripts/publish.sh --skip-tests  the same without `make test` and `make lint`
 #
-# Run it on your own computer, from any folder. It asks for the SSH address of
-# the server each time, and keeps no server details. It asks one question
-# before it changes anything on the server.
+# Run it on your own computer, from any folder. It asks one question before it
+# changes anything on the server.
+#
+# To skip the questions for the addresses, put them in the file .env at the top
+# of this folder (git ignores it):
+#
+#   PUBLISH_SSH=user@host      the SSH address (user@host, ssh://user@host:port,
+#                              or a Host of ~/.ssh/config)
+#   PUBLISH_SITE=https://...   the site to check after the update, used only when
+#                              the service has no TESTGEM_PUBLIC_URL
+#
+# A value in quotes ends at the closing quote. A value with no quotes ends
+# before " #", so a note can follow it. An environment variable with the same
+# name wins over .env. With no value, the script asks. When PUBLISH_SSH has a
+# value, the script runs only in a terminal: with nobody to answer, it stops
+# before it connects. (PUBLISH_ENV_FILE and PUBLISH_TEST_TTY are for the tests.)
 #
 # The server must have:
 #   - the program at /usr/local/bin/testgem
@@ -85,8 +98,33 @@ release="$(git rev-parse --short HEAD) $(git log -1 --format=%s)"
 
 # ---- The server --------------------------------------------------------------
 
+# local_setting NAME: the value of NAME in the environment, else in .env (empty
+# when neither has it). The file is read, never run. A value in quotes ends at
+# the closing quote. A value with no quotes ends before " #" (a note).
+env_file=${PUBLISH_ENV_FILE:-.env}
+local_setting() {
+  if [[ -n ${!1:-} ]]; then printf '%s' "${!1}"; return; fi
+  [[ -r $env_file ]] || return 0
+  local value
+  value=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*//p" "$env_file" | tail -n 1)
+  value=${value%$'\r'}
+  if [[ $value =~ ^\"([^\"]*)\" || $value =~ ^\'([^\']*)\' ]]; then
+    value=${BASH_REMATCH[1]}
+  else
+    value=$(sed -E 's/(^|[[:space:]]+)#.*$//; s/[[:space:]]+$//' <<<"$value")
+  fi
+  printf '%s' "$value"
+}
+
 echo
-read -r -p "SSH address of the server (user@host, ssh://user@host:port, or a Host of ~/.ssh/config): " dest
+dest=$(local_setting PUBLISH_SSH)
+if [[ -z $dest ]]; then
+  read -r -p "SSH address of the server (user@host, ssh://user@host:port, or a Host of ~/.ssh/config): " dest
+elif ! { : <"${PUBLISH_TEST_TTY:-/dev/tty}"; } 2>/dev/null; then
+  # The address was not typed, and no person can answer the questions (a job, or
+  # a Claude session). Stop before the script connects to the server.
+  fail "The address $dest comes from PUBLISH_SSH, and no terminal is open here. Run the script from a terminal."
+fi
 dest=${dest//[[:space:]]/}
 [[ -n $dest ]] || fail "No address."
 
@@ -171,6 +209,7 @@ case $db_url in
 esac
 
 site=$(setting TESTGEM_PUBLIC_URL)
+[[ -n $site ]] || site=$(local_setting PUBLISH_SITE)
 if [[ -z $site ]]; then
   read -r -p "Address of the site, to check it after the update (empty: no check): " site
 fi

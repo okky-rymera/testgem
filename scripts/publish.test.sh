@@ -14,6 +14,12 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 T=$(mktemp -d /tmp/tgpt.XXXXXX)
 export PUBTEST=$T
+# Never the .env or the shell settings of the person: each case types the address.
+unset PUBLISH_SSH PUBLISH_SITE
+export PUBLISH_ENV_FILE=$T/no.env
+# A file that opens, in place of the terminal (a test runs with no terminal).
+export PUBLISH_TEST_TTY=$T/tty
+: >"$T/tty"
 mkdir -p "$T/fake" "$T/home" "$T/root/usr/local/bin" "$T/root/var/backups/testgem"
 chmod 700 "$T/home"
 
@@ -258,6 +264,30 @@ chmod 644 "$T/root/etc-testgem.env"
 run "a relative data folder with a space" 'fake-server\ny\n' --skip-tests -- FAKE_FAIL=1 FAKE_ENV="TESTGEM_PUBLIC_URL=http://127.0.0.1:8798 TESTGEM_ADDR=127.0.0.1:8797 \"TESTGEM_DATA_DIR=test gem\"" FAKE_WORKDIR=/srv/tg TESTGEM_TEST_WAIT=2
 check "stops" failed
 check "the steps back name the full path, quoted" said 'cp .*/testgem.db /srv/tg/test\\ gem/testgem.db'
+
+# The addresses in a local settings file (.env): no questions for them.
+# The service has no TESTGEM_PUBLIC_URL, so the site comes from the file.
+# Each value has a note after it: the note is not part of the value.
+printf '# my server\nexport PUBLISH_SSH=fake-server  # main server\nPUBLISH_SITE="http://127.0.0.1:8798" # public\r\n' >"$T/local.env"
+run "the addresses are in .env" 'y\n' --skip-tests -- PUBLISH_ENV_FILE="$T/local.env" FAKE_ENV="TESTGEM_ADDR=127.0.0.1:8798 TESTGEM_DATA_DIR=$T/root/var/lib/testgem TESTGEM_DATABASE_URL=sqlite:$T/root/var/lib/testgem/testgem.db"
+check "exit 0" test "$code" -eq 0
+check "does not ask for the SSH address" bash -c '! grep -q "SSH address of the server" "$1"' _ "$T/out.txt"
+check "does not ask for the site" bash -c '! grep -q "Address of the site" "$1"' _ "$T/out.txt"
+check "connects to the address of the file" said "Connecting to fake-server$"
+check "checks the site of the file" said "Done. http://127.0.0.1:8798 runs"
+
+run "an environment variable wins over .env" 'n\n' --skip-tests -- PUBLISH_ENV_FILE="$T/local.env" PUBLISH_SSH=other-server
+check "connects to the address of the variable" said "Connecting to other-server"
+check "no sudo on the server" no_sudo
+
+printf "PUBLISH_SSH='fake-server' # in single quotes\n" >"$T/quoted.env"
+run "an address in single quotes with a note" 'n\n' --skip-tests -- PUBLISH_ENV_FILE="$T/quoted.env"
+check "connects to the address in the quotes" said "Connecting to fake-server\$"
+
+run "the address is in .env, and no terminal is open" 'y\n' --skip-tests -- PUBLISH_ENV_FILE="$T/local.env" PUBLISH_TEST_TTY="$T/no-such-folder/tty"
+check "stops" failed
+check "says why" said "no terminal is open here"
+check "does not connect to the server" test ! -s "$T/ssh.log"
 
 echo
 show_output
