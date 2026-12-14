@@ -1712,3 +1712,48 @@ func TestCleanPath(t *testing.T) {
 		}
 	}
 }
+
+// A folder has its own tags and the tags of the folders above it.
+func TestFolderTagsOfTree(t *testing.T) {
+	id := func(n int64) *int64 { return &n }
+	// 1 Checkout (checkout) > 2 Payment (cards) > 3 Saved; 4 Search with no tags.
+	tree := newCaseFolders([]api.SearchFolder{
+		{ID: 1, Name: "Checkout"}, {ID: 2, ParentID: id(1), Name: "Payment"},
+		{ID: 3, ParentID: id(2), Name: "Saved"}, {ID: 4, Name: "Search"},
+	}, map[int64][]string{1: {"checkout"}, 2: {"cards", "checkout"}})
+	for _, c := range []struct {
+		tags []string
+		want []int64
+	}{
+		{[]string{"checkout"}, []int64{1, 2, 3}},
+		{[]string{"cards"}, []int64{2, 3}},
+		{[]string{"cards", "none"}, []int64{2, 3}},
+		{[]string{"none"}, []int64{}},
+	} {
+		if got := tree.withTags(c.tags); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("withTags(%v) = %v, want %v", c.tags, got, c.want)
+		}
+	}
+	want := []api.FolderTag{{Tag: "checkout", FolderID: 1, FolderName: "Checkout"}, {Tag: "cards", FolderID: 2, FolderName: "Payment"}}
+	if got := tree.tagsFrom(id(3)); !reflect.DeepEqual(got, want) {
+		t.Errorf("tagsFrom(3) = %+v", got)
+	}
+	if got := tree.caseTags([]string{"smoke", "cards"}, id(3)); !reflect.DeepEqual(got, []string{"smoke", "cards", "checkout"}) {
+		t.Errorf("caseTags = %v", got)
+	}
+	if got := tree.caseTags([]string{"smoke"}, nil); !reflect.DeepEqual(got, []string{"smoke"}) {
+		t.Errorf("caseTags with no folder = %v", got)
+	}
+	// A broken loop of parents stops.
+	loop := newCaseFolders([]api.SearchFolder{{ID: 1, ParentID: id(2)}, {ID: 2, ParentID: id(1)}}, map[int64][]string{1: {"a"}})
+	if got := loop.withTags([]string{"a"}); !reflect.DeepEqual(got, []int64{1, 2}) {
+		t.Errorf("withTags in a loop = %v", got)
+	}
+}
+
+func TestCleanTags(t *testing.T) {
+	got := cleanTags([]string{" Smoke ", "smoke", "UI test", "--", "a/b", ""})
+	if want := []string{"smoke", "ui-test", "a-b"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("cleanTags = %v, want %v", got, want)
+	}
+}

@@ -28,6 +28,8 @@ type backupFolder struct {
 	// Preconditions of a folder of cases. A shared step in the setup steps
 	// is its number only: its content is in shared_steps.
 	Preconditions []api.Precondition `json:"preconditions"`
+	// Tags of a folder of cases.
+	Tags []string `json:"tags"`
 }
 
 type backupVersion struct {
@@ -139,13 +141,17 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 	out.Project.Card = nil
 	// One snapshot of the database for the whole file.
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `select id, parent_id, kind, name, description from folders where project_id = $1 order by kind, position, id`, p.ID)
+		rows, err := tx.Query(ctx, `select id, parent_id, kind, name, description, tags from folders where project_id = $1 order by kind, position, id`, p.ID)
 		if err != nil {
 			return err
 		}
 		if out.Folders, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (backupFolder, error) {
 			var f backupFolder
-			return f, row.Scan(&f.ID, &f.ParentID, &f.Kind, &f.Name, &f.Desc)
+			err := row.Scan(&f.ID, &f.ParentID, &f.Kind, &f.Name, &f.Desc, &f.Tags)
+			if f.Tags == nil {
+				f.Tags = []string{}
+			}
+			return f, err
 		}); err != nil {
 			return err
 		}

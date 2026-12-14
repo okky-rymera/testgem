@@ -169,18 +169,18 @@ func folderPath(ctx context.Context, q querier, folderID *int64) ([]api.Folder, 
 		return nil, nil
 	}
 	rows, err := q.Query(ctx, `
-		with recursive up (id, parent_id, name, depth) as (
-			select id, parent_id, name, 0 from folders where id = $1
+		with recursive up (id, parent_id, name, tags, depth) as (
+			select id, parent_id, name, tags, 0 from folders where id = $1
 			union all
-			select f.id, f.parent_id, f.name, up.depth + 1 from folders f join up on f.id = up.parent_id where up.depth < 50
+			select f.id, f.parent_id, f.name, f.tags, up.depth + 1 from folders f join up on f.id = up.parent_id where up.depth < 50
 		)
-		select id, name from up order by depth desc`, *folderID)
+		select id, name, tags from up order by depth desc`, *folderID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Folder, error) {
 		var f api.Folder
-		return f, row.Scan(&f.ID, &f.Name)
+		return f, row.Scan(&f.ID, &f.Name, &f.Tags)
 	})
 }
 

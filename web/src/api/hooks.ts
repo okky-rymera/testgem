@@ -302,16 +302,36 @@ export function useFolderActions(key: string) {
     update: useMutation({
       // A field that is not sent keeps the stored value, so a save of one field does not undo
       // a change of the other that another member saved.
-      mutationFn: ({ id, name, description, preconditions, rev }: { id: number; name?: string; description?: string; preconditions?: Precondition[]; rev?: number }) =>
+      mutationFn: ({
+        id,
+        name,
+        description,
+        preconditions,
+        rev,
+        tags,
+      }: {
+        id: number
+        name?: string
+        description?: string
+        preconditions?: Precondition[]
+        rev?: number
+        tags?: string[]
+      }) =>
         api<void>('PATCH', `/projects/${key}/folders/${id}`, {
           name: name ?? null,
           description: description ?? null,
           preconditions: preconditions ?? null,
           preconditions_rev: rev ?? null,
+          tags: tags ?? null,
         } satisfies FolderUpdate),
       // The promise of the save ends when the folders are read again, so "Saved" shows the new text.
-      onSuccess: () => {
+      onSuccess: (_, vars) => {
         done()
+        if (vars.tags) {
+          // Each case in the folder counts as having its tags: the suggestions, the search and the run types change.
+          qc.invalidateQueries({ queryKey: ['tags', key] })
+          qc.invalidateQueries({ queryKey: ['run-types', key] })
+        }
         return qc.invalidateQueries({ queryKey: ['folders', key] })
       },
     }),
@@ -344,6 +364,28 @@ export function useSaveFolderPreconditions(key: string, folderId: number) {
         if (!f) throw new ApiError(404, 'This folder is gone. Reload the page.')
         // The promise ends when the folders are read again, with the new count.
         return update.mutateAsync({ id: folderId, preconditions: build(f.preconditions), rev: f.preconditions_rev })
+      })
+    chain.current = run
+    return run
+  }
+}
+
+/**
+ * Saves the tags of a folder. Each save sends the whole list. The saves of one
+ * screen go one after the other, and each one starts from the list that the
+ * save before it left, so two quick clicks do not undo each other.
+ */
+export function useSaveFolderTags(key: string, folderId: number) {
+  const qc = useQueryClient()
+  const { update } = useFolderActions(key)
+  const chain = useRef<Promise<unknown>>(Promise.resolve())
+  return (build: (tags: string[]) => string[]) => {
+    const run = chain.current
+      .catch(() => undefined)
+      .then(() => {
+        const f = qc.getQueryData<Folder[]>(['folders', key, 'case'])?.find((x) => x.id === folderId)
+        if (!f) throw new ApiError(404, 'This folder is gone. Reload the page.')
+        return update.mutateAsync({ id: folderId, tags: build(f.tags) })
       })
     chain.current = run
     return run

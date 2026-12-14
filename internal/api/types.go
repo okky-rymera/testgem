@@ -275,6 +275,9 @@ type Folder struct {
 	// PreconditionsRev counts the changes of the preconditions. An update of
 	// the preconditions sends the count that it read.
 	PreconditionsRev int `json:"preconditions_rev"`
+	// Tags are the own tags of the folder. Each case in the folder and in the
+	// folders inside it counts as having them. Only folders of cases have them.
+	Tags []string `json:"tags"`
 }
 
 type FolderInput struct {
@@ -297,6 +300,8 @@ type FolderUpdate struct {
 	// PreconditionsRev is the count that the screen read. It is needed with
 	// Preconditions: a save on top of a newer change is refused.
 	PreconditionsRev *int `json:"preconditions_rev,omitempty"`
+	// Tags replace the tags of the folder. No value keeps them; [] removes all.
+	Tags *[]string `json:"tags,omitempty"`
 }
 
 // ---- Test cases ------------------------------------------------------------
@@ -360,6 +365,13 @@ type FolderPrecondition struct {
 	Precondition `tstype:",extends"`
 	FolderID     int64  `json:"folder_id"`
 	FolderName   string `json:"folder_name"`
+}
+
+// FolderTag is a tag that a case gets from one of its folders.
+type FolderTag struct {
+	Tag        string `json:"tag"`
+	FolderID   int64  `json:"folder_id"`
+	FolderName string `json:"folder_name"`
 }
 
 type SharedStepRef struct {
@@ -446,7 +458,11 @@ type Case struct {
 	// FolderPreconditions come from the folders of the case, the top folder
 	// first. A save ignores them.
 	FolderPreconditions []FolderPrecondition `json:"folder_preconditions"`
-	CaseContent         `tstype:",extends"`
+	// FolderTags are the tags that the case gets from its folders, the top
+	// folder first, each tag one time. A tag that the case has itself is not
+	// in the list. A save ignores them.
+	FolderTags  []FolderTag `json:"folder_tags"`
+	CaseContent `tstype:",extends"`
 }
 
 // CaseSummary is one line of the case list.

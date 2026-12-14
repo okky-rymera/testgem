@@ -94,14 +94,7 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 		}
 	}
 
-	tags := []string{}
-	for _, t := range c.Tags {
-		t = strings.Trim(tagRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(t)), "-"), "-")
-		if t != "" && !slices.Contains(tags, t) {
-			tags = append(tags, t)
-		}
-	}
-	c.Tags = tags
+	c.Tags = cleanTags(c.Tags)
 
 	// A case that uses a data set takes its parameters and rows from it.
 	c.DataSetName = ""
@@ -628,10 +621,26 @@ func caseNumber(r *http.Request) int {
 	return int(n)
 }
 
+// cleanTags gives the tags in lower case, with "-" in place of each other
+// sign, each one time. An empty tag goes.
+func cleanTags(in []string) []string {
+	tags := []string{}
+	for _, t := range in {
+		t = strings.Trim(tagRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(t)), "-"), "-")
+		if t != "" && !slices.Contains(tags, t) {
+			tags = append(tags, t)
+		}
+	}
+	return tags
+}
+
+// listTags gives the tags of the cases and of the folders of cases.
 func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
 		select v.tags from test_cases c join case_versions v on v.id = c.current_version_id
-		where c.project_id = $1 and c.archived_at is null`, currentProject(r).ID)
+		where c.project_id = $1 and c.archived_at is null
+		union all
+		select tags from folders where project_id = $1 and kind = 'case'`, currentProject(r).ID)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -705,8 +714,29 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		// The manual cases that the AI rated as ready to automate.
 		where = append(where, "c.automation = 'manual' and c.review_state = 'accepted' and "+rated+" and c.automation_rating = 'ready'")
 	}
+	// hasTag: the case has the tag, itself or through one of its folders.
+	var tree *caseFolders
+	hasTag := func(t string) (string, error) {
+		if tree == nil {
+			f, err := s.loadCaseFolders(r.Context(), p.ID)
+			if err != nil {
+				return "", err
+			}
+			tree = &f
+		}
+		cond := arg(t) + " = any(v.tags)"
+		if ids := tree.withTags([]string{t}); len(ids) > 0 {
+			cond = "(" + cond + " or c.folder_id = any(" + arg(ids) + "))"
+		}
+		return cond, nil
+	}
 	if v := q.Get("tag"); v != "" {
-		where = append(where, arg(v)+" = any(v.tags)")
+		cond, err := hasTag(v)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		where = append(where, cond)
 	}
 	if q.Get("owner") == "none" {
 		where = append(where, "v.owner_id is null")
@@ -734,7 +764,12 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "c.quarantined_at is not null")
 	}
 	for _, t := range find.Tags {
-		where = append(where, arg(t)+" = any(v.tags)")
+		cond, err := hasTag(t)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		where = append(where, cond)
 	}
 	switch find.Owner {
 	case "":
@@ -955,6 +990,9 @@ func (s *Server) readCase(ctx context.Context, p api.Project, number int, viewer
 		return c, err
 	}
 	if c.FolderPreconditions, err = loadFolderPreconds(ctx, s.pool, p.ID, c.FolderID, true); err != nil {
+		return c, err
+	}
+	if c.FolderTags, err = loadFolderTags(ctx, s.pool, c.FolderID, c.Tags); err != nil {
 		return c, err
 	}
 	if hideSecrets(ctx, viewer.Role) {

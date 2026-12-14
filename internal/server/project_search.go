@@ -34,6 +34,9 @@ type searchCase struct {
 	flaky, ready bool
 	ownerName    string
 	score        int
+	// allTags are the own tags with the tags of the folders. The filters
+	// and the counts read them; the list shows the own tags.
+	allTags []string
 }
 
 func (c searchCase) hasStatus(v string) bool {
@@ -74,7 +77,7 @@ func facetHas(name string, c searchCase, values []string) bool {
 	case "owner":
 		return slices.Contains(values, c.ownerValue())
 	case "tag":
-		return slices.ContainsFunc(values, func(t string) bool { return slices.Contains(c.Tags, t) })
+		return slices.ContainsFunc(values, func(t string) bool { return slices.Contains(c.allTags, t) })
 	}
 	return false
 }
@@ -109,25 +112,41 @@ type caseFolders struct {
 	list     []api.SearchFolder
 	byID     map[int64]*api.SearchFolder
 	children map[int64][]int64
+	tags     map[int64][]string // the own tags of each folder
 }
 
 func (s *Server) loadCaseFolders(ctx context.Context, projectID int64) (caseFolders, error) {
-	rows, err := s.pool.Query(ctx, `
+	return caseFoldersOf(ctx, s.pool, projectID)
+}
+
+func caseFoldersOf(ctx context.Context, q querier, projectID int64) (caseFolders, error) {
+	tags := map[int64][]string{}
+	rows, err := q.Query(ctx, `
 		select f.id, f.parent_id, f.name, f.description,
-		       (select count(*) from test_cases c where c.folder_id = f.id and c.archived_at is null)
+		       (select count(*) from test_cases c where c.folder_id = f.id and c.archived_at is null), f.tags
 		from folders f where f.project_id = $1 and f.kind = 'case' order by f.position, f.name, f.id`, projectID)
 	if err != nil {
 		return caseFolders{}, err
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.SearchFolder, error) {
 		var f api.SearchFolder
-		err := row.Scan(&f.ID, &f.ParentID, &f.Name, &f.Description, &f.CaseCount)
+		var t []string
+		err := row.Scan(&f.ID, &f.ParentID, &f.Name, &f.Description, &f.CaseCount, &t)
+		if len(t) > 0 {
+			tags[f.ID] = t
+		}
 		return f, err
 	})
 	if err != nil {
 		return caseFolders{}, err
 	}
-	out := caseFolders{list: list, byID: map[int64]*api.SearchFolder{}, children: map[int64][]int64{}}
+	return newCaseFolders(list, tags), nil
+}
+
+// newCaseFolders makes the tree of the folders, and counts the cases of each
+// folder with the folders inside it.
+func newCaseFolders(list []api.SearchFolder, tags map[int64][]string) caseFolders {
+	out := caseFolders{list: list, byID: map[int64]*api.SearchFolder{}, children: map[int64][]int64{}, tags: tags}
 	for i := range out.list {
 		f := &out.list[i]
 		out.byID[f.ID] = f
@@ -158,7 +177,67 @@ func (s *Server) loadCaseFolders(ctx context.Context, projectID int64) (caseFold
 		f.CaseCount = total(f.ID, map[int64]bool{})
 		f.FolderCount = len(out.children[f.ID])
 	}
-	return out, nil
+	return out
+}
+
+// up gives the folder and the folders above it, top first. A broken loop of
+// parents stops the walk.
+func (f caseFolders) up(id int64) []*api.SearchFolder {
+	var out []*api.SearchFolder
+	seen := map[int64]bool{}
+	for cur := f.byID[id]; cur != nil && !seen[cur.ID]; {
+		seen[cur.ID] = true
+		out = append([]*api.SearchFolder{cur}, out...)
+		if cur.ParentID == nil {
+			break
+		}
+		cur = f.byID[*cur.ParentID]
+	}
+	return out
+}
+
+// tagsFrom gives the tags that a case in the folder gets from the folder and
+// the folders above it, the top folder first, each tag one time. No folder
+// gives none.
+func (f caseFolders) tagsFrom(folderID *int64) []api.FolderTag {
+	out := []api.FolderTag{}
+	if folderID == nil {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, x := range f.up(*folderID) {
+		for _, t := range f.tags[x.ID] {
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, api.FolderTag{Tag: t, FolderID: x.ID, FolderName: x.Name})
+			}
+		}
+	}
+	return out
+}
+
+// withTags gives each folder that has one of the tags, itself or through a
+// folder above it. A case in one of these folders counts as having the tag.
+func (f caseFolders) withTags(tags []string) []int64 {
+	out := []int64{}
+	for _, x := range f.list {
+		if slices.ContainsFunc(f.tagsFrom(&x.ID), func(t api.FolderTag) bool { return slices.Contains(tags, t.Tag) }) {
+			out = append(out, x.ID)
+		}
+	}
+	return out
+}
+
+// caseTags gives the own tags of a case together with the tags of its
+// folders.
+func (f caseFolders) caseTags(own []string, folderID *int64) []string {
+	out := slices.Clone(own)
+	for _, t := range f.tagsFrom(folderID) {
+		if !slices.Contains(out, t.Tag) {
+			out = append(out, t.Tag)
+		}
+	}
+	return out
 }
 
 // inside gives the folder and all folders inside it.
@@ -183,14 +262,8 @@ func (f caseFolders) inside(id int64) []int64 {
 // path gives the names of a folder and the folders above it, top first.
 func (f caseFolders) path(id int64) []string {
 	var names []string
-	seen := map[int64]bool{}
-	for cur := f.byID[id]; cur != nil && !seen[cur.ID]; {
-		seen[cur.ID] = true
-		names = append([]string{cur.Name}, names...)
-		if cur.ParentID == nil {
-			break
-		}
-		cur = f.byID[*cur.ParentID]
+	for _, x := range f.up(id) {
+		names = append(names, x.Name)
 	}
 	return names
 }
@@ -330,6 +403,7 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 		if c.Tags == nil {
 			c.Tags = []string{}
 		}
+		c.allTags = folders.caseTags(c.Tags, c.FolderID)
 		return c, err
 	})
 	if err != nil {
@@ -505,7 +579,7 @@ func matchesTextFilters(c searchCase, find caseSearch, me int64) bool {
 		return false
 	}
 	for _, t := range find.Tags {
-		if !slices.Contains(c.Tags, t) {
+		if !slices.Contains(c.allTags, t) {
 			return false
 		}
 	}
@@ -552,7 +626,7 @@ func searchFacetCounts(base []searchCase, picked map[string][]string, passes fun
 					labels[c.ownerValue()] = c.Owner.Name
 				}
 			case "tag":
-				for _, t := range c.Tags {
+				for _, t := range c.allTags {
 					counts[t]++
 				}
 			}

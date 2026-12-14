@@ -238,6 +238,11 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>A folder shows its own cases. Turn on "Include subfolders" to add the cases of the folders inside it. Such a case shows the name of its folder: click it to open that folder.</li>
               <li>A long title shows on up to two lines. When it is longer, point at it or move to the row with the keyboard to see the full title. The cases of a run show their titles the same way.</li>
               <li>"All test cases" shows the cases of all folders. "No folder" shows the cases that are in no folder.</li>
+              <li>
+                A folder can have tags: click "Add a tag" below its name, type a tag and press Enter. Each add and each remove saves at once. Each case in the folder, and in
+                the folders inside it, counts as having these tags: a run type with a tag picks it, and the search page and <Code>tag:</Code> find it. In a case they show after
+                its own tags with a folder icon; point at one to see its folder. Change them in the folder. A tester, a lead or an admin changes them; the activity log keeps each change.
+              </li>
               <li>With the keyboard: Up and Down move in the tree, Home and End go to the first and the last folder, Enter opens the folder, and a letter goes to the next folder with that letter.</li>
             </ul>
             <H>Search</H>
@@ -248,7 +253,7 @@ const sections: { title: string; topics: Topic[] }[] = [
             <p>
               "Advanced search" below the box opens the search page. It looks at case titles and IDs, folder names and descriptions, and the folder of each case. It
               does not look in the steps of a case. The filters at the left choose the kind (folders or cases), a folder (with the folders inside it), the status, the
-              priority, the owner and the tags. A filter of cases hides the folders. The number next to an option says how many results it gives with the other
+              priority, the owner and the tags (a case has the tags of its folders too). A filter of cases hides the folders. The number next to an option says how many results it gives with the other
               filters. The address keeps the words and the filters, so you can share the link.
             </p>
             <p>The search field also takes filters with the words:</p>
@@ -365,7 +370,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
           <>
             <p>Each project has run types, for example Smoke, Regression and Nightly. A lead changes them in the project settings. A run type has:</p>
             <ul>
-              <li>The cases: all cases, the cases with a tag, or the cases of folders. A folder of a run type includes the cases of the folders inside it, also when the case list shows them in the inner folder. A run type can also always include the cases with a tag, for example "smoke".</li>
+              <li>The cases: all cases, the cases with a tag (also the cases of a folder with that tag), or the cases of folders. A folder of a run type includes the cases of the folders inside it, also when the case list shows them in the inner folder. A run type can also always include the cases with a tag, for example "smoke".</li>
               <li>
                 Or "The AI picks the cases for what changed", for a run that a person starts. In "New run" you ask the AI. It reads which files changed in the GitHub repository
                 since the last run of this type, and it proposes the cases for these changes, with a reason for each. You can take a case out or add one before the run starts.
