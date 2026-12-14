@@ -28,6 +28,9 @@ import type {
   CaseNeighbors,
   CaseRunResult,
   CaseSave,
+  DefinitionDetail,
+  DefinitionEntry,
+  DefinitionInput,
   CodeMap,
   DataSet,
   DataSetInput,
@@ -563,7 +566,7 @@ function useCaseChanged(key: string) {
     qc.setQueryData(['case', key, c.number], c)
     // case-code: the steps of the case are compared with the code of its test.
     // code-map, case-code-map: a new version of a case marks its links of the code map.
-    for (const k of ['cases', 'case-versions', 'case-neighbors', 'case-code', 'code-map', 'case-code-map', 'data-sets', 'folders', 'tags', 'shared', 'shared-usage', 'project', 'overview'])
+    for (const k of ['cases', 'case-versions', 'case-neighbors', 'case-code', 'code-map', 'case-code-map', 'data-sets', 'folders', 'tags', 'shared', 'shared-usage', 'project', 'overview', 'definitions', 'definition'])
       qc.invalidateQueries({ queryKey: [k, key] })
     qc.invalidateQueries({ queryKey: ['projects'] })
   }
@@ -1262,5 +1265,54 @@ export function useGroupActions() {
   return {
     rename: useMutation({ mutationFn: ({ id, ...in_ }: GroupInput & { id: number }) => api<Group>('PATCH', `/groups/${id}`, in_), onSuccess: done }),
     remove: useMutation({ mutationFn: (id: number) => api<void>('DELETE', `/groups/${id}`), onSuccess: done }),
+  }
+}
+
+/**
+ * The definitions that a text can mention with [[name]]. With all: each one of the project and of its folders, the
+ * ones of the project first. With no folder and no case: the ones of the project. With
+ * folder: the ones of that folder and the folders above it (the nearest first), then the project. With case: the own
+ * ones of the case first. The first one of a name is the one that a mention finds.
+ */
+export const useDefinitions = (key: string, from: { folder?: number | null; case?: number; all?: boolean } = {}, enabled = true) => {
+  const q = from.all ? '?all=true' : from.case ? `?case=${from.case}` : from.folder ? `?folder=${from.folder}` : ''
+  return useQuery({
+    queryKey: ['definitions', key, from.all ? 'all' : from.case ? `case-${from.case}` : from.folder ? `folder-${from.folder}` : 'project'],
+    queryFn: () => api<DefinitionEntry[]>('GET', `/projects/${key}/definitions${q}`),
+    enabled,
+  })
+}
+
+export const useDefinition = (key: string, id: number) =>
+  useQuery({
+    queryKey: ['definition', key, id],
+    queryFn: () => api<DefinitionDetail>('GET', `/projects/${key}/definitions/${id}`),
+    enabled: id > 0,
+  })
+
+/**
+ * Make, change and delete a definition of the project or of a folder. A rename writes the new name in each text that
+ * mentions it: the cases, the shared steps, the folders and the data sets load again.
+ */
+export function useDefinitionActions(key: string) {
+  const qc = useQueryClient()
+  const done = (d?: DefinitionDetail) => {
+    if (d) qc.setQueryData(['definition', key, d.id], d)
+    for (const k of ['definitions', 'definition', 'case', 'cases', 'case-versions', 'shared', 'folders', 'data-sets'])
+      qc.invalidateQueries({ queryKey: [k, key] })
+  }
+  return {
+    create: useMutation({
+      mutationFn: (in_: DefinitionInput) => api<DefinitionDetail>('POST', `/projects/${key}/definitions`, in_),
+      onSuccess: done,
+    }),
+    save: useMutation({
+      mutationFn: ({ id, ...in_ }: DefinitionInput & { id: number }) => api<DefinitionDetail>('PUT', `/projects/${key}/definitions/${id}`, in_),
+      onSuccess: done,
+    }),
+    remove: useMutation({
+      mutationFn: (id: number) => api<void>('DELETE', `/projects/${key}/definitions/${id}`),
+      onSuccess: () => done(),
+    }),
   }
 }

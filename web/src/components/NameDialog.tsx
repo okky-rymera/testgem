@@ -20,6 +20,7 @@ export function NameDialog(props: {
 
   async function submit(e: FormEvent) {
     e.preventDefault()
+    e.stopPropagation() // the dialog can be inside the form of a case: React sends the submit up to it, and that saves the case
     setBusy(true)
     try {
       await props.onSubmit(name.trim())

@@ -11,6 +11,7 @@ import {
   useCaseNeighbors,
   useCaseResults,
   useCreateCase,
+  useDefinitions,
   useDuplicateCase,
   useFolders,
   useMe,
@@ -22,18 +23,39 @@ import {
   useUsers,
   useStepImageUploading,
 } from '@/api/hooks'
-import type { Case, CaseContent, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
+import type { Case, CaseContent, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Bar, SaveStatus, SkeletonPage } from '@/components/Loading'
 import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
-import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
+import { DefinitionDialog, DefinitionLines, DefinitionViewDialog, InheritedDefinitions } from '@/components/Definitions'
+import { MentionProvider } from '@/components/Mentions'
+import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
 import { TagInput } from '@/components/TagInput'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, applyChange, caseId, emptyStep, folderPath, placeholders, priorityName, renamePlaceholder, sharedPrecondOf, showError, suggestedValues, useLastChangeWins, useSaveState } from '@/lib/helpers'
+import {
+  ago,
+  applyChange,
+  caseId,
+  defKey,
+  emptyStep,
+  findMention,
+  folderPath,
+  mentionsIn,
+  placeholders,
+  priorityName,
+  renameMentions,
+  renamePlaceholder,
+  sharedPrecondOf,
+  showError,
+  suggestedValues,
+  useLastChangeWins,
+  useSaveState,
+} from '@/lib/helpers'
+import { mentionOptions } from '@/lib/mentions'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
@@ -55,6 +77,7 @@ const blank: CaseContent = {
   rows: [],
   data_set_id: null,
   data_set_name: '',
+  definitions: [],
 }
 
 /** The steps as the server keeps them: no empty lines, no shared content. A screenshot counts by its ID. */
@@ -72,6 +95,7 @@ function fingerprint(c: CaseContent) {
     data_set_name: '',
     preconditions: c.preconditions.map((p) => ({ t: p.text, s: stepPrint(p.steps) })),
     steps: stepPrint(c.steps),
+    definitions: c.definitions.map((d) => ({ i: d.id, n: d.name, t: d.text })),
   })
 }
 
@@ -102,8 +126,30 @@ function inheritedTags(folders: Folder[] | undefined, id: number | null): Folder
 }
 
 function content(c: Case): CaseContent {
-  const { title, preconditions, priority, owner_id, tags, steps, params, rows, data_set_id, data_set_name } = c
-  return { title, preconditions, priority, owner_id, tags, steps, params, rows, data_set_id, data_set_name }
+  const { title, preconditions, priority, owner_id, tags, steps, params, rows, data_set_id, data_set_name, definitions } = c
+  return { title, preconditions, priority, owner_id, tags, steps, params, rows, data_set_id, data_set_name, definitions }
+}
+
+/** Each text of the case that can mention a definition: the steps, the preconditions and their setup steps, the own rows. */
+function caseTexts(c: CaseContent): string[] {
+  const steps = (list: Step[]) => list.flatMap((s) => (s.kind === 'shared' ? [] : [s.action, s.expected]))
+  const rows = c.data_set_id === null ? c.rows.flatMap((r) => Object.values(r.values)) : []
+  return [...c.preconditions.flatMap((p) => [p.text, ...steps(p.steps)]), ...steps(c.steps), ...rows]
+}
+
+/**
+ * The content with [[to]] in place of each mention of [[from]]: the case renamed one of its definitions. others are the
+ * names of the other definitions that the case can mention: a mention with one of them stays.
+ */
+function renameInCase(c: CaseContent, from: string, to: string, others: string[]): CaseContent {
+  const r = (t: string) => renameMentions(t, from, to, others)
+  const steps = (list: Step[]) => list.map((s) => (s.kind === 'shared' ? s : { ...s, action: r(s.action), expected: r(s.expected) }))
+  return {
+    ...c,
+    preconditions: c.preconditions.map((p) => ({ ...p, text: r(p.text), steps: steps(p.steps) })),
+    steps: steps(c.steps),
+    rows: c.data_set_id === null ? c.rows.map((row) => ({ ...row, values: Object.fromEntries(Object.entries(row.values).map(([k, v]) => [k, r(v)])) })) : c.rows,
+  }
 }
 
 export function CaseEditor() {
@@ -262,6 +308,16 @@ function Editor(props: {
   const fromFolders = useMemo(() => inherited(folders.data, folderId), [folders.data, folderId])
   const tagsFromFolders = useMemo(() => inheritedTags(folders.data, folderId), [folders.data, folderId])
   const tagList = useTags(key)
+  // The definitions of the folders of the case and of the project. A move to another folder shows its definitions at once.
+  const outerDefs = useDefinitions(key, { folder: folderId })
+  const mentionList = useMemo(() => mentionOptions(draft.definitions, outerDefs.data), [draft.definitions, outerDefs.data])
+  // The definition that is open: an own one (its place in the list), a new one (-1), or one to read.
+  const [defOpen, setDefOpen] = useState<{ index: number; name?: string } | null>(null)
+  const [defView, setDefView] = useState<DefinitionEntry | null>(null)
+  const unknownMentions = useMemo(
+    () => (outerDefs.data ? mentionsIn(caseTexts(draft).join('\n')).filter((n) => !findMention(n, mentionList)) : []),
+    [draft, mentionList, outerDefs.data],
+  )
 
   const dirty = fingerprint(draft) !== fingerprint(start)
   const busy = create.isPending || save.isPending
@@ -569,117 +625,178 @@ function Editor(props: {
           </TabsList>
 
           <TabsContent value="steps" className="flex flex-col gap-7 pt-4">
-            <Block title="Preconditions" hint="What must be true before step 1.">
-              <div className="flex flex-col">
-                <PreconditionList
+            <MentionProvider options={readOnly ? null : mentionList}>
+              <Block title="Preconditions" hint="What must be true before step 1.">
+                <div className="flex flex-col">
+                  <PreconditionList
+                    projectKey={key}
+                    items={draft.preconditions}
+                    canEdit={!readOnly}
+                    label="Preconditions of this case"
+                    addSharedTo="this case"
+                    onAddShared={(x) => setDraft((d) => ({ ...d, preconditions: [...d.preconditions, sharedPrecondOf(x)] }))}
+                    onCommit={(i, text) =>
+                      setDraft((d) => ({
+                        ...d,
+                        preconditions:
+                          i < d.preconditions.length
+                            ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
+                            : [...d.preconditions, { text, steps: [], shared_step: false }],
+                      }))
+                    }
+                    onDelete={(i) => setDraft((d) => ({ ...d, preconditions: d.preconditions.filter((_, j) => j !== i) }))}
+                    onSteps={(index) => setSetupOf({ own: true, index })}
+                  />
+                  <FolderPreconditionList projectKey={key} items={fromFolders} hasOwn={draft.preconditions.length > 0} onSteps={(index) => setSetupOf({ own: false, index })} />
+                </div>
+                {setupOf?.own && draft.preconditions[setupOf.index] && (
+                  <SetupStepsDialog
+                    projectKey={key}
+                    text={draft.preconditions[setupOf.index].text}
+                    steps={draft.preconditions[setupOf.index].steps}
+                    mode={readOnly ? 'read' : 'case'}
+                    onDone={(steps) => setDraft((d) => ({ ...d, preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)) }))}
+                    onClose={() => setSetupOf(null)}
+                  />
+                )}
+                {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
+                  <SetupStepsDialog
+                    projectKey={key}
+                    text={fromFolders[setupOf.index].text}
+                    steps={fromFolders[setupOf.index].steps}
+                    mode="read"
+                    folder={{ id: fromFolders[setupOf.index].folder_id, name: fromFolders[setupOf.index].folder_name }}
+                    onClose={() => setSetupOf(null)}
+                  />
+                )}
+              </Block>
+
+              <Block title="Definitions" hint="Objects that a step can mention as [[name]].">
+                <div className="flex flex-col">
+                  {draft.definitions.length > 0 && (
+                    <DefinitionLines
+                      items={draft.definitions}
+                      label="Definitions of this case"
+                      openLabel={(name) => (readOnly ? `Open the definition ${name}` : `Change the definition ${name}`)}
+                      onOpen={(index) =>
+                        readOnly
+                          ? setDefView({ ...draft.definitions[index], level: 'case', folder_id: null, folder_name: '', case_number: saved?.number ?? null, updated_at: '', updated_by: null })
+                          : setDefOpen({ index })
+                      }
+                    />
+                  )}
+                  {!readOnly && <AddLink onClick={() => setDefOpen({ index: -1 })}>Add a definition</AddLink>}
+                  <InheritedDefinitions projectKey={key} items={outerDefs.data ?? []} own={draft.definitions.map((d) => d.name)} />
+                  {!readOnly && unknownMentions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
+                      The case mentions {unknownMentions.length === 1 ? 'a name' : 'names'} with no definition:
+                      {unknownMentions.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setDefOpen({ index: -1, name: n })}
+                          className="rounded border border-amber/40 bg-card px-2 py-0.5 text-xs hover:bg-amber-soft"
+                        >
+                          [[{n}]] · Create definition
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {defOpen && (
+                  <DefinitionDialog
+                    title={defOpen.index < 0 ? 'New definition' : 'Change definition'}
+                    where={`A definition of ${saved ? caseId(key, saved.number) : 'this case'}. It takes the place of a definition with the same name of a folder or of the project. It saves with the case.`}
+                    action={defOpen.index < 0 ? 'Add definition' : 'Change definition'}
+                    initial={defOpen.index >= 0 ? draft.definitions[defOpen.index] : defOpen.name ? { name: defOpen.name, text: '' } : undefined}
+                    taken={(name) =>
+                      draft.definitions.some((d, i) => i !== defOpen.index && defKey(d.name) === defKey(name)) ? 'This case has a definition with this name already.' : ''
+                    }
+                    onSubmit={({ name, text }) => {
+                      const i = defOpen.index
+                      setDraft((d) => {
+                        if (i < 0) return { ...d, definitions: [...d.definitions, { id: 0, name, text } satisfies Definition] }
+                        const old = d.definitions[i]
+                        const next = { ...d, definitions: d.definitions.map((x, j) => (j === i ? { ...x, name, text } : x)) }
+                        // A new name also changes the mentions of the case.
+                        const others = mentionList.map((o) => o.name).filter((n) => defKey(n) !== defKey(old?.name ?? ''))
+                        return old && old.name !== name ? renameInCase(next, old.name, name, others) : next
+                      })
+                    }}
+                    onDelete={defOpen.index >= 0 ? () => setDraft((d) => ({ ...d, definitions: d.definitions.filter((_, j) => j !== defOpen.index) })) : undefined}
+                    onClose={() => setDefOpen(null)}
+                  />
+                )}
+                {defView && <DefinitionViewDialog projectKey={key} def={defView} onClose={() => setDefView(null)} />}
+              </Block>
+
+              {saved && (
+                <Block title="Linked issues">
+                  <Issues projectKey={key} number={saved.number} readOnly={readOnly} />
+                </Block>
+              )}
+
+              <Block title="Steps">
+                <StepsEditor
                   projectKey={key}
-                  items={draft.preconditions}
-                  canEdit={!readOnly}
-                  label="Preconditions of this case"
-                  addSharedTo="this case"
-                  onAddShared={(x) => setDraft((d) => ({ ...d, preconditions: [...d.preconditions, sharedPrecondOf(x)] }))}
-                  onCommit={(i, text) =>
+                  steps={draft.steps}
+                  readOnly={readOnly}
+                  onChange={(next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) }))}
+                  ask={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
+                />
+                {unknown.length > 0 && !readOnly && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
+                    The steps use {unknown.length === 1 ? 'a name' : 'names'} with no test data column:
+                    {unknown.map((p) => (
+                      <button key={p} type="button" onClick={() => setAddParam(p)} className="rounded border border-amber/40 bg-card px-2 py-0.5 font-mono text-xs hover:bg-amber-soft">
+                        {`{${p}}`} · Create parameter
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Block>
+
+              <Block title="Test data">
+                <DataEditor
+                  params={draft.params}
+                  rows={draft.rows}
+                  usedInSteps={used}
+                  readOnly={readOnly}
+                  onChange={(params, rows) => set({ params, rows })}
+                  onAddRow={(values) =>
+                    // The row goes in when the server answers, on the newest test data. A case that uses a data set now gets no row of its own.
+                    setDraft((d) =>
+                      d.data_set_id !== null ? d : { ...d, rows: [...d.rows, { row_key: '', values: suggestedValues(d.params, values) }] },
+                    )
+                  }
+                  addRequest={addParam}
+                  onAddRequestDone={() => setAddParam(null)}
+                  onRename={(from, to) => {
+                    const rename = (steps: Step[]) =>
+                      steps.map((st) =>
+                        st.kind === 'shared' ? st : { ...st, action: renamePlaceholder(st.action, from, to), expected: renamePlaceholder(st.expected, from, to) },
+                      )
+                    // A new name also changes the {name} in the preconditions and their setup steps.
                     setDraft((d) => ({
                       ...d,
-                      preconditions:
-                        i < d.preconditions.length
-                          ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
-                          : [...d.preconditions, { text, steps: [], shared_step: false }],
+                      preconditions: d.preconditions.map((p) => ({ ...p, text: renamePlaceholder(p.text, from, to), steps: rename(p.steps) })),
+                      steps: rename(d.steps),
                     }))
+                  }}
+                  lastRun={saved ? lastRun : undefined}
+                  lastRunLoading={!!saved && results.isLoading}
+                  projectKey={key}
+                  fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
+                  dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
+                  onDataSet={(d) =>
+                    d
+                      ? set({ data_set_id: d.id, data_set_name: d.name, params: d.params, rows: d.rows })
+                      : // The case gets its own copy of the rows. They are new rows, with new keys.
+                        set({ data_set_id: null, data_set_name: '', rows: draft.rows.map((row) => ({ ...row, row_key: '' })) })
                   }
-                  onDelete={(i) => setDraft((d) => ({ ...d, preconditions: d.preconditions.filter((_, j) => j !== i) }))}
-                  onSteps={(index) => setSetupOf({ own: true, index })}
                 />
-                <FolderPreconditionList projectKey={key} items={fromFolders} hasOwn={draft.preconditions.length > 0} onSteps={(index) => setSetupOf({ own: false, index })} />
-              </div>
-              {setupOf?.own && draft.preconditions[setupOf.index] && (
-                <SetupStepsDialog
-                  projectKey={key}
-                  text={draft.preconditions[setupOf.index].text}
-                  steps={draft.preconditions[setupOf.index].steps}
-                  mode={readOnly ? 'read' : 'case'}
-                  onDone={(steps) => setDraft((d) => ({ ...d, preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)) }))}
-                  onClose={() => setSetupOf(null)}
-                />
-              )}
-              {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
-                <SetupStepsDialog
-                  projectKey={key}
-                  text={fromFolders[setupOf.index].text}
-                  steps={fromFolders[setupOf.index].steps}
-                  mode="read"
-                  folder={{ id: fromFolders[setupOf.index].folder_id, name: fromFolders[setupOf.index].folder_name }}
-                  onClose={() => setSetupOf(null)}
-                />
-              )}
-            </Block>
-
-            {saved && (
-              <Block title="Linked issues">
-                <Issues projectKey={key} number={saved.number} readOnly={readOnly} />
               </Block>
-            )}
-
-            <Block title="Steps">
-              <StepsEditor
-                projectKey={key}
-                steps={draft.steps}
-                readOnly={readOnly}
-                onChange={(next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) }))}
-                ask={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
-              />
-              {unknown.length > 0 && !readOnly && (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
-                  The steps use {unknown.length === 1 ? 'a name' : 'names'} with no test data column:
-                  {unknown.map((p) => (
-                    <button key={p} type="button" onClick={() => setAddParam(p)} className="rounded border border-amber/40 bg-card px-2 py-0.5 font-mono text-xs hover:bg-amber-soft">
-                      {`{${p}}`} · Create parameter
-                    </button>
-                  ))}
-                </div>
-              )}
-            </Block>
-
-            <Block title="Test data">
-              <DataEditor
-                params={draft.params}
-                rows={draft.rows}
-                usedInSteps={used}
-                readOnly={readOnly}
-                onChange={(params, rows) => set({ params, rows })}
-                onAddRow={(values) =>
-                  // The row goes in when the server answers, on the newest test data. A case that uses a data set now gets no row of its own.
-                  setDraft((d) =>
-                    d.data_set_id !== null ? d : { ...d, rows: [...d.rows, { row_key: '', values: suggestedValues(d.params, values) }] },
-                  )
-                }
-                addRequest={addParam}
-                onAddRequestDone={() => setAddParam(null)}
-                onRename={(from, to) => {
-                  const rename = (steps: Step[]) =>
-                    steps.map((st) =>
-                      st.kind === 'shared' ? st : { ...st, action: renamePlaceholder(st.action, from, to), expected: renamePlaceholder(st.expected, from, to) },
-                    )
-                  // A new name also changes the {name} in the preconditions and their setup steps.
-                  setDraft((d) => ({
-                    ...d,
-                    preconditions: d.preconditions.map((p) => ({ ...p, text: renamePlaceholder(p.text, from, to), steps: rename(p.steps) })),
-                    steps: rename(d.steps),
-                  }))
-                }}
-                lastRun={saved ? lastRun : undefined}
-                lastRunLoading={!!saved && results.isLoading}
-                projectKey={key}
-                fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
-                dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
-                onDataSet={(d) =>
-                  d
-                    ? set({ data_set_id: d.id, data_set_name: d.name, params: d.params, rows: d.rows })
-                    : // The case gets its own copy of the rows. They are new rows, with new keys.
-                      set({ data_set_id: null, data_set_name: '', rows: draft.rows.map((row) => ({ ...row, row_key: '' })) })
-                }
-              />
-            </Block>
+            </MentionProvider>
           </TabsContent>
 
           {saved && (

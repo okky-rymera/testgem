@@ -506,6 +506,14 @@ func unscrubCase(in *api.CaseContent, old api.CaseContent, secrets []string) {
 	unscrubPreconds(in.Preconditions, old.Preconditions, secrets)
 	in.DataSetName = unscrub(in.DataSetName, old.DataSetName, secrets)
 	unscrubList(in.Tags, old.Tags, secrets)
+	for i := range in.Definitions {
+		for _, o := range old.Definitions {
+			if o.ID == in.Definitions[i].ID && o.ID != 0 {
+				in.Definitions[i].Name = unscrub(in.Definitions[i].Name, o.Name, secrets)
+				in.Definitions[i].Text = unscrub(in.Definitions[i].Text, o.Text, secrets)
+			}
+		}
+	}
 	for i := range in.Steps {
 		if i < len(old.Steps) {
 			in.Steps[i].Action = unscrub(in.Steps[i].Action, old.Steps[i].Action, secrets)
@@ -672,6 +680,7 @@ func pathParams(path string) []pathParam {
 				"groups":           "project group",
 				"folders":          "folder",
 				"data-sets":        "data set",
+				"definitions":      "definition",
 				"run-types":        "run type",
 				"step-suggestions": "step suggestion",
 				"row-suggestions":  "row suggestion",

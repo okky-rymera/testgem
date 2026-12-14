@@ -868,7 +868,7 @@ func (s *Server) failureText(ctx context.Context, p api.Project, runNumber int, 
 	data := []string{}
 	for _, prm := range content.Params {
 		if v := values[prm.Key]; v != "" && prm.Type != api.ParamSecret {
-			data = append(data, prm.Key+" = "+v)
+			data = append(data, prm.Key+" = "+stripMentions(v))
 		}
 	}
 	if len(data) > 0 {
@@ -877,6 +877,8 @@ func (s *Server) failureText(ctx context.Context, p api.Project, runNumber int, 
 	if len(content.Preconditions) == 0 {
 		b.WriteString("\nSteps:\n")
 	}
+	// mentioned: the texts with their values, for the definitions that they mention.
+	var mentioned strings.Builder
 	fill := func(t string) string {
 		for _, prm := range content.Params {
 			v := values[prm.Key]
@@ -887,7 +889,8 @@ func (s *Server) failureText(ctx context.Context, p api.Project, runNumber int, 
 				t = strings.ReplaceAll(t, "{"+prm.Key+"}", v)
 			}
 		}
-		return t
+		mentioned.WriteString(t + "\n")
+		return stripMentions(t)
 	}
 	if len(content.Preconditions) > 0 {
 		b.WriteString("Preconditions:\n")
@@ -906,6 +909,13 @@ func (s *Server) failureText(ctx context.Context, p api.Project, runNumber int, 
 			fmt.Fprintf(&b, " (expected: %s)", fill(st.Expected))
 		}
 		b.WriteString("\n")
+	}
+	// The definitions that the steps and the preconditions mention: a reader of the issue sees no run.
+	if defs := runDefsIn(content.Definitions, mentioned.String()); len(defs) > 0 {
+		b.WriteString("\nDefinitions:\n")
+		for _, d := range defs {
+			fmt.Fprintf(&b, "- %s: %s\n", d.Name, strings.ReplaceAll(strings.TrimSpace(d.Text), "\n", "\n  "))
+		}
 	}
 	if actual != "" {
 		fmt.Fprintf(&b, "\nActual result: %s\n", actual)

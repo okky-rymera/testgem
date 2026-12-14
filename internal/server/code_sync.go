@@ -669,7 +669,8 @@ func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
 // the rules, the stored result of each case is old until the next sync, so
 // RecheckCompareRule compares each case again one time at start.
 // 2 (2026-12-09): a shared step counts as one step, its title.
-const compareRule = 2
+// 3 (2026-12-14): the brackets of a mention of a definition do not count.
+const compareRule = 3
 
 type compareRuleSetting struct {
 	Version int `json:"version"`

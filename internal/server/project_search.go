@@ -490,12 +490,14 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 	// Folders show for words, with no filter of cases: a filter of status,
 	// priority, owner or tag is about cases only.
 	var found []api.SearchFolder
+	folderID, isFolderID := folderIDOf(text, p)
 	if text != "" && !textFilter && len(picked) == 0 && !noFolder {
 		for _, f := range folders.list {
 			if scope != nil && (!scope[f.ID] || f.ID == mustParse(folderParam)) {
 				continue
 			}
 			switch {
+			case isFolderID && f.ID == folderID:
 			case has(f.Name):
 			case has(f.Description):
 				f.DescriptionMatch = true
@@ -512,7 +514,9 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 		for i := range found {
 			f := found[i]
 			score := 3
-			if f.DescriptionMatch {
+			if isFolderID && f.ID == folderID {
+				score = 100
+			} else if f.DescriptionMatch {
 				score = 2
 			}
 			items = append(items, searchEntry{score: score, name: f.Name, folder: &f})
@@ -722,4 +726,21 @@ func compareEntries(a, b searchEntry, sortBy string) int {
 		return cmp.Or(cmp.Compare(isCase(a), isCase(b)), cmp.Compare(a.number, b.number), byName())
 	}
 	return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(isCase(a), isCase(b)), cmp.Compare(a.number, b.number), byName())
+}
+
+// folderIDOf reads the ID of a folder from the words: CHK-F12 or F12, in any
+// letter case. An old key of the project works too.
+func folderIDOf(text string, p api.Project) (int64, bool) {
+	t := strings.ToUpper(strings.TrimSpace(text))
+	for _, k := range append([]string{p.Key}, p.OldKeys...) {
+		if rest, ok := strings.CutPrefix(t, strings.ToUpper(k)+"-"); ok {
+			t = rest
+			break
+		}
+	}
+	if len(t) < 2 || t[0] != 'F' {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(t[1:], 10, 64)
+	return n, err == nil && n > 0
 }

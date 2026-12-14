@@ -26,6 +26,14 @@ Cases:
 - Parameters ("params") have a "key" and a "type": text, list (with "options") or secret. A step uses a parameter as {key}. Each data row ("rows") has "values" (parameter key to value) and a "row_key": keep the row_key of a row that exists. The case runs one time for each row.
 - To archive a case (for example a duplicate), use move_case with "archived": true.
 
+Definitions:
+- A definition is a named description of an object that the tests need, for example "Variable – all wholesale" with its variations and prices. A step, a precondition, a setup step or a data row value mentions it with [[name]], for example: Find "[[Variable – all wholesale]]".
+- A definition belongs to the project, to a folder of cases (create_definition with folder_id), or to one case (the "definitions" of the case in get_case and save_case). list_definitions with "case" gives all that a case can mention.
+- When the text of a definition is a JSON object or list, a mention can point to one value in it: [[name.key]], with a dot before each key, and the number of a list item (from 0) as a key: [[Order.items.0.price]]. The run shows the value. A name with a dot that is a whole name of a definition finds that definition.
+- A mention finds the definition with that name: the case first, then its folders (the nearest first), then the project. A definition of a case can have the name of one of the project: in that case it takes its place.
+- Keep the "id" of each definition of a case that you send back: the mentions stay linked to it. A rename (save_definition) changes the name in each text that mentions it.
+- Use a definition when a step needs an object with many details: the step stays short, and the tester sees the details in the run.
+
 Secret values:
 - testgem hides each secret test data value from you. A secret value in a data row shows as "•••". Send "•••" back unchanged: the save keeps the real value.
 - A secret value in other text shows as "[secret]". When you save a case, a shared step, a data set or a folder, a text that you send back unchanged keeps its stored text. testgem refuses a changed or new text that contains "[secret]", and each other write that contains it.
@@ -176,7 +184,7 @@ var mcpTools = []mcpTool{
 		desc:     "Make a new case. Tester, lead or admin."},
 	{name: "save_case", method: mPut, unscrubs: true, path: "/projects/{key}/cases/{number}", body: api.CaseSave{},
 		bodyDesc: "The full content of the case, as get_case gives it, with your changes. base_version is the version that get_case gave.",
-		desc:     "Save a case: this replaces its content and makes a new version. Send all fields; a field that you leave out becomes empty. Tester, lead or admin."},
+		desc:     "Save a case: this replaces its content and makes a new version. Send all fields; a field that you leave out becomes empty, except definitions: no definitions keeps them. Tester, lead or admin."},
 	{name: "get_screenshot_upload_link", method: mPost, path: "/projects/{key}/step-images/links",
 		desc: "Get a one-time link to upload one picture: the screenshot of the expected screen of a step (a step of a case, a line of a shared step, or a setup step). " +
 			"Send the file with the command of the answer (curl, with the path of your picture in place of /path/to/picture.png): a POST of a form with the field \"file\". " +
@@ -300,6 +308,23 @@ var mcpTools = []mcpTool{
 		desc: "Save a data set. This changes each case that uses it. Send \"•••\" for a secret value to keep it. Tester, lead or admin."},
 	{name: "delete_data_set", method: mDelete, path: "/projects/{key}/data-sets/{id}",
 		desc: "Delete a data set that no case uses. Lead or admin."},
+
+	// ---- definitions -------------------------------------------------------
+	{name: "list_definitions", method: mGet, path: "/projects/{key}/definitions",
+		desc: "List the definitions that a text can mention with [[name]]: named descriptions of the objects that the tests need, for example a product with its prices. With all: each definition of the project and of its folders, the ones of the project first. With no folder and no case: the definitions of the project. With folder: the ones of that folder and the folders above it (the nearest first), then the project. With case: the own definitions of the case first, then the ones of its folders and the project. When two have one name, the first one in the list is the one that a mention finds.",
+		query: []mcpQuery{
+			{name: "folder", desc: "The ID of a folder of cases."},
+			{name: "case", desc: "The number of a case: 12 for CHK-TC12."},
+			{name: "all", desc: "true: each definition of the project and of its folders."},
+		}},
+	{name: "get_definition", method: mGet, path: "/projects/{key}/definitions/{id}",
+		desc: "Get a definition: its text, the cases, shared steps, folders and data sets that mention it now, and its changes."},
+	{name: "create_definition", method: mPost, path: "/projects/{key}/definitions", body: api.DefinitionInput{},
+		desc: "Make a definition of the project, or of a folder of cases with folder_id (for each case in that folder and in the folders inside it). A definition of one case is part of the case: send it in the definitions of save_case. Tester, lead or admin."},
+	{name: "save_definition", method: mPut, unscrubs: true, path: "/projects/{key}/definitions/{id}", body: api.DefinitionInput{},
+		desc: "Change the name or the text of a definition of the project or of a folder. A new name changes each mention of it in the cases, shared steps, folders and data sets. Tester, lead or admin."},
+	{name: "delete_definition", method: mDelete, path: "/projects/{key}/definitions/{id}",
+		desc: "Delete a definition that no text mentions (testgem refuses it while a text mentions it). A definition of the project needs a lead or an admin; one of a folder, a tester."},
 
 	// ---- run types ---------------------------------------------------------
 	{name: "list_run_types", method: mGet, path: "/projects/{key}/run-types",

@@ -176,6 +176,12 @@ func cleanContent(ctx context.Context, q querier, projectID int64, c *api.CaseCo
 	if c.Preconditions, refs.Setup, err = cleanPreconds(ctx, q, projectID, c.Preconditions, kept); err != nil {
 		return refs, err
 	}
+	// No list keeps the stored definitions (insertVersion reads them).
+	if c.Definitions != nil {
+		if c.Definitions, err = cleanCaseDefs(c.Definitions); err != nil {
+			return refs, err
+		}
+	}
 	return refs, nil
 }
 
@@ -243,6 +249,17 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 	if err != nil {
 		return err
 	}
+	if c.Definitions == nil {
+		// No list: the definitions of the version before stay.
+		if c.Definitions, err = currentCaseDefsBefore(ctx, tx, caseID, vid); err != nil {
+			return err
+		}
+	}
+	// The definitions, then the links of the mentions: each mention gets the
+	// current name of its definition.
+	if err := linkCaseVersion(ctx, tx, caseID, vid, &c); err != nil {
+		return err
+	}
 	if c.DataSetID != nil {
 		c.Params, c.Rows = nil, nil // the data set holds them
 	}
@@ -280,6 +297,9 @@ func loadContent(ctx context.Context, q querier, versionID int64) (api.CaseConte
 		return c, err
 	}
 	if c.Preconditions, err = loadPreconds(ctx, q, caseVersionPreconds, versionID); err != nil {
+		return c, err
+	}
+	if c.Definitions, err = loadCaseDefs(ctx, q, versionID); err != nil {
 		return c, err
 	}
 	rows, err := q.Query(ctx, `
@@ -448,6 +468,7 @@ func diffContent(key string, old, cur api.CaseContent, userName func(*int64) str
 			addImage(fmt.Sprintf("Precondition %d · setup step %d · screenshot", i+1, j+1), oi, ni)
 		}
 	}
+	diffDefs(old.Definitions, cur.Definitions, add)
 	add("Priority", old.Priority, cur.Priority)
 	add("Owner", userName(old.OwnerID), userName(cur.OwnerID))
 	add("Tags", strings.Join(old.Tags, ", "), strings.Join(cur.Tags, ", "))
@@ -568,6 +589,8 @@ func summarize(changes []api.FieldChange) string {
 			note("parameters")
 		case strings.Contains(ch.Field, "ow "): // Row n, New row n, Removed row n
 			note("test data")
+		case strings.Contains(ch.Field, "efinition"): // Definition …, New definition, Removed definition
+			note("definitions")
 		default:
 			note(strings.ToLower(ch.Field))
 		}
@@ -1204,6 +1227,9 @@ func (s *Server) saveCase(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		dropRetypedSecrets(&in.CaseContent, old)
+		if in.Definitions == nil {
+			in.Definitions = old.Definitions // no list keeps the definitions
+		}
 		sharedIDs, err := cleanContent(ctx, tx, p.ID, &in.CaseContent, old.Preconditions)
 		if err != nil {
 			return err

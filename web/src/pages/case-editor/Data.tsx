@@ -1,13 +1,14 @@
 import { MoreHorizontal, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useContext, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canManage, useDataSetActions, useDataSets, useMe, useRowSuggestionActions, useRowSuggestions } from '@/api/hooks'
+import { canManage, useDataSetActions, useDataSets, useDefinitions, useMe, useRowSuggestionActions, useRowSuggestions } from '@/api/hooks'
 import type { DataRow, DataSet, Param, ParamType } from '@/api/types'
 import { Field } from '@/components/Field'
 import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
+import { MentionProvider } from '@/components/Mentions'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -15,7 +16,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { paramKey, parseCSV, resultColor, resultName, showError } from '@/lib/helpers'
+import { findMention, mentionsIn, paramKey, parseCSV, resultColor, resultName, showError } from '@/lib/helpers'
+import { MentionContext, type MentionOption, mentionOptions } from '@/lib/mentions'
 
 import { GrowText, IconButton } from './Steps'
 
@@ -23,6 +25,20 @@ const typeHelp: Record<string, string> = {
   text: 'Any value.',
   list: 'Each row picks one of the options, so values stay consistent.',
   secret: 'Masked for viewers and in the history. Never sent to the AI model.',
+}
+
+/**
+ * The message for rows that mention a definition of the case or of a folder, or '' when they mention none. A data set
+ * is for many cases, so it links to definitions of the project only: such a mention would lose its definition.
+ */
+function localMentions(rows: DataRow[], options: MentionOption[] | null) {
+  const names = new Set<string>()
+  for (const n of mentionsIn(rows.flatMap((r) => Object.values(r.values)).join('\n'))) {
+    const d = findMention(n, options ?? [])?.def
+    if (d && d.level !== 'project') names.add(`“${d.name}” (${d.level === 'case' ? 'this case' : `folder ${d.from}`})`)
+  }
+  if (names.size === 0) return ''
+  return `A data set can mention only project definitions. The rows mention ${[...names].join(', ')}. Use a project definition, or remove the mention from the rows.`
 }
 
 export function DataEditor(props: {
@@ -57,6 +73,8 @@ export function DataEditor(props: {
   const canLink = !props.readOnly && props.onDataSet !== undefined && props.projectKey !== undefined
   const [setDialog, setSetDialog] = useState<'pick' | 'make' | 'edit' | null>(null)
   const sets = useDataSetActions(props.projectKey ?? '')
+  // The definitions that the case can mention, for the check before "Make reusable".
+  const mentions = useContext(MentionContext)
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<Param | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -352,7 +370,11 @@ export function DataEditor(props: {
           label="Name of the data set"
           action="Make data set"
           onClose={() => setSetDialog(null)}
-          onSubmit={async (name) => props.onDataSet?.(await sets.create.mutateAsync({ name, params, rows }))}
+          onSubmit={async (name) => {
+            const local = localMentions(rows, mentions)
+            if (local) throw new Error(local)
+            props.onDataSet?.(await sets.create.mutateAsync({ name, params, rows }))
+          }}
         />
       )}
       {setDialog === 'pick' && (
@@ -573,63 +595,67 @@ function EditDataSetForm(props: { projectKey: string; start: DataSet; onSaved: (
   const [params, setParams] = useState(props.start.params)
   const [rows, setRows] = useState(props.start.rows)
   const others = props.start.used_in - 1
+  // A data set is for many cases: its rows mention the definitions of the project only.
+  const defs = useDefinitions(props.projectKey)
   return (
-    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent className="sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>Edit data set</DialogTitle>
-          <DialogDescription>
-            {others > 0
-              ? `${others} other ${others === 1 ? 'case uses' : 'cases use'} this data set. They change too. An open run keeps the rows that it started with.`
-              : 'Only this case uses the data set now.'}
-          </DialogDescription>
-        </DialogHeader>
-        <Field id="data-set-name" label="Name of the data set">
-          <Input id="data-set-name" value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <DataEditor
-          params={params}
-          rows={rows}
-          usedInSteps={params.map((p) => p.key)}
-          readOnly={false}
-          onChange={(p, r) => {
-            setParams(p)
-            setRows(r)
-          }}
-          addRequest={null}
-          onAddRequestDone={() => {}}
-        />
-        {save.isError && (
-          <p role="alert" className="text-[13px] text-red">
-            {errorText(save.error)}
-          </p>
-        )}
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={props.onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            disabled={name.trim() === '' || params.length === 0}
-            loading={save.isPending}
-            onClick={() =>
-              save.mutate(
-                { id: props.start.id, name, params, rows },
-                {
-                  onSuccess: (d) => {
-                    toast.success(`Saved the data set ${d.name}`)
-                    props.onSaved(d)
-                    props.onClose()
+    <MentionProvider options={mentionOptions([], defs.data)}>
+      <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Edit data set</DialogTitle>
+            <DialogDescription>
+              {others > 0
+                ? `${others} other ${others === 1 ? 'case uses' : 'cases use'} this data set. They change too. An open run keeps the rows that it started with.`
+                : 'Only this case uses the data set now.'}
+            </DialogDescription>
+          </DialogHeader>
+          <Field id="data-set-name" label="Name of the data set">
+            <Input id="data-set-name" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <DataEditor
+            params={params}
+            rows={rows}
+            usedInSteps={params.map((p) => p.key)}
+            readOnly={false}
+            onChange={(p, r) => {
+              setParams(p)
+              setRows(r)
+            }}
+            addRequest={null}
+            onAddRequestDone={() => {}}
+          />
+          {save.isError && (
+            <p role="alert" className="text-[13px] text-red">
+              {errorText(save.error)}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={props.onClose}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={name.trim() === '' || params.length === 0}
+              loading={save.isPending}
+              onClick={() =>
+                save.mutate(
+                  { id: props.start.id, name, params, rows },
+                  {
+                    onSuccess: (d) => {
+                      toast.success(`Saved the data set ${d.name}`)
+                      props.onSaved(d)
+                      props.onClose()
+                    },
                   },
-                },
-              )
-            }
-          >
-            Save data set
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+                )
+              }
+            >
+              Save data set
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </MentionProvider>
   )
 }
 

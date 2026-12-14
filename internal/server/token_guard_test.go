@@ -42,12 +42,16 @@ func secretProject(t *testing.T) (a *app, run api.Run, result int64) {
 	a.must(201, "POST", "/api/projects/CHK/data-sets", api.DataSetInput{Name: "Logins " + canary,
 		Params: []api.Param{{Key: "password", Type: api.ParamSecret}},
 		Rows:   []api.DataRow{{Values: map[string]string{"password": canary}}}}, nil)
+	// A definition of the project (ID 1) and one of the case, with the secret value in their text.
+	a.must(201, "POST", "/api/projects/CHK/definitions", api.DefinitionInput{Name: "Vault account", Text: "Password: " + canary}, nil)
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: &folder.ID, CaseContent: api.CaseContent{
 		Title: "Sign in with " + canary, Priority: "high", Tags: []string{"smoke"},
+		Definitions: []api.Definition{{Name: "Guest account", Text: "Uses " + canary + "."}},
 		Preconditions: []api.Precondition{{Text: "The tester knows " + canary + ".",
 			Steps: []api.Step{{Kind: api.StepInline, Action: "Read " + canary + " from the vault.", Expected: "It is " + canary + "."}}}},
 		Steps: []api.Step{
 			{Kind: api.StepInline, Action: "Enter " + canary + ".", Expected: "The page takes " + canary + "."},
+			{Kind: api.StepInline, Action: "Sign in with [[Vault account]] and [[Guest account]]."},
 			{Kind: api.StepShared, SharedNumber: ptr(1)}},
 		Params: []api.Param{{Key: "password", Type: api.ParamSecret}, {Key: "browser", Type: api.ParamText}},
 		Rows:   []api.DataRow{{Values: map[string]string{"password": canary, "browser": "Firefox"}}}}}, nil)

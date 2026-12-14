@@ -7,6 +7,7 @@ import { errorText } from '@/api/client'
 import {
   canManage,
   canWrite,
+  useDefinitions,
   useDeleteShared,
   useFolders,
   useMe,
@@ -21,6 +22,8 @@ import {
 } from '@/api/hooks'
 import type { Folder, SharedContent, SharedParam, SharedStep, SharedSummary, SharedVersion } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
+import { MentionProvider } from '@/components/Mentions'
+import { TextChips } from '@/components/Preconditions'
 import { Bar, SaveStatus, SkeletonCount, SkeletonLines, SkeletonList, SkeletonPage, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -29,6 +32,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ago, applyChange, caseId, folderPath, resultColor, resultName, showError, useLastChangeWins, useSaveState } from '@/lib/helpers'
+import { mentionOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 
 import { GrowText, IconButton, ImageView } from './case-editor/Steps'
@@ -157,6 +161,7 @@ function SharedForm(props: SharedFormProps) {
   const remove = useDeleteShared(key)
   const [search, setSearch] = useSearchParams()
   const [editing, setEditing] = useState(saved === null)
+  const projectDefs = useDefinitions(key, {}, canEdit)
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : props.startFolder)
   const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
   const start: SharedContent = saved ? { title: saved.title, owner_id: saved.owner_id, steps: saved.steps, params: saved.params } : blank
@@ -203,331 +208,334 @@ function SharedForm(props: SharedFormProps) {
   }
 
   return (
-    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-      <PageBar
-        crumbs={[
-          <Link key="c1" to="/">Projects</Link>,
-          <span key="c2">{props.projectName}</span>,
-          <Link key="c3" to={`/p/${key}/shared`}>Shared steps</Link>,
-          ...(folder ? [<Link key="c4" to={`/p/${key}/shared?folder=${folder.id}`}>{folder.name}</Link>] : []),
-          <b key="c5" className="font-semibold">{id}</b>,
-        ]}
-      >
-        {at >= 0 && (
-          <nav aria-label="Shared steps of this folder" className="flex items-center gap-1 text-[13px] text-muted-foreground">
-            <span className="mr-1 whitespace-nowrap">
-              {at + 1} of {near.length}
-            </span>
-            <Neighbor projectKey={key} number={near[at - 1]?.number ?? null} label="Previous shared step">
-              <ChevronLeft aria-hidden />
-            </Neighbor>
-            <Neighbor projectKey={key} number={near[at + 1]?.number ?? null} label="Next shared step">
-              <ChevronRight aria-hidden />
-            </Neighbor>
-          </nav>
-        )}
-        {saved && canEdit && !editing && (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              setEditing(true)
-              setTab('steps')
-            }}
-          >
-            Edit
-          </Button>
-        )}
-        {saved && canEdit && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="icon" aria-label="More actions" loading={menuBusy}>
-                <MoreHorizontal aria-hidden />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                disabled={menuBusy}
-                onSelect={() =>
-                  more.duplicate
-                    .mutateAsync(saved.number)
-                    .then((x) => {
-                      toast.success(`Made the copy ${key}-S${x.number}`)
-                      navigate(`/p/${key}/shared/${x.number}`)
-                    })
-                    .catch((err) => showError(err))
-                }
-              >
-                Duplicate
-              </DropdownMenuItem>
-              {props.canConvert && (
+    // A shared step is for many cases: its lines mention the definitions of the project only.
+    <MentionProvider options={canEdit ? mentionOptions([], projectDefs.data) : null}>
+      <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+        <PageBar
+          crumbs={[
+            <Link key="c1" to="/">Projects</Link>,
+            <span key="c2">{props.projectName}</span>,
+            <Link key="c3" to={`/p/${key}/shared`}>Shared steps</Link>,
+            ...(folder ? [<Link key="c4" to={`/p/${key}/shared?folder=${folder.id}`}>{folder.name}</Link>] : []),
+            <b key="c5" className="font-semibold">{id}</b>,
+          ]}
+        >
+          {at >= 0 && (
+            <nav aria-label="Shared steps of this folder" className="flex items-center gap-1 text-[13px] text-muted-foreground">
+              <span className="mr-1 whitespace-nowrap">
+                {at + 1} of {near.length}
+              </span>
+              <Neighbor projectKey={key} number={near[at - 1]?.number ?? null} label="Previous shared step">
+                <ChevronLeft aria-hidden />
+              </Neighbor>
+              <Neighbor projectKey={key} number={near[at + 1]?.number ?? null} label="Next shared step">
+                <ChevronRight aria-hidden />
+              </Neighbor>
+            </nav>
+          )}
+          {saved && canEdit && !editing && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setEditing(true)
+                setTab('steps')
+              }}
+            >
+              Edit
+            </Button>
+          )}
+          {saved && canEdit && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" size="icon" aria-label="More actions" loading={menuBusy}>
+                  <MoreHorizontal aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
                 <DropdownMenuItem
                   disabled={menuBusy}
-                  onSelect={() => {
-                    const n = saved.used_in
-                    if (
-                      !window.confirm(
-                        `Convert "${saved.title}" back to steps? ${n === 0 ? 'No case uses it.' : `${n} ${n === 1 ? 'case gets' : 'cases get'} the steps written out, as a new version.`} The shared step goes away.`,
-                      )
-                    )
-                      return
-                    more.inline
+                  onSelect={() =>
+                    more.duplicate
                       .mutateAsync(saved.number)
-                      .then((res) => {
-                        toast.success(`Wrote the steps out in ${res.cases} ${res.cases === 1 ? 'case' : 'cases'}`)
+                      .then((x) => {
+                        toast.success(`Made the copy ${key}-S${x.number}`)
+                        navigate(`/p/${key}/shared/${x.number}`)
+                      })
+                      .catch((err) => showError(err))
+                  }
+                >
+                  Duplicate
+                </DropdownMenuItem>
+                {props.canConvert && (
+                  <DropdownMenuItem
+                    disabled={menuBusy}
+                    onSelect={() => {
+                      const n = saved.used_in
+                      if (
+                        !window.confirm(
+                          `Convert "${saved.title}" back to steps? ${n === 0 ? 'No case uses it.' : `${n} ${n === 1 ? 'case gets' : 'cases get'} the steps written out, as a new version.`} The shared step goes away.`,
+                        )
+                      )
+                        return
+                      more.inline
+                        .mutateAsync(saved.number)
+                        .then((res) => {
+                          toast.success(`Wrote the steps out in ${res.cases} ${res.cases === 1 ? 'case' : 'cases'}`)
+                          navigate(`/p/${key}/shared`)
+                        })
+                        .catch((err) => showError(err))
+                    }}
+                  >
+                    Convert back to steps
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={menuBusy}
+                  onSelect={() => {
+                    if (!window.confirm(`Delete the shared step "${saved.title}"?`)) return
+                    // The promise is used, not the callbacks of mutate: when the list loads
+                    // again, this page goes away, and the callbacks of a part that is gone do not run.
+                    remove
+                      .mutateAsync(saved.number)
+                      .then(() => {
+                        toast.success('The shared step is deleted')
                         navigate(`/p/${key}/shared`)
                       })
                       .catch((err) => showError(err))
                   }}
                 >
-                  Convert back to steps
+                  Delete
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={menuBusy}
-                onSelect={() => {
-                  if (!window.confirm(`Delete the shared step "${saved.title}"?`)) return
-                  // The promise is used, not the callbacks of mutate: when the list loads
-                  // again, this page goes away, and the callbacks of a part that is gone do not run.
-                  remove
-                    .mutateAsync(saved.number)
-                    .then(() => {
-                      toast.success('The shared step is deleted')
-                      navigate(`/p/${key}/shared`)
-                    })
-                    .catch((err) => showError(err))
-                }}
-              >
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </PageBar>
-      {props.notice}
-
-      <article className="page-col flex flex-col gap-5 px-6 py-6 sm:px-8">
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded bg-muted px-2 py-0.5 font-mono text-ink-soft">{id}</span>
-            {saved && (
-              <>
-                <span className="rounded-full bg-blue-soft px-2 py-0.5 font-medium text-blue">
-                  Used in {saved.used_in} {saved.used_in === 1 ? 'case' : 'cases'}
-                </span>
-                <span className="rounded-full bg-muted px-2 py-0.5 font-medium text-ink-soft">Version {saved.version}</span>
-              </>
-            )}
-          </div>
-          {editing ? (
-            <input
-              aria-label="Title"
-              placeholder="Title of the shared step"
-              value={draft.title}
-              autoFocus={!saved}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              className="-mx-[9px] w-[calc(100%+18px)] rounded-lg border border-input bg-card px-2 py-0.5 font-display text-[26px] leading-tight font-semibold tracking-tight placeholder:text-muted-foreground/60 focus:border-ring focus:ring-3 focus:ring-ring/30 focus:outline-none"
-            />
-          ) : (
-            <h1 className="-mx-[9px] border border-transparent px-2 py-0.5 font-display text-[26px] leading-tight font-semibold tracking-tight">{saved?.title}</h1>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted-foreground">
-            <span>
-              Owner <strong className="font-semibold text-foreground">{saved?.owner?.name ?? 'No owner'}</strong>
-            </span>
-            {saved && (
-              <span>
-                Updated {ago(saved.updated_at)}
-                {summary && ` by ${summary.by_ai ? 'the AI' : (summary.updated_by?.name ?? 'a removed member')}`}
-              </span>
-            )}
-            {canEdit ? (
-              <label className="flex items-center gap-2">
-                Folder
-                <Select
-                  value={folderId === null ? 'none' : String(folderId)}
-                  onValueChange={(v) => {
-                    const next = v === 'none' ? null : Number(v)
-                    setFolderId(next)
-                    // A move is not a version of the shared step. It is saved at once. A failed move
-                    // puts the folder back, so the menu and the path show where the step is.
-                    // The message of a failed move shows next to the menu.
-                    if (saved)
-                      moveInOrder(next, more.move.mutateAsync({ number: saved.number, folder: next }), setFolderId)
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label="Folder" className="w-44 text-foreground">
-                    <SelectValue>{folderUnknown ? <Bar className="w-24" /> : undefined}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No folder</SelectItem>
-                    {folders.map((f) => (
-                      <SelectItem key={f.id} value={String(f.id)}>
-                        {folderPath(folders, f.id)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {saved && <SaveStatus state={moveStatus} />}
-                {more.move.isError && <span className="text-red">{errorText(more.move.error)}</span>}
-              </label>
-            ) : (
-              <span>
-                Folder <strong className="font-semibold text-foreground">{folderUnknown ? <SkeletonCount /> : (folder?.name ?? 'No folder')}</strong>
-              </span>
-            )}
-          </div>
-        </div>
+        </PageBar>
+        {props.notice}
 
-        <Tabs value={tab} onValueChange={setTab}>
-          {saved && (
-            <TabsList>
-              <TabsTrigger value="steps">Steps</TabsTrigger>
-              <TabsTrigger value="used">Used in · {saved.used_in}</TabsTrigger>
-              <TabsTrigger value="history">History · {saved.version}</TabsTrigger>
-            </TabsList>
-          )}
-
-          <TabsContent value="steps" className="flex flex-col gap-5 pt-4">
-            {editing ? (
-              <SharedParams draft={draft} onChange={(params) => setDraft({ ...draft, params })} />
-            ) : (
-              saved && saved.params.length > 0 && <ParamSummary params={saved.params} canEdit={canEdit} onEdit={() => setEditing(true)} />
-            )}
-
-            <div className="overflow-hidden rounded-xl border">
-              <div className={cn('hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5', editing ? 'grid-cols-[44px_1fr_1fr_76px]' : 'grid-cols-[44px_1fr_1fr_44px]')}>
-                <span>#</span>
-                <span>Action</span>
-                <span>Expected result</span>
-                <span />
-              </div>
-              {(editing ? draft.steps : (saved?.steps ?? [])).map((st, i) =>
-                editing ? (
-                  <div
-                    key={i}
-                    role="group"
-                    aria-label={`Step ${i + 1}`}
-                    {...img.dropProps(i)}
-                    className={cn(
-                      'grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[44px_1fr_1fr_76px]',
-                      img.dropAt === i && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
-                    )}
-                  >
-                    <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
-                    <div className="p-1.5">
-                      <GrowText aria-label={`Step ${i + 1} action`} placeholder="What to do" value={st.action} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { action: e.target.value })} />
-                    </div>
-                    <div className="col-start-2 p-1.5 sm:col-start-auto">
-                      <GrowText aria-label={`Step ${i + 1} expected result`} placeholder="What must happen" value={st.expected} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { expected: e.target.value })} />
-                    </div>
-                    <div className="col-start-2 flex justify-end gap-0.5 p-2 text-muted-foreground sm:col-start-auto">
-                      <StepImageTool
-                        n={i + 1}
-                        image={st.image}
-                        uploading={!!img.uploading[i]}
-                        onAdd={() => img.pick(i)}
-                        onOpen={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image, step: i })}
-                      />
-                      <IconButton
-                        label={`Delete step ${i + 1}`}
-                        disabled={draft.steps.length === 1 || img.anyUploading}
-                        onClick={() => {
-                          img.clearProblems()
-                          setDraft({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })
-                        }}
-                      >
-                        <Trash2 />
-                      </IconButton>
-                    </div>
-                    <StepNote n={i + 1} drop={img.dropAt === i} replace={!!st.image} problem={img.problems[i]} />
-                  </div>
-                ) : (
-                  <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft text-sm last:border-b-0 sm:grid-cols-[44px_1fr_1fr_44px] [&>span]:px-3 [&>span]:py-3">
-                    <span className="text-[13px] text-muted-foreground">{i + 1}</span>
-                    <span className="whitespace-pre-wrap">
-                      <WithParams text={st.action} />
-                    </span>
-                    <span className="col-start-2 whitespace-pre-wrap text-ink-soft sm:col-start-auto">
-                      <WithParams text={st.expected} />
-                    </span>
-                    {st.image && (
-                      <div className="col-start-2 flex justify-end p-2 sm:col-start-auto">
-                        <OpenImageButton label={`Open the screenshot of step ${i + 1}`} onClick={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image })} />
-                      </div>
-                    )}
-                  </div>
-                ),
-              )}
-              {editing && (
-                <div className="flex flex-wrap items-center gap-2 border-t border-line-soft p-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { action: '', expected: '', image: null }] })}>
-                    + Add step
-                  </Button>
-                  <span className="ml-auto pr-2 text-xs text-muted-foreground">
-                    Write <span className="font-mono">{'{name}'}</span> in a step. Each case fills it from its own test data. Paste or drop a picture on a step to add its screenshot.
+        <article className="page-col flex flex-col gap-5 px-6 py-6 sm:px-8">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded bg-muted px-2 py-0.5 font-mono text-ink-soft">{id}</span>
+              {saved && (
+                <>
+                  <span className="rounded-full bg-blue-soft px-2 py-0.5 font-medium text-blue">
+                    Used in {saved.used_in} {saved.used_in === 1 ? 'case' : 'cases'}
                   </span>
-                </div>
+                  <span className="rounded-full bg-muted px-2 py-0.5 font-medium text-ink-soft">Version {saved.version}</span>
+                </>
               )}
             </div>
-
-            <input {...img.inputProps} />
-            {img.viewing && <ImageView projectKey={key} viewing={img.viewing} readOnly={!editing} img={img} />}
-            {save.error && (
-              <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
-                {errorText(save.error)}
-              </p>
+            {editing ? (
+              <input
+                aria-label="Title"
+                placeholder="Title of the shared step"
+                value={draft.title}
+                autoFocus={!saved}
+                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                className="-mx-[9px] w-[calc(100%+18px)] rounded-lg border border-input bg-card px-2 py-0.5 font-display text-[26px] leading-tight font-semibold tracking-tight placeholder:text-muted-foreground/60 focus:border-ring focus:ring-3 focus:ring-ring/30 focus:outline-none"
+              />
+            ) : (
+              <h1 className="-mx-[9px] border border-transparent px-2 py-0.5 font-display text-[26px] leading-tight font-semibold tracking-tight">{saved?.title}</h1>
             )}
-
-            {editing && (
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/30 bg-amber-soft px-4 py-3 text-[13px]">
-                <Info className="size-4 shrink-0 text-amber" aria-hidden />
-                <span className="min-w-0 flex-[1_1_300px]">
-                  {!saved ? (
-                    'A new shared step is in no case yet. Insert it into a case from the steps of the case.'
-                  ) : saved.used_in === 0 ? (
-                    'No case uses this shared step yet.'
-                  ) : (
-                    <>
-                      Saving updates{' '}
-                      <strong className="font-semibold">
-                        {saved.used_in} {saved.used_in === 1 ? 'case' : 'cases'}
-                      </strong>
-                      . Runs that are already open keep version {saved.version} until they close.
-                    </>
-                  )}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted-foreground">
+              <span>
+                Owner <strong className="font-semibold text-foreground">{saved?.owner?.name ?? 'No owner'}</strong>
+              </span>
+              {saved && (
+                <span>
+                  Updated {ago(saved.updated_at)}
+                  {summary && ` by ${summary.by_ai ? 'the AI' : (summary.updated_by?.name ?? 'a removed member')}`}
                 </span>
-                {saved && saved.used_in > 0 && (
-                  <button type="button" className="font-medium text-blue hover:underline" onClick={() => setTab('used')}>
-                    See cases
-                  </button>
-                )}
-                <Button type="button" variant="outline" size="sm" disabled={img.anyUploading} onClick={cancel}>
-                  Cancel
-                </Button>
-                {img.anyUploading && <span className="text-muted-foreground">Wait for the screenshot to upload.</span>}
-                <Button type="submit" size="sm" loading={save.isPending} disabled={img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
-                  {saved ? `Save as version ${saved.version + 1}` : 'Create shared step'}
-                </Button>
-              </div>
-            )}
-          </TabsContent>
+              )}
+              {canEdit ? (
+                <label className="flex items-center gap-2">
+                  Folder
+                  <Select
+                    value={folderId === null ? 'none' : String(folderId)}
+                    onValueChange={(v) => {
+                      const next = v === 'none' ? null : Number(v)
+                      setFolderId(next)
+                      // A move is not a version of the shared step. It is saved at once. A failed move
+                      // puts the folder back, so the menu and the path show where the step is.
+                      // The message of a failed move shows next to the menu.
+                      if (saved)
+                        moveInOrder(next, more.move.mutateAsync({ number: saved.number, folder: next }), setFolderId)
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label="Folder" className="w-44 text-foreground">
+                      <SelectValue>{folderUnknown ? <Bar className="w-24" /> : undefined}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">No folder</SelectItem>
+                      {folders.map((f) => (
+                        <SelectItem key={f.id} value={String(f.id)}>
+                          {folderPath(folders, f.id)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {saved && <SaveStatus state={moveStatus} />}
+                  {more.move.isError && <span className="text-red">{errorText(more.move.error)}</span>}
+                </label>
+              ) : (
+                <span>
+                  Folder <strong className="font-semibold text-foreground">{folderUnknown ? <SkeletonCount /> : (folder?.name ?? 'No folder')}</strong>
+                </span>
+              )}
+            </div>
+          </div>
 
-          {saved && (
-            <TabsContent value="used" className="pt-4">
-              <UsedIn projectKey={key} projectName={props.projectName} shared={saved} />
+          <Tabs value={tab} onValueChange={setTab}>
+            {saved && (
+              <TabsList>
+                <TabsTrigger value="steps">Steps</TabsTrigger>
+                <TabsTrigger value="used">Used in · {saved.used_in}</TabsTrigger>
+                <TabsTrigger value="history">History · {saved.version}</TabsTrigger>
+              </TabsList>
+            )}
+
+            <TabsContent value="steps" className="flex flex-col gap-5 pt-4">
+              {editing ? (
+                <SharedParams draft={draft} onChange={(params) => setDraft({ ...draft, params })} />
+              ) : (
+                saved && saved.params.length > 0 && <ParamSummary params={saved.params} canEdit={canEdit} onEdit={() => setEditing(true)} />
+              )}
+
+              <div className="overflow-hidden rounded-xl border">
+                <div className={cn('hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5', editing ? 'grid-cols-[44px_1fr_1fr_76px]' : 'grid-cols-[44px_1fr_1fr_44px]')}>
+                  <span>#</span>
+                  <span>Action</span>
+                  <span>Expected result</span>
+                  <span />
+                </div>
+                {(editing ? draft.steps : (saved?.steps ?? [])).map((st, i) =>
+                  editing ? (
+                    <div
+                      key={i}
+                      role="group"
+                      aria-label={`Step ${i + 1}`}
+                      {...img.dropProps(i)}
+                      className={cn(
+                        'grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[44px_1fr_1fr_76px]',
+                        img.dropAt === i && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
+                      )}
+                    >
+                      <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
+                      <div className="p-1.5">
+                        <GrowText aria-label={`Step ${i + 1} action`} placeholder="What to do" value={st.action} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { action: e.target.value })} />
+                      </div>
+                      <div className="col-start-2 p-1.5 sm:col-start-auto">
+                        <GrowText aria-label={`Step ${i + 1} expected result`} placeholder="What must happen" value={st.expected} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { expected: e.target.value })} />
+                      </div>
+                      <div className="col-start-2 flex justify-end gap-0.5 p-2 text-muted-foreground sm:col-start-auto">
+                        <StepImageTool
+                          n={i + 1}
+                          image={st.image}
+                          uploading={!!img.uploading[i]}
+                          onAdd={() => img.pick(i)}
+                          onOpen={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image, step: i })}
+                        />
+                        <IconButton
+                          label={`Delete step ${i + 1}`}
+                          disabled={draft.steps.length === 1 || img.anyUploading}
+                          onClick={() => {
+                            img.clearProblems()
+                            setDraft({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })
+                          }}
+                        >
+                          <Trash2 />
+                        </IconButton>
+                      </div>
+                      <StepNote n={i + 1} drop={img.dropAt === i} replace={!!st.image} problem={img.problems[i]} />
+                    </div>
+                  ) : (
+                    <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft text-sm last:border-b-0 sm:grid-cols-[44px_1fr_1fr_44px] [&>span]:px-3 [&>span]:py-3">
+                      <span className="text-[13px] text-muted-foreground">{i + 1}</span>
+                      <span className="whitespace-pre-wrap">
+                        <TextChips text={st.action} />
+                      </span>
+                      <span className="col-start-2 whitespace-pre-wrap text-ink-soft sm:col-start-auto">
+                        <TextChips text={st.expected} />
+                      </span>
+                      {st.image && (
+                        <div className="col-start-2 flex justify-end p-2 sm:col-start-auto">
+                          <OpenImageButton label={`Open the screenshot of step ${i + 1}`} onClick={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image })} />
+                        </div>
+                      )}
+                    </div>
+                  ),
+                )}
+                {editing && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-line-soft p-2">
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { action: '', expected: '', image: null }] })}>
+                      + Add step
+                    </Button>
+                    <span className="ml-auto pr-2 text-xs text-muted-foreground">
+                      Write <span className="font-mono">{'{name}'}</span> in a step. Each case fills it from its own test data. Paste or drop a picture on a step to add its screenshot.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <input {...img.inputProps} />
+              {img.viewing && <ImageView projectKey={key} viewing={img.viewing} readOnly={!editing} img={img} />}
+              {save.error && (
+                <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
+                  {errorText(save.error)}
+                </p>
+              )}
+
+              {editing && (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/30 bg-amber-soft px-4 py-3 text-[13px]">
+                  <Info className="size-4 shrink-0 text-amber" aria-hidden />
+                  <span className="min-w-0 flex-[1_1_300px]">
+                    {!saved ? (
+                      'A new shared step is in no case yet. Insert it into a case from the steps of the case.'
+                    ) : saved.used_in === 0 ? (
+                      'No case uses this shared step yet.'
+                    ) : (
+                      <>
+                        Saving updates{' '}
+                        <strong className="font-semibold">
+                          {saved.used_in} {saved.used_in === 1 ? 'case' : 'cases'}
+                        </strong>
+                        . Runs that are already open keep version {saved.version} until they close.
+                      </>
+                    )}
+                  </span>
+                  {saved && saved.used_in > 0 && (
+                    <button type="button" className="font-medium text-blue hover:underline" onClick={() => setTab('used')}>
+                      See cases
+                    </button>
+                  )}
+                  <Button type="button" variant="outline" size="sm" disabled={img.anyUploading} onClick={cancel}>
+                    Cancel
+                  </Button>
+                  {img.anyUploading && <span className="text-muted-foreground">Wait for the screenshot to upload.</span>}
+                  <Button type="submit" size="sm" loading={save.isPending} disabled={img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
+                    {saved ? `Save as version ${saved.version + 1}` : 'Create shared step'}
+                  </Button>
+                </div>
+              )}
             </TabsContent>
-          )}
-          {saved && (
-            <TabsContent value="history" className="pt-4">
-              <SharedHistory projectKey={key} shared={saved} canRestore={canEdit} />
-            </TabsContent>
-          )}
-        </Tabs>
-      </article>
-    </form>
+
+            {saved && (
+              <TabsContent value="used" className="pt-4">
+                <UsedIn projectKey={key} projectName={props.projectName} shared={saved} />
+              </TabsContent>
+            )}
+            {saved && (
+              <TabsContent value="history" className="pt-4">
+                <SharedHistory projectKey={key} shared={saved} canRestore={canEdit} />
+              </TabsContent>
+            )}
+          </Tabs>
+        </article>
+      </form>
+    </MentionProvider>
   )
 }
 
@@ -546,19 +554,6 @@ function Neighbor(props: { projectKey: string; number: number | null; label: str
         {props.children}
       </Link>
     </Button>
-  )
-}
-
-/** A text with each {name} in the font of code. */
-function WithParams({ text }: { text: string }) {
-  return text.split(/(\{[a-z][a-z0-9_]*\})/g).map((part, i) =>
-    i % 2 === 1 ? (
-      <span key={i} className="rounded bg-green-soft px-1.5 py-px font-mono text-xs text-green">
-        {part}
-      </span>
-    ) : (
-      part
-    ),
   )
 }
 

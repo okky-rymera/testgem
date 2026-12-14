@@ -1064,6 +1064,7 @@ func TestNormCodeStep(t *testing.T) {
 		"Type ${ email } in the field":    "type {email} in the field",
 		"Type {email} in the field":       "type {email} in the field",
 		"  Click   Save!  ":               "click save",
+		"Find [[Simple product]].":        "find simple product",
 	} {
 		if got := normCodeStep(a); got != b {
 			t.Errorf("normCodeStep(%q) = %q, want %q", a, got, b)
@@ -1755,5 +1756,100 @@ func TestCleanTags(t *testing.T) {
 	got := cleanTags([]string{" Smoke ", "smoke", "UI test", "--", "a/b", ""})
 	if want := []string{"smoke", "ui-test", "a-b"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("cleanTags = %v, want %v", got, want)
+	}
+}
+
+func TestDefinitionNames(t *testing.T) {
+	if defKey("  Simple   PRODUCT ") != "simple product" {
+		t.Errorf("defKey: %q", defKey("  Simple   PRODUCT "))
+	}
+	for in, want := range map[string]string{" Simple  product ": "Simple product", "Variable – all wholesale": "Variable – all wholesale"} {
+		if got, err := cleanDefName(in); err != nil || got != want {
+			t.Errorf("cleanDefName(%q) = %q, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "  ", "A [box]", "a]", strings.Repeat("x", 121)} {
+		if _, err := cleanDefName(bad); err == nil {
+			t.Errorf("cleanDefName(%q) must fail", bad)
+		}
+	}
+	if got, _ := cleanDefText("\r\nType: simple  \r\n  Price: $10\n\n"); got != "Type: simple\n  Price: $10" {
+		t.Errorf("cleanDefText: %q", got)
+	}
+	if folderKey("CHK", 12) != "CHK-F12" {
+		t.Errorf("folderKey: %q", folderKey("CHK", 12))
+	}
+}
+
+func TestRenameMention(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"Find [[Simple product]].", "Find [[Plain item]]."},
+		{"[[simple  PRODUCT]] and [[Simple product]]", "[[Plain item]] and [[Plain item]]"},
+		{"[[Simple products]] [[Other]] [Simple product]", "[[Simple products]] [[Other]] [Simple product]"},
+		{"No mention", "No mention"},
+		// A mention of a key of the JSON keeps its path, as it is written.
+		{"[[simple product.Price]] and [[Simple product.items.0.sku]]", "[[Plain item.Price]] and [[Plain item.items.0.sku]]"},
+		// "Simple product.note" is the name of another definition that the text mentions: it stays.
+		{"[[Simple product.note]] [[Simple product.title]]", "[[Simple product.note]] [[Plain item.title]]"},
+		// "Simple product.note.x" is the key x of that other definition: it stays too.
+		{"[[Simple product.note.x]]", "[[Simple product.note.x]]"},
+	} {
+		if got := renameMention(c.in, "Simple product", "Plain item", map[string]bool{"simple product.note": true}); got != c.want {
+			t.Errorf("renameMention(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestSplitMention(t *testing.T) {
+	names := map[string]bool{"order": true, "v2.0 plan": true, "order.total": true, "a.b": true, "a": true}
+	has := func(n string) bool { return names[defKey(n)] }
+	for _, c := range []struct{ in, name, path string }{
+		{"Order", "Order", ""},
+		{"Order.items.0.price", "Order", ".items.0.price"},
+		{"order.Total", "order.Total", ""}, // a whole name wins over a path
+		{"Order.totals", "Order", ".totals"},
+		{"v2.0 plan", "v2.0 plan", ""},
+		{"v2.0 plan.x", "v2.0 plan", ".x"},
+		{"a.b.c", "a.b", ".c"}, // the longest name
+		{"v2.x", "", ""},
+		{".x", "", ""},
+	} {
+		name, path, ok := splitMention(c.in, has)
+		if name != c.name || path != c.path || ok != (c.name != "") {
+			t.Errorf("splitMention(%q) = %q %q %v, want %q %q", c.in, name, path, ok, c.name, c.path)
+		}
+	}
+}
+
+func TestMentionScope(t *testing.T) {
+	m := newScope()
+	m.add(3, "Simple product") // a case definition: the nearest
+	m.add(1, "Simple product") // the project
+	m.add(2, "Other")
+	m.addOld(2, "Former")
+	ids := map[int64]bool{}
+	text := "[[simple product]], [[Former]], [[Unknown]]"
+	m.link(&text, ids)
+	if text != "[[Simple product]], [[Other]], [[Unknown]]" || !ids[3] || !ids[2] || ids[1] || len(ids) != 2 {
+		t.Errorf("link: %q %v", text, ids)
+	}
+	// A current name with a key comes before a former name: "Other.x" was the name of definition 4.
+	m.add(4, "Renamed")
+	m.addOld(4, "Other.x")
+	ids = map[int64]bool{}
+	text = "[[other.x]] [[Former.y]]"
+	m.link(&text, ids)
+	if text != "[[Other.x]] [[Other.y]]" || !ids[2] || ids[4] {
+		t.Errorf("link with keys: %q %v", text, ids)
+	}
+}
+
+func TestFolderIDOf(t *testing.T) {
+	p := api.Project{Key: "CHK", OldKeys: []string{"WAS"}}
+	for in, want := range map[string]int64{"CHK-F12": 12, "chk-f12": 12, "F7": 7, " f7 ": 7, "F": 0, "CHK-12": 0, "Fun": 0, "WAS-F3": 3, "was-f3": 3, "OTHER-F3": 0, "F0": 0} {
+		got, ok := folderIDOf(in, p)
+		if got != want || ok != (want > 0) {
+			t.Errorf("folderIDOf(%q) = %d %v, want %d", in, got, ok, want)
+		}
 	}
 }

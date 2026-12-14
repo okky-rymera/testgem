@@ -1,0 +1,95 @@
+# Decisions: definitions and mentions
+
+## The problem (2026-12-14)
+
+The case WWP-TC246 on the live install used short names such as "Variable R" and "Product N". Their meaning was only in the preconditions, so a tester had to read the preconditions again for each step. A full name, such as "Variable product with only 1 variation that has a wholesale price", made each step long. The owner also saw that the case put all checks into the expected results of one step. With good test data, each check is a step, and the data columns are short names (Product, Price range state, Wholesale price range state).
+
+## Owner decisions of 2026-12-14
+
+- A definition is a name with a text, for example "Variable product, all wholesale" with its variations and prices. It is an object that the tests need.
+- A definition belongs to the project, to a folder of cases, or to one case. "Global" means the project, not the install.
+- A step mentions a definition, with autocomplete. The syntax is `[[name]]` (recommended by Claude, accepted by the owner).
+- The names are unique in each place. A deeper place takes the place of a higher one with the same name: the case, then the folder, then the project.
+- In a run, a mention is a link. A hover or a click shows the definition.
+- In a run, the name of a folder or case definition has its place after it, so that two definitions with one name stay apart. The owner gave the example "Simple product - F-123" and "Simple product - TC-123". The built form is "Simple product – CHK-F123" and "Simple product – CHK-TC123", with the full IDs.
+- A folder has an ID, `KEY-Fn` (n is the ID of the folder in the database). The folder screen shows it, as the case editor shows the ID of a case.
+- A mention is linked to the definition, not only to the name. A rename changes each mention.
+- The MCP tools know the definitions.
+- Accepted suggestions of Claude: the name "Definitions", the list "Definitions" of the row at the top of a run, a history of each definition (as the history of a folder), no delete while a text mentions the definition, and a run copies the definitions when it starts.
+- Later, not built: an automation can make the objects that a case mentions before the test runs.
+
+## Build decisions (the owner has not reviewed these)
+
+Data (migration 0037, in both folders):
+
+- `definitions`: the project, a folder (`folder_id`) or a case (`case_id`), the name, the text (`body`), and who changed it and when. A unique index on the lower-case name in the project and in each folder. A case keeps its names unique in its save. The save of a project or folder definition also compares the names as a mention does (`defNameUsed`), because SQLite makes only the letters A to Z small in the index: without it, "Über Konto" and "über Konto" both went in (code review, 2026-12-14).
+- `case_version_defs`: the definitions of each version of a case (ID, name and text, in their order). A case definition is part of the case: "Save case" saves it and makes a version, as with the preconditions.
+- `definition_mentions`: which definition each text owner mentions. An owner is a version of a case, a folder (its preconditions and setup steps), a version of a shared step, or a data set.
+- `definition_changes`: the history of a project or folder definition (name and text after each save).
+
+Mentions:
+
+- The text keeps the name: `[[Simple product]]`. The link table holds the IDs. Reason: the text stays readable in the API, in the MCP tools, in the AI prompts and in a backup. An ID in the text would need a rewrite on each read.
+- At a save, testgem links each mention: first the own definitions of the case, then the folders (the nearest first), then the project. A former name of a definition (from its history) still finds it, and the save writes the current name. An unknown name stays as text, with no link.
+- A rename of a project or folder definition writes the new name in each linked text: the steps, setup steps, preconditions and rows of each version of a case (also old versions), the preconditions and setup steps of the folders, each version of a shared step, and the rows of the data sets. It makes no new version. A changed current case gets the code compare again and a stale embedding.
+- A new definition of a folder (or a rename to a name) takes the links of a farther definition with that name at once, in the current versions of the cases of the folder and the folders inside it, and in those folders (`takeOverMentions`). Reason: the owner rule "the deeper level overrides". Old versions keep their links.
+- Other links stay until their text is saved again: a mention of a name with no definition yet, and a case that moves to another folder (it keeps the link to a definition of the old folder until its next save).
+- A rename is refused when a current text that mentions the definition would find another, nearer definition with the new name (`renameCollision`). Reason: the owner asked that a rename keeps each mention on its definition.
+- A shared step and a data set are for many cases. They link to definitions of the project only.
+- The default value of a parameter of a shared step can mention a definition, as a line can: the save links it, a rename changes it, and a run gives it the run name. Before, a run showed it in amber (code review, 2026-12-14).
+- "Make reusable" of the test data of a case refuses rows that mention a definition of the case or of a folder, and names them: the data set would link them to no definition, or to a project definition with the same name (code review, 2026-12-14). Its test found an older bug: the form of the name dialog is inside the form of the case, so "Make data set" also saved a case with changes, and the answer of that save put back the case without the data set. The name dialog now stops its submit, as the other dialogs of the case editor do.
+- A case save that has two definitions with one ID makes the second one a new definition. Before, both wrote the same row, and one text was lost. Only an API client can send this (code review, 2026-12-14).
+- The text of a definition is plain text. It can hold no mentions.
+- The editor of a case renames the mentions of the draft when a definition of the case gets a new name (as with a parameter).
+- The compare of test code with the case steps ignores the brackets of a mention (`compareRule` 3).
+
+Runs:
+
+- When a run adds a case, it reads the links of the case version, its shared steps, the folders of its preconditions and its data set. Each mention gets the name of the run ("Simple product – CHK-F12"), and the definitions go into the copy of the case (`definitions` of the run item). A later change to a definition does not change an open run.
+- The run page shows a mention as a button. A click opens the definition; the pointer on it for 0.3 s opens it too, and it closes when the pointer leaves. Esc closes it. The part "Definitions" above the steps lists each definition of the row, with a short text in full and a long text behind "Show details".
+- A mention that the run cannot find shows in amber.
+
+Rights:
+
+- A tester can make and change definitions of the project and of folders, as with shared steps. Only a lead or an admin can delete a definition of the project. A tester can delete a definition of a folder.
+- A delete is refused while a text mentions the definition. The message names the places.
+- The delete of a folder takes its definitions (and the ones of the folders inside it) with it. It is refused while a case, a shared step or a data set mentions one of them (`folderDefsInUse`). Before this check, the database cascade removed them with no question.
+
+API and MCP:
+
+- Routes: `GET/POST /api/projects/{key}/definitions` (`?folder=`, `?case=` or `?all=true`), `GET/PUT/DELETE /api/projects/{key}/definitions/{id}`. MCP tools: `list_definitions`, `get_definition`, `create_definition`, `save_definition`, `delete_definition`. The MCP instructions explain the levels and the `[[name]]` syntax. `get_case` and `save_case` carry the definitions of a case; no `definitions` in a save keeps them.
+- Over an API token, the secret values in a definition text are hidden, as in other text.
+- The backup of a project holds the definitions of the project and of the folders. The definitions of a case are in its versions.
+- A bug report from a run (the draft, and the GitHub issue) has the mentions as plain names, and a part "Definitions" with the text of each definition that the row mentions. A reader of the issue sees no run.
+- "Convert back to steps" of a shared step writes the lines into the cases. Their mentions then link as a save of the case links them (the case first).
+- The case editor and a folder list the definitions by name only, with the place tag for a definition of another place. A click opens the text (owner, 2026-12-14).
+- The placeholder of the dialog is a general example ("Admin user"), not a shop product (owner, 2026-12-14).
+- A step field that is not in use shows each `[[name]]` in the colours of the run, with the same letters and brackets (owner: "keep the text the same with [[]], make sure there's no jump"). How: a copy of the text with the colours lies in the same grid cell as the field, with the padding, border and font of the field; the text of the field is clear. With the focus, the copy goes away and the field shows its own text. No rich text editor: it would change each step field and add a package.
+- In a field that is not in use, the pointer on a mention for 0.3 s shows its definition in a card below it (as in a run); the card does not take the focus, stays while the pointer is on the name or the card, and closes with Esc. A click on the plain text starts the edit where it was clicked. A click on a mention starts the edit with the cursor in the name and opens the list, with that definition first (owner, 2026-12-14).
+- When the cursor is in a whole mention, a pick from the list takes the place of the whole mention. Before, a click in `[[Order payload]]` opened the list for `[[Order pay` only, and a pick left `load]]` behind (bug that the owner found). The list opens for a whole mention on a click or on typing in it, not when the arrow keys move the cursor into it (Enter must still add a line there). Esc closes it until the cursor goes to another mention.
+- Details that parse as a JSON object or list show as a tree, in each place that shows details (the run popup, the run list, the definition page, the read dialog). There is no type field: testgem looks at the text (owner, 2026-12-14). The tree shows the top keys; each object and list inside opens on its own; "Open all" and "Close all". The dialog says when the text is JSON, and says when it starts as JSON but does not parse (after the field is left). The `[[` list shows "JSON · " and the top keys in place of the first line.
+- A mention can point to one value of JSON details: `[[Order.total]]`, `[[Order.items.0.price]]` (owner asked, 2026-12-14). Build decisions:
+  - A dot separates the keys. A list item has its number from 0. There is no `items[0]` form: a mention can hold no `[` or `]`. A key with a dot in it cannot be reached.
+  - A mention finds the whole text as a name first, then the longest name before a dot (`splitMention` on the server, `findMention` on the screens). So a name with a dot ("v2.0 plan") still finds its definition. A new definition named `Order.total` takes the mention `[[Order.total]]` at the next save of the text, as with any new name. The current names come first; a former name (with or without keys) finds a definition only when no current name does.
+  - The keys stay as they are written. JSON keys are case-sensitive, so `[[Order.Total]]` does not find `total`. The name gets the letters of the definition, as before.
+  - The link is to the definition. testgem does not check the keys at a save: the details can change later. A key that the details do not have is a display state: amber in the field and in the run, and the card says "“Order” has no key “x”." with the whole definition below it.
+  - A rename keeps the keys: `[[Old.total]]` becomes `[[New.total]]`. The rename finds the definition of each mention with the same rule, with the names of the other definitions that the text mentions: when the text also mentions a definition "Old.note", `[[Old.note]]` and `[[Old.note.x]]` stay. The case editor does the same for a definition of the case.
+  - A run copies the mention with the run name and the keys (`[[Order – CHK-F3.total]]`). The run shows "Order – CHK-F3 › total", and its popup shows the value: a text or a number as it is, an object or a list as a tree. The list "Definitions" above the steps shows the whole definition one time.
+  - The step text of a run shows the name and the key, not the value (owner, 2026-12-14). The value in place of the mention (for a text or a number; the name for an object or a list) was built and then taken out by the owner: "show only the name for now".
+  - In a field, a dot after the name of a JSON definition lists the keys at that place, each on one line with its value (`{3 keys}`, `[2 items]` for an object or a list), then the definition names that match. Up to 50 keys; the list scrolls. A pick inserts the whole path. A click on a mention of a key lists the keys with that key first. A dot after a text, a number or details that are not JSON says that it has no keys.
+  - The model and the MCP tools are told about the form.
+- The read dialog of a definition has a height limit (60 % of the screen, 520 px at most) and scrolls inside. Before, a long text pushed the Close button off the screen.
+- Not changed: the AI inbox, the case history and the shared step picker show the `[[name]]` text as it is. The read views of preconditions and of a shared step show a mention as a small tag.
+
+AI:
+
+- The model gets the definitions that a case can mention (at most 40, each text cut to 200 characters) with the preconditions, in each task that sends a case (steps, rows, acceptance criteria, case review, automation rating), and in the drafts of new cases into a folder. A rule of the prompt says it can mention one with `[[its exact name]]` and must not make one up.
+
+Screens:
+
+- A page "Definitions" in the project menu, below "Shared steps": a list at the left with a search and a tag for the place, and the open definition at the right with its text, "Used in" and "History".
+- A folder of cases shows its ID above its name, its own definitions below its preconditions, and the definitions of the folders above and of the project in one closed line.
+- A case has the part "Definitions" below its preconditions, with the same parts. A mention with no definition gives an amber note with "Create definition".
+- Typing `[[` in a step, a precondition or a data value opens a list of the definitions that the text can use, with a tag for the place. It uses the pattern of a combobox (the focus stays in the field, `aria-activedescendant`).
+- The quick search and the search page find a folder by its ID (`CHK-F12` or `F12`).
+- The folders of shared steps show no ID: no text mentions them.

@@ -111,10 +111,17 @@ func (s *Server) createDataSet(w http.ResponseWriter, r *http.Request) {
 		if err := cleanDataSet(ctx, tx, p.ID, &in); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `insert into data_sets (project_id, name, params, rows, created_by) values ($1, $2, $3, $4, $5) returning id`,
+		ids, err := linkDataSetRows(ctx, tx, p.ID, in.Rows)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `insert into data_sets (project_id, name, params, rows, created_by) values ($1, $2, $3, $4, $5) returning id`,
 			p.ID, in.Name, in.Params, in.Rows, currentUser(r).ID).Scan(&id)
 		if err != nil {
 			return nameTaken(err)
+		}
+		if err := saveMentions(ctx, tx, ownerDataSet, id, ids); err != nil {
+			return err
 		}
 		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf("Made the data set %q", in.Name))
 		return nil
@@ -165,9 +172,16 @@ func (s *Server) saveDataSet(w http.ResponseWriter, r *http.Request) {
 		if err := cleanDataSet(ctx, tx, p.ID, &in); err != nil {
 			return err
 		}
+		ids, err := linkDataSetRows(ctx, tx, p.ID, in.Rows)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `update data_sets set name = $3, params = $4, rows = $5, updated_at = now() where project_id = $1 and id = $2`,
 			p.ID, id, in.Name, in.Params, in.Rows); err != nil {
 			return nameTaken(err)
+		}
+		if err := saveMentions(ctx, tx, ownerDataSet, id, ids); err != nil {
+			return err
 		}
 		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf("Changed the data set %q", in.Name))
 		return nil

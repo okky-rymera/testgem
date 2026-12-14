@@ -66,8 +66,22 @@ func cleanShared(ctx context.Context, q querier, projectID int64, c *api.SharedC
 }
 
 func insertSharedVersion(ctx context.Context, tx pgx.Tx, id int64, version int, c api.SharedContent, m versionMeta) error {
+	// A shared step is for the whole project: its lines mention the
+	// definitions of the project.
+	var projectID int64
+	if err := tx.QueryRow(ctx, `select project_id from shared_steps where id = $1`, id).Scan(&projectID); err != nil {
+		return err
+	}
+	scope, err := projectScope(ctx, tx, projectID)
+	if err != nil {
+		return err
+	}
+	ids := map[int64]bool{}
+	c.Steps, c.Params = slices.Clone(c.Steps), slices.Clone(c.Params)
+	scope.linkLines(c.Steps, ids)
+	scope.linkDefaults(c.Params, ids)
 	var vid int64
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		insert into shared_step_versions (shared_step_id, version, title, owner_id, steps, params,
 			author_kind, author_id, source, acceptance, accepted_by, summary, why)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
@@ -77,6 +91,9 @@ func insertSharedVersion(ctx context.Context, tx pgx.Tx, id int64, version int, 
 		return err
 	}
 	if _, err = tx.Exec(ctx, `update shared_steps set current_version_id = $2 where id = $1`, id, vid); err != nil {
+		return err
+	}
+	if err := saveMentions(ctx, tx, ownerShared, vid, ids); err != nil {
 		return err
 	}
 	if err := markImagesUsed(ctx, tx, linesImageIDs(c.Steps)); err != nil {

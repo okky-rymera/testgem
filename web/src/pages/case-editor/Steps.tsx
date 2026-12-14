@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { errorText } from '@/api/client'
 import { useAIStatus, useStepSuggestionActions, useStepSuggestions } from '@/api/hooks'
 import type { SharedLine, SharedPick, Step } from '@/api/types'
+import { MentionTextarea } from '@/components/Mentions'
 import { SharedPickerDialog } from '@/components/SharedPicker'
 import { OpenImageButton, StepImageDialog, StepImageTool, StepNote } from '@/components/StepImages'
 import { Button } from '@/components/ui/button'
@@ -14,10 +15,10 @@ import { cn } from '@/lib/utils'
 import { addAtEnd, emptyStep, sharedStepOf, stepImageURL, type ListChange } from '@/lib/helpers'
 import { type useStepImageEditing as UseEditing, useStepImageEditing, type Viewing } from '@/lib/stepImages'
 
-/** A text box that grows with its text. */
+/** A text box that grows with its text. Inside a MentionProvider, "[[" offers the definitions. */
 export function GrowText(props: React.ComponentProps<'textarea'>) {
   return (
-    <textarea
+    <MentionTextarea
       rows={1}
       {...props}
       className={cn(

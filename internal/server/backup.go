@@ -119,8 +119,10 @@ type backupFile1 struct {
 	Cases      []backupCase   `json:"cases"`
 	Shared     []backupShared `json:"shared_steps"`
 	DataSets   []api.DataSet  `json:"data_sets"`
-	RunTypes   []api.RunType  `json:"run_types"`
-	Runs       []backupRun    `json:"runs"`
+	// Definitions of the project and of the folders. The ones of a case are in its versions.
+	Definitions []api.DefinitionEntry `json:"definitions"`
+	RunTypes    []api.RunType         `json:"run_types"`
+	Runs        []backupRun           `json:"runs"`
 }
 
 // maskRunValues hides the row values of the secret parameters of a run item.
@@ -254,6 +256,9 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if out.DataSets, err = pgx.CollectRows(rows, pgx.RowToStructByPos[api.DataSet]); err != nil {
+			return err
+		}
+		if out.Definitions, err = queryDefs(ctx, tx, `d.project_id = $1 and d.case_id is null`, p.ID); err != nil {
 			return err
 		}
 		for i := range out.DataSets {

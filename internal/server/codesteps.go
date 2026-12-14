@@ -499,9 +499,11 @@ var (
 
 // normCodeStep makes a step text ready for the compare. These differences do not
 // count: upper and lower case, spaces, the kind of quote, the punctuation at
-// the end, and the form of a parameter (<name> in Gherkin, ${name} in a
-// template string, {name} in testgem).
+// the end, the form of a parameter (<name> in Gherkin, ${name} in a template
+// string, {name} in testgem), and the brackets of a mention of a definition
+// ([[Simple product]] in testgem is "Simple product" in the test).
 func normCodeStep(s string) string {
+	s = mentionRe.ReplaceAllString(s, "$1")
 	s = gherkinParamRe.ReplaceAllString(s, "{$1}")
 	s = templateParamRe.ReplaceAllString(s, "{$1}")
 	s = quoteReplacer.Replace(strings.ToLower(s))

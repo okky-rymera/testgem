@@ -247,8 +247,8 @@ const sections: { title: string; topics: Topic[] }[] = [
             </ul>
             <H>Search</H>
             <p>
-              The box "Search or jump to" at the top of the menu ({modKey === '⌘' ? '⌘K' : 'Ctrl+K'}) finds folders and cases of the project. Type a case ID, words of a title, or
-              a folder name. Enter opens the result. {modKey === '⌘' ? '⌘Enter' : 'Ctrl+Enter'} opens all results on the search page.
+              The box "Search or jump to" at the top of the menu ({modKey === '⌘' ? '⌘K' : 'Ctrl+K'}) finds folders and cases of the project. Type a case ID, a folder ID (<Code>CHK-F12</Code>
+              or <Code>F12</Code>), words of a title, or a folder name. Enter opens the result. {modKey === '⌘' ? '⌘Enter' : 'Ctrl+Enter'} opens all results on the search page.
             </p>
             <p>
               "Advanced search" below the box opens the search page. It looks at case titles and IDs, folder names and descriptions, and the folder of each case. It
@@ -304,6 +304,82 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               no new version of a case. "Use own rows" gives a case its own copy again.
             </p>
             <p>A run can also take a data set for that run only: see "Start and do a run".</p>
+          </>
+        ),
+      },
+      {
+        id: 'definitions',
+        title: 'Definitions',
+        summary: 'Describe an object one time, and mention it in steps with [[name]].',
+        body: (
+          <>
+            <p>
+              A definition gives a short name to an object that the tests need, with its details. For example, the name "Variable product, all wholesale" with the text
+              "3 variations, each with a wholesale price". A step or a data value mentions it as <Code>[[Variable product, all wholesale]]</Code>, so the step stays short and
+              the tester can read the details in the run.
+            </p>
+            <ul>
+              <li>
+                A definition belongs to the project (the page Definitions), to a folder of cases (below the preconditions of the folder), or to one case (the part
+                Definitions of the case, below its preconditions).
+              </li>
+              <li>
+                Type <Code>[[</Code> in a step, a precondition or a data value: a list shows the definitions that the text can use. The arrow keys move, and Enter or Tab puts
+                in the name. Esc closes the list.
+              </li>
+              <li>
+                A step field that is not in use shows each mention in colour: blue for a definition that the case can use, amber for a name with no definition. The text
+                stays the same, with its brackets. Rest the pointer on a name to read its definition. A click on a name puts the cursor in it and opens the list: pick
+                another definition to put it in place of the mention.
+              </li>
+              <li>
+                Details that are JSON (an object or a list) show as a tree: the keys of the top level, and a toggle for each object and list inside. "Open all" opens all of
+                them. Other details show as plain text.
+              </li>
+              <li>
+                A mention can point to one value of JSON details: put a dot and the key after the name, for example <Code>[[Order.total]]</Code>. A list item has its
+                number, from 0: <Code>[[Order.items.0.price]]</Code>. After the dot, the list shows the keys with their values. The card and the run show the value. A key
+                that the details do not have shows in amber. When a whole name has a dot, such as "v2.0 plan", the mention finds that definition first.
+              </li>
+              <li>
+                A mention finds the definition with that name: first in the case, then in its folder and the folders above it (the nearest first), then in the project. So a
+                case or a folder can give its own details for a name of the project.
+              </li>
+              <li>
+                A shared step and a data set are for many cases: they can mention the definitions of the project only. So "Make reusable" refuses test data that
+                mentions a definition of the case or of its folder.
+              </li>
+              <li>
+                Each name is used one time in each place: one time in the project, one time in each folder, and one time in each case. Any letter case is the same name.
+              </li>
+              <li>
+                A new name changes each text that mentions the definition, also the old versions, with no new version. testgem refuses a new name when a text that
+                mentions the definition has a nearer definition with that name: the mention would find the other one.
+              </li>
+              <li>
+                A mention links to its definition when you save the text. A new definition of a folder takes the place of one of the project with the same name at once,
+                in the cases and the folders inside it. A name with no definition yet links when you save the text again.
+              </li>
+              <li>
+                A definition that a text mentions cannot be deleted. The definition page lists each case, shared step, folder and data set that mentions it. A folder
+                whose definitions a case mentions cannot be deleted either.
+              </li>
+              <li>A bug report from a run has the names with no brackets, and the definitions of the row below the steps.</li>
+              <li>The definitions of a case are part of the case: "Save case" saves them, and makes a version.</li>
+              <li>
+                A folder has an ID, for example <Code>CHK-F12</Code>. It shows above the name of the folder.
+              </li>
+            </ul>
+            <H>In a run</H>
+            <p>
+              A run copies the definitions that its cases mention when it starts. A mention in a step is a link: point at it or choose it to see the details. The part
+              Definitions above the steps lists each definition of the row. A definition of a folder or a case has its place after its name, for example "Simple product –
+              CHK-F12" or "Simple product – CHK-TC7", so two definitions with the same name stay apart. A mention that has no definition shows in amber.
+            </p>
+            <p>
+              The AI also gets the definitions that a case can mention, and can mention them in the steps that it writes. The MCP tools can list, read, make, change and delete
+              them.
+            </p>
           </>
         ),
       },
@@ -794,6 +870,10 @@ J  K           next and previous case
               <li>
                 With the steps of a case, the model gets its preconditions with their setup steps, and the preconditions of its folders. A draft into a folder gets the
                 preconditions of that folder, so that the AI does not repeat them in the new cases.
+              </li>
+              <li>
+                With the steps of a case, and with a draft into a folder, the model also gets the definitions that the text can mention (40 at most, each cut to 200
+                characters).
               </li>
               <li>Before a text goes to the model, testgem replaces each value of a secret test data parameter of the project with "[secret]". This cannot be turned off.</li>
               <li>Test data rows go to the model in two places only, and never with a secret value: "Fill with AI" gets the rows of its one case, and a bug draft gets the values of one row.</li>

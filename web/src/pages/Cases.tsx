@@ -3,13 +3,16 @@ import { useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, useCases, useFolderActions, useFolders, useMe, useProject } from '@/api/hooks'
+import { canWrite, useCases, useDefinitions, useFolderActions, useFolders, useMe, useProject } from '@/api/hooks'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { Bar, Late, Reloading, SkeletonCount, SkeletonList } from '@/components/Loading'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { BulkBar } from '@/components/BulkBar'
 import { DraftDialog } from '@/components/DraftDialog'
+import { FolderIdTag } from '@/components/Definitions'
+import { FolderDefinitions } from '@/components/FolderDefinitions'
 import { FolderHeading } from '@/components/FolderHeading'
+import { MentionProvider } from '@/components/Mentions'
 import { FolderPreconditions } from '@/components/FolderPreconditions'
 import { FolderTags } from '@/components/FolderTags'
 import { FolderTree } from '@/components/FolderTree'
@@ -19,6 +22,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
+import { mentionOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 import { ClampedTitle } from '@/components/ClampedTitle'
 import { caseId, folderPath, folderTotals, priorityName, resultColor, resultName, showError, useSearchChange } from '@/lib/helpers'
@@ -44,6 +48,8 @@ export function Cases() {
   // The folder whose field "Add a tag" is open.
   const [addingTag, setAddingTag] = useState<number | null>(null)
   const addPreButton = useRef<HTMLButtonElement>(null)
+  // The folder whose first definition is open in the dialog, from the link in the heading.
+  const [addingDef, setAddingDef] = useState<number | null>(null)
   const preList = useRef<{ addNew: () => void; addShared: () => void }>(null)
 
   const folder = search.get('folder') ?? ''
@@ -59,6 +65,9 @@ export function Cases() {
 
   const list = folders.data ?? []
   const current = list.find((f) => String(f.id) === folder)
+  // The definitions that the open folder can mention: its own, the ones of the folders above, and the project.
+  const defs = useDefinitions(key, { folder: current?.id ?? null }, current !== undefined)
+  const ownDefs = (defs.data ?? []).filter((d) => d.level === 'folder' && d.folder_id === current?.id).length
   // "Include subfolders" is for a folder of the tree, not for "All test cases" or "No folder".
   const sub = current !== undefined && search.get('sub') === '1'
   const params: Record<string, string> = { limit: String(PAGE), offset: String((page - 1) * PAGE) }
@@ -164,7 +173,7 @@ export function Cases() {
                             variant="destructive"
                             disabled={deleting}
                             onSelect={() => {
-                              if (confirm(`Delete the folder "${f.name}" and the folders in it? The test cases stay in the project, with no folder.`)) {
+                              if (confirm(`Delete the folder "${f.name}" and the folders in it, with their preconditions and definitions? The test cases stay in the project, with no folder.`)) {
                                 actions.remove.mutateAsync(f.id).then(() => {
                                   // The open folder is gone: the list shows all cases. The address of now, not of the click.
                                   if (new URLSearchParams(window.location.search).get('folder') === String(f.id)) set('folder', '')
@@ -199,6 +208,7 @@ export function Cases() {
           <header className="px-5 pt-[18px] pb-2">
             {current ? (
               <>
+                <FolderIdTag projectKey={key} id={current.id} />
                 <FolderHeading
                   key={current.id}
                   folder={current}
@@ -218,6 +228,7 @@ export function Cases() {
                           Add a precondition
                         </AddLink>
                         <AddLink onClick={() => preList.current?.addShared()}>Add a shared step</AddLink>
+                        {defs.data && ownDefs === 0 && <AddLink onClick={() => setAddingDef(current.id)}>Add a definition</AddLink>}
                       </>
                     ) : undefined
                   }
@@ -231,18 +242,33 @@ export function Cases() {
                   onAddingChange={(on) => setAddingTag(on ? current.id : null)}
                   inHeading={canWrite(me) && current.preconditions.length === 0 && addingPre !== current.id}
                 />
-                <FolderPreconditions
-                  key={`pre-${current.id}`}
+                <MentionProvider options={canWrite(me) ? mentionOptions([], defs.data) : null}>
+                  <FolderPreconditions
+                    key={`pre-${current.id}`}
+                    projectKey={key}
+                    folder={current}
+                    folders={list}
+                    canEdit={canWrite(me)}
+                    adding={addingPre === current.id}
+                    listRef={preList}
+                    onAddingEnd={(focusAdd) => {
+                      setAddingPre(null)
+                      if (focusAdd) requestAnimationFrame(() => addPreButton.current?.focus())
+                    }}
+                  />
+                </MentionProvider>
+                <FolderDefinitions
+                  key={`def-${current.id}`}
                   projectKey={key}
                   folder={current}
-                  folders={list}
+                  defs={defs.data}
+                  loading={defs.isPending}
+                  error={defs.error}
                   canEdit={canWrite(me)}
-                  adding={addingPre === current.id}
-                  listRef={preList}
-                  onAddingEnd={(focusAdd) => {
-                    setAddingPre(null)
-                    if (focusAdd) requestAnimationFrame(() => addPreButton.current?.focus())
-                  }}
+                  adding={addingDef === current.id}
+                  // With preconditions, "Add a definition" is below them, not in the heading.
+                  showAdd={current.preconditions.length > 0 || addingPre === current.id}
+                  onAddingEnd={() => setAddingDef(null)}
                 />
               </>
             ) : folderWaits ? (

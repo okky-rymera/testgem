@@ -467,6 +467,13 @@ export interface CaseContent {
    * DataSetName is for the screen. A save ignores it.
    */
   data_set_name: string;
+  /**
+   * Definitions are the own definitions of the case: objects that its text
+   * mentions with [[name]]. A save with no value (null) keeps the stored
+   * list; [] removes them all. A save keeps the ID of each definition that
+   * it sends with its ID, so its mentions stay linked to it.
+   */
+  definitions: Definition[];
 }
 /**
  * DataSet is test data with a name, that more than one case can use.
@@ -1009,6 +1016,84 @@ export interface SharedUsage {
   last_run: string;
 }
 /**
+ * Definition is a definition of a case, in the content of the case. ID is 0
+ * for a new one.
+ */
+export interface Definition {
+  id: number /* int64 */;
+  name: string;
+  text: string;
+}
+export type DefinitionLevel = string;
+export const DefinitionProject: DefinitionLevel = "project";
+export const DefinitionFolder: DefinitionLevel = "folder";
+export const DefinitionCase: DefinitionLevel = "case";
+/**
+ * DefinitionEntry is a definition of the project, of a folder of cases or of
+ * a case: an object that a text can mention with [[name]].
+ */
+export interface DefinitionEntry {
+  id: number /* int64 */;
+  name: string;
+  text: string;
+  level: DefinitionLevel;
+  /**
+   * FolderID and FolderName: the folder of a folder definition.
+   */
+  folder_id: number /* int64 */ | null;
+  folder_name: string;
+  /**
+   * CaseNumber: the case of a case definition.
+   */
+  case_number: number /* int */ | null;
+  updated_at: string;
+  /**
+   * UpdatedBy is nil for a case definition and for a member who was removed.
+   */
+  updated_by: UserRef | null;
+}
+/**
+ * DefinitionInput makes or changes a definition of the project or of a
+ * folder. FolderID is for a new definition only: no value makes a definition
+ * of the project. A definition of a case is part of the content of the case.
+ */
+export interface DefinitionInput {
+  name: string;
+  text: string;
+  folder_id: number /* int64 */ | null;
+}
+/**
+ * DefinitionDetail is one definition with the places that mention it and its changes.
+ */
+export interface DefinitionDetail extends DefinitionEntry {
+  used_in: DefinitionUse[];
+  history: DefinitionChange[];
+}
+/**
+ * DefinitionUse is a place whose text mentions a definition now: a case (its
+ * current version), a shared step (its current version), a folder or a data set.
+ */
+export interface DefinitionUse {
+  kind: string; // case | shared_step | folder | data_set
+  /**
+   * Number is the number of a case or a shared step; ID is the ID of a folder or a data set.
+   */
+  number: number /* int */;
+  id: number /* int64 */;
+  title: string;
+}
+/**
+ * DefinitionChange is one save of a definition, newest first.
+ */
+export interface DefinitionChange {
+  at: string;
+  by: UserRef | null;
+  /**
+   * Summary: "Created", "Renamed from “Old”", "Changed the text", or both.
+   */
+  summary: string;
+}
+/**
  * RunType says which cases a run gets and when the run counts as passed.
  */
 export interface RunType {
@@ -1209,7 +1294,28 @@ export interface RunItem {
    * row value wins over a default.
    */
   defaults: { [key: string]: string};
+  /**
+   * Definitions are the definitions that the case mentions, as they were
+   * when the run started. The text of the run names each one with its Name,
+   * which is unique in the run.
+   */
+  definitions: RunDefinition[];
   results: RunResult[];
+}
+/**
+ * RunDefinition is a definition as a run shows it. Name is the name with the
+ * place of a folder or case definition ("Simple product – CHK-TC12"), so that
+ * two definitions with one name stay apart in a run.
+ */
+export interface RunDefinition {
+  name: string;
+  text: string;
+  level: DefinitionLevel;
+  /**
+   * From is the name of the folder of a folder definition, the case ID of a
+   * case definition, and "" for a definition of the project.
+   */
+  from: string;
 }
 export interface Run extends RunSummary {
   project_key: string;

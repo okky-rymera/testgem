@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Code2, FileText, Home, Inbox, LayoutGrid, LifeBuoy, ListChecks, Loader2, LogOut, Play, Repeat2, Search, Settings2, ShieldCheck } from 'lucide-react'
+import { BookText, Code2, FileText, Home, Inbox, LayoutGrid, LifeBuoy, ListChecks, Loader2, LogOut, Play, Repeat2, Search, Settings2, ShieldCheck } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link, NavLink, useMatch, useNavigate } from 'react-router'
 
@@ -112,6 +112,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Item>
             <Item to={`/p/${key}/shared`} icon={<Repeat2 />}>
               Shared steps
+            </Item>
+            <Item to={`/p/${key}/definitions`} icon={<BookText />}>
+              Definitions
             </Item>
             <Item to={`/p/${key}/runs`} icon={<Play />}>
               Runs

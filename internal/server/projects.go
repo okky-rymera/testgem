@@ -1022,6 +1022,11 @@ func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 		if !found {
 			return errStatus(http.StatusNotFound, "No such folder.")
 		}
+		// The definitions of the folders go with them. One that a case, a shared step or a data set
+		// mentions stops the delete, as the delete of that definition does.
+		if err := folderDefsInUse(r.Context(), tx, currentProject(r).Key, id); err != nil {
+			return err
+		}
 		// The cases lose the preconditions of the folder: compare their tests again.
 		cases, err := folderTreeCases(r.Context(), tx, id)
 		if err != nil {

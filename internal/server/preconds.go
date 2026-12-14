@@ -345,7 +345,15 @@ func modelPreconds(ctx context.Context, q querier, projectID, caseID int64, c ap
 	if err := attachSharedPreconds(ctx, q, projectID, own); err != nil {
 		return "", err
 	}
-	return precondsForModel(own, folder), nil
+	var folderID *int64
+	if err := q.QueryRow(ctx, `select folder_id from test_cases where id = $1`, caseID).Scan(&folderID); err != nil {
+		return "", err
+	}
+	defs, err := defsForModel(ctx, q, projectID, folderID, c.Definitions)
+	if err != nil {
+		return "", err
+	}
+	return precondsForModel(own, folder) + defs, nil
 }
 
 // setFolderPreconds replaces the preconditions of a folder. A list with no
@@ -354,6 +362,16 @@ func modelPreconds(ctx context.Context, q querier, projectID, caseID int64, c ap
 func setFolderPreconds(ctx context.Context, tx pgx.Tx, p api.Project, folderID int64, folderName string, old, list []api.Precondition, author int64) error {
 	list, refs, err := cleanPreconds(ctx, tx, p.ID, list, old)
 	if err != nil {
+		return err
+	}
+	// Each mention gets the current name of its definition, and its link.
+	scope, err := folderScope(ctx, tx, p.ID, &folderID)
+	if err != nil {
+		return err
+	}
+	ids := map[int64]bool{}
+	scope.linkPreconds(list, ids)
+	if err := saveMentions(ctx, tx, ownerFolder, folderID, ids); err != nil {
 		return err
 	}
 	if precondsEqual(old, list) {

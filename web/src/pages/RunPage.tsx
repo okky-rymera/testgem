@@ -22,19 +22,21 @@ import { Button } from '@/components/ui/button'
 import { Bar, SaveStatus, SkeletonBlock, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, toggleMark, useSaveState } from '@/lib/helpers'
+import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, toggleMark, useSaveState, withoutBrackets } from '@/lib/helpers'
 import { AddShotsButton, OpenImageButton, RunShotDialog, RunStepShots, StepImageDialog } from '@/components/StepImages'
 import { ClampedTitle } from '@/components/ClampedTitle'
+import { RowDefinitions, WithMentions } from '@/components/RunMentions'
+import { RunDefsContext } from '@/lib/mentions'
 
-/** The step text with the values of one data row in place of the {names}. */
+/** The step text with the values of one data row in place of the {names}. A [[name]] opens its definition. */
 function fill(text: string, values: Record<string, string>): ReactNode[] {
   return text.split(/(\{[a-z][a-z0-9_]*\})/g).map((part, i) => {
     const key = /^\{([a-z][a-z0-9_]*)\}$/.exec(part)?.[1]
-    if (!key) return part
+    if (!key) return <WithMentions key={i} text={part} />
     const v = values[key]
     return v ? (
       <b key={i} className="rounded bg-blue-soft px-1 font-semibold whitespace-pre-wrap text-blue-dark">
-        {v}
+        <WithMentions text={v} />
       </b>
     ) : (
       <span key={i} className="rounded bg-amber-soft px-1 font-mono text-[13px] text-amber" title="This row has no value for this name.">
@@ -44,13 +46,16 @@ function fill(text: string, values: Record<string, string>): ReactNode[] {
   })
 }
 
-/** The text with the values of one data row in place of the {names}, as plain text. */
-const plain = (text: string, values: Record<string, string>) => text.replace(/\{([a-z][a-z0-9_]*)\}/g, (all, key: string) => values[key] || all)
+/** The text with the values of one data row in place of the {names}. */
+const withValues = (text: string, values: Record<string, string>) => text.replace(/\{([a-z][a-z0-9_]*)\}/g, (all, key: string) => values[key] || all)
+
+/** The text with the values of one data row in place of the {names}, as plain text: a mention is its name. */
+const plain = (text: string, values: Record<string, string>) => withoutBrackets(withValues(text, values))
 
 function rowSummary(item: RunItem, r: RunResult) {
   return item.params
     .filter((p) => p.type !== 'secret' && r.values[p.key])
-    .map((p) => r.values[p.key])
+    .map((p) => withoutBrackets(r.values[p.key]))
     .join(' · ')
 }
 
@@ -1006,550 +1011,557 @@ function ItemPane(props: {
   }
 
   return (
-    <section aria-label={item.title} className="flex min-w-0 flex-[1_1_520px] flex-wrap content-start">
-      <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-5 px-6 py-5">
-        <div className="flex flex-col gap-1.5">
-          <p className="text-xs text-muted-foreground">
-            <Link to={`/p/${props.projectKey}/cases/${item.case_number}`} className="font-mono hover:underline">
-              {caseId(props.projectKey, item.case_number)}
-            </Link>{' '}
-            · version {item.case_version} · {priorityName[item.priority]} priority · {props.position}
-          </p>
-          <h2 className="font-display text-xl font-semibold">{item.title}</h2>
-        </div>
-
-        {item.pick_reason && (
-          <p className="text-[13px] text-ink-soft">
-            <b className="font-semibold">Why in this run:</b> {item.pick_reason}
-          </p>
-        )}
-        {item.preconditions.length > 0 && (
-          <RunPreconditions
-            projectKey={props.projectKey}
-            item={item}
-            result={result}
-            values={values}
-            canEdit={canEdit}
-            rowName={many ? `row ${result.row_position + 1}` : 'this case'}
-            marks={preMarks}
-            flight={flight}
-            failed={failed}
-            onToggle={(i, v) =>
-              props
-                .onSave({ kind: 'pre', index: i, value: preMarks[i] === v ? null : v, on: v }, { change: (r) => ({ pre_marks: toggleMark(r.pre_marks, i, v) }), actual })
-                .catch(() => {})
-            }
-            onBlock={() => props.onSave({ kind: 'block', value: 'blocked' }, { status: 'blocked', actual }).catch(() => {})}
-          />
-        )}
-
-        {many && (
-          <div role="tablist" aria-label="Data rows" className="flex flex-wrap gap-2">
-            {item.results.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                role="tab"
-                aria-selected={r.id === result.id}
-                onClick={() => props.onRow(r.row_position)}
-                className="flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left aria-selected:border-foreground aria-selected:ring-1 aria-selected:ring-foreground"
-              >
-                <span className="flex items-center gap-2 text-[13px] font-semibold">
-                  Row {r.row_position + 1}
-                  <Pill className={resultPill[r.status]}>{resultName[r.status]}</Pill>
-                </span>
-                <span className="line-clamp-3 max-w-72 text-xs whitespace-pre-line text-muted-foreground" title={rowSummary(item, r) || undefined}>
-                  {rowSummary(item, r) || 'No values'}
-                </span>
-              </button>
-            ))}
+    <RunDefsContext value={item.definitions ?? []}>
+      <section aria-label={item.title} className="flex min-w-0 flex-[1_1_520px] flex-wrap content-start">
+        <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-5 px-6 py-5">
+          <div className="flex flex-col gap-1.5">
+            <p className="text-xs text-muted-foreground">
+              <Link to={`/p/${props.projectKey}/cases/${item.case_number}`} className="font-mono hover:underline">
+                {caseId(props.projectKey, item.case_number)}
+              </Link>{' '}
+              · version {item.case_version} · {priorityName[item.priority]} priority · {props.position}
+            </p>
+            <h2 className="font-display text-xl font-semibold">{item.title}</h2>
           </div>
-        )}
 
-        <ol className="flex flex-col overflow-hidden rounded-xl border">
-          {item.steps.length === 0 && <li className="px-4 py-5 text-sm text-muted-foreground">This case has no steps.</li>}
-          {item.steps.map((st: RunStep, i) => {
-            const n = i + 1
-            const shots = stepFiles(n)
-            const expectedIcon = st.image && (
-              <OpenImageButton small label={`Open the expected screenshot of step ${n}`} onClick={() => setViewing({ n, start: 0 })} />
-            )
-            return (
-              <li
-                key={i}
-                role="group"
-                aria-label={`Step ${n}`}
-                onDragOver={(e) => {
-                  if (!canShoot || !e.dataTransfer.types.includes('Files')) return
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'copy'
-                  if (dropStep !== n) setDropStep(n)
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropStep((d) => (d === n ? null : d))
-                }}
-                onDrop={(e) => {
-                  setDropStep(null)
-                  if (!canShoot || e.dataTransfer.files.length === 0) return
-                  e.preventDefault()
-                  const pics = pictureFiles(e.dataTransfer)
-                  const others = [...e.dataTransfer.files].filter((f) => !pics.includes(f))
-                  addShots(n, [...pics, ...others])
-                }}
-                className={cn(
-                  'grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-line-soft px-3 py-3 last:border-b-0',
-                  dropStep === n && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
-                )}
-              >
-                <span className="pt-0.5 text-[13px] text-muted-foreground">{n}</span>
-                <div className="flex min-w-0 flex-col gap-1 text-sm">
-                  {st.shared_title && (i === 0 || item.steps[i - 1].shared_title !== st.shared_title) && (
-                    <span className="text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
-                  )}
-                  <span>
-                    {fill(st.action, values)}
-                    {!st.expected && expectedIcon}
+          {item.pick_reason && (
+            <p className="text-[13px] text-ink-soft">
+              <b className="font-semibold">Why in this run:</b> {item.pick_reason}
+            </p>
+          )}
+          {item.preconditions.length > 0 && (
+            <RunPreconditions
+              projectKey={props.projectKey}
+              item={item}
+              result={result}
+              values={values}
+              canEdit={canEdit}
+              rowName={many ? `row ${result.row_position + 1}` : 'this case'}
+              marks={preMarks}
+              flight={flight}
+              failed={failed}
+              onToggle={(i, v) =>
+                props
+                  .onSave({ kind: 'pre', index: i, value: preMarks[i] === v ? null : v, on: v }, { change: (r) => ({ pre_marks: toggleMark(r.pre_marks, i, v) }), actual })
+                  .catch(() => {})
+              }
+              onBlock={() => props.onSave({ kind: 'block', value: 'blocked' }, { status: 'blocked', actual }).catch(() => {})}
+            />
+          )}
+
+          {many && (
+            <div role="tablist" aria-label="Data rows" className="flex flex-wrap gap-2">
+              {item.results.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={r.id === result.id}
+                  onClick={() => props.onRow(r.row_position)}
+                  className="flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left aria-selected:border-foreground aria-selected:ring-1 aria-selected:ring-foreground"
+                >
+                  <span className="flex items-center gap-2 text-[13px] font-semibold">
+                    Row {r.row_position + 1}
+                    <Pill className={resultPill[r.status]}>{resultName[r.status]}</Pill>
                   </span>
-                  {st.expected && (
-                    <span className="text-[13px] text-muted-foreground">
-                      Expected: {fill(st.expected, values)}
-                      {expectedIcon}
+                  <span className="line-clamp-3 max-w-72 text-xs whitespace-pre-line text-muted-foreground" title={rowSummary(item, r) || undefined}>
+                    {rowSummary(item, r) || 'No values'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <RowDefinitions
+            rowName={many ? `row ${result.row_position + 1}` : 'this case'}
+            texts={[...item.preconditions.map((p) => p.text), ...item.steps.flatMap((st) => [st.action, st.expected])].map((t) => withValues(t, values))}
+          />
+
+          <ol className="flex flex-col overflow-hidden rounded-xl border">
+            {item.steps.length === 0 && <li className="px-4 py-5 text-sm text-muted-foreground">This case has no steps.</li>}
+            {item.steps.map((st: RunStep, i) => {
+              const n = i + 1
+              const shots = stepFiles(n)
+              const expectedIcon = st.image && (
+                <OpenImageButton small label={`Open the expected screenshot of step ${n}`} onClick={() => setViewing({ n, start: 0 })} />
+              )
+              return (
+                <li
+                  key={i}
+                  role="group"
+                  aria-label={`Step ${n}`}
+                  onDragOver={(e) => {
+                    if (!canShoot || !e.dataTransfer.types.includes('Files')) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'copy'
+                    if (dropStep !== n) setDropStep(n)
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropStep((d) => (d === n ? null : d))
+                  }}
+                  onDrop={(e) => {
+                    setDropStep(null)
+                    if (!canShoot || e.dataTransfer.files.length === 0) return
+                    e.preventDefault()
+                    const pics = pictureFiles(e.dataTransfer)
+                    const others = [...e.dataTransfer.files].filter((f) => !pics.includes(f))
+                    addShots(n, [...pics, ...others])
+                  }}
+                  className={cn(
+                    'grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-line-soft px-3 py-3 last:border-b-0',
+                    dropStep === n && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
+                  )}
+                >
+                  <span className="pt-0.5 text-[13px] text-muted-foreground">{n}</span>
+                  <div className="flex min-w-0 flex-col gap-1 text-sm">
+                    {st.shared_title && (i === 0 || item.steps[i - 1].shared_title !== st.shared_title) && (
+                      <span className="text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
+                    )}
+                    <span>
+                      {fill(st.action, values)}
+                      {!st.expected && expectedIcon}
                     </span>
-                  )}
-                </div>
-                {(canEdit || stepMark(i)) && (
-                  <span className="flex items-center gap-1">
-                    {canShoot && (shots.length === 0 && !upCount[n] ? <AddShotsButton n={n} onClick={() => pickShots(n)} /> : <span className="size-8 shrink-0" />)}
-                    {(['passed', 'failed'] as const).map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        disabled={!canEdit}
-                        aria-pressed={stepMark(i) === v}
-                        aria-label={`Mark step ${n} ${v}`}
-                        onClick={() => props.onMark(i, v)}
-                        className={cn(
-                          'relative h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
-                          stepMark(i) === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
-                        )}
-                      >
-                        {/* The new mark shows at once. Until the server saved it, a turning circle covers the word (same width). */}
-                        {waiting(flight, result.id, ['step'], i)?.on === v ? (
-                          <>
-                            <span className="text-transparent">{v === 'passed' ? 'Pass' : 'Fail'}</span>
-                            <Spin className="absolute inset-0 m-auto" />
-                          </>
-                        ) : v === 'passed' ? (
-                          'Pass'
-                        ) : (
-                          'Fail'
-                        )}
-                      </button>
-                    ))}
-                  </span>
-                )}
-                {failed?.kind === 'step' && failed.index === i && (
-                  <p role="alert" className="col-span-2 col-start-2 text-[13px] leading-normal text-red">
-                    The mark of step {n} is not saved. {failed.text}
-                  </p>
-                )}
-                {/* The screenshots of the tester also use the width under Pass and Fail, so the add box stays next to them. */}
-                {(shots.length > 0 || (upCount[n] ?? 0) > 0 || dropStep === n || shotProblem[n]) && (
-                  <div className="col-span-2 col-start-2 flex min-w-0 flex-col gap-1">
-                    <RunStepShots
-                      n={n}
-                      row={many ? result.row_position + 1 : null}
-                      files={shots}
-                      uploading={upCount[n] ?? 0}
-                      onOpen={(start) => setViewing({ n, start })}
-                      onAdd={canShoot ? () => pickShots(n) : undefined}
-                      onRemove={canShoot ? removeShot : undefined}
-                    />
-                    {dropStep === n && <span className="text-[13px] font-medium text-blue-dark">Drop to add screenshots to step {n}</span>}
-                    {shotProblem[n] && (
-                      <span role="alert" className="text-[13px] leading-normal text-red">
-                        {shotProblem[n]}
+                    {st.expected && (
+                      <span className="text-[13px] text-muted-foreground">
+                        Expected: {fill(st.expected, values)}
+                        {expectedIcon}
                       </span>
                     )}
                   </div>
-                )}
-              </li>
-            )
-          })}
-        </ol>
-        <input
-          ref={shotInput}
-          type="file"
-          multiple
-          accept={pictureTypes.join(',')}
-          className="sr-only"
-          tabIndex={-1}
-          aria-label="Choose screenshots"
-          onChange={(e) => {
-            const list = [...(e.target.files ?? [])]
-            e.target.value = ''
-            if (list.length > 0) addShots(shotFor.current, list)
-          }}
-        />
-        {viewing && item.steps[viewing.n - 1] && (
-          <RunShotDialog
-            key={`${viewing.n}-${result.id}`}
-            title={many ? `Step ${viewing.n} · row ${result.row_position + 1}` : `Step ${viewing.n}`}
-            action={fill(item.steps[viewing.n - 1].action, values)}
-            expected={item.steps[viewing.n - 1].expected ? fill(item.steps[viewing.n - 1].expected, values) : undefined}
-            expectedImage={expectedOf(props.projectKey, item.steps[viewing.n - 1].image)}
-            files={stepFiles(viewing.n)}
-            start={viewing.start}
-            onClose={() => setViewing(null)}
-            onRemove={canShoot ? removeShot : undefined}
-          />
-        )}
-
-        <div className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Screenshots and files{resultFiles.length > 0 && ` · ${resultFiles.length}`}</h3>
-          {resultFiles.length > 0 && (
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
-              {resultFiles.map((f) => (
-                <li key={f.id} className="flex flex-col overflow-hidden rounded-lg border">
-                  <a href={`/api/attachments/${f.id}`} target="_blank" rel="noreferrer" className="flex h-28 items-center justify-center bg-surface-soft text-xs text-muted-foreground">
-                    {f.content_type.startsWith('image/') ? (
-                      <img src={`/api/attachments/${f.id}`} alt={f.name} loading="lazy" className="size-full object-cover" />
-                    ) : f.content_type.startsWith('video/') ? (
-                      'Video · open'
-                    ) : (
-                      'File · download'
-                    )}
-                  </a>
-                  <span className="flex items-center gap-2 px-2 py-1.5 text-xs">
-                    <span className="min-w-0 flex-1 truncate" title={f.name}>
-                      {f.name}
+                  {(canEdit || stepMark(i)) && (
+                    <span className="flex items-center gap-1">
+                      {canShoot && (shots.length === 0 && !upCount[n] ? <AddShotsButton n={n} onClick={() => pickShots(n)} /> : <span className="size-8 shrink-0" />)}
+                      {(['passed', 'failed'] as const).map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          disabled={!canEdit}
+                          aria-pressed={stepMark(i) === v}
+                          aria-label={`Mark step ${n} ${v}`}
+                          onClick={() => props.onMark(i, v)}
+                          className={cn(
+                            'relative h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
+                            stepMark(i) === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
+                          )}
+                        >
+                          {/* The new mark shows at once. Until the server saved it, a turning circle covers the word (same width). */}
+                          {waiting(flight, result.id, ['step'], i)?.on === v ? (
+                            <>
+                              <span className="text-transparent">{v === 'passed' ? 'Pass' : 'Fail'}</span>
+                              <Spin className="absolute inset-0 m-auto" />
+                            </>
+                          ) : v === 'passed' ? (
+                            'Pass'
+                          ) : (
+                            'Fail'
+                          )}
+                        </button>
+                      ))}
                     </span>
-                    <span className="text-muted-foreground">{formatSize(f.size)}</span>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        aria-label={`Delete the file ${f.name}`}
-                        aria-busy={removingFile(f.id) || undefined}
-                        className="flex w-3.5 justify-center text-muted-foreground hover:text-red"
-                        onClick={() => !removingFile(f.id) && window.confirm(`Delete ${f.name}?`) && files.remove.mutateAsync(f.id).catch(showError)}
-                      >
-                        {removingFile(f.id) ? <Spin /> : '×'}
-                      </button>
-                    )}
-                  </span>
+                  )}
+                  {failed?.kind === 'step' && failed.index === i && (
+                    <p role="alert" className="col-span-2 col-start-2 text-[13px] leading-normal text-red">
+                      The mark of step {n} is not saved. {failed.text}
+                    </p>
+                  )}
+                  {/* The screenshots of the tester also use the width under Pass and Fail, so the add box stays next to them. */}
+                  {(shots.length > 0 || (upCount[n] ?? 0) > 0 || dropStep === n || shotProblem[n]) && (
+                    <div className="col-span-2 col-start-2 flex min-w-0 flex-col gap-1">
+                      <RunStepShots
+                        n={n}
+                        row={many ? result.row_position + 1 : null}
+                        files={shots}
+                        uploading={upCount[n] ?? 0}
+                        onOpen={(start) => setViewing({ n, start })}
+                        onAdd={canShoot ? () => pickShots(n) : undefined}
+                        onRemove={canShoot ? removeShot : undefined}
+                      />
+                      {dropStep === n && <span className="text-[13px] font-medium text-blue-dark">Drop to add screenshots to step {n}</span>}
+                      {shotProblem[n] && (
+                        <span role="alert" className="text-[13px] leading-normal text-red">
+                          {shotProblem[n]}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </li>
-              ))}
-            </ul>
-          )}
-          {props.mayWrite && (
-            <label
-              aria-busy={fileUp > 0 || undefined}
-              className={cn('relative flex w-fit items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] font-medium', fileUp > 0 ? 'cursor-default' : 'cursor-pointer hover:bg-accent/60')}
-            >
-              {/* While the file uploads, a turning circle covers the words. The width and the name stay. */}
-              <span className={cn(fileUp > 0 && 'text-transparent')}>Attach screenshot or video</span>
-              {fileUp > 0 && <Spin className="absolute inset-0 m-auto size-4" />}
-              <input
-                type="file"
-                className="sr-only"
-                accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,text/plain,application/zip"
-                disabled={fileUp > 0}
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  if (!file) return
-                  setFileUp((c) => c + 1)
-                  setFileProblem('')
-                  files.upload
-                    .mutateAsync({ result: result.id, file })
-                    .catch((err) => setFileProblem(`“${file.name}”: ${afterColon(errorText(err))}`))
-                    .finally(() => setFileUp((c) => c - 1))
-                }}
-              />
-            </label>
-          )}
-          {fileProblem && (
-            <p role="alert" className="text-[13px] leading-normal text-red">
-              The file is not saved. {fileProblem}
-            </p>
-          )}
-        </div>
-
-        {result.tests.length > 0 && (
-          <div className="flex flex-col gap-2">
-            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Playwright tests</h3>
-            <ul className="flex flex-col overflow-hidden rounded-xl border">
-              {result.tests.map((t, i) => (
-                <li key={i} className="flex flex-col gap-1.5 border-b border-line-soft px-3 py-2.5 last:border-b-0">
-                  <span className="flex flex-wrap items-center gap-2 text-[13px]">
-                    <Pill className={t.status === 'flaky' ? 'bg-amber-soft text-amber' : resultPill[t.status]}>
-                      {t.status === 'flaky' ? 'Flaky' : resultName[t.status]}
-                    </Pill>
-                    <span className="font-medium">{t.title}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {[t.browser, `${(t.duration_ms / 1000).toFixed(1)}s`, t.retries > 0 && `${t.retries} ${t.retries === 1 ? 'retry' : 'retries'}`].filter(Boolean).join(' · ')}
-                    </span>
-                  </span>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {t.file}:{t.line}
-                  </span>
-                  {t.error && <pre className="max-h-48 overflow-auto rounded-md bg-surface-soft p-2 font-mono text-xs whitespace-pre-wrap text-red">{t.error}</pre>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-3">
-            <label htmlFor="actual" className="text-[13px] font-medium">
-              Actual result{many && ` · row ${result.row_position + 1}`}
-            </label>
-            {canEdit && <SaveStatus state={noteSaving ? 'saving' : noteSaved ? 'saved' : null} className="justify-end" />}
-          </div>
-          <textarea
-            id="actual"
-            rows={3}
-            disabled={!canEdit}
-            value={actual}
+              )
+            })}
+          </ol>
+          <input
+            ref={shotInput}
+            type="file"
+            multiple
+            accept={pictureTypes.join(',')}
+            className="sr-only"
+            tabIndex={-1}
+            aria-label="Choose screenshots"
             onChange={(e) => {
-              setActual(e.target.value)
-              props.onType(e.target.value)
+              const list = [...(e.target.files ?? [])]
+              e.target.value = ''
+              if (list.length > 0) addShots(shotFor.current, list)
             }}
-            onBlur={saveNote}
-            placeholder="What happened? Leave empty if it matched."
-            className="rounded-lg border border-input px-3 py-2 text-sm placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40 disabled:bg-muted"
           />
-          {failed?.kind === 'actual' && (
-            <p role="alert" className="text-[13px] leading-normal text-red">
-              The note is not saved. {failed.text}
-            </p>
+          {viewing && item.steps[viewing.n - 1] && (
+            <RunShotDialog
+              key={`${viewing.n}-${result.id}`}
+              title={many ? `Step ${viewing.n} · row ${result.row_position + 1}` : `Step ${viewing.n}`}
+              action={fill(item.steps[viewing.n - 1].action, values)}
+              expected={item.steps[viewing.n - 1].expected ? fill(item.steps[viewing.n - 1].expected, values) : undefined}
+              expectedImage={expectedOf(props.projectKey, item.steps[viewing.n - 1].image)}
+              files={stepFiles(viewing.n)}
+              start={viewing.start}
+              onClose={() => setViewing(null)}
+              onRemove={canShoot ? removeShot : undefined}
+            />
           )}
-        </div>
-      </div>
 
-      <aside className="flex flex-[0_1_260px] flex-col gap-5 px-6 py-5 lg:border-l">
-        <div className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-            Result{many && ` · row ${result.row_position + 1} of ${item.results.length}`}
-          </h3>
-          {canEdit ? (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                {(
-                  [
-                    ['passed', 'Pass', 'P'],
-                    ['failed', 'Fail', 'F'],
-                    ['blocked', 'Blocked', 'B'],
-                    ['skipped', 'Skip', 'S'],
-                  ] as const
-                ).map(([status, label, keyHint]) => (
-                  // The chosen result shows pressed at once, with a turning circle over its key until the server
-                  // saved it. The four buttons take no click until then (they keep their colour).
-                  <button
-                    key={status}
-                    type="button"
-                    disabled={props.recording || passing}
-                    aria-pressed={status === shownStatus}
-                    aria-busy={(statusSave?.kind === 'status' && statusSave.value === status) || undefined}
-                    onClick={() => props.onRecord(status)}
-                    className={cn(
-                      'flex h-11 items-center justify-between rounded-lg border px-3 text-sm font-semibold hover:bg-accent/60',
-                      status === shownStatus && cn(resultPill[status], 'border-current'),
-                    )}
-                  >
-                    {label}
-                    <span className="relative flex">
-                      <kbd className={cn('rounded border px-1.5 font-mono text-[11px] font-normal text-muted-foreground', statusSave?.kind === 'status' && statusSave.value === status && 'opacity-0')}>
-                        {keyHint}
-                      </kbd>
-                      {statusSave?.kind === 'status' && statusSave.value === status && <Spin className="absolute inset-0 m-auto" />}
+          <div className="flex flex-col gap-2">
+            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Screenshots and files{resultFiles.length > 0 && ` · ${resultFiles.length}`}</h3>
+            {resultFiles.length > 0 && (
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
+                {resultFiles.map((f) => (
+                  <li key={f.id} className="flex flex-col overflow-hidden rounded-lg border">
+                    <a href={`/api/attachments/${f.id}`} target="_blank" rel="noreferrer" className="flex h-28 items-center justify-center bg-surface-soft text-xs text-muted-foreground">
+                      {f.content_type.startsWith('image/') ? (
+                        <img src={`/api/attachments/${f.id}`} alt={f.name} loading="lazy" className="size-full object-cover" />
+                      ) : f.content_type.startsWith('video/') ? (
+                        'Video · open'
+                      ) : (
+                        'File · download'
+                      )}
+                    </a>
+                    <span className="flex items-center gap-2 px-2 py-1.5 text-xs">
+                      <span className="min-w-0 flex-1 truncate" title={f.name}>
+                        {f.name}
+                      </span>
+                      <span className="text-muted-foreground">{formatSize(f.size)}</span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          aria-label={`Delete the file ${f.name}`}
+                          aria-busy={removingFile(f.id) || undefined}
+                          className="flex w-3.5 justify-center text-muted-foreground hover:text-red"
+                          onClick={() => !removingFile(f.id) && window.confirm(`Delete ${f.name}?`) && files.remove.mutateAsync(f.id).catch(showError)}
+                        >
+                          {removingFile(f.id) ? <Spin /> : '×'}
+                        </button>
+                      )}
                     </span>
-                  </button>
+                  </li>
                 ))}
+              </ul>
+            )}
+            {props.mayWrite && (
+              <label
+                aria-busy={fileUp > 0 || undefined}
+                className={cn('relative flex w-fit items-center gap-2 rounded-md border px-3 py-1.5 text-[13px] font-medium', fileUp > 0 ? 'cursor-default' : 'cursor-pointer hover:bg-accent/60')}
+              >
+                {/* While the file uploads, a turning circle covers the words. The width and the name stay. */}
+                <span className={cn(fileUp > 0 && 'text-transparent')}>Attach screenshot or video</span>
+                {fileUp > 0 && <Spin className="absolute inset-0 m-auto size-4" />}
+                <input
+                  type="file"
+                  className="sr-only"
+                  accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime,text/plain,application/zip"
+                  disabled={fileUp > 0}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (!file) return
+                    setFileUp((c) => c + 1)
+                    setFileProblem('')
+                    files.upload
+                      .mutateAsync({ result: result.id, file })
+                      .catch((err) => setFileProblem(`“${file.name}”: ${afterColon(errorText(err))}`))
+                      .finally(() => setFileUp((c) => c - 1))
+                  }}
+                />
+              </label>
+            )}
+            {fileProblem && (
+              <p role="alert" className="text-[13px] leading-normal text-red">
+                The file is not saved. {fileProblem}
+              </p>
+            )}
+          </div>
+
+          {result.tests.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Playwright tests</h3>
+              <ul className="flex flex-col overflow-hidden rounded-xl border">
+                {result.tests.map((t, i) => (
+                  <li key={i} className="flex flex-col gap-1.5 border-b border-line-soft px-3 py-2.5 last:border-b-0">
+                    <span className="flex flex-wrap items-center gap-2 text-[13px]">
+                      <Pill className={t.status === 'flaky' ? 'bg-amber-soft text-amber' : resultPill[t.status]}>
+                        {t.status === 'flaky' ? 'Flaky' : resultName[t.status]}
+                      </Pill>
+                      <span className="font-medium">{t.title}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {[t.browser, `${(t.duration_ms / 1000).toFixed(1)}s`, t.retries > 0 && `${t.retries} ${t.retries === 1 ? 'retry' : 'retries'}`].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {t.file}:{t.line}
+                    </span>
+                    {t.error && <pre className="max-h-48 overflow-auto rounded-md bg-surface-soft p-2 font-mono text-xs whitespace-pre-wrap text-red">{t.error}</pre>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="actual" className="text-[13px] font-medium">
+                Actual result{many && ` · row ${result.row_position + 1}`}
+              </label>
+              {canEdit && <SaveStatus state={noteSaving ? 'saving' : noteSaved ? 'saved' : null} className="justify-end" />}
+            </div>
+            <textarea
+              id="actual"
+              rows={3}
+              disabled={!canEdit}
+              value={actual}
+              onChange={(e) => {
+                setActual(e.target.value)
+                props.onType(e.target.value)
+              }}
+              onBlur={saveNote}
+              placeholder="What happened? Leave empty if it matched."
+              className="rounded-lg border border-input px-3 py-2 text-sm placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40 disabled:bg-muted"
+            />
+            {failed?.kind === 'actual' && (
+              <p role="alert" className="text-[13px] leading-normal text-red">
+                The note is not saved. {failed.text}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <aside className="flex flex-[0_1_260px] flex-col gap-5 px-6 py-5 lg:border-l">
+          <div className="flex flex-col gap-2">
+            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Result{many && ` · row ${result.row_position + 1} of ${item.results.length}`}
+            </h3>
+            {canEdit ? (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['passed', 'Pass', 'P'],
+                      ['failed', 'Fail', 'F'],
+                      ['blocked', 'Blocked', 'B'],
+                      ['skipped', 'Skip', 'S'],
+                    ] as const
+                  ).map(([status, label, keyHint]) => (
+                    // The chosen result shows pressed at once, with a turning circle over its key until the server
+                    // saved it. The four buttons take no click until then (they keep their colour).
+                    <button
+                      key={status}
+                      type="button"
+                      disabled={props.recording || passing}
+                      aria-pressed={status === shownStatus}
+                      aria-busy={(statusSave?.kind === 'status' && statusSave.value === status) || undefined}
+                      onClick={() => props.onRecord(status)}
+                      className={cn(
+                        'flex h-11 items-center justify-between rounded-lg border px-3 text-sm font-semibold hover:bg-accent/60',
+                        status === shownStatus && cn(resultPill[status], 'border-current'),
+                      )}
+                    >
+                      {label}
+                      <span className="relative flex">
+                        <kbd className={cn('rounded border px-1.5 font-mono text-[11px] font-normal text-muted-foreground', statusSave?.kind === 'status' && statusSave.value === status && 'opacity-0')}>
+                          {keyHint}
+                        </kbd>
+                        {statusSave?.kind === 'status' && statusSave.value === status && <Spin className="absolute inset-0 m-auto" />}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {failed?.kind === 'status' && (
+                  <p role="alert" className="text-[13px] leading-normal text-red">
+                    The result is not saved. {failed.text}
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  {many ? "Saves this row and moves to the next row. The test's result is its worst row." : 'Saves the result and moves to the next case.'}
+                </p>
+                {many && item.results.some((r) => r.status === 'untested' && r.id !== result.id) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                    loading={passing}
+                    disabled={props.recording}
+                    onClick={() => void props.onPassRest()}
+                  >
+                    Pass all remaining rows
+                  </Button>
+                )}
+                {result.status !== 'untested' && (
+                  <button
+                    type="button"
+                    aria-busy={clearing || undefined}
+                    className="flex items-center gap-1.5 self-start text-xs text-blue hover:underline"
+                    onClick={() => !clearing && props.onRecord('untested')}
+                  >
+                    Clear this result
+                    {clearing && <Spin className="size-3" />}
+                  </button>
+                )}
+              </>
+            ) : (
+              <Pill className={cn(resultPill[result.status], 'self-start text-xs')}>{resultName[result.status]}</Pill>
+            )}
+            {result.executed_by && result.executed_at && (
+              <p className="text-xs text-muted-foreground">
+                By {result.executed_by.name}, {ago(result.executed_at)}
+              </p>
+            )}
+          </div>
+
+          {result.status === 'failed' && (
+            <div className="flex flex-col gap-2">
+              <label htmlFor="cause" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                Cause of the failure
+              </label>
+              <div className="flex items-center gap-2">
+                <Select value={cause} disabled={!props.mayWrite} onValueChange={(v) => failure.label.mutate({ id: result.id, label: v === 'none' ? '' : v })}>
+                  <SelectTrigger id="cause" size="sm" className="min-w-0 flex-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No label</SelectItem>
+                    <SelectItem value="product_bug">Product bug</SelectItem>
+                    <SelectItem value="test_issue">Test issue</SelectItem>
+                    <SelectItem value="environment">Environment</SelectItem>
+                  </SelectContent>
+                </Select>
+                {props.mayWrite && <SaveStatus state={causeState} />}
               </div>
-              {failed?.kind === 'status' && (
+              {failure.label.isError && labelMine && (
                 <p role="alert" className="text-[13px] leading-normal text-red">
-                  The result is not saved. {failed.text}
+                  The cause is not saved. {errorText(failure.label.error)}
                 </p>
               )}
-              <p className="text-xs text-muted-foreground">
-                {many ? "Saves this row and moves to the next row. The test's result is its worst row." : 'Saves the result and moves to the next case.'}
-              </p>
-              {many && item.results.some((r) => r.status === 'untested' && r.id !== result.id) && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="self-start"
-                  loading={passing}
-                  disabled={props.recording}
-                  onClick={() => void props.onPassRest()}
-                >
-                  Pass all remaining rows
-                </Button>
+              {cause === 'environment' && <p className="text-xs text-muted-foreground">This failure does not count against the pass rule.</p>}
+              {result.issue_url ? (
+                <a href={result.issue_url} target="_blank" rel="noreferrer" className="text-[13px] text-blue hover:underline">
+                  Bug on GitHub: #{result.issue_url.split('/').pop()}
+                </a>
+              ) : (
+                props.mayWrite && (
+                  <>
+                    <Button type="button" variant="outline" size="sm" onClick={() => setFiling(true)}>
+                      File a bug
+                    </Button>
+                    <div className="flex gap-1.5">
+                      <input
+                        aria-label="Existing issue"
+                        placeholder="or link an issue: #12"
+                        value={issueText}
+                        onChange={(e) => setIssueText(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && link()}
+                        className="h-8 min-w-0 flex-1 rounded-md border border-input px-2 text-[13px] placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        loading={linking}
+                        disabled={issueText.trim() === ''}
+                        onClick={link}
+                      >
+                        Link
+                      </Button>
+                    </div>
+                  </>
+                )
               )}
-              {result.status !== 'untested' && (
+              {result.issue_url && props.mayWrite && (
                 <button
                   type="button"
-                  aria-busy={clearing || undefined}
-                  className="flex items-center gap-1.5 self-start text-xs text-blue hover:underline"
-                  onClick={() => !clearing && props.onRecord('untested')}
+                  aria-busy={unlinking || undefined}
+                  className="flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:underline"
+                  onClick={() => !linkIssue.isPending && linkIssue.mutate({ id: result.id, issue: '' })}
                 >
-                  Clear this result
-                  {clearing && <Spin className="size-3" />}
+                  Remove the link to the bug
+                  {unlinking && <Spin className="size-3" />}
                 </button>
               )}
-            </>
-          ) : (
-            <Pill className={cn(resultPill[result.status], 'self-start text-xs')}>{resultName[result.status]}</Pill>
+              {linkIssue.isError && linkIssue.variables?.id === result.id && (
+                <p role="alert" className="text-[13px] leading-normal text-red">
+                  {errorText(linkIssue.error)}
+                </p>
+              )}
+            </div>
           )}
-          {result.executed_by && result.executed_at && (
-            <p className="text-xs text-muted-foreground">
-              By {result.executed_by.name}, {ago(result.executed_at)}
-            </p>
-          )}
-        </div>
 
-        {result.status === 'failed' && (
-          <div className="flex flex-col gap-2">
-            <label htmlFor="cause" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              Cause of the failure
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="tester" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Tester
             </label>
             <div className="flex items-center gap-2">
-              <Select value={cause} disabled={!props.mayWrite} onValueChange={(v) => failure.label.mutate({ id: result.id, label: v === 'none' ? '' : v })}>
-                <SelectTrigger id="cause" size="sm" className="min-w-0 flex-1">
+              <Select
+                value={tester === null ? 'none' : String(tester)}
+                disabled={!canEdit}
+                onValueChange={(v) => assign.mutate({ item: item.id, assignee_id: v === 'none' ? null : Number(v) })}
+              >
+                <SelectTrigger id="tester" size="sm" className="min-w-0 flex-1">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">No label</SelectItem>
-                  <SelectItem value="product_bug">Product bug</SelectItem>
-                  <SelectItem value="test_issue">Test issue</SelectItem>
-                  <SelectItem value="environment">Environment</SelectItem>
+                  <SelectItem value="none">Unassigned</SelectItem>
+                  {testers.map((u) => (
+                    <SelectItem key={u.id} value={String(u.id)}>
+                      {u.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
-              {props.mayWrite && <SaveStatus state={causeState} />}
+              {canEdit && <SaveStatus state={testerState} />}
             </div>
-            {failure.label.isError && labelMine && (
+            {assign.isError && assignMine && (
               <p role="alert" className="text-[13px] leading-normal text-red">
-                The cause is not saved. {errorText(failure.label.error)}
-              </p>
-            )}
-            {cause === 'environment' && <p className="text-xs text-muted-foreground">This failure does not count against the pass rule.</p>}
-            {result.issue_url ? (
-              <a href={result.issue_url} target="_blank" rel="noreferrer" className="text-[13px] text-blue hover:underline">
-                Bug on GitHub: #{result.issue_url.split('/').pop()}
-              </a>
-            ) : (
-              props.mayWrite && (
-                <>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setFiling(true)}>
-                    File a bug
-                  </Button>
-                  <div className="flex gap-1.5">
-                    <input
-                      aria-label="Existing issue"
-                      placeholder="or link an issue: #12"
-                      value={issueText}
-                      onChange={(e) => setIssueText(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && link()}
-                      className="h-8 min-w-0 flex-1 rounded-md border border-input px-2 text-[13px] placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      loading={linking}
-                      disabled={issueText.trim() === ''}
-                      onClick={link}
-                    >
-                      Link
-                    </Button>
-                  </div>
-                </>
-              )
-            )}
-            {result.issue_url && props.mayWrite && (
-              <button
-                type="button"
-                aria-busy={unlinking || undefined}
-                className="flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:underline"
-                onClick={() => !linkIssue.isPending && linkIssue.mutate({ id: result.id, issue: '' })}
-              >
-                Remove the link to the bug
-                {unlinking && <Spin className="size-3" />}
-              </button>
-            )}
-            {linkIssue.isError && linkIssue.variables?.id === result.id && (
-              <p role="alert" className="text-[13px] leading-normal text-red">
-                {errorText(linkIssue.error)}
+                The tester is not saved. {errorText(assign.error)}
               </p>
             )}
           </div>
-        )}
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="tester" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-            Tester
-          </label>
-          <div className="flex items-center gap-2">
-            <Select
-              value={tester === null ? 'none' : String(tester)}
-              disabled={!canEdit}
-              onValueChange={(v) => assign.mutate({ item: item.id, assignee_id: v === 'none' ? null : Number(v) })}
-            >
-              <SelectTrigger id="tester" size="sm" className="min-w-0 flex-1">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Unassigned</SelectItem>
-                {testers.map((u) => (
-                  <SelectItem key={u.id} value={String(u.id)}>
-                    {u.name}
-                  </SelectItem>
+          {/* The results of this row in earlier runs: one gray block while they load. */}
+          {history.isLoading && <SkeletonBlock className="h-16" label="Loading the results in previous runs" />}
+          {history.data && history.data.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{many ? 'This row in previous runs' : 'In previous runs'}</h3>
+              <ul className="flex flex-col gap-1 text-[13px]">
+                {history.data.map((h) => (
+                  <li key={h.run} className="flex items-center gap-2">
+                    <Link to={`/p/${props.projectKey}/runs/${h.run}`} className="font-mono text-xs text-blue hover:underline" title={h.run_name}>
+                      RUN-{h.run}
+                    </Link>
+                    <Pill className={resultPill[h.status]}>{resultName[h.status]}</Pill>
+                    <span className="text-xs text-muted-foreground">{ago(h.created_at)}</span>
+                  </li>
                 ))}
-              </SelectContent>
-            </Select>
-            {canEdit && <SaveStatus state={testerState} />}
-          </div>
-          {assign.isError && assignMine && (
-            <p role="alert" className="text-[13px] leading-normal text-red">
-              The tester is not saved. {errorText(assign.error)}
-            </p>
+              </ul>
+            </div>
           )}
-        </div>
 
-        {/* The results of this row in earlier runs: one gray block while they load. */}
-        {history.isLoading && <SkeletonBlock className="h-16" label="Loading the results in previous runs" />}
-        {history.data && history.data.length > 0 && (
-          <div className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{many ? 'This row in previous runs' : 'In previous runs'}</h3>
-            <ul className="flex flex-col gap-1 text-[13px]">
-              {history.data.map((h) => (
-                <li key={h.run} className="flex items-center gap-2">
-                  <Link to={`/p/${props.projectKey}/runs/${h.run}`} className="font-mono text-xs text-blue hover:underline" title={h.run_name}>
-                    RUN-{h.run}
-                  </Link>
-                  <Pill className={resultPill[h.status]}>{resultName[h.status]}</Pill>
-                  <span className="text-xs text-muted-foreground">{ago(h.created_at)}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {canEdit && (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <dt className="font-mono">J / K</dt>
-            <dd>next and previous case</dd>
-            <dt className="font-mono">[ / ]</dt>
-            <dd>previous and next data row</dd>
-            <dt className="font-mono">1–9</dt>
-            <dd>the step with that number passes, or has no mark again</dd>
-          </dl>
-        )}
-      </aside>
-      {filing && <BugDialog projectKey={props.projectKey} run={props.runNumber} resultId={result.id} onClose={() => setFiling(false)} />}
-    </section>
+          {canEdit && (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <dt className="font-mono">J / K</dt>
+              <dd>next and previous case</dd>
+              <dt className="font-mono">[ / ]</dt>
+              <dd>previous and next data row</dd>
+              <dt className="font-mono">1–9</dt>
+              <dd>the step with that number passes, or has no mark again</dd>
+            </dl>
+          )}
+        </aside>
+        {filing && <BugDialog projectKey={props.projectKey} run={props.runNumber} resultId={result.id} onClose={() => setFiling(false)} />}
+      </section>
+    </RunDefsContext>
   )
 }

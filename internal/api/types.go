@@ -417,6 +417,11 @@ type CaseContent struct {
 	DataSetID *int64 `json:"data_set_id"`
 	// DataSetName is for the screen. A save ignores it.
 	DataSetName string `json:"data_set_name"`
+	// Definitions are the own definitions of the case: objects that its text
+	// mentions with [[name]]. A save with no value (null) keeps the stored
+	// list; [] removes them all. A save keeps the ID of each definition that
+	// it sends with its ID, so its mentions stay linked to it.
+	Definitions []Definition `json:"definitions"`
 }
 
 // DataSet is test data with a name, that more than one case can use.
@@ -897,6 +902,75 @@ type SharedUsage struct {
 	LastRun string `json:"last_run"`
 }
 
+// ---- Definitions -----------------------------------------------------------
+
+// Definition is a definition of a case, in the content of the case. ID is 0
+// for a new one.
+type Definition struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+type DefinitionLevel string
+
+const (
+	DefinitionProject DefinitionLevel = "project"
+	DefinitionFolder  DefinitionLevel = "folder"
+	DefinitionCase    DefinitionLevel = "case"
+)
+
+// DefinitionEntry is a definition of the project, of a folder of cases or of
+// a case: an object that a text can mention with [[name]].
+type DefinitionEntry struct {
+	ID    int64           `json:"id"`
+	Name  string          `json:"name"`
+	Text  string          `json:"text"`
+	Level DefinitionLevel `json:"level"`
+	// FolderID and FolderName: the folder of a folder definition.
+	FolderID   *int64 `json:"folder_id"`
+	FolderName string `json:"folder_name"`
+	// CaseNumber: the case of a case definition.
+	CaseNumber *int      `json:"case_number"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	// UpdatedBy is nil for a case definition and for a member who was removed.
+	UpdatedBy *UserRef `json:"updated_by"`
+}
+
+// DefinitionInput makes or changes a definition of the project or of a
+// folder. FolderID is for a new definition only: no value makes a definition
+// of the project. A definition of a case is part of the content of the case.
+type DefinitionInput struct {
+	Name     string `json:"name"`
+	Text     string `json:"text"`
+	FolderID *int64 `json:"folder_id,omitempty"`
+}
+
+// DefinitionDetail is one definition with the places that mention it and its changes.
+type DefinitionDetail struct {
+	DefinitionEntry `tstype:",extends"`
+	UsedIn          []DefinitionUse    `json:"used_in"`
+	History         []DefinitionChange `json:"history"`
+}
+
+// DefinitionUse is a place whose text mentions a definition now: a case (its
+// current version), a shared step (its current version), a folder or a data set.
+type DefinitionUse struct {
+	Kind string `json:"kind"` // case | shared_step | folder | data_set
+	// Number is the number of a case or a shared step; ID is the ID of a folder or a data set.
+	Number int    `json:"number"`
+	ID     int64  `json:"id"`
+	Title  string `json:"title"`
+}
+
+// DefinitionChange is one save of a definition, newest first.
+type DefinitionChange struct {
+	At time.Time `json:"at"`
+	By *UserRef  `json:"by"`
+	// Summary: "Created", "Renamed from “Old”", "Changed the text", or both.
+	Summary string `json:"summary"`
+}
+
 // ---- Runs ------------------------------------------------------------------
 
 // RunType says which cases a run gets and when the run counts as passed.
@@ -1063,7 +1137,23 @@ type RunItem struct {
 	// Defaults are the default values of the shared step parameters. A data
 	// row value wins over a default.
 	Defaults map[string]string `json:"defaults"`
-	Results  []RunResult       `json:"results"`
+	// Definitions are the definitions that the case mentions, as they were
+	// when the run started. The text of the run names each one with its Name,
+	// which is unique in the run.
+	Definitions []RunDefinition `json:"definitions"`
+	Results     []RunResult     `json:"results"`
+}
+
+// RunDefinition is a definition as a run shows it. Name is the name with the
+// place of a folder or case definition ("Simple product – CHK-TC12"), so that
+// two definitions with one name stay apart in a run.
+type RunDefinition struct {
+	Name  string          `json:"name"`
+	Text  string          `json:"text"`
+	Level DefinitionLevel `json:"level"`
+	// From is the name of the folder of a folder definition, the case ID of a
+	// case definition, and "" for a definition of the project.
+	From string `json:"from"`
 }
 
 type Run struct {

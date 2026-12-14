@@ -317,6 +317,8 @@ type runContent struct {
 	// Defaults of the shared step parameters, and which of them are secret.
 	Defaults       map[string]string `json:"defaults,omitempty"`
 	SecretDefaults []string          `json:"secret_defaults,omitempty"`
+	// Definitions that the texts mention, with the name that the run shows.
+	Definitions []api.RunDefinition `json:"definitions,omitempty"`
 }
 
 func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
@@ -518,6 +520,9 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		it.Assignee = userRef(names, assignee)
 		it.Preconditions, it.Steps, it.Params = content.Preconditions, content.Steps, content.Params
 		it.Defaults = content.Defaults
+		if it.Definitions = content.Definitions; it.Definitions == nil {
+			it.Definitions = []api.RunDefinition{}
+		}
 		if it.Defaults == nil {
 			it.Defaults = map[string]string{}
 		}
@@ -818,17 +823,82 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		return 0, nil, err
 	}
 	snap := runContent{Preconditions: []api.RunPrecondition{}, Params: content.Params, Steps: []api.RunStep{}}
+
+	// The definitions that the texts mention. Each text names them with the
+	// links of its owner: the case version, a folder, a shared step version or
+	// the data set of the rows.
+	var key string
+	if err := tx.QueryRow(ctx, `select key from projects where id = $1`, projectID).Scan(&key); err != nil {
+		return 0, nil, err
+	}
+	sharedVersion := map[int]int64{}
+	owners := map[string][]int64{ownerCaseVersion: {versionID}}
+	addShared := func(steps []api.Step) error {
+		for _, st := range steps {
+			if st.Shared == nil {
+				continue
+			}
+			if _, ok := sharedVersion[st.Shared.Number]; ok {
+				continue
+			}
+			var svid int64
+			if err := tx.QueryRow(ctx, `select current_version_id from shared_steps where project_id = $1 and number = $2`,
+				projectID, st.Shared.Number).Scan(&svid); err != nil {
+				return err
+			}
+			sharedVersion[st.Shared.Number] = svid
+			owners[ownerShared] = append(owners[ownerShared], svid)
+		}
+		return nil
+	}
+	if err := addShared(content.Steps); err != nil {
+		return 0, nil, err
+	}
+	for _, p := range content.Preconditions {
+		if err := addShared(p.Steps); err != nil {
+			return 0, nil, err
+		}
+	}
+	for _, p := range folder {
+		owners[ownerFolder] = append(owners[ownerFolder], p.FolderID)
+		if err := addShared(p.Steps); err != nil {
+			return 0, nil, err
+		}
+	}
+	// The rows come from the case version, from the data set of the case, or
+	// from the data set of the run (useDataSet): a mention in a row takes the
+	// link of the first of them that has one.
+	type rowSource struct {
+		col string
+		id  int64
+	}
+	rowSources := []rowSource{}
+	for _, set := range []*int64{content.DataSetID, overrideID(override)} {
+		if set != nil {
+			owners[ownerDataSet] = append(owners[ownerDataSet], *set)
+			rowSources = append(rowSources, rowSource{ownerDataSet, *set})
+		}
+	}
+	rowSources = append(rowSources, rowSource{ownerCaseVersion, versionID})
+	rd, err := newRunDefs(ctx, tx, key, owners)
+	if err != nil {
+		return 0, nil, err
+	}
+
 	// writeOut gives the steps with the lines of each shared step, and keeps
-	// the defaults of the parameters of the shared steps.
-	writeOut := func(steps []api.Step) []api.RunStep {
+	// the defaults of the parameters of the shared steps. col and owner are the
+	// owner of the inline steps.
+	writeOut := func(steps []api.Step, col string, owner int64) []api.RunStep {
 		out := []api.RunStep{}
 		for _, st := range steps {
 			if st.Shared == nil {
-				out = append(out, api.RunStep{Action: st.Action, Expected: st.Expected, Image: st.Image})
+				out = append(out, api.RunStep{Action: rd.name(col, owner, st.Action), Expected: rd.name(col, owner, st.Expected), Image: st.Image})
 				continue
 			}
+			sv := sharedVersion[st.Shared.Number]
 			for _, line := range st.Shared.Steps {
-				out = append(out, api.RunStep{Action: line.Action, Expected: line.Expected, SharedTitle: st.Shared.Title, Image: line.Image})
+				out = append(out, api.RunStep{Action: rd.name(ownerShared, sv, line.Action), Expected: rd.name(ownerShared, sv, line.Expected),
+					SharedTitle: st.Shared.Title, Image: line.Image})
 			}
 			for _, prm := range st.Shared.Params {
 				if prm.Default == "" {
@@ -837,7 +907,7 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 				if snap.Defaults == nil {
 					snap.Defaults = map[string]string{}
 				}
-				snap.Defaults[prm.Key] = prm.Default
+				snap.Defaults[prm.Key] = rd.name(ownerShared, sv, prm.Default)
 				if prm.Type == api.ParamSecret && !slices.Contains(snap.SecretDefaults, prm.Key) {
 					snap.SecretDefaults = append(snap.SecretDefaults, prm.Key)
 				}
@@ -846,18 +916,45 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		return out
 	}
 	for _, p := range content.Preconditions {
-		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: p.Text, Steps: writeOut(p.Steps), SharedStep: p.SharedStep})
+		text := p.Text
+		if !p.SharedStep {
+			text = rd.name(ownerCaseVersion, versionID, text)
+		}
+		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: text, Steps: writeOut(p.Steps, ownerCaseVersion, versionID), SharedStep: p.SharedStep})
 	}
 	for _, p := range folder {
-		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: p.Text, Folder: p.FolderName, Steps: writeOut(p.Steps), SharedStep: p.SharedStep})
+		text := p.Text
+		if !p.SharedStep {
+			text = rd.name(ownerFolder, p.FolderID, text)
+		}
+		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: text, Folder: p.FolderName, Steps: writeOut(p.Steps, ownerFolder, p.FolderID), SharedStep: p.SharedStep})
 	}
-	snap.Steps = writeOut(content.Steps)
+	snap.Steps = writeOut(content.Steps, ownerCaseVersion, versionID)
+	for _, row := range content.Rows {
+		for k, v := range row.Values {
+			for _, src := range rowSources {
+				if nv := rd.name(src.col, src.id, v); nv != v {
+					v = nv
+					break
+				}
+			}
+			row.Values[k] = v
+		}
+	}
+	snap.Definitions = rd.list()
 	var itemID int64
 	err = tx.QueryRow(ctx, `
 		insert into run_items (run_id, case_id, case_version_id, position, title, priority, automation, content, assignee_id, quarantined)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select quarantined_at is not null from test_cases where id = $2)) returning id`,
 		runID, caseID, versionID, pos, content.Title, content.Priority, automation, snap, assignee).Scan(&itemID)
 	return itemID, content.Rows, err
+}
+
+func overrideID(d *api.DataSet) *int64 {
+	if d == nil || d.ID == 0 {
+		return nil
+	}
+	return &d.ID
 }
 
 func dataSetName(d *api.DataSet) string {

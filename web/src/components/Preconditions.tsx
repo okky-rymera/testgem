@@ -1,10 +1,11 @@
-import { Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
+import { BookText, Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
 import { errorText } from '@/api/client'
 import { useStepImageUploading } from '@/api/hooks'
 import type { FolderPrecondition, Precondition, SharedPick, Step } from '@/api/types'
+import { MentionTextarea } from '@/components/Mentions'
 import { SharedPickerDialog, SharedPickerView } from '@/components/SharedPicker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -12,17 +13,27 @@ import { cn } from '@/lib/utils'
 import { emptyStep, pickerFrame, showError } from '@/lib/helpers'
 import { StepsEditor } from '@/pages/case-editor/Steps'
 
-/** The text with each {name} as a small code chip. */
+/** The text with each {name} as a small code chip, and each [[name]] of a definition as its name with a book. */
 function withParams(text: string): ReactNode[] {
-  return text.split(/(\{[a-z][a-z0-9_]*\})/g).map((part, i) =>
+  return text.split(/(\{[a-z][a-z0-9_]*\}|\[\[[^[\]\n]{1,200}\]\])/g).map((part, i) =>
     /^\{[a-z][a-z0-9_]*\}$/.test(part) ? (
       <span key={i} className="rounded-[5px] bg-green-soft px-1.5 py-px font-mono text-xs text-green">
         {part}
+      </span>
+    ) : /^\[\[.*\]\]$/.test(part) ? (
+      <span key={i} title={`The definition ${part.slice(2, -2)}`} className="rounded-[5px] bg-blue-soft px-1.5 py-px text-blue-dark">
+        <BookText className="mr-1 inline size-3 align-[-1px]" aria-hidden />
+        {part.slice(2, -2)}
       </span>
     ) : (
       part
     ),
   )
+}
+
+/** A text of a step or a precondition at rest: each {name} and each [[name]] as a small tag. */
+export function TextChips({ text }: { text: string }) {
+  return withParams(text)
 }
 
 const stepWord = (n: number) => `${n} setup ${n === 1 ? 'step' : 'steps'}`
@@ -355,7 +366,7 @@ export function PreconditionList(props: {
       {/* The field takes the full width. Its text is at the place of the text at rest. */}
       <div className="relative -ml-[9px] w-[calc(100%+9px)]">
         <span className={cn(dot, 'absolute top-[13px] left-[9px] mt-0')} aria-hidden />
-        <textarea
+        <MentionTextarea
           aria-label={o.index < items.length ? `Precondition ${o.index + 1}` : 'New precondition'}
           aria-invalid={o.error !== ''}
           rows={1}

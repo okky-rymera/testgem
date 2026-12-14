@@ -224,6 +224,111 @@ export function caseId(key: string, n: number) {
   return `${key}-TC${n}`
 }
 
+/** The ID of a folder that people see: CHK-F12. */
+export function folderId(key: string, id: number) {
+  return `${key}-F${id}`
+}
+
+/** A mention of a definition in a text: [[name]]. The server finds the definition by the name. */
+export const mentionPattern = /\[\[([^[\]\n]{1,200})\]\]/g
+
+/** The form of a name that two names are compared in: any letter case, each run of spaces as one space. */
+export const defKey = (name: string) => name.trim().split(/\s+/).join(' ').toLowerCase()
+
+/** The names that a text mentions, in their order, each one time. */
+export function mentionsIn(text: string): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(mentionPattern)) if (!out.some((x) => defKey(x) === defKey(m[1]))) out.push(m[1])
+  return out
+}
+
+/** The text with each mention as its name only: for an aria-label, a title or a message. */
+export const withoutBrackets = (text: string) => text.replace(mentionPattern, '$1')
+
+/**
+ * The definition that a mention finds, and the keys of its path into the JSON of the definition: "Order.items.0.price"
+ * is the definition "Order" and the keys items, 0, price. The whole text as a name comes first, so a name with a dot
+ * ("v2.0 plan") finds its definition. Else the longest name before a dot. The keys stay as they are written: JSON
+ * keys are case-sensitive. The server splits a mention in the same way (splitMention).
+ */
+export function findMention<T extends { name: string }>(text: string, defs: readonly T[]): { def: T; keys: string[] } | undefined {
+  const find = (n: string) => defs.find((d) => defKey(d.name) === defKey(n))
+  const whole = find(text)
+  if (whole) return { def: whole, keys: [] }
+  for (let i = text.lastIndexOf('.'); i > 0; i = text.lastIndexOf('.', i - 1)) {
+    const def = find(text.slice(0, i))
+    if (def) return { def, keys: text.slice(i + 1).split('.') }
+  }
+  return undefined
+}
+
+/** The name of a mention for a title: the name of its definition, then each key, with › between them. */
+export const mentionTitle = (name: string, keys: string[]) => [name, ...keys].join(' › ')
+
+/**
+ * The value at the keys in the JSON text of a definition. A list item has its number (from 0) as its key. notJson: the
+ * text is not JSON. missing: the first key that is not there.
+ */
+export function jsonPart(text: string, keys: string[]): { value: unknown } | { notJson: true } | { missing: string } {
+  let v: unknown = definitionJson(text)
+  if (v === undefined) return { notJson: true }
+  for (const k of keys) {
+    if (Array.isArray(v) && /^\d+$/.test(k) && Number(k) < v.length) v = v[Number(k)]
+    else if (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.hasOwn(v, k)) v = (v as Record<string, unknown>)[k]
+    else return { missing: k }
+  }
+  return { value: v }
+}
+
+/** One short line about a value of JSON, for a list: the value, or what an object or a list holds. */
+export function jsonPreview(v: unknown) {
+  if (Array.isArray(v)) return `[${v.length} ${v.length === 1 ? 'item' : 'items'}]`
+  if (typeof v === 'object' && v !== null) {
+    const n = Object.keys(v).length
+    return `{${n} ${n === 1 ? 'key' : 'keys'}}`
+  }
+  return typeof v === 'string' ? v : String(v)
+}
+
+/**
+ * The text with a new name in each mention of the old name. A mention of a key keeps its path: [[Old.price]] becomes
+ * [[New.price]]. others are the names of the other definitions that the text can mention: a mention finds its
+ * definition with them too, so [[Old.note]] and [[Old.note.x]] stay when there is a definition "Old.note".
+ */
+export const renameMentions = (text: string, from: string, to: string, others: readonly string[] = []) => {
+  const defs = [{ name: from }, ...others.map((name) => ({ name }))]
+  return text.replace(mentionPattern, (all, name: string) => {
+    const m = findMention(name, defs)
+    return m?.def === defs[0] ? `[[${[to, ...m.keys].join('.')}]]` : all
+  })
+}
+
+/**
+ * The text of a definition as JSON, when it is an object or a list that parses: the screens show it as a tree.
+ * undefined: the text is plain text.
+ */
+export function definitionJson(text: string): object | undefined {
+  const t = text.trim()
+  if (!/^[[{]/.test(t)) return undefined
+  try {
+    const v: unknown = JSON.parse(t)
+    return typeof v === 'object' && v !== null ? v : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The text of a definition starts as JSON does, so the person meant JSON. */
+export const looksLikeJson = (text: string) => /^\s*[[{]/.test(text)
+
+/** One short line about the text of a definition, for a list: the keys of JSON, else the first line. */
+export function definitionPreview(text: string) {
+  const json = definitionJson(text)
+  if (json === undefined) return text.split('\n')[0]
+  if (Array.isArray(json)) return `JSON · ${json.length} ${json.length === 1 ? 'item' : 'items'}`
+  return `JSON · ${Object.keys(json).join(', ')}`
+}
+
 /** The key field text below the input, as in the design. */
 export function keyStatus(key: string, check: KeyCheck | undefined, suggested: boolean) {
   if (key === '') return { ok: false, text: 'Enter a key, or type a name to get a suggestion.' }

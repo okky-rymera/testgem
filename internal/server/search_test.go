@@ -139,6 +139,13 @@ func TestProjectSearchFindsFoldersAndCases(t *testing.T) {
 		t.Errorf("priority counts: %v", got)
 	}
 
+	// The ID of a folder, as the folder heading shows it, finds the folder first.
+	for _, q := range []string{fmt.Sprintf("CHK-F%d", ids["Range"]), fmt.Sprintf("f%d", ids["Range"])} {
+		if got := results(search("q=" + q)); len(got) == 0 || got[0] != "F:Range" {
+			t.Errorf("q=%s: %v, want the folder Range first", q, got)
+		}
+	}
+
 	// One kind: the list has only that kind, the counts stay for both.
 	r = search("q=variable&kind=cases")
 	if got := results(r); !reflect.DeepEqual(got, []string{"C:1", "C:3", "C:2", "C:4"}) || r.Folders != 3 {
