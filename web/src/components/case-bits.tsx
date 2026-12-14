@@ -1,4 +1,7 @@
+import { Folder } from 'lucide-react'
+
 import { cn } from '@/lib/utils'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useUsers } from '@/api/hooks'
 import { caseStatus, initials } from '@/lib/helpers'
 import type { CaseState } from '@/lib/helpers'
@@ -22,6 +25,25 @@ export function Tag({ children }: { children: React.ReactNode }) {
     <span className="rounded bg-track px-2 py-0.5 text-xs font-medium whitespace-nowrap text-foreground">
       {children}
     </span>
+  )
+}
+
+/** A tag that a case gets from one of its folders: muted, with a folder icon, and no remove button. */
+export function FolderTagChip({ tag, folder }: { tag: string; folder: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          aria-label={`${tag}, from the folder ${folder}`}
+          className="inline-flex items-center gap-1 rounded border border-dashed border-input px-2 py-[1px] text-xs font-medium whitespace-nowrap text-ink-soft focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <Folder className="size-3" aria-hidden />
+          {tag}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">From the folder {folder}</TooltipContent>
+    </Tooltip>
   )
 }
 

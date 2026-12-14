@@ -494,3 +494,11 @@ export function rangeText(range: string) {
 export function fileURL(linesURL: string) {
   return linesURL.split('#')[0]
 }
+
+/** A tag as the server stores it: lower case, "-" in place of each other sign. "" when nothing is left. */
+export const cleanTag = (text: string) =>
+  text
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')

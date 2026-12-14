@@ -42,3 +42,17 @@ Screens:
 - The search field keeps its own text, and writes it to the address 250 ms after the last key. A field that showed the address lost letters of fast typing (a browser test types key by key). A change of the address from outside (a link, Back, the quick search) shows in the field.
 - While the members or the tags load, the Owner and the Tag groups show gray bars, not "None".
 - The tree of the shared steps did not change. It is not in this design.
+
+## Folder tags (2026-12-14)
+
+Owner decision (2026-12-14): the tags of a folder of cases are inherited. Each case in the folder, and in each folder inside it, counts as having them: the run types (a tag scope and the "always" tags, also of "AI picks"), the search page (the tag filter and its counts), `tag:` in the words and `?tag=` of the case list, and the tag suggestions (`GET /tags`).
+
+Build decisions (the owner has not reviewed these):
+
+- One column `folders.tags` (migration 0036, both databases). A folder has no versions (its name, description and preconditions have none either). A save sends the whole list and replaces it; the last save wins. Each change writes one line in the activity log ("Changed the tags of the folder X: added a; removed b"). It is not in the History tab of a case. A save with the same list writes nothing.
+- The tags are cleaned as the tags of a case (`cleanTags`). A folder has 50 tags at most, each 100 characters at most. A folder of shared steps has no tags (422).
+- The set of folders that have a tag (itself or through a folder above) is made in Go (`caseFolders.withTags`), from one read of the folders. The SQL then adds `c.folder_id = any($n::bigint[])`, the same on both databases. The search page matches in Go with the own tags and the folder tags of each case (`searchCase.allTags`); its rows show the own tags only.
+- `GET case` gives `folder_tags`: the tags from the folders, top folder first, each one time, without a tag that the case has itself. The case editor computes the same list from the folder list, so it changes at once when the case moves.
+- The bulk "Remove tag" removes own tags only. A folder tag is changed in its folder.
+- The tags show and change only in the folder heading of the case list ("Add a tag", chips with a remove button, "Saving…"/"Saved"), not in the folder tree. With no tag and no precondition, "Add a tag" is in the row "Add a description · Add a precondition · Add a shared step". The new shared `TagInput` (chips, Enter or comma adds, Backspace removes the last, a pick of a suggestion adds at once) is used by the case editor too, with the suggestions of `GET /tags` in a `<datalist>`.
+- No new route: the PATCH of a folder (`update_folder` over MCP) takes `tags`.

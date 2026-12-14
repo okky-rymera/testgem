@@ -11,6 +11,7 @@ import { BulkBar } from '@/components/BulkBar'
 import { DraftDialog } from '@/components/DraftDialog'
 import { FolderHeading } from '@/components/FolderHeading'
 import { FolderPreconditions } from '@/components/FolderPreconditions'
+import { FolderTags } from '@/components/FolderTags'
 import { FolderTree } from '@/components/FolderTree'
 import { AddLink } from '@/components/Preconditions'
 import { NameDialog } from '@/components/NameDialog'
@@ -40,6 +41,8 @@ export function Cases() {
   const [picked, setPicked] = useState<{ view: string; numbers: number[] }>({ view: '', numbers: [] })
   // The folder whose first precondition is open in a new line, from the link in the heading.
   const [addingPre, setAddingPre] = useState<number | null>(null)
+  // The folder whose field "Add a tag" is open.
+  const [addingTag, setAddingTag] = useState<number | null>(null)
   const addPreButton = useRef<HTMLButtonElement>(null)
   const preList = useRef<{ addNew: () => void; addShared: () => void }>(null)
 
@@ -204,6 +207,7 @@ export function Cases() {
                   addPrecondition={
                     canWrite(me) && current.preconditions.length === 0 && addingPre !== current.id ? (
                       <>
+                        {current.tags.length === 0 && addingTag !== current.id && <AddLink onClick={() => setAddingTag(current.id)}>Add a tag</AddLink>}
                         <AddLink
                           ref={addPreButton}
                           onClick={() => {
@@ -217,6 +221,15 @@ export function Cases() {
                       </>
                     ) : undefined
                   }
+                />
+                <FolderTags
+                  key={`tags-${current.id}`}
+                  projectKey={key}
+                  folder={current}
+                  canEdit={canWrite(me)}
+                  adding={addingTag === current.id}
+                  onAddingChange={(on) => setAddingTag(on ? current.id : null)}
+                  inHeading={canWrite(me) && current.preconditions.length === 0 && addingPre !== current.id}
                 />
                 <FolderPreconditions
                   key={`pre-${current.id}`}

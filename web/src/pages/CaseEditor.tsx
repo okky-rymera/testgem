@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight, MoreHorizontal, X } from 'lucide-react'
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
+import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
+import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
@@ -18,14 +18,16 @@ import {
   useProject,
   useQuarantine,
   useSaveCase,
+  useTags,
   useUsers,
   useStepImageUploading,
 } from '@/api/hooks'
-import type { Case, CaseContent, Folder, FolderPrecondition, Step } from '@/api/types'
+import type { Case, CaseContent, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Bar, SaveStatus, SkeletonPage } from '@/components/Loading'
-import { Pill, StatusPill, Tag } from '@/components/case-bits'
+import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
 import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
+import { TagInput } from '@/components/TagInput'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Label } from '@/components/ui/label'
@@ -88,6 +90,15 @@ function inherited(folders: Folder[] | undefined, id: number | null): FolderPrec
   const path: Folder[] = []
   for (let f = folders?.find((x) => x.id === id); f && path.length < 50; f = folders?.find((x) => x.id === f?.parent_id)) path.unshift(f)
   return path.flatMap((f) => f.preconditions.map((p) => ({ ...p, folder_id: f.id, folder_name: f.name })))
+}
+
+/** The tags that a case in the folder gets from it and the folders above it, the top folder first, each one time. */
+function inheritedTags(folders: Folder[] | undefined, id: number | null): FolderTag[] {
+  const path: Folder[] = []
+  for (let f = folders?.find((x) => x.id === id); f && path.length < 50; f = folders?.find((x) => x.id === f?.parent_id)) path.unshift(f)
+  const out: FolderTag[] = []
+  for (const f of path) for (const tag of f.tags) if (!out.some((x) => x.tag === tag)) out.push({ tag, folder_id: f.id, folder_name: f.name })
+  return out
 }
 
 function content(c: Case): CaseContent {
@@ -244,12 +255,13 @@ function Editor(props: {
   const [draft, setDraft] = useState<CaseContent>(start)
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : Number(search.get('folder')) || null)
   const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
-  const [tagText, setTagText] = useState('')
   const [addParam, setAddParam] = useState<string | null>(null)
   // The setup steps that show in the popup: an own precondition, or one of a folder.
   const [setupOf, setSetupOf] = useState<{ own: boolean; index: number } | null>(null)
   const set = (patch: Partial<CaseContent>) => setDraft((d) => ({ ...d, ...patch }))
   const fromFolders = useMemo(() => inherited(folders.data, folderId), [folders.data, folderId])
+  const tagsFromFolders = useMemo(() => inheritedTags(folders.data, folderId), [folders.data, folderId])
+  const tagList = useTags(key)
 
   const dirty = fingerprint(draft) !== fingerprint(start)
   const busy = create.isPending || save.isPending
@@ -311,20 +323,6 @@ function Editor(props: {
           },
         },
       )
-    }
-  }
-
-  function addTag() {
-    const t = tagText.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
-    if (t && !draft.tags.includes(t)) set({ tags: [...draft.tags, t] })
-    setTagText('')
-  }
-  function tagKey(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'Enter' || e.key === ',') {
-      e.preventDefault()
-      addTag()
-    } else if (e.key === 'Backspace' && tagText === '' && draft.tags.length > 0) {
-      set({ tags: draft.tags.slice(0, -1) })
     }
   }
 
@@ -544,29 +542,19 @@ function Editor(props: {
               </div>
             </Meta>
             <Meta label="Tags" id="tags">
-              <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-md border border-input px-1.5 py-1 focus-within:outline-2 focus-within:outline-ring/40">
-                {draft.tags.map((t) => (
-                  <Tag key={t}>
-                    {t}
-                    {!readOnly && (
-                      <button type="button" aria-label={`Remove tag ${t}`} className="ml-1 align-middle" onClick={() => set({ tags: draft.tags.filter((x) => x !== t) })}>
-                        <X className="size-3" aria-hidden />
-                      </button>
-                    )}
-                  </Tag>
-                ))}
-                {!readOnly && (
-                  <input
-                    id="tags"
-                    value={tagText}
-                    onChange={(e) => setTagText(e.target.value)}
-                    onKeyDown={tagKey}
-                    onBlur={addTag}
-                    placeholder={draft.tags.length ? '' : 'Add a tag, then Enter'}
-                    className="h-6 w-36 bg-transparent px-1 text-[13px] outline-none placeholder:text-muted-foreground/70"
-                  />
-                )}
-              </div>
+              <TagInput
+                id="tags"
+                tags={draft.tags}
+                suggestions={tagList.data}
+                readOnly={readOnly}
+                onAdd={(t) => set({ tags: [...draft.tags, t] })}
+                onRemove={(t) => set({ tags: draft.tags.filter((x) => x !== t) })}
+                extra={tagsFromFolders
+                  .filter((t) => !draft.tags.includes(t.tag))
+                  .map((t) => (
+                    <FolderTagChip key={`folder-${t.tag}`} tag={t.tag} folder={t.folder_name} />
+                  ))}
+              />
             </Meta>
           </div>
         </div>

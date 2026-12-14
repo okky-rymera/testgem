@@ -24,7 +24,9 @@ import (
 //
 // always are the tags that a run of the type always includes: a case with
 // one of them is in, also when the scope does not have it.
-func scopeWhere(kind string, tags []string, folders []int64, always []string, args *[]any) string {
+//
+// A case has a tag also when one of its folders has it (tree).
+func scopeWhere(kind string, tags []string, folders []int64, always []string, tree caseFolders, args *[]any) string {
 	base := "c.archived_at is null and c.review_state = 'accepted'"
 	add := func(v any) string {
 		*args = append(*args, v)
@@ -39,6 +41,9 @@ func scopeWhere(kind string, tags []string, folders []int64, always []string, ar
 		parts := make([]string, len(list))
 		for i, t := range list {
 			parts[i] = add(t) + " = any(v.tags)"
+		}
+		if ids := tree.withTags(list); len(ids) > 0 {
+			parts = append(parts, "c.folder_id = any("+add(ids)+"::bigint[])")
 		}
 		return "(" + strings.Join(parts, " or ") + ")"
 	}
@@ -79,12 +84,17 @@ func (s *Server) listRunTypes(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	tree, err := s.loadCaseFolders(r.Context(), p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
 	for i := range out {
 		if out[i].ScopeKind == "ai" {
 			continue // the AI picks the cases for each run: there is no count for today
 		}
 		args := []any{p.ID}
-		where := scopeWhere(out[i].ScopeKind, out[i].ScopeTags, out[i].ScopeFolderIDs, out[i].AlwaysTags, &args)
+		where := scopeWhere(out[i].ScopeKind, out[i].ScopeTags, out[i].ScopeFolderIDs, out[i].AlwaysTags, tree, &args)
 		if err := s.pool.QueryRow(r.Context(), `
 			select count(*) from test_cases c join case_versions v on v.id = c.current_version_id
 			where c.project_id = $1 and `+where, args...).Scan(&out[i].CaseCount); err != nil {
@@ -391,7 +401,11 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 			// The AI picks the cases of this run type, in "New run". A request with no cases has no pick.
 			return errField("case_numbers", "This run type lets the AI pick its cases. Ask the AI in \"New run\", or pick the cases by hand.")
 		default:
-			where = scopeWhere(scopeKind, scopeTags, scopeFolders, alwaysTags, &args)
+			tree, err := caseFoldersOf(ctx, tx, p.ID)
+			if err != nil {
+				return err
+			}
+			where = scopeWhere(scopeKind, scopeTags, scopeFolders, alwaysTags, tree, &args)
 		}
 		rows, err := tx.Query(ctx, `
 			select c.id, v.id, c.automation from test_cases c join case_versions v on v.id = c.current_version_id

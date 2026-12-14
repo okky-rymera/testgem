@@ -749,6 +749,72 @@ test('a folder has preconditions for each case in it, and in the folders inside 
   await expect(own).toContainText('The shop has one product in stock.')
 })
 
+test('a folder has tags that each case in it and in its subfolders gets', async ({ page, browser }) => {
+  await api.project('Folder tags', 'FTAG')
+  const top = await api.call<{ id: number }>('POST', '/projects/FTAG/folders', { name: 'Checkout', parent_id: null, kind: 'case' })
+  const inner = await api.call<{ id: number }>('POST', '/projects/FTAG/folders', { name: 'Cards', parent_id: top.id, kind: 'case' })
+  await api.newCase('FTAG', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']], { folder_id: inner.id })
+  await api.newCase('FTAG', 'Search the shop', [['Search.', '']], { tags: ['regression'] })
+
+  // With no tag and no precondition, "Add a tag" is in the row of "Add a precondition".
+  await page.goto(`/p/FTAG/cases?folder=${top.id}`)
+  const addTag = page.getByRole('button', { name: 'Add a tag' })
+  const addPre = page.getByRole('button', { name: 'Add a precondition' })
+  expect((await addTag.boundingBox())!.y).toBe((await addPre.boundingBox())!.y)
+
+  // Enter saves each tag at once, cleaned as the tags of a case are, and keeps the field open.
+  await addTag.click()
+  const field = page.getByRole('combobox', { name: 'Add a tag' }).or(page.getByRole('textbox', { name: 'Add a tag' }))
+  await field.fill('Smoke Test')
+  await field.press('Enter')
+  const tags = page.getByRole('group', { name: 'Folder tags' })
+  await expect(tags).toContainText('smoke-test')
+  await expect(tags.getByRole('status')).toHaveText('Saved')
+  await field.fill('regression')
+  await field.press('Enter')
+  await expect(tags.getByRole('button', { name: 'Remove tag regression' })).toBeVisible()
+  // A failed save takes the chip away again and puts the tag back in the field.
+  await page.route(`**/api/projects/FTAG/folders/${top.id}`, (route) => route.abort())
+  await field.fill('payments')
+  await field.press('Enter')
+  await expect(page.getByText('The server does not answer. Check your connection.')).toBeVisible()
+  await expect(tags.getByRole('button', { name: 'Remove tag payments' })).toHaveCount(0)
+  await expect(field).toHaveValue('payments')
+  await page.unroute(`**/api/projects/FTAG/folders/${top.id}`)
+  await field.fill('')
+  await field.press('Escape')
+  await expect(page.getByText('Each case in this folder and its subfolders has these tags.')).toBeVisible()
+
+  // A remove saves at once too, and stays after a reload.
+  await tags.getByRole('button', { name: 'Remove tag smoke-test' }).click()
+  await expect(tags).not.toContainText('smoke-test')
+  await page.reload()
+  await expect(tags).toContainText('regression')
+  await expect(tags).not.toContainText('smoke-test')
+
+  // A case in the folder inside shows the tag of the folder, with no remove button.
+  await page.goto('/p/FTAG/cases/1')
+  const chip = page.getByLabel('regression, from the folder Checkout')
+  await expect(chip).toBeVisible()
+  await chip.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('From the folder Checkout')
+  await expect(page.getByRole('button', { name: 'Remove tag regression' })).toHaveCount(0)
+
+  // The search page finds the cases of the folder by its tag, with the cases that have the tag themselves.
+  await page.goto('/p/FTAG/search?tag=regression')
+  await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/FTAG-TC1/, /FTAG-TC2/])
+  await expect(page.getByRole('group', { name: 'Tag' }).locator('label', { hasText: 'regression' })).toContainText('2')
+
+  // A viewer sees the tags, and cannot change them.
+  await api.member('Vito Tags', 'vito.tags@example.test', 'viewer', 'viewer pass 123')
+  const viewer = await pageAs(browser, 'vito.tags@example.test', 'viewer pass 123')
+  await viewer.goto(`/p/FTAG/cases?folder=${top.id}`)
+  await expect(viewer.getByRole('group', { name: 'Folder tags' })).toContainText('regression')
+  await expect(viewer.getByRole('button', { name: 'Add a tag' })).toHaveCount(0)
+  await expect(viewer.getByRole('button', { name: 'Remove tag regression' })).toHaveCount(0)
+  await viewer.context().close()
+})
+
 test('two quick deletes in the preconditions of a folder delete the two lines that the person clicked', async ({ page }) => {
   await api.project('Folder quick delete', 'FQD')
   const folder = await api.call<{ id: number }>('POST', '/projects/FQD/folders', { name: 'Checkout', parent_id: null, kind: 'case' })

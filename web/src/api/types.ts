@@ -311,6 +311,11 @@ export interface Folder {
    * the preconditions sends the count that it read.
    */
   preconditions_rev: number /* int */;
+  /**
+   * Tags are the own tags of the folder. Each case in the folder and in the
+   * folders inside it counts as having them. Only folders of cases have them.
+   */
+  tags: string[];
 }
 export interface FolderInput {
   name: string;
@@ -339,6 +344,10 @@ export interface FolderUpdate {
    * Preconditions: a save on top of a newer change is refused.
    */
   preconditions_rev: number /* int */ | null;
+  /**
+   * Tags replace the tags of the folder. No value keeps them; [] removes all.
+   */
+  tags: string[] | null;
 }
 export type StepKind = string;
 export const StepInline: StepKind = "inline";
@@ -403,6 +412,14 @@ export interface Precondition {
  * FolderPrecondition is a precondition that a case gets from one of its folders.
  */
 export interface FolderPrecondition extends Precondition {
+  folder_id: number /* int64 */;
+  folder_name: string;
+}
+/**
+ * FolderTag is a tag that a case gets from one of its folders.
+ */
+export interface FolderTag {
+  tag: string;
   folder_id: number /* int64 */;
   folder_name: string;
 }
@@ -498,6 +515,12 @@ export interface Case extends CaseContent {
    * first. A save ignores them.
    */
   folder_preconditions: FolderPrecondition[];
+  /**
+   * FolderTags are the tags that the case gets from its folders, the top
+   * folder first, each tag one time. A tag that the case has itself is not
+   * in the list. A save ignores them.
+   */
+  folder_tags: FolderTag[];
 }
 /**
  * CaseSummary is one line of the case list.

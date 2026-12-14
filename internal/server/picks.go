@@ -321,14 +321,25 @@ func (s *Server) jobPickCases(ctx context.Context, j job, call *aiCall) error {
 		return &aiNoAnswer{"testgem cannot read the newest commit from GitHub: " + err.Error()}
 	}
 
+	// A case has the tags of its folders too: the model reads them, and the "always" tags pick by them.
+	tree, err := s.loadCaseFolders(ctx, j.ProjectID)
+	if err != nil {
+		return err
+	}
 	rows, err := s.pool.Query(ctx, `
-		select c.number, v.title, v.tags, coalesce(f.name, ''), c.code_file
+		select c.number, v.title, v.tags, coalesce(f.name, ''), c.code_file, c.folder_id
 		from test_cases c join case_versions v on v.id = c.current_version_id left join folders f on f.id = c.folder_id
 		where c.project_id = $1 and c.archived_at is null and c.review_state = 'accepted' order by c.number`, j.ProjectID)
 	if err != nil {
 		return err
 	}
-	cases, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pickCase])
+	cases, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pickCase, error) {
+		var c pickCase
+		var folderID *int64
+		err := row.Scan(&c.Number, &c.Title, &c.Tags, &c.Folder, &c.File, &folderID)
+		c.Tags = tree.caseTags(c.Tags, folderID)
+		return c, err
+	})
 	if err != nil {
 		return err
 	}

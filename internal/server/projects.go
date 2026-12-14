@@ -814,7 +814,7 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 		       case when f.kind = 'case'
 		            then (select count(*) from test_cases c where c.folder_id = f.id and c.archived_at is null)
 		            else (select count(*) from shared_steps x where x.folder_id = f.id and x.archived_at is null) end,
-		       f.preconds_rev
+		       f.preconds_rev, f.tags
 		from folders f where f.project_id = $1 and f.kind = $2
 		order by f.position, f.name, f.id`, currentProject(r).ID, kind)
 	if err != nil {
@@ -823,7 +823,10 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Folder, error) {
 		f := api.Folder{Preconditions: []api.Precondition{}}
-		err := row.Scan(&f.ID, &f.ParentID, &f.Name, &f.Description, &f.Count, &f.PreconditionsRev)
+		err := row.Scan(&f.ID, &f.ParentID, &f.Name, &f.Description, &f.Count, &f.PreconditionsRev, &f.Tags)
+		if f.Tags == nil {
+			f.Tags = []string{}
+		}
 		return f, err
 	})
 	if err != nil {
@@ -892,7 +895,7 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	f := api.Folder{ParentID: in.ParentID, Name: in.Name, Description: desc}
+	f := api.Folder{ParentID: in.ParentID, Name: in.Name, Description: desc, Preconditions: []api.Precondition{}, Tags: []string{}}
 	err = s.pool.QueryRow(r.Context(), `
 		insert into folders (project_id, parent_id, kind, name, description, position)
 		values ($1, $2, $3, $4, $5, (select coalesce(max(position), 0) + 1 from folders where project_id = $1))
@@ -924,13 +927,23 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 		var kind api.FolderKind
 		var folderName, oldDesc string
 		var rev int
-		err := tx.QueryRow(ctx, `select kind, name, description, preconds_rev from folders where id = $1 and project_id = $2 for update`,
-			id, p.ID).Scan(&kind, &folderName, &oldDesc, &rev)
+		var oldTags []string
+		err := tx.QueryRow(ctx, `select kind, name, description, preconds_rev, tags from folders where id = $1 and project_id = $2 for update`,
+			id, p.ID).Scan(&kind, &folderName, &oldDesc, &rev, &oldTags)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errStatus(http.StatusNotFound, "No such folder.")
 		}
 		if err != nil {
 			return err
+		}
+		var tags []string
+		if in.Tags != nil {
+			if kind != api.FolderCase {
+				return errField("tags", "Only a folder of cases has tags.")
+			}
+			if tags, err = folderTags(*in.Tags); err != nil {
+				return err
+			}
 		}
 		var old []api.Precondition
 		if in.Preconditions != nil {
@@ -975,12 +988,17 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 			id, p.ID, in.Name != nil, name, in.Description != nil, desc); err != nil {
 			return err
 		}
-		if in.Preconditions == nil {
-			return nil
-		}
 		if in.Name != nil {
 			// The log names the folder as it is after this request.
 			folderName = name
+		}
+		if in.Tags != nil {
+			if err := setFolderTags(ctx, tx, p, id, folderName, oldTags, tags, currentUser(r).ID); err != nil {
+				return err
+			}
+		}
+		if in.Preconditions == nil {
+			return nil
 		}
 		return setFolderPreconds(ctx, tx, p, id, folderName, old, *in.Preconditions, currentUser(r).ID)
 	})
