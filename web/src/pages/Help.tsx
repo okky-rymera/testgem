@@ -238,8 +238,11 @@ const sections: { title: string; topics: Topic[] }[] = [
                 "Folder · not a version". When another member changed the list first, testgem refuses your change and asks you to reload.
               </li>
               <li>
-                To change the order, drag a line by its handle (the six dots at its start), or click the handle for "Move up", "Move down", "Move to top" and "Move to
-                bottom". In a case, "Save case" saves the new order and makes a version. In a folder, the new order saves at once. A run copies the preconditions of the case
+                Each precondition is one line with a check-circle icon. A shared step has the shared step icon after it, and its steps open indented below it.
+              </li>
+              <li>
+                To change the order, point at a line: its handle (six dots) shows in the place of its icon. Drag the line by the handle, or click the handle for "Move up",
+                "Move down", "Move to top" and "Move to bottom". In a case, "Save case" saves the new order and makes a version. In a folder, the new order saves at once. A run copies the preconditions of the case
                 first, then the ones of its folders from the top folder down. An open run keeps the order that it started with, and its marks.
               </li>
               <li>A tester, a lead or an admin changes them. A viewer reads them.</li>

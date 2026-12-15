@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, type LucideIcon, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, CircleCheck, ListPlus, ListTodo, Loader2, type LucideIcon, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
@@ -23,10 +23,17 @@ function names(list: string[]) {
   return list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
 }
 
-/** A line has the same parts at rest, in a list of a case and of a folder: the dot, the text, the pencil. */
-const dot = 'mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground'
+/**
+ * A line has the same parts at rest, in a list of a case and of a folder: the icon, the text, the pencil. The rhythm
+ * and the icon column are the ones of the definitions (DefinitionLines).
+ */
 const lineInner = 'flex w-fit min-w-0 items-start gap-2 rounded-lg border border-transparent px-2 py-1 text-left text-sm leading-normal'
 const lineBox = cn(lineInner, '-ml-[9px] max-w-[calc(100%+8px)]')
+
+/** The icon of a precondition: a state, marked met or not met in a run. A shared step has its own icon in this place. */
+function PreIcon(props: { className?: string }) {
+  return <CircleCheck className={cn('mt-[3.5px] size-3.5 shrink-0 text-muted-foreground', props.className)} aria-hidden />
+}
 
 /**
  * A muted link that adds an empty value, for example "Add a description" or
@@ -100,29 +107,36 @@ function LineStatus({ saved }: { saved: boolean }) {
 }
 
 /**
- * A precondition that is a shared step: the bullet, the icon of a shared step, the title as a link to the shared step,
+ * A precondition that is a shared step: the icon of a precondition and the icon of a shared step, the title as a link to the shared step,
  * its ID, and "N steps", which opens its lines below the line (as the shared step row in a list of steps). It has no
  * pencil: its text is the title of the shared step. before: the handle of a list in a new order. after: the parts at
  * the end of the line (the folder, "Delete").
- * row: the classes of the line, with its hover background when the person can edit. The lines are below the row, out
- * of that background, so it holds only the line.
+ * row: the classes of the line, with its hover background. The lines are below the row, out of that background, so it
+ * holds only the line. iconClass: hides the icon while the handle shows in its place.
  */
-function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: string; status?: ReactNode; soft?: boolean; before?: ReactNode; after?: ReactNode }) {
+function SharedPrecondLine(props: {
+  projectKey: string
+  p: Precondition
+  row: string
+  status?: ReactNode
+  soft?: boolean
+  before?: ReactNode
+  after?: ReactNode
+  iconClass?: string
+}) {
   const [open, setOpen] = useState(false)
   const linesId = useId()
   const st = props.p.steps[0]
   const id = `${props.projectKey}-S${st?.shared_number}`
   const lines = st?.shared?.steps ?? []
   const count = `${lines.length} ${lines.length === 1 ? 'step' : 'steps'}`
-  // A row with a hover background has the offset that puts the dot under the dots of the other lines; else the line has it.
-  const edit = props.row.includes('group/item')
   return (
     <>
-      <div className={props.row}>
+      <div className={cn('relative', props.row)}>
         {props.before}
-        <span className={cn(edit ? lineInner : lineBox, 'cursor-default', props.soft && 'text-ink-soft')}>
-          <span className={dot} aria-hidden />
-          <Repeat2 className="-mx-0.5 mt-[3.5px] size-3.5 shrink-0 text-blue-dark" role="img" aria-label="Shared step" />
+        <span className={cn(lineInner, 'cursor-default', props.soft && 'text-ink-soft')}>
+          <PreIcon className={props.iconClass} />
+          <Repeat2 className="mt-[3.5px] -ml-0.5 size-3.5 shrink-0 text-blue-dark" role="img" aria-label="Shared step" />
           <span className="min-w-0 wrap-anywhere">
             <Link
               to={`/p/${props.projectKey}/shared/${st?.shared_number}`}
@@ -150,8 +164,8 @@ function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: st
         {props.after}
       </div>
       {/* The list stays in the page while it is closed, so that the toggle always names a list that exists. Its lines
-          start under the title: after the dot, and after the handle (28 px and a 4 px gap) when the line has one. */}
-      <ol id={linesId} hidden={!open} className={cn('mb-1.5 flex list-decimal flex-col gap-1 text-[13px] leading-normal text-ink-soft', props.before ? 'pl-[69px]' : 'pl-[37px]')}>
+          are indented: their numbers start under the title. The handle is on top of the icon, so it moves nothing. */}
+      <ol id={linesId} hidden={!open} className="mb-1.5 flex list-decimal flex-col gap-1 pl-[58px] text-[13px] leading-normal text-ink-soft">
         {lines.map((line, j) => (
           <li key={j}>
             {line.action}
@@ -165,6 +179,8 @@ function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: st
 
 /** One hover background holds the whole line, across the full width: the text, the pencil, the setup steps, and the icons at the right edge. */
 const editRow = 'group/item -ml-[9px] w-[calc(100%+9px)] gap-1 rounded-lg pr-0.5 focus-within:bg-accent/60 hover:bg-accent/60'
+/** The same row for a line that a person cannot edit: a line of a folder, or of a viewer. */
+const readRow = '-ml-[9px] w-[calc(100%+9px)] gap-1 rounded-lg pr-0.5 hover:bg-accent/60'
 
 /** A line that is open: its place (the length of the list for a new one), its text, and if its last save failed. */
 type Open = { index: number; draft: string; error: string }
@@ -383,17 +399,25 @@ export function PreconditionList(props: {
     },
   })
   const grips = canEdit && props.onMove !== undefined && items.length > 1
-  // The handle of a line: off while a new order saves, gone while the line is open.
+  const busyAt = (i: number) => moving !== null && saving?.index === i
+  // The handle of a line: off while a new order saves, gone while the line is open. It shows in the place of the icon
+  // (on hover, on focus, on a touch screen, and with its spinner), so it takes no room and each line starts at one edge.
   const grip = (i: number, p: Precondition) =>
     grips && (
       <DragHandle
         reorder={reorder}
         index={i}
         label={`Move the precondition “${p.text}”`}
-        busy={moving !== null && saving?.index === i}
-        className="mt-[1.5px] opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100"
+        busy={busyAt(i)}
+        className={cn(
+          'absolute top-[1.5px] left-[2px] z-10 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100',
+          busyAt(i) && 'opacity-100',
+        )}
       />
     )
+  // The icon of a line with a handle: hidden while the handle shows.
+  const iconFor = (i: number) =>
+    grips ? cn('group-focus-within/item:opacity-0 group-hover/item:opacity-0 [@media(hover:none)]:opacity-0', busyAt(i) && 'opacity-0') : undefined
 
   const status = (index: number) => (saving?.index === index && index < items.length ? <LineStatus saved={saving.saved} /> : null)
   // The delete of a line runs: its icons stay in view, with the spinner on "Delete".
@@ -403,7 +427,7 @@ export function PreconditionList(props: {
     <div className="flex flex-col gap-1">
       {/* The field takes the full width. Its text is at the place of the text at rest. */}
       <div className="relative -ml-[9px] w-[calc(100%+9px)]">
-        <span className={cn(dot, 'absolute top-[13px] left-[9px] mt-0')} aria-hidden />
+        <PreIcon className="absolute top-[8.5px] left-[9px] mt-0" />
         <MentionTextarea
           aria-label={o.index < items.length ? `Precondition ${o.index + 1}` : 'New precondition'}
           aria-invalid={o.error !== ''}
@@ -411,7 +435,7 @@ export function PreconditionList(props: {
           autoFocus
           placeholder="A state, for example “The customer is signed in”"
           className={cn(
-            'field-sizing-content block min-h-[31px] w-full resize-none rounded-lg border bg-card py-1 pr-2 pl-[22px] text-sm leading-normal ring-3 outline-none placeholder:text-muted-foreground',
+            'field-sizing-content block min-h-[31px] w-full resize-none rounded-lg border bg-card py-1 pr-2 pl-[30px] text-sm leading-normal ring-3 outline-none placeholder:text-muted-foreground',
             o.error ? 'border-red ring-red/20' : 'border-ring ring-ring/30',
           )}
           value={o.draft}
@@ -455,7 +479,7 @@ export function PreconditionList(props: {
                 p.shared_step && open?.index !== i
                   ? // The line has the hover background, and its lines are below it.
                     'flex-col'
-                  : cn('items-start', open?.index === i ? '' : canEdit ? cn(editRow, 'cursor-text') : 'gap-1.5'),
+                  : cn('items-start', open?.index === i ? '' : canEdit ? cn(editRow, 'cursor-text') : readRow),
               )}
               // A click on the empty part of the row, between the text and the icons, opens the line too. The keyboard has the text button.
               onClick={
@@ -468,9 +492,10 @@ export function PreconditionList(props: {
                 <SharedPrecondLine
                   projectKey={props.projectKey}
                   p={p}
-                  row={cn('flex min-w-0 items-start', canEdit ? editRow : 'gap-1.5')}
+                  row={cn('flex min-w-0 items-start', canEdit ? editRow : readRow)}
                   status={status(i)}
                   before={grip(i, p)}
+                  iconClass={iconFor(i)}
                   after={
                     canEdit && (
                       <span className={cn('mt-0.5 ml-auto flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
@@ -483,8 +508,7 @@ export function PreconditionList(props: {
                 />
               ) : open?.index === i ? (
                 <>
-                  {/* The open line has no handle: its place stays, so the text does not jump. */}
-                  {grips && <span className="w-8 shrink-0" />}
+                  {/* The open line has no handle. Its icon and its text stay at their place. */}
                   <div className="min-w-0 flex-1">{field(open)}</div>
                 </>
               ) : canEdit ? (
@@ -499,7 +523,7 @@ export function PreconditionList(props: {
                     className={cn(lineInner, 'group/line cursor-text select-text focus-visible:border-ring focus-visible:outline-none')}
                     onClick={(e) => !selecting(e.currentTarget) && start(i, p.text)}
                   >
-                    <span className={dot} aria-hidden />
+                    <PreIcon className={iconFor(i)} />
                     <span className="min-w-0 wrap-anywhere">
                       <TextChips text={p.text} />
                       {status(i)}
@@ -523,8 +547,8 @@ export function PreconditionList(props: {
                 </>
               ) : (
                 <>
-                  <span className={lineBox}>
-                    <span className={dot} aria-hidden />
+                  <span className={lineInner}>
+                    <PreIcon />
                     <span className="min-w-0 wrap-anywhere">
                       <TextChips text={p.text} />
                     </span>
@@ -543,8 +567,8 @@ export function PreconditionList(props: {
         <div className="flex flex-col gap-0.5">
           {pending.map((x) => (
             <div key={x.id} className={cn(lineBox, 'text-muted-foreground')}>
-              <span className={dot} aria-hidden />
-              {x.shared && <Repeat2 className="-mx-0.5 mt-[3.5px] size-3.5 shrink-0" aria-hidden />}
+              <PreIcon />
+              {x.shared && <Repeat2 className="mt-[3.5px] -ml-0.5 size-3.5 shrink-0" aria-hidden />}
               <span className="min-w-0 wrap-anywhere">
                 {x.text}
                 <LineStatus saved={false} />
@@ -609,19 +633,19 @@ export function FolderPreconditionList(props: {
       {open && (
         <ul aria-label="Preconditions from the folders" className="flex flex-col gap-0.5">
           {items.map((p, i) => (
-            <li key={i} className={cn('flex min-w-0', p.shared_step ? 'flex-col' : 'items-start gap-1.5')}>
+            <li key={i} className={cn('flex min-w-0', p.shared_step ? 'flex-col' : cn('items-start', readRow))}>
               {p.shared_step ? (
                 <SharedPrecondLine
                   projectKey={props.projectKey}
                   p={p}
-                  row="flex min-w-0 items-start gap-1.5"
+                  row={cn('flex min-w-0 items-start', readRow)}
                   soft
                   after={<FolderLink projectKey={props.projectKey} p={p} />}
                 />
               ) : (
                 <>
-                  <span className={cn(lineBox, 'text-ink-soft')}>
-                    <span className={dot} aria-hidden />
+                  <span className={cn(lineInner, 'text-ink-soft')}>
+                    <PreIcon />
                     <span className="min-w-0 wrap-anywhere">
                       <MentionProvider options={props.mentionsFor(p.folder_id)}>
                         <TextChips text={p.text} />
@@ -735,7 +759,7 @@ export function SetupStepsDialog(props: {
               <DialogTitle>Setup steps</DialogTitle>
               <DialogDescription>How a tester makes this precondition true:</DialogDescription>
               <p className="flex items-start gap-2 text-sm leading-normal font-medium">
-                <span className={dot} aria-hidden />
+                <PreIcon />
                 <span className="min-w-0 wrap-anywhere">
                   <TextChips text={props.text} />
                 </span>

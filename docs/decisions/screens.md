@@ -78,6 +78,7 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 
 - Each part of the "Steps & data" tab of a case (Definitions, Preconditions, Linked issues, Steps, Test data) and the parts Definitions and Preconditions of a folder have one header (`components/SectionHead.tsx`): a 15 px semibold title, the muted hint next to it, and the add links on the right of the title. On a narrow column the links wrap below the title. The 11 px uppercase gray title is gone.
 - The parts of the tab are 40 px apart (`gap-10`); the parts of a folder have 32 px above them.
+- Since 2026-12-16 the lines of preconditions and of definitions share the row rhythm and one column of leading icons (`docs/decisions/preconditions.md`).
 - The lines of preconditions and of definitions use the full width (the 760 px cap is removed). The hover background spans the row, and the icons (add setup steps, delete) and the folder name of a folder line are at the right edge. A click on the empty part of a precondition row opens it too.
 - In a case, "Add a definition", "Add a precondition" and "Add a shared step" are in the header, not below the list. "No definitions." and "No preconditions." show when the part is empty. In a folder, the links are in the header when the folder has items of its own; else they stay in the folder heading, as before.
 
