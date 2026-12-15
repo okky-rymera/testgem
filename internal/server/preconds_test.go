@@ -590,3 +590,85 @@ func TestDeleteSharedStepOfAFolderPrecondition(t *testing.T) {
 		t.Fatalf("the refusal:\n got %q\nwant %q", refused.Error, want)
 	}
 }
+
+// A new order of the preconditions is a change: of the case (a new version)
+// and of the folder (one more change, "moved" in its history). Each line keeps
+// its setup steps and its mark. An open run keeps the order that it started
+// with, and its marks; a new run gets the new order.
+func TestReorderPreconditions(t *testing.T) {
+	a, checkout, _ := precondProject(t)
+	// A stored line over the limit of 500 characters, as the migration made it: a move does not trip the limit.
+	long := strings.Repeat("y", 600)
+	if _, err := a.pool.Exec(context.Background(), `
+		insert into case_version_preconds (version_id, position, text)
+		select c.current_version_id, 1, $1 from test_cases c where c.number = 1`, long); err != nil {
+		t.Fatal(err)
+	}
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	in := c.CaseContent
+	in.Preconditions = append(in.Preconditions, api.Precondition{Text: "Sign in", SharedStep: true, Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}})
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, &c)
+	if len(c.Preconditions) != 3 {
+		t.Fatalf("the case needs 3 preconditions: %+v", c.Preconditions)
+	}
+
+	// A run starts with the old order, and the tester marks the first line.
+	var old api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Before"}, &old)
+	oldPath := fmt.Sprintf("/api/projects/CHK/runs/%d", old.Number)
+	a.must(200, "GET", oldPath, nil, &old)
+	a.must(200, "PUT", fmt.Sprintf("%s/results/%d", oldPath, old.Items[0].Results[0].ID), api.ResultUpdate{Status: "blocked", PreMarks: map[string]string{"0": "not_met"}}, nil)
+
+	// The new order: the shared step first, the line with setup steps last.
+	version := c.Version
+	in = c.CaseContent
+	p := c.Preconditions
+	in.Preconditions = []api.Precondition{p[2], p[1], p[0]}
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.Version != version+1 {
+		t.Errorf("a new order must make a version: %d, was %d", c.Version, version)
+	}
+	got := c.Preconditions
+	if len(got) != 3 || !got[0].SharedStep || got[0].Text != "Sign in" || got[0].Steps[0].Shared == nil || got[1].Text != long ||
+		got[2].Text != "A card is saved." || got[2].SharedStep || len(got[2].Steps) != 1 || got[2].Steps[0].Action != "Add the card." {
+		t.Fatalf("the preconditions in the new order: %+v", got)
+	}
+
+	// The open run keeps its copy, and its mark stays on its line.
+	a.must(200, "GET", oldPath, nil, &old)
+	if pre := old.Items[0].Preconditions; len(pre) != 3 || pre[0].Text != "A card is saved." || pre[2].Text != "Sign in" {
+		t.Errorf("an open run changed with the order of the case: %+v", pre)
+	}
+	if m := old.Items[0].Results[0].PreMarks; m["0"] != "not_met" {
+		t.Errorf("the marks of the open run: %v", m)
+	}
+	var cur api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "After"}, &cur)
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", cur.Number), nil, &cur)
+	if pre := cur.Items[0].Preconditions; len(pre) != 3 || pre[0].Text != "Sign in" || !pre[0].SharedStep || pre[2].Text != "A card is saved." {
+		t.Errorf("a new run needs the new order: %+v", pre)
+	}
+
+	// A folder: the new order saves, counts as a change, and its history says "moved".
+	x := api.Precondition{Text: "The shop is open.", Steps: []api.Step{{Kind: api.StepInline, Action: "Open the shop."}}}
+	y := api.Precondition{Text: "Sign in", SharedStep: true, Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}}
+	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{x, y})
+	setFolderPreconds(a.client, 204, checkout, 1, []api.Precondition{y, x})
+	f := folderOf(t, a.client, checkout)
+	if f.PreconditionsRev != 2 {
+		t.Errorf("a new order must count as a change: %d", f.PreconditionsRev)
+	}
+	if fp := f.Preconditions; len(fp) != 2 || !fp[0].SharedStep || fp[1].Text != "The shop is open." || fp[1].Steps[0].Action != "Open the shop." {
+		t.Fatalf("the folder preconditions in the new order: %+v", fp)
+	}
+	var changes []api.FolderChange
+	a.must(200, "GET", "/api/projects/CHK/cases/1/folder-changes", nil, &changes)
+	if len(changes) != 2 || changes[0].Summary != "moved 1" {
+		t.Fatalf("the folder change of a new order: %+v", changes)
+	}
+	if ch := changes[0].Changes; len(ch) != 1 || ch[0].Field != "Precondition 1 → 2" || ch[0].Old != ch[0].New || !strings.HasPrefix(ch[0].New, "The shop is open.") {
+		t.Errorf("the line of a move: %+v", ch)
+	}
+}

@@ -294,6 +294,12 @@ function Changes({ projectKey, changes }: { projectKey: string; changes: FieldCh
                 </>
               )}
             </dd>
+          ) : ch.old && ch.old === ch.new ? (
+            // A line that moved: the field names its old and new place, and the text shows once.
+            <dd className="flex min-w-0 flex-wrap items-start gap-2">
+              <Pill className="bg-blue-soft text-blue-dark">Moved</Pill>
+              <span className="min-w-0 break-words whitespace-pre-wrap">{ch.new}</span>
+            </dd>
           ) : (
             <dd className="flex min-w-0 flex-col gap-0.5">
               {ch.old && <span className={cn('break-words whitespace-pre-wrap text-red', 'line-through decoration-red/50')}>{ch.old}</span>}

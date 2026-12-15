@@ -189,6 +189,11 @@ const sections: { title: string; topics: Topic[] }[] = [
                 shows the case in its last 50 runs.
               </li>
               <li>The arrows at the top go to the previous and the next case of the same folder.</li>
+              <li>
+                To put a step at another place, drag it by its handle (the six dots before its number). A drop line shows where it lands. Or click the handle and choose
+                "Move up", "Move down", "Move to top" or "Move to bottom": this works with the keyboard too. The same handle moves the steps of a shared step, the setup
+                steps of a precondition and the steps of "Edit first". While a screenshot uploads, the steps stay in their places.
+              </li>
             </ul>
             <H>Step screenshots</H>
             <p>
@@ -230,6 +235,11 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>
                 On a folder, each line saves on its own, as the name does. A delete offers Undo. A change makes no version of a case: the History tab of each case shows it as
                 "Folder · not a version". When another member changed the list first, testgem refuses your change and asks you to reload.
+              </li>
+              <li>
+                To change the order, drag a line by its handle (the six dots at its start), or click the handle for "Move up", "Move down", "Move to top" and "Move to
+                bottom". In a case, "Save case" saves the new order and makes a version. In a folder, the new order saves at once. A run copies the preconditions of the case
+                first, then the ones of its folders from the top folder down. An open run keeps the order that it started with, and its marks.
               </li>
               <li>A tester, a lead or an admin changes them. A viewer reads them.</li>
             </ul>
@@ -302,6 +312,11 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>A secret that becomes a text or a list loses its values. Type them again.</li>
               <li>"Import CSV" adds the lines of a file as rows. The first line holds the parameter names. A value in quotes can hold new lines.</li>
               <li>"Fill with AI" asks the AI for new rows. The AI gets the rows of that case without the secret values. You add a row, then save the case.</li>
+              <li>
+                To change the order of the columns or the rows, drag one by its handle (the six dots), or click the handle for the moves. A row keeps its last result when
+                it moves. A Playwright tag with a row number, such as <Code>@CHK-TC128:2</Code>, means the row at place 2: after a move, it reports for the row that is at
+                that place now.
+              </li>
             </ul>
             <H>Data sets</H>
             <p>

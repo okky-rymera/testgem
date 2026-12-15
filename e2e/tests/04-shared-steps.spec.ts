@@ -61,7 +61,9 @@ test('a shared step is written one time, used in a case, and a change reaches th
   await expect(row2).toContainText('Open the sign-in page. → The form shows.')
   await toggle2.click()
   await expect(row2.getByText('Open the sign-in page.')).toBeHidden()
-  await page.getByRole('button', { name: 'Move step 2 up' }).click()
+  // The handle of step 2 drags it above step 1.
+  await page.getByRole('button', { name: 'Move step 2', exact: true }).dragTo(page.getByRole('group', { name: 'Step 1', exact: true }), { targetPosition: { x: 30, y: 4 } })
+  await expect(page.getByRole('group', { name: 'Step 1', exact: true }).getByRole('link', { name: 'Sign in' })).toBeVisible()
   await page.getByRole('button', { name: 'Save as version 2' }).click()
   await expect(page.getByText('Saved as version 2')).toBeVisible()
   // The case shows the steps of the shared step, written out.
@@ -145,7 +147,8 @@ test('each shared step row opens on its own, also with the same shared step two 
   await expect(toggle(3)).toHaveAttribute('aria-expanded', 'false')
 
   // A move takes the open state with the step.
-  await page.getByRole('button', { name: 'Move step 1 down' }).click()
+  await page.getByRole('button', { name: 'Move step 1', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Move down' }).click()
   await expect(toggle(1)).toHaveCount(0)
   await expect(toggle(2)).toHaveAttribute('aria-expanded', 'true')
   await expect(toggle(3)).toHaveAttribute('aria-expanded', 'false')
@@ -266,6 +269,41 @@ test('an edit of a shared step stays when another member saves a newer version',
   await page.getByRole('button', { name: 'Load version 2' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Their title')
   await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('the lines of a shared step take a new order by their handles', async ({ page }) => {
+  await api.project('Shared Order', 'SOR')
+  await api.call('POST', '/projects/SOR/shared-steps', {
+    folder_id: null,
+    title: 'Sign in',
+    owner_id: null,
+    steps: [
+      { action: 'Open the sign-in page.', expected: 'The form shows.' },
+      { action: 'Type the email.', expected: 'The email shows.' },
+      { action: 'Press Sign in.', expected: 'The home page shows.' },
+    ],
+    params: [],
+  })
+  await page.goto('/p/SOR/shared/1')
+  // No handle before Edit.
+  await expect(page.getByRole('button', { name: 'Move step 1', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const action = (n: number) => page.getByLabel(`Step ${n} action`, { exact: true })
+
+  // A drag of the handle of step 3 above step 1.
+  await page.getByRole('button', { name: 'Move step 3', exact: true }).dragTo(page.getByRole('group', { name: 'Step 1', exact: true }), { targetPosition: { x: 30, y: 4 } })
+  await expect(action(1)).toHaveValue('Press Sign in.')
+  await expect(action(2)).toHaveValue('Open the sign-in page.')
+  // The menu of a handle, with the focus on the handle at the new place.
+  await page.getByRole('button', { name: 'Move step 2', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Move to bottom' }).click()
+  await expect(action(3)).toHaveValue('Open the sign-in page.')
+  await expect(page.getByRole('button', { name: 'Move step 3', exact: true })).toBeFocused()
+
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  const saved = await api.call<T.SharedStep>('GET', '/projects/SOR/shared-steps/1')
+  expect(saved.steps.map((s) => s.action)).toEqual(['Press Sign in.', 'Type the email.', 'Open the sign-in page.'])
 })
 
 test('the history of a case says when the shared step changes did not load, and when a shared step is gone', async ({ page }) => {

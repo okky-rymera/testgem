@@ -28,6 +28,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 20. Folder tree and search (2026-12-11): the folders of the case list are a tree that opens and closes, "Include subfolders" adds the cases of the folders inside, the box "Search or jump to" (⌘K) finds folders and cases, and "Advanced search" opens a search page with filters. The case list has no filters and no smart views. The owner approved the design (canvas version 187), and it is built.
 21. Folder tags (2026-12-14): a folder of cases has tags; each case in it and in its subfolders counts as having them (run types, search, suggestions).
 22. Definitions (2026-12-14): a name with details for an object that the tests need, at the project, a folder or a case; a step mentions it as `[[name]]`, with autocomplete; a run shows it on hover or click. A folder has the ID `KEY-Fn`. The owner approved the design in words (no canvas), and it is built.
+23. Reorder by drag handle (2026-12-15): the preconditions of a case and a folder, the steps of each list, and the columns and rows of the test data move by a handle (drag, or a click for a menu of moves). No arrows. The owner chose it by ask_user, and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 

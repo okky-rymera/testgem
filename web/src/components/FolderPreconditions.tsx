@@ -8,13 +8,15 @@ import { MentionProvider } from '@/components/Mentions'
 import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
 import { sharedPrecondOf, showError } from '@/lib/helpers'
 import { folderMentionOptions } from '@/lib/mentions'
+import { moveItem } from '@/lib/reorder'
 import { cn } from '@/lib/utils'
 
 /**
  * The preconditions of an open folder of cases, below its name and
  * description. Each case in the folder and in the folders inside it gets them.
- * Each line saves on its own, as the name and the description do. A delete
- * offers Undo. The preconditions of the folders above show in one closed line.
+ * Each line saves on its own, as the name and the description do, and so
+ * does a new order. A delete offers Undo. The preconditions of the folders
+ * above show in one closed line.
  *
  * With no own precondition, "Add a precondition" and "Add a shared step" are
  * in the folder heading (next to "Add a description" when that is empty too).
@@ -111,6 +113,12 @@ export function FolderPreconditions(props: {
           })
         }}
         onDelete={remove}
+        // The line goes to the place of the line that the person saw there. When another save changed either line first, the move stops.
+        onMove={(from, to) => {
+          const seen = own[from]
+          const there = own[to]
+          return save((list) => moveItem(list, found(list, seen, from), found(list, there, to)))
+        }}
         onSteps={(index) => setSetupOf({ own: true, index })}
       />
       <FolderPreconditionList

@@ -42,3 +42,18 @@ Decisions about preconditions of cases and folders, and their marks in a run. Mo
 - A new version of a shared step compares the test code again at once (`recheckShared`) for each case that has it as its own precondition, and for each case in a folder (or in a folder inside it) that has it. It also makes the search text of each case that has it as its own precondition again (`markSharedStale`). The search text has no folder preconditions.
 - "Edit first" and the AI tasks match each line by its text (`withTexts`). A text that is in the old list two times keeps both old lines, in their order: the same shared step two times keeps both marks.
 - The picker is the shared step picker of the case editor, with its own title ("Add a shared step as a precondition"), description and button ("Add precondition").
+
+## Decisions from 2026-12-15 (owner confirmed): reorder
+
+- The owner decided, by ask_user: a drag handle only, with no arrow buttons, on the preconditions (of a case and of a folder, plain lines and shared step lines), on the steps of each list of steps, and on the test data (the columns and the rows). The arrows "Move step N up/down" and the items "Move left" and "Move right" of the menu of a column are gone.
+
+## Decisions made in that build (the owner has not reviewed these)
+
+- No API change: the saves already write the lists in the order they get them (`position`), and `cleanPreconds` finds the stored lines by their text, so a move of a line over the old limits saves.
+- Native HTML5 drag (as the project cards of `Projects.tsx`), no new library: `useReorder` and `moveItem` in `lib/reorder.ts`, `DragHandle`, `DropLine` and `MoveStatus` in `components/DragHandle.tsx`. A drag counts only in the list that it started in. The drop of a screenshot on a step is a drag of files, so the two do not clash.
+- A drag-only control fails WCAG 2.2 AA 2.5.7 (dragging movements). So the handle is also a button: a click, Enter or Space opens a menu with "Move up", "Move down", "Move to top", "Move to bottom" ("left", "right", "start", "end" for a column). The menu opens on a click, not on a press, because a press starts the drag. After a move the focus is on the handle at the new place, and a polite live region says the new place (no role "status": the "Saving…" of a line has it).
+- The handle shows on hover and on focus in the item, and always on a touch screen. A list of one item has no handle. A viewer, a past version and a linked data set have none. The steps keep their places while a screenshot uploads (the upload follows the place).
+- Case: a move changes the draft; "Save case" makes a version. The compare of two versions stays by place, as for the steps: a swap shows as two changed lines.
+- Folder: a move saves at once. The new order shows at once with "Saving…" on the moved line, then "Saved"; the handles and the lines wait until the save ends. A failed save puts the saved order back and shows the error. The move finds its two lines by what the person saw (`found`), so a list that another save changed first gives the 409 message.
+- The history of a folder change calls a line that left one place and came back the same at another place "moved", not "added" and "removed" (`lineChanges` in `preconds.go`): the summary says "moved N", and the line is "Precondition 3 → 1" with the text, shown with a "Moved" pill in the History tab.
+- An open run keeps its copy of the preconditions, so its marks (by place in that copy) stay right. A new run gets the new order.

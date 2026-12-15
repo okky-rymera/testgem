@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronRight, Repeat2, Sparkles, Trash2 } from 'lucide-react'
+import { ChevronRight, Repeat2, Sparkles, Trash2 } from 'lucide-react'
 import { type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -11,9 +11,11 @@ import { SharedPickerDialog } from '@/components/SharedPicker'
 import { OpenImageButton, StepImageDialog, StepImageTool, StepNote } from '@/components/StepImages'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
 import { cn } from '@/lib/utils'
 import { addAtEnd, emptyStep, sharedStepOf, stepImageURL, type ListChange } from '@/lib/helpers'
 import { MentionContext, MentionInfoContext } from '@/lib/mentions'
+import { moveItem, useReorder, withHandlers } from '@/lib/reorder'
 import { type useStepImageEditing as UseEditing, useStepImageEditing, type Viewing } from '@/lib/stepImages'
 
 /** A text box that grows with its text. Inside a MentionProvider, "[[" offers the definitions. */
@@ -149,12 +151,17 @@ export function StepsEditor(props: {
     if (problems[i] && ('action' in patch || 'expected' in patch)) img.setProblem(i, null)
     onChange(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)))
   }
-  const move = (i: number, by: number) => {
-    const next = [...steps]
-    ;[next[i], next[i + by]] = [next[i + by], next[i]]
-    img.clearProblems()
-    onChange(next)
-  }
+  // A screenshot uploads to the place of its step, so the steps keep their places until it is done.
+  const reorder = useReorder({
+    count: steps.length,
+    disabled: readOnly || anyUploading,
+    name: (i) => `step ${i + 1}`,
+    onMove: (from, to) => {
+      img.clearProblems()
+      onChange((cur) => moveItem(cur, from, to))
+    },
+  })
+  const grips = !readOnly && steps.length > 1
   // The open shared step rows, by the step itself: a move and a delete keep the other steps as they are, so the
   // state follows each step, also when a case has the same shared step two times. A list from the server is new.
   const [openRows, setOpenRows] = useState<ReadonlySet<Step>>(() => new Set())
@@ -180,10 +187,11 @@ export function StepsEditor(props: {
         <div
           className={cn(
             'hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5',
-            readOnly ? 'grid-cols-[44px_1fr_1fr_44px]' : 'grid-cols-[44px_1fr_1fr_128px]',
+            readOnly ? 'grid-cols-[44px_1fr_1fr_44px]' : 'grid-cols-[60px_1fr_1fr_72px]',
           )}
         >
-          <span>#</span>
+          {/* The number of a step in edit is after its handle. */}
+          <span className={cn(!readOnly && 'pl-9!')}>#</span>
           <span>Action</span>
           <span>Expected result</span>
           <span />
@@ -194,14 +202,32 @@ export function StepsEditor(props: {
             key={i}
             role="group"
             aria-label={`Step ${i + 1}`}
-            {...(st.kind === 'inline' ? img.dropProps(i) : {})}
+            {...withHandlers(st.kind === 'inline' ? img.dropProps(i) : {}, reorder.itemProps(i))}
             className={cn(
-              'grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0',
-              readOnly ? 'sm:grid-cols-[44px_1fr_1fr_44px]' : 'sm:grid-cols-[44px_1fr_1fr_128px]',
+              'group/step relative grid items-start border-b border-line-soft last:border-b-0',
+              readOnly ? 'grid-cols-[44px_1fr] sm:grid-cols-[44px_1fr_1fr_44px]' : 'grid-cols-[60px_1fr] sm:grid-cols-[60px_1fr_1fr_72px]',
               dropAt === i && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
+              reorder.dragging === i && 'opacity-50',
             )}
           >
-            <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
+            <DropLine at={reorder.lineAt(i)} />
+            {readOnly ? (
+              <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
+            ) : (
+              <span className="flex items-center py-2.5 pl-1 text-[13px] text-muted-foreground">
+                {grips ? (
+                  <DragHandle
+                    reorder={reorder}
+                    index={i}
+                    label={`Move step ${i + 1}`}
+                    className="opacity-0 group-focus-within/step:opacity-100 group-hover/step:opacity-100 [@media(hover:none)]:opacity-100"
+                  />
+                ) : (
+                  <span className="size-7 shrink-0" />
+                )}
+                <span className="pl-1">{i + 1}</span>
+              </span>
+            )}
             {st.kind === 'shared' ? (
               <SharedRow projectKey={props.projectKey} step={st} open={openRows.has(st)} onToggle={() => toggleRow(st)} lineImage={lineImage} />
             ) : (
@@ -256,12 +282,6 @@ export function StepsEditor(props: {
                 ) : (
                   <span className="size-7 shrink-0" />
                 )}
-                <IconButton label={`Move step ${i + 1} up`} disabled={i === 0 || anyUploading} onClick={() => move(i, -1)}>
-                  <ArrowUp />
-                </IconButton>
-                <IconButton label={`Move step ${i + 1} down`} disabled={i === steps.length - 1 || anyUploading} onClick={() => move(i, 1)}>
-                  <ArrowDown />
-                </IconButton>
                 <IconButton
                   label={`Delete step ${i + 1}`}
                   disabled={anyUploading}
@@ -278,6 +298,7 @@ export function StepsEditor(props: {
           </div>
         ))}
       </div>
+      <MoveStatus text={reorder.liveText} />
 
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-2">
