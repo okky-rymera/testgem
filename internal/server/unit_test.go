@@ -1871,6 +1871,35 @@ func TestFolderIDOf(t *testing.T) {
 	}
 }
 
+func TestMarkdownText(t *testing.T) {
+	for in, want := range map[string]string{
+		"Pay with a card":                         "Pay with a card",
+		"# Scope\nPay with a card":                "Scope Pay with a card",
+		"###### Small":                            "Small",
+		"#hashtag":                                "#hashtag",
+		"**bold** and _italic_ and *it* __b__":    "bold and italic and it b",
+		"See [Docs](https://x.com/a_b).":          "See Docs.",
+		"![The cart](https://x.com/c.png)":        "The cart",
+		"<https://x.com>":                         "https://x.com",
+		"Use `snake_case` and `**x**`":            "Use snake_case and **x**",
+		"```js\nconst a = 1\n```\nAfter":          "const a = 1 After",
+		"~~~\n# not a heading\n~~~":               "# not a heading",
+		"- one\n* two\n+ three\n1. four\n2) five": "one two three four five",
+		"> quoted\n>> twice":                      "quoted twice",
+		"An escaped \\* star and 2 * 3":           "An escaped * star and 2 * 3",
+		"snake_case_name stays":                   "snake_case_name stays",
+		"Above\n\n---\n\nBelow":                   "Above Below",
+		"5*3 items":                               "5*3 items",
+		"a Map<K,V> and a<b":                      "a Map<K,V> and a<b",
+		"<br/> and <a href=\"x\">y</a>":           "and y",
+		"<b>raw</b> html":                         "raw html",
+	} {
+		if got := markdownText(in); got != want {
+			t.Errorf("markdownText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestCaseListOrder(t *testing.T) {
 	for _, c := range []struct{ sort, dir, want string }{
 		{"", "", "c.number"},

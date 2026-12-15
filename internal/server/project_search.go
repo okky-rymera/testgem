@@ -496,6 +496,10 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 			if scope != nil && (!scope[f.ID] || f.ID == mustParse(folderParam)) {
 				continue
 			}
+			// A description is Markdown: the words match, and show, without its marks.
+			// The secret values go first (plain), so a secret with a Markdown
+			// character in it stays hidden, and its stripped form is no guess.
+			f.Description = markdownText(plain(f.Description))
 			switch {
 			case isFolderID && f.ID == folderID:
 			case has(f.Name):

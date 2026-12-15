@@ -267,7 +267,7 @@ type Folder struct {
 	ID          int64  `json:"id"`
 	ParentID    *int64 `json:"parent_id"`
 	Name        string `json:"name"`
-	Description string `json:"description"` // plain text, "" when the folder has none
+	Description string `json:"description"` // Markdown, shown formatted; "" when the folder has none
 	Count       int    `json:"count"`       // items directly in this folder
 	// Preconditions are for each case in the folder and in the folders inside
 	// it. Only folders of cases have them.
@@ -284,7 +284,7 @@ type FolderInput struct {
 	Name     string     `json:"name"`
 	ParentID *int64     `json:"parent_id"`
 	Kind     FolderKind `json:"kind"`
-	// Description is plain text, 2000 characters at most. On an update, no
+	// Description is Markdown, shown formatted, 2000 characters at most. On an update, no
 	// value keeps the description; "" removes it.
 	Description *string `json:"description,omitempty"`
 }
@@ -511,7 +511,7 @@ type SearchFolder struct {
 	ID          int64  `json:"id"`
 	ParentID    *int64 `json:"parent_id"`
 	Name        string `json:"name"`
-	Description string `json:"description"`
+	Description string `json:"description"` // the text of the Markdown description, without its marks
 	// DescriptionMatch is true when the words are in the description, not in the name.
 	DescriptionMatch bool `json:"description_match"`
 	CaseCount        int  `json:"case_count"`   // with the cases of the folders inside

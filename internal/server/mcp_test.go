@@ -898,3 +898,77 @@ func TestMCPInputsAndTokenUse(t *testing.T) {
 	m.mustFail("get_case", map[string]any{"project": "CHK", "number": 1.5}, "must be a whole number")
 	m.mustFail("get_case", map[string]any{"project": "CHK", "number": "one"}, "must be a whole number")
 }
+
+// An outside AI tool learns that a folder description is Markdown, writes it
+// as it is, and the search gives the text without the marks.
+func TestMCPFolderDescriptionIsMarkdown(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	var f api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase}, &f)
+	tester, _ := a.member(t, "Tess", api.RoleTester)
+	m := connectMCP(t, a.base, tester.newToken())
+
+	listed, err := m.cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tl := range listed.Tools {
+		switch tl.Name {
+		case "create_folder", "update_folder", "list_folders":
+			seen++
+			if !strings.Contains(tl.Description, "Markdown") || strings.Contains(tl.Description, "plain text") {
+				t.Errorf("the description of %s does not say that a folder description is Markdown: %q", tl.Name, tl.Description)
+			}
+		}
+	}
+	if seen != 3 {
+		t.Fatalf("found %d of the 3 folder tools", seen)
+	}
+	if got := m.cs.InitializeResult().Instructions; !strings.Contains(got, "A folder description is Markdown") {
+		t.Errorf("the instructions do not say that a folder description is Markdown")
+	}
+
+	desc := "## Scope\nPay with a **saved** card"
+	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID, "body": map[string]any{"description": desc}}, nil)
+	var folders []api.Folder
+	m.must("list_folders", map[string]any{"project": "CHK"}, &folders)
+	if len(folders) != 1 || folders[0].Description != desc {
+		t.Fatalf("list_folders: %+v, want the description %q as it was sent", folders, desc)
+	}
+	var r api.SearchResult
+	m.must("search_project", map[string]any{"project": "CHK", "q": "saved card"}, &r)
+	if len(r.Items) != 1 || r.Items[0].Folder == nil || r.Items[0].Folder.Description != "Scope Pay with a saved card" {
+		t.Fatalf("search_project: %+v", r.Items)
+	}
+}
+
+// The search strips the Markdown marks after it hides the secret values: a
+// secret with Markdown characters in a folder description stays hidden, and
+// its stripped form is not a guess that finds the folder.
+func TestMCPSearchHidesSecretWithMarkdownCharacters(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Params: []api.Param{{Key: "pin", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"pin": "P*ss_w0rd!"}}}}}, nil)
+	desc := "Sign in with P*ss_w0rd! first."
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase, Description: &desc}, nil)
+	tester, _ := a.member(t, "Tess", api.RoleTester)
+	m := connectMCP(t, a.base, tester.newToken())
+
+	var r api.SearchResult
+	text := m.must("search_project", map[string]any{"project": "CHK", "q": "sign in with"}, &r)
+	if len(r.Items) != 1 || r.Items[0].Folder == nil || r.Items[0].Folder.Description != "Sign in with [secret] first." || strings.Contains(text, "ss_w0rd") {
+		t.Fatalf("search_project: %s", text)
+	}
+	for _, guess := range []string{"Pss_w0rd", "P*ss_w0rd"} {
+		m.must("search_project", map[string]any{"project": "CHK", "q": guess}, &r)
+		if r.Folders != 0 {
+			t.Errorf("q=%s finds the folder: a guess of the secret value", guess)
+		}
+	}
+}

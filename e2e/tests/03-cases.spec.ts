@@ -468,22 +468,44 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   // A folder shows its own cases, and the folder inside it as a row, not the cases of that folder.
   await folders.getByRole('treeitem', { name: 'Checkout', exact: true }).click()
   await expect(caseRow(page, 'FOLD-TC1')).toBeVisible()
-  // Add a description in place, below the name of the folder. Enter saves it, and "Saved" shows.
+  // Add a description in place, below the name of the folder. It is Markdown: the field says so. Enter saves
+  // it, and "Saved" shows.
   const section = page.getByRole('region', { name: 'Checkout' })
+  const head = section.locator('header')
+  const field = section.getByLabel('Folder description')
+  const markdown = '# Scope\n\n- Pay with a card\n\nSee the [Help](/help).\n\n<div>raw html</div>'
   await section.getByRole('button', { name: 'Add a description' }).click()
-  await section.getByLabel('Folder description').fill('The cases of the checkout pages.')
-  await section.getByLabel('Folder description').press('Enter')
+  await expect(section.getByText(/^Markdown: \*\*bold\*\*/)).toBeVisible()
+  await field.fill(markdown)
+  await field.press('Enter')
   await expect(section.getByRole('status')).toHaveText('Saved')
-  await expect(section.getByRole('button', { name: /^The cases of the checkout pages\./ })).toBeVisible()
-  await expect(section.getByLabel('Folder description')).toHaveCount(0)
+  await expect(field).toHaveCount(0)
   await expect(section.getByRole('status')).toHaveCount(0)
-  // Shift+Enter makes a new line. Esc puts the saved text back.
-  await section.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
-  await section.getByLabel('Folder description').press('Shift+Enter')
-  await section.getByLabel('Folder description').pressSequentially('Second line')
-  await expect(section.getByLabel('Folder description')).toHaveValue('The cases of the checkout pages.\nSecond line')
-  await section.getByLabel('Folder description').press('Escape')
-  await expect(section.getByLabel('Folder description')).toHaveCount(0)
+  // The description shows formatted: a heading one level below the folder name, a list and a link. HTML is not shown.
+  await expect(head.getByRole('heading', { name: 'Scope', level: 2 })).toBeVisible()
+  await expect(head.getByRole('listitem')).toHaveText('Pay with a card')
+  const link = head.getByRole('link', { name: 'Help' })
+  await expect(link).toHaveAttribute('href', '/help')
+  await expect(link).toHaveAttribute('target', '_blank')
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  await expect(section.getByText('raw html')).toHaveCount(0)
+  // A click on a link follows the link in a new tab, and does not open the field.
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), link.click()])
+  await tab.close()
+  await expect(field).toHaveCount(0)
+  // A click on the text opens the field with the Markdown. Esc closes it.
+  await head.getByRole('listitem').click()
+  await expect(field).toHaveValue(markdown)
+  await field.press('Escape')
+  await expect(field).toHaveCount(0)
+  // The pencil opens it too. Shift+Enter makes a new line. Esc puts the saved text back.
+  await section.getByRole('button', { name: 'Edit the description' }).click()
+  await expect(field).toBeFocused()
+  await field.press('Shift+Enter')
+  await field.pressSequentially('Second line')
+  await expect(field).toHaveValue(markdown + '\nSecond line')
+  await field.press('Escape')
+  await expect(field).toHaveCount(0)
   await expect(section.getByText('Second line')).toHaveCount(0)
   // The list shows the own cases of the folder. The tree counts the cases of the folders inside it too.
   await expect(section.getByText('1 case', { exact: true })).toBeVisible()
@@ -498,7 +520,7 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await section.getByRole('button', { name: 'Cards', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
   await expect(page).not.toHaveURL(/sub=1/)
-  await expect(page.getByText('The cases of the checkout pages.')).toHaveCount(0)
+  await expect(page.getByText('Pay with a card')).toHaveCount(0)
   await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
   await expect(caseRow(page, 'FOLD-TC1')).toHaveCount(0)
   await folders.getByRole('button', { name: 'No folder' }).click()
@@ -523,7 +545,7 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await expect(heading.getByRole('status')).toHaveText('Saved')
   await expect(heading).toHaveText(/^Payments/)
   await expect(folders.getByRole('treeitem', { name: 'Payments', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: /^The cases of the checkout pages\./ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Scope', level: 2 })).toBeVisible()
   // The name changes in the heading only. The menu of the folder has no "Rename".
   await folders.getByRole('treeitem', { name: 'Payments', exact: true }).hover()
   await folders.getByRole('button', { name: 'Actions for folder Payments' }).click()
@@ -555,10 +577,16 @@ test('the folder heading saves each field on its own, a click does not move the 
   const header = page.locator('section > header')
   const height = async () => (await header.boundingBox())?.height
   const description = page.getByLabel('Folder description')
+  // The text of the description at rest, and its pencil.
+  const text = (start: RegExp) => header.locator('p').filter({ hasText: start })
+  const pencil = page.getByRole('button', { name: 'Edit the description' })
+  // The description field keeps room at its bottom for the Markdown hint.
+  const hint = 20
   await expect(heading).toHaveText('Checkout')
 
-  // The text and the field have the same box: a click does not change the height of the heading.
-  // This is true for the name, for an empty description, for one line and for more lines.
+  // The text and the field have the same box: a click does not change the height of the heading, apart from
+  // the room of the hint below the description. This is true for the name, for an empty description, for one
+  // line and for more lines.
   const closed = await height()
   // At rest the name hugs its text. The field takes the full width of the column.
   const width = async (box: ReturnType<typeof page.locator>) => (await box.boundingBox())?.width ?? 0
@@ -570,14 +598,14 @@ test('the folder heading saves each field on its own, a click does not move the 
   expect(await width(page.getByLabel('Folder name'))).toBeGreaterThan(column - 40)
   await page.getByLabel('Folder name').press('Escape')
   await page.getByRole('button', { name: 'Add a description' }).click()
-  expect(await height()).toBe(closed)
+  expect(await height()).toBe(closed! + hint)
   await description.fill('The cases of the checkout pages.')
   await description.press('Enter')
   await expect(header.getByRole('status')).toHaveText('Saved')
   await expect(header.getByRole('status')).toHaveCount(0)
   for (const lines of [1, 3]) {
     if (lines === 3) {
-      await page.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
+      await text(/^The cases of the checkout pages\./).click()
       await description.press('Shift+Enter')
       await description.pressSequentially('Cards, wallets and gift cards.')
       await description.press('Shift+Enter')
@@ -586,19 +614,22 @@ test('the folder heading saves each field on its own, a click does not move the 
       await expect(header.getByRole('status')).toHaveCount(0)
     }
     const shown = await height()
-    await page.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
-    expect(await height()).toBe(shown)
+    await text(/^The cases of the checkout pages\./).click()
+    expect(await height()).toBe(shown! + hint)
     await description.press('Escape')
   }
 
   // The name and the description work the same way: the pencil is inside the box of the text (the hover
   // background), at its right end, with the same space to the edge.
   const insets: number[] = []
-  for (const button of [heading.getByRole('button'), page.getByRole('button', { name: /^The cases of the checkout pages\./ })]) {
-    const box = (await button.locator(':scope > span').boundingBox())!
-    const pencil = (await button.locator(':scope > span > svg').boundingBox())!
-    expect(pencil.x).toBeGreaterThan(box.x)
-    insets.push(box.x + box.width - (pencil.x + pencil.width))
+  for (const [boxOf, penOf] of [
+    [heading.getByRole('button').locator(':scope > span'), heading.getByRole('button').locator(':scope > span > svg')],
+    [pencil.locator('..'), pencil.locator('svg')],
+  ]) {
+    const box = (await boxOf.boundingBox())!
+    const pen = (await penOf.boundingBox())!
+    expect(pen.x).toBeGreaterThan(box.x)
+    insets.push(box.x + box.width - (pen.x + pen.width))
   }
   expect(insets[0]).toBeGreaterThan(0)
   expect(Math.abs(insets[0] - insets[1])).toBeLessThan(1)
@@ -614,7 +645,7 @@ test('the folder heading saves each field on its own, a click does not move the 
   await page.getByLabel('Folder name').fill('Payments')
   await page.getByLabel('Folder name').press('Enter')
   await expect(heading.getByRole('status')).toHaveText('Saving…')
-  await page.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
+  await text(/^The cases of the checkout pages\./).click()
   await expect(heading).toHaveText(/^Payments/)
   await expect(heading.getByRole('status')).toHaveText('Saving…')
   await description.press('Escape')
@@ -622,7 +653,7 @@ test('the folder heading saves each field on its own, a click does not move the 
   await expect(heading.getByRole('status')).toHaveText('Saved')
   await page.unroute('**/api/projects/FHD/folders/*')
   // The save of the name kept the description.
-  await expect(page.getByRole('button', { name: /^The cases of the checkout pages\.\s+Cards, wallets/ })).toBeVisible()
+  await expect(text(/^The cases of the checkout pages\.\s*Cards, wallets/)).toBeVisible()
   const saved = await api.call<T.Folder[]>('GET', '/projects/FHD/folders?kind=case')
   expect(saved.find((f) => f.id === folder.id)).toMatchObject({ name: 'Payments', description: expect.stringContaining('Each case starts on the cart page.') })
 
@@ -641,7 +672,7 @@ test('the folder heading saves each field on its own, a click does not move the 
   await expect(heading).toHaveText(/^Card payments/)
 
   // A long description wraps at the same words at rest and in the field, so a click does not change the height.
-  await page.getByRole('button', { name: /^The cases of the checkout pages\./ }).click()
+  await text(/^The cases of the checkout pages\./).click()
   await description.fill(
     'Card, wallet and gift card payments at checkout, with 3-D Secure, declined cards, refunds and partial refunds. ' +
       'Each case names the payment provider in its tags, so that a run type can pick the cases of one provider. ' +
@@ -653,9 +684,9 @@ test('the folder heading saves each field on its own, a click does not move the 
   const room = (box: ReturnType<typeof page.locator>) =>
     box.evaluate((el) => el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) - parseFloat(getComputedStyle(el).paddingRight))
   const wrapped = await height()
-  const atRest = await room(page.getByRole('button', { name: /^Card, wallet and gift card/ }).locator(':scope > span > span'))
-  await page.getByRole('button', { name: /^Card, wallet and gift card/ }).click()
-  expect(await height()).toBe(wrapped)
+  const atRest = await room(text(/^Card, wallet and gift card/))
+  await text(/^Card, wallet and gift card/).click()
+  expect(await height()).toBe(wrapped! + hint)
   expect(Math.abs((await room(description)) - atRest)).toBeLessThan(1)
   await description.press('Escape')
 })
