@@ -20,7 +20,10 @@ export function initials(name: string) {
 
 export const roleName = (role: string) => roleNames[role] ?? role
 
-/** The one status word of a case. A case has three separate facts; this shows the one that needs attention most. */
+/**
+ * The one status word of a case. A case has three separate facts; this shows the one that needs attention most.
+ * The sort of the case list by status follows the same order: caseListOrder in internal/server/cases.go.
+ */
 export function caseStatus(c: CaseState) {
   if (c.review_state === 'draft') return { text: 'AI draft', className: 'bg-blue-soft text-blue-dark' }
   if (c.sync_state === 'drifted') return { text: 'Drifted', className: 'bg-amber-soft text-amber' }
@@ -28,6 +31,21 @@ export function caseStatus(c: CaseState) {
   if (c.automation === 'automated' && c.code_compare === 'same') return { text: 'Follows steps', className: 'bg-green-soft text-green' }
   if (c.automation === 'automated') return { text: 'Automated', className: 'bg-green-soft text-green' }
   return { text: 'Manual', className: 'bg-accent text-ink-soft' }
+}
+
+/** The columns that sort the case list (the values of `sort` of the case list route). */
+export const caseSorts = ['id', 'title', 'status', 'priority', 'owner'] as const
+export type CaseSort = (typeof caseSorts)[number]
+
+/**
+ * The sort of the case list in the address: a column and a direction, or null for the default order (by title,
+ * A to Z). An unknown value counts as the default.
+ */
+export function caseSortOf(search: URLSearchParams): { sort: CaseSort; desc: boolean } | null {
+  const sort = caseSorts.find((s) => s === search.get('sort'))
+  const desc = search.get('dir') === 'desc'
+  if (!sort) return null
+  return { sort, desc }
 }
 
 export const priorityName: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' }

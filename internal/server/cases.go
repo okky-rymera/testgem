@@ -713,8 +713,9 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			where = append(where, "c.folder_id = any("+arg(folders.inside(id))+")")
-			// The cases directly in the folder come first. The ID is a parsed number, not a value
-			// of the request: the count query below uses the same values and has no order.
+			// The cases directly in the folder come first (with no sort of a column). The ID is
+			// a parsed number, not a value of the request: the count query below uses the same
+			// values and has no order.
 			order = "case when c.folder_id = " + strconv.FormatInt(id, 10) + " then 0 else 1 end, c.number"
 		} else {
 			// The cases directly in this folder.
@@ -826,6 +827,14 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 			where = append(where, titleMatch)
 		}
 	}
+	if q.Get("sort") != "" || q.Get("dir") != "" {
+		o, problem := caseListOrder(q.Get("sort"), q.Get("dir"))
+		if problem != "" {
+			writeError(w, http.StatusBadRequest, problem)
+			return
+		}
+		order = o
+	}
 	limit, offset := 50, 0
 	if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 && n <= 200 {
 		limit = n
@@ -871,6 +880,43 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// caseListOrder gives the order of the case list for a column (sort) and a
+// direction (dir), made of fixed text only. Empty sort is "id", empty dir is
+// "asc". dir reverses the main key; the tie-break is always the number, so
+// the pages are stable. The sort of status follows caseStatus (helpers.ts):
+// the shown pill, AI draft first. Cases with no owner are last in both
+// directions. problem is the message for an unknown sort or dir.
+func caseListOrder(sort, dir string) (order, problem string) {
+	var desc bool
+	switch dir {
+	case "", "asc":
+	case "desc":
+		desc = true
+	default:
+		return "", `Send dir "asc" or "desc".`
+	}
+	d := ""
+	if desc {
+		d = " desc"
+	}
+	switch sort {
+	case "", "id":
+		return "c.number" + d, ""
+	case "title":
+		return "lower(v.title)" + d + ", c.number", ""
+	case "status":
+		// The same order as caseStatus in web/src/lib/helpers.ts.
+		return `case when c.review_state = 'draft' then 0 when c.sync_state = 'drifted' then 1
+			when c.automation = 'automated' and c.code_compare = 'same' then 2
+			when c.automation = 'automated' then 3 else 4 end` + d + ", c.number", ""
+	case "priority":
+		return "case v.priority when 'high' then 0 when 'medium' then 1 else 2 end" + d + ", c.number", ""
+	case "owner":
+		return "case when u.id is null then 1 else 0 end, lower(u.name)" + d + ", c.number", ""
+	}
+	return "", `Send sort "id", "title", "status", "priority" or "owner".`
 }
 
 // casesTitled gives the cases of a project whose title holds text, in any

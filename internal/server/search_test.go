@@ -287,6 +287,109 @@ func TestCaseListWithSubfolders(t *testing.T) {
 	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1&priority=high", ids["Variable products"])); !reflect.DeepEqual(got, []int{2}) {
 		t.Errorf("with subfolders and a filter: %v", got)
 	}
+	// A sort of a column orders the whole list, not the own cases first.
+	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1&sort=title", top)); !reflect.DeepEqual(got, []int{2, 3, 4, 5}) {
+		t.Errorf("with subfolders, by title: %v", got)
+	}
+	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1&sort=id&dir=desc", top)); !reflect.DeepEqual(got, []int{5, 4, 3, 2}) {
+		t.Errorf("with subfolders, by ID down: %v", got)
+	}
+}
+
+// The case list sorts by a column (sort) in a direction (dir), with the
+// number as the tie-break.
+//
+//	1 "beta"  high   Zoe  manual
+//	2 "Alpha" low    ann  AI draft
+//	3 "gamma" medium -    automated, follows its steps
+//	4 "alpha" high   Zoe  drifted
+//	5 "Delta" low    -    automated
+func TestCaseListSort(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	_, zoe := a.member(t, "Zoe", api.RoleTester)
+	_, ann := a.member(t, "ann", api.RoleTester)
+	for _, c := range []struct {
+		title, priority string
+		owner           *int64
+	}{
+		{"beta", "high", &zoe}, {"Alpha", "low", &ann}, {"gamma", "medium", nil}, {"alpha", "high", &zoe}, {"Delta", "low", nil},
+	} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{
+			Title: c.title, Priority: c.priority, OwnerID: c.owner,
+			Steps: []api.Step{{Kind: api.StepInline, Action: "Do it.", Expected: "It works."}}}}, nil)
+	}
+	for _, q := range []string{
+		`update test_cases set review_state = 'draft' where number = 2`,
+		`update test_cases set automation = 'automated', code_compare = 'same' where number = 3`,
+		`update test_cases set automation = 'automated', sync_state = 'drifted' where number = 4`,
+		`update test_cases set automation = 'automated' where number = 5`,
+	} {
+		if _, err := a.pool.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	numbers := func(query string) []int {
+		t.Helper()
+		var list api.CaseList
+		a.must(200, "GET", "/api/projects/CHK/cases?"+query, nil, &list)
+		out := []int{}
+		for _, c := range list.Cases {
+			out = append(out, c.Number)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		query string
+		want  []int
+	}{
+		{"", []int{1, 2, 3, 4, 5}},
+		{"sort=id", []int{1, 2, 3, 4, 5}},
+		{"sort=id&dir=desc", []int{5, 4, 3, 2, 1}},
+		{"dir=desc", []int{5, 4, 3, 2, 1}},
+		// Letter case does not count; the same title goes by number.
+		{"sort=title", []int{2, 4, 1, 5, 3}},
+		{"sort=title&dir=desc", []int{3, 5, 1, 2, 4}},
+		// The shown pill: AI draft, drifted, follows steps, automated, manual.
+		{"sort=status", []int{2, 4, 3, 5, 1}},
+		{"sort=status&dir=desc", []int{1, 5, 3, 4, 2}},
+		// By rank, not by name.
+		{"sort=priority", []int{1, 4, 3, 2, 5}},
+		{"sort=priority&dir=desc", []int{2, 5, 3, 1, 4}},
+		// By name in any letter case; no owner last in both directions.
+		{"sort=owner", []int{2, 1, 4, 3, 5}},
+		{"sort=owner&dir=desc", []int{1, 4, 2, 3, 5}},
+		// The next page goes on in the same order.
+		{"sort=title&limit=2&offset=2", []int{1, 5}},
+	} {
+		if got := numbers(c.query); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: got %v, want %v", c.query, got, c.want)
+		}
+	}
+	for query, msg := range map[string]string{
+		"sort=bogus": `Send sort "id", "title", "status", "priority" or "owner".`,
+		"sort=" + url.QueryEscape("title; drop table"): `Send sort "id", "title", "status", "priority" or "owner".`,
+		"sort=title&dir=up":                            `Send dir "asc" or "desc".`,
+	} {
+		var e api.Error
+		a.must(400, "GET", "/api/projects/CHK/cases?"+query, nil, &e)
+		if e.Error != msg {
+			t.Errorf("%q: message %q", query, e.Error)
+		}
+	}
+
+	// The MCP tool passes the sort on.
+	m := connectMCP(t, a.base, a.newToken())
+	var list api.CaseList
+	m.must("list_cases", map[string]any{"project": "CHK", "sort": "priority", "dir": "desc"}, &list)
+	got := []int{}
+	for _, c := range list.Cases {
+		got = append(got, c.Number)
+	}
+	if !reflect.DeepEqual(got, []int{2, 5, 3, 1, 4}) {
+		t.Errorf("list_cases by priority down: %v", got)
+	}
 }
 
 // Over MCP the search reads the text with "[secret]" in place of each secret

@@ -1595,6 +1595,65 @@ test('a long case list shows 50 cases for each page', async ({ page }) => {
   await expect(pages.getByRole('button', { name: 'Next' })).toBeDisabled()
 })
 
+test('the case list sorts by a column heading, and the address keeps the sort', async ({ page }) => {
+  await api.project('Sort Cases', 'SORT')
+  const users = await api.call<T.User[]>('GET', '/users')
+  const maya = users.find((u) => u.name === 'Maya Admin')!.id
+  const folder = await api.call<T.Folder>('POST', '/projects/SORT/folders', { name: 'Checkout', kind: 'case', description: null, parent_id: null })
+  await api.newCase('SORT', 'beta', [], { priority: 'high', owner_id: maya, folder_id: folder.id })
+  await api.newCase('SORT', 'Alpha', [], { priority: 'low', folder_id: folder.id })
+  await api.newCase('SORT', 'gamma', [], { priority: 'medium', owner_id: maya, folder_id: folder.id })
+
+  await page.goto('/p/SORT/cases')
+  // The numbers of the rows, from top to bottom.
+  const order = () => page.getByRole('link', { name: /^SORT-TC/ }).evaluateAll((links) => links.map((l) => l.getAttribute('href')!.split('/').pop()))
+  const heading = (name: string) => page.getByRole('columnheader', { name })
+  // The default: by title, A to Z, in any letter case.
+  await expect(heading('Title')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(heading('ID')).not.toHaveAttribute('aria-sort')
+  await expect.poll(order).toEqual(['2', '1', '3'])
+  await heading('Title').getByRole('button').click()
+  await expect(heading('Title')).toHaveAttribute('aria-sort', 'descending')
+  await expect(page).toHaveURL(/sort=title&dir=desc/)
+  await expect.poll(order).toEqual(['3', '1', '2'])
+
+  await heading('ID').getByRole('button').click()
+  await expect(heading('ID')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(heading('Title')).not.toHaveAttribute('aria-sort')
+  await expect(page).toHaveURL(/sort=id/)
+  await expect.poll(order).toEqual(['1', '2', '3'])
+
+  // Priority by rank, not by name.
+  await heading('Priority').getByRole('button').click()
+  await expect.poll(order).toEqual(['1', '3', '2'])
+
+  // The case with no owner stays last in both directions.
+  await heading('Owner').getByRole('button').click()
+  await expect.poll(order).toEqual(['1', '3', '2'])
+  await heading('Owner').getByRole('button').click()
+  await expect(heading('Owner')).toHaveAttribute('aria-sort', 'descending')
+  await expect.poll(order).toEqual(['1', '3', '2'])
+
+  // The sort stays after a reload and in another folder.
+  await heading('ID').getByRole('button').click()
+  await expect.poll(order).toEqual(['1', '2', '3'])
+  await heading('ID').getByRole('button').click()
+  await expect.poll(order).toEqual(['3', '2', '1'])
+  await page.reload()
+  await expect(heading('ID')).toHaveAttribute('aria-sort', 'descending')
+  await expect.poll(order).toEqual(['3', '2', '1'])
+  await page.getByRole('tree', { name: 'Folders' }).getByText('Checkout').click()
+  await expect(page).toHaveURL(/folder=.*sort=id|sort=id.*folder=/)
+  await expect(heading('ID')).toHaveAttribute('aria-sort', 'descending')
+  await expect.poll(order).toEqual(['3', '2', '1'])
+
+  // Back to title A to Z: a clean address.
+  await heading('Title').getByRole('button').click()
+  await expect(heading('Title')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(page).not.toHaveURL(/sort=/)
+  await expect.poll(order).toEqual(['2', '1', '3'])
+})
+
 test('a long case title shows on two lines, with the full title in a tooltip only when it is cut', async ({ page }) => {
   await api.project('Long Titles', 'LONG')
   const long =
