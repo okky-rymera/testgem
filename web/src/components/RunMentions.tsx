@@ -148,12 +148,12 @@ export function RowDefinitions({ texts, rowName }: { texts: string[]; rowName: s
           <li key={d.name}>
             {/* A short text shows at once. A long one opens with "Show details". */}
             {!d.text.includes('\n') && d.text.length <= 120 ? (
-              <div className="rounded-lg border border-line-soft bg-card px-3 py-2">
+              <div className="rounded-lg border border-line-soft px-3 py-2">
                 <DefHead d={d} />
                 <DefinitionBody text={d.text} className="mt-1 pl-[22px] text-[13px]" />
               </div>
             ) : (
-              <details className="group rounded-lg border border-line-soft bg-card px-3 py-2">
+              <details className="group rounded-lg border border-line-soft px-3 py-2">
                 <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
                   <DefHead d={d} />
                   <span className="flex items-center gap-1 text-[13px] text-muted-foreground group-hover:text-foreground">

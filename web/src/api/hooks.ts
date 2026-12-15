@@ -27,6 +27,7 @@ import type {
   CaseMove,
   CaseNeighbors,
   CaseRunResult,
+  CasePreviewInput,
   CaseSave,
   DefinitionDetail,
   DefinitionEntry,
@@ -67,6 +68,7 @@ import type {
   RowHistory,
   RowSuggestions,
   Run,
+  RunItem,
   RunCreate,
   RunResult,
   RunSummary,
@@ -404,6 +406,18 @@ export const useCases = (key: string, params: Record<string, string>, enabled = 
     enabled,
     // A new filter keeps the old rows on the screen until the new ones come; never the rows of another project.
     placeholderData: (prev, q) => (q?.queryKey[1] === key ? prev : undefined),
+  })
+
+/**
+ * "Preview run" of the case editor: the draft as a run would show it, with one result for each data row. It saves
+ * nothing. The key holds the draft, so a change of the draft reads the preview again.
+ */
+export const useCasePreview = (key: string, input: CasePreviewInput, enabled: boolean) =>
+  useQuery({
+    queryKey: ['case-preview', key, input],
+    queryFn: () => api<RunItem>('POST', `/projects/${key}/cases/preview`, input),
+    enabled,
+    gcTime: 0,
   })
 
 /**

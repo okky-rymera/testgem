@@ -108,6 +108,7 @@ var tokenRules = map[string]tokenRule{
 	"POST /api/projects/{key}/step-images":                                {rawBody: true},
 	"POST /api/step-image-uploads/{token}":                                {rawBody: true},
 	"GET /api/projects/{key}/step-images/{id}":                            {refuse: true},
+	"POST /api/projects/{key}/cases/preview":                              {},
 }
 
 // tokenUnscrubs are the save routes that put the stored text back where

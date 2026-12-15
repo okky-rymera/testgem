@@ -590,6 +590,16 @@ type CaseSave struct {
 	CaseContent `tstype:",extends"`
 }
 
+// CasePreviewInput is the draft of the case editor for "Preview run". Number
+// is the case that the editor shows, null for a new case. FolderID is the
+// folder of the draft. The answer is a RunItem with one result for each data
+// row, as a run would copy the case now. Nothing is saved.
+type CasePreviewInput struct {
+	Number      *int   `json:"number"`
+	FolderID    *int64 `json:"folder_id"`
+	CaseContent `tstype:",extends"`
+}
+
 // CaseMove changes things that are not part of a version.
 type CaseMove struct {
 	FolderID *int64 `json:"folder_id,omitempty"`

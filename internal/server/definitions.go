@@ -1316,6 +1316,101 @@ func (rd *runDefs) name(col string, owner int64, text string) string {
 	})
 }
 
+// draftLinks is what a preview of the case editor links the texts of its
+// draft with: the scope that a save would use, and the definitions of the
+// draft by their ID in the scope.
+type draftLinks struct {
+	scope *mentionScope
+	own   map[int64]api.Definition
+	place string // the place of a case definition in its run name: CHK-TC7, or "new case"
+}
+
+// draftScope is caseScope for a draft: the case caseID (0 for a new case) in
+// the folder folderID, with the definitions defs of the draft. A definition
+// that is not one of the case yet gets a negative ID, so that it stays apart
+// from the stored ones.
+func draftScope(ctx context.Context, q querier, projectID, caseID int64, folderID *int64, defs []api.Definition, place string) (*draftLinks, error) {
+	mine := map[int64]bool{}
+	if caseID != 0 {
+		rows, err := q.Query(ctx, `select id from definitions where case_id = $1`, caseID)
+		if err != nil {
+			return nil, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			mine[id] = true
+		}
+	}
+	dl := &draftLinks{scope: newScope(), own: map[int64]api.Definition{}, place: place}
+	var next int64
+	for _, d := range defs {
+		if !mine[d.ID] || dl.own[d.ID].Name != "" {
+			next--
+			d.ID = next
+		}
+		dl.own[d.ID] = d
+		dl.scope.add(d.ID, d.Name)
+	}
+	if err := dl.scope.addFolders(ctx, q, folderID); err != nil {
+		return nil, err
+	}
+	if err := dl.scope.addProject(ctx, q, projectID); err != nil {
+		return nil, err
+	}
+	return dl, dl.scope.addOldNames(ctx, q, caseID)
+}
+
+// addDraft links the texts of the draft c as a save would, and registers
+// these links as the ones of the owner (case_version_id, 0).
+func (rd *runDefs) addDraft(ctx context.Context, q querier, dl *draftLinks, c *api.CaseContent) error {
+	ids := map[int64]bool{}
+	dl.scope.linkSteps(c.Steps, ids)
+	dl.scope.linkPreconds(c.Preconditions, ids)
+	if c.DataSetID == nil {
+		dl.scope.linkRows(c.Rows, ids)
+	}
+	links := map[string]int64{}
+	stored := []int64{}
+	for id := range ids {
+		d, ok := dl.own[id]
+		if !ok {
+			stored = append(stored, id)
+			continue
+		}
+		links[defKey(d.Name)] = id
+		rd.defs[id] = api.RunDefinition{Name: d.Name + " – " + dl.place, Text: d.Text, Level: api.DefinitionCase, From: dl.place}
+	}
+	if len(stored) > 0 {
+		rows, err := q.Query(ctx, `
+			select d.id, d.name, d.body, d.folder_id, coalesce(f.name, '')
+			from definitions d left join folders f on f.id = d.folder_id
+			where d.id = any($1)`, stored)
+		if err != nil {
+			return err
+		}
+		var id int64
+		var name, body, folderName string
+		var folderID *int64
+		if _, err := pgx.ForEachRow(rows, []any{&id, &name, &body, &folderID, &folderName}, func() error {
+			links[defKey(name)] = id
+			d := api.RunDefinition{Name: name, Text: body, Level: api.DefinitionProject}
+			if folderID != nil {
+				d.Level, d.From = api.DefinitionFolder, folderName
+				d.Name = name + " – " + folderKey(rd.key, *folderID)
+			}
+			rd.defs[id] = d
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	rd.byOwner[fmt.Sprintf("%s:%d", ownerCaseVersion, 0)] = links
+	return nil
+}
+
 // list gives the definitions that the item mentions, in the order of their first mention.
 func (rd *runDefs) list() []api.RunDefinition {
 	out := []api.RunDefinition{}

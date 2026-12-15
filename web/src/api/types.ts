@@ -660,6 +660,16 @@ export interface CaseSave extends CaseContent {
   base_version: number /* int */;
 }
 /**
+ * CasePreviewInput is the draft of the case editor for "Preview run". Number
+ * is the case that the editor shows, null for a new case. FolderID is the
+ * folder of the draft. The answer is a RunItem with one result for each data
+ * row, as a run would copy the case now. Nothing is saved.
+ */
+export interface CasePreviewInput extends CaseContent {
+  number: number /* int */ | null;
+  folder_id: number /* int64 */ | null;
+}
+/**
  * CaseMove changes things that are not part of a version.
  */
 export interface CaseMove {

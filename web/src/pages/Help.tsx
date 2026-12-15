@@ -304,6 +304,17 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               Select cases with the checkboxes, in the case list or on the search page, to move them to a folder, set the priority or the owner, add or remove a tag, or
               archive them. A change of a field makes a version of each case.
             </p>
+            <p>
+              <b>Preview a case as a run.</b> "Preview run" at the top of the case editor shows the case as a tester sees it in a run: the definitions, the preconditions of its folders and of the case, the steps
+              with each shared step written out at its current version, the expected results and screenshots, and the values of the test data in place of the{' '}
+              <Code>{'{names}'}</Code>.
+            </p>
+            <ul>
+              <li>It shows what is in the editor now, also the changes that are not saved yet ("Unsaved changes"). It saves nothing, and it has no marks and no results.</li>
+              <li>A case with data rows has one page for each row. Previous and Next, or ← and →, go to the row before or after. A case with no rows has one page.</li>
+              <li>A secret value shows as in a run: a viewer sees "•••". The line of the row values under the steps never shows a secret value.</li>
+              <li>Esc closes the top layer first: the card of a definition or a screenshot, then the preview.</li>
+            </ul>
           </>
         ),
       },
@@ -411,7 +422,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <H>In a run</H>
             <p>
               A run copies the definitions that its cases mention when it starts. A mention in a step is a link: point at it or choose it to see the details. The part
-              Definitions above the steps lists each definition of the row. A definition of a folder or a case has its place after its name, for example "Simple product –
+              Definitions, above the preconditions and the steps, lists each definition of the row. A definition of a folder or a case has its place after its name, for example "Simple product –
               CHK-F12" or "Simple product – CHK-TC7", so two definitions with the same name stay apart. A mention that has no definition shows in amber.
             </p>
             <p>
@@ -527,7 +538,8 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <ul>
               <li>
                 A run copies each case when it starts, with the shared steps written out. It also copies the preconditions of its folders (the top folder first) and of the
-                case, in that order, with their setup steps. A later change of a case or a folder does not change an open run.
+                case, in that order, with their setup steps. A later change of a case or a folder does not change an open run. "Preview run" in the case editor shows a case
+                this way before a run.
               </li>
               <li>
                 The tester marks each precondition "met" or "not met" for each data row. When one is not met, testgem offers "Mark row … blocked". It does not set the result by

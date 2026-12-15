@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Eye, MoreHorizontal } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -65,6 +65,7 @@ import { CodeMapTab } from './case-editor/CodeMap'
 import { DataEditor } from './case-editor/Data'
 import { History } from './case-editor/History'
 import { Issues } from './case-editor/Issues'
+import { PreviewRunDialog } from './case-editor/PreviewRun'
 import { Results } from './case-editor/Results'
 import { StepsEditor } from './case-editor/Steps'
 
@@ -348,6 +349,7 @@ function Editor(props: {
     name?: string
   } | null>(null)
   const [defView, setDefView] = useState<DefinitionEntry | null>(null)
+  const [previewing, setPreviewing] = useState(false)
   const unknownMentions = useMemo(
     () => (outerDefs.data ? mentionsIn(caseTexts(draft).join('\n')).filter((n) => !findMention(n, mentionList)) : []),
     [draft, mentionList, outerDefs.data],
@@ -440,6 +442,27 @@ function Editor(props: {
               <ChevronRight aria-hidden />
             </Neighbor>
           </nav>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          disabled={uploading}
+          title={uploading ? 'Wait for the screenshot to upload' : 'See this case as a tester sees it in a run'}
+          onClick={() => setPreviewing(true)}
+        >
+          <Eye aria-hidden />
+          Preview run
+        </Button>
+        {previewing && (
+          <PreviewRunDialog
+            projectKey={key}
+            number={saved?.number ?? null}
+            folderId={folderId}
+            draft={draft}
+            savedVersion={saved?.version ?? 0}
+            unsaved={!saved || dirty}
+            onClose={() => setPreviewing(false)}
+          />
         )}
         {!readOnly && (
           <>

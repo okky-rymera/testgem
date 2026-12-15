@@ -1,10 +1,10 @@
-import { Check, ChevronRight, Loader2, Repeat2, Sparkles, X } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Loader2, Sparkles } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
 import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers, useRunTrend } from '@/api/hooks'
-import type { Attachment, Run, RunItem, RunResult, RunStep, StepImage } from '@/api/types'
+import type { Attachment, Run, RunItem, RunResult, StepImage } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { BugDialog } from '@/components/BugDialog'
 import { Pill } from '@/components/case-bits'
@@ -22,42 +22,11 @@ import { Button } from '@/components/ui/button'
 import { Bar, SaveStatus, SkeletonBlock, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, toggleMark, useSaveState, withoutBrackets } from '@/lib/helpers'
-import { AddShotsButton, OpenImageButton, RunShotDialog, RunStepShots, StepImageDialog } from '@/components/StepImages'
+import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, toggleMark, rowSummary, useSaveState } from '@/lib/helpers'
+import { AddShotsButton, RunShotDialog, RunStepShots } from '@/components/StepImages'
 import { ClampedTitle } from '@/components/ClampedTitle'
-import { RowDefinitions, WithMentions } from '@/components/RunMentions'
+import { Filled, ItemDefinitions, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
 import { RunDefsContext } from '@/lib/mentions'
-
-/** The step text with the values of one data row in place of the {names}. A [[name]] opens its definition. */
-function fill(text: string, values: Record<string, string>): ReactNode[] {
-  return text.split(/(\{[a-z][a-z0-9_]*\})/g).map((part, i) => {
-    const key = /^\{([a-z][a-z0-9_]*)\}$/.exec(part)?.[1]
-    if (!key) return <WithMentions key={i} text={part} />
-    const v = values[key]
-    return v ? (
-      <b key={i} className="rounded bg-blue-soft px-1 font-semibold whitespace-pre-wrap text-blue-dark">
-        <WithMentions text={v} />
-      </b>
-    ) : (
-      <span key={i} className="rounded bg-amber-soft px-1 font-mono text-[13px] text-amber" title="This row has no value for this name.">
-        {part}
-      </span>
-    )
-  })
-}
-
-/** The text with the values of one data row in place of the {names}. */
-const withValues = (text: string, values: Record<string, string>) => text.replace(/\{([a-z][a-z0-9_]*)\}/g, (all, key: string) => values[key] || all)
-
-/** The text with the values of one data row in place of the {names}, as plain text: a mention is its name. */
-const plain = (text: string, values: Record<string, string>) => withoutBrackets(withValues(text, values))
-
-function rowSummary(item: RunItem, r: RunResult) {
-  return item.params
-    .filter((p) => p.type !== 'secret' && r.values[p.key])
-    .map((p) => withoutBrackets(r.values[p.key]))
-    .join(' · ')
-}
 
 export function RunPage() {
   const { key = '', number: n } = useParams()
@@ -704,173 +673,6 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
   )
 }
 
-/**
- * The preconditions of a run item: the ones of its folders first (the top
- * folder first), each with the folder name in gray text, then the own ones of
- * the case. A run made before 2026-12-15 has the own ones first. The tester
- * marks each one "met" or "not met" for the data row. Setup steps open below
- * a line, with no marks. A precondition that is not met offers "Mark … blocked":
- * testgem does not set the result by itself.
- */
-function RunPreconditions(props: {
-  projectKey: string
-  item: RunItem
-  result: RunResult
-  values: Record<string, string>
-  canEdit: boolean
-  /** "row 2", or "this case" for a case with one row. */
-  rowName: string
-  /** The marks on the screen: the saved marks, with the new marks that wait for the server. */
-  marks: Record<string, string>
-  /** The saves of this row that wait for the server, and the last one that failed. */
-  flight: Flight[]
-  failed: Failed | null
-  /** Sets the mark of precondition i, or takes it away. */
-  onToggle: (i: number, v: 'met' | 'not_met') => void
-  onBlock: () => void
-}) {
-  const { item, result, marks } = props
-  const [shown, setShown] = useState<Record<number, boolean>>({})
-  const [viewing, setViewing] = useState<{ title: string; step: RunStep; image: StepImage } | null>(null)
-  const blocking = waiting(props.flight, result.id, ['block'])
-  const pres = item.preconditions
-  const met = pres.filter((_, i) => marks[i] === 'met').length
-  const notMet = pres.filter((_, i) => marks[i] === 'not_met')
-  const toggle = props.onToggle
-  const Row = props.rowName.charAt(0).toUpperCase() + props.rowName.slice(1)
-  return (
-    <section aria-labelledby="pre-head" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-baseline gap-x-2.5">
-        <h3 id="pre-head" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-          Preconditions
-        </h3>
-        <span className="text-xs text-muted-foreground">
-          {met} of {pres.length} met
-        </span>
-      </div>
-      <ul className="flex flex-col gap-1.5">
-        {pres.map((p, i) => {
-          const v = marks[i]
-          const busy = waiting(props.flight, result.id, ['pre'], i)
-          return (
-            <li
-              key={i}
-              className={cn(
-                'flex flex-col gap-1 rounded-lg border py-2 pr-2.5 pl-3',
-                v === 'not_met' ? 'border-red/30 bg-red-soft/40' : v === 'met' ? 'border-green/30 bg-green-soft/40' : 'border-line-soft bg-card',
-              )}
-            >
-              <div className="flex items-start gap-2.5">
-                <span className={cn('min-w-0 flex-1 pt-[3px] text-sm leading-normal wrap-anywhere', p.folder && 'text-ink-soft')}>
-                  {/* A precondition that is a shared step: the icon of a shared step, then its title. */}
-                  {p.shared_step && <Repeat2 className="mr-1.5 inline-block size-3.5 align-[-2px] text-blue-dark" role="img" aria-label="Shared step" />}
-                  {fill(p.text, props.values)}
-                </span>
-                {p.folder && (
-                  <span title={`From the folder ${p.folder}`} className="mt-[3px] shrink-0 text-xs leading-[21px] whitespace-nowrap text-muted-foreground">
-                    {p.folder}
-                  </span>
-                )}
-                {(props.canEdit || v) && (
-                  <span className="flex shrink-0 gap-1.5">
-                    {(['met', 'not_met'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        disabled={!props.canEdit}
-                        aria-pressed={v === m}
-                        aria-label={`${m === 'met' ? 'Met' : 'Not met'}: ${p.text}`}
-                        title={m === 'met' ? 'Met' : 'Not met'}
-                        onClick={() => toggle(i, m)}
-                        className={cn(
-                          'flex size-7 items-center justify-center rounded-md border bg-card text-ink-soft [&_svg]:size-3.5',
-                          // text-card: white on the dark mark, dark on the light mark of the dark appearance.
-                          v === m && (m === 'met' ? 'border-green bg-green text-card' : 'border-red bg-red text-card'),
-                        )}
-                      >
-                        {/* The clicked mark shows at once, with a turning circle until the server saved it. */}
-                        {busy?.on === m ? <Spin /> : m === 'met' ? <Check strokeWidth={2.2} aria-hidden /> : <X strokeWidth={2.2} aria-hidden />}
-                      </button>
-                    ))}
-                  </span>
-                )}
-              </div>
-              {p.steps.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    aria-expanded={!!shown[i]}
-                    onClick={() => setShown({ ...shown, [i]: !shown[i] })}
-                    className="-ml-1 flex h-6 w-fit items-center gap-1 rounded-[5px] px-1 text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                  >
-                    <ChevronRight className={cn('size-3.5 transition-transform duration-150', shown[i] && 'rotate-90')} aria-hidden />
-                    {shown[i] ? 'Hide' : 'Show'} {p.steps.length} {p.shared_step ? '' : 'setup '}
-                    {p.steps.length === 1 ? 'step' : 'steps'}
-                  </button>
-                  {shown[i] && (
-                    <ol className="mb-0.5 flex list-decimal flex-col gap-0.5 pl-5 text-[13px] leading-normal text-ink-soft">
-                      {p.steps.map((st, j) => (
-                        <li key={j}>
-                          {st.shared_title && !p.shared_step && (j === 0 || p.steps[j - 1].shared_title !== st.shared_title) && (
-                            <span className="block text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
-                          )}
-                          {fill(st.action, props.values)}
-                          {st.expected && <span className="text-muted-foreground"> → {fill(st.expected, props.values)}</span>}
-                          {st.image && (
-                            <OpenImageButton
-                              small
-                              label={`Open the screenshot of setup step ${j + 1}`}
-                              onClick={() => st.image && setViewing({ title: `Setup step ${j + 1} · screenshot`, step: st, image: st.image })}
-                            />
-                          )}
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                </>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-      {props.failed?.kind === 'pre' && (
-        <p role="alert" className="text-[13px] leading-normal text-red">
-          The mark is not saved. {props.failed.text}
-        </p>
-      )}
-      {viewing && (
-        <StepImageDialog
-          title={viewing.title}
-          action={fill(viewing.step.action, props.values)}
-          expected={viewing.step.expected ? fill(viewing.step.expected, props.values) : undefined}
-          image={viewing.image}
-          src={stepImageURL(props.projectKey, viewing.image.id)}
-          onClose={() => setViewing(null)}
-        />
-      )}
-      {notMet.length > 0 && (
-        <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber/30 bg-amber-soft px-3 py-2.5 text-[13px] leading-normal text-amber">
-          <span className="flex-[1_1_260px]">
-            {notMet.length === 1 ? `“${plain(notMet[0].text, props.values)}” is not met` : `${notMet.length} preconditions are not met`}, so {props.rowName} cannot run
-            as written.
-            {result.status === 'blocked' && ` ${Row} is blocked.`}
-          </span>
-          {props.canEdit && result.status !== 'blocked' && (
-            <Button type="button" variant="outline" size="sm" className="bg-card" loading={!!blocking} onClick={props.onBlock}>
-              Mark {props.rowName} blocked
-            </Button>
-          )}
-          {props.failed?.kind === 'block' && (
-            <span role="alert" className="basis-full text-red">
-              {props.failed.text}
-            </span>
-          )}
-        </div>
-      )}
-    </section>
-  )
-}
-
 /** The expected screenshot of a step of a run, for the full size view. */
 const expectedOf = (projectKey: string, image: StepImage | null | undefined) => (image ? { image, src: stepImageURL(projectKey, image.id) } : null)
 
@@ -1015,31 +817,33 @@ function ItemPane(props: {
     <RunDefsContext value={item.definitions ?? []}>
       <section aria-label={item.title} className="flex min-w-0 flex-[1_1_520px] flex-wrap content-start">
         <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-5 px-6 py-5">
-          <div className="flex flex-col gap-1.5">
-            <p className="text-xs text-muted-foreground">
+          <RunCaseHead
+            id={
               <Link to={`/p/${props.projectKey}/cases/${item.case_number}`} className="font-mono hover:underline">
                 {caseId(props.projectKey, item.case_number)}
-              </Link>{' '}
-              · version {item.case_version} · {priorityName[item.priority]} priority · {props.position}
-            </p>
-            <h2 className="font-display text-xl font-semibold">{item.title}</h2>
-          </div>
+              </Link>
+            }
+            meta={`version ${item.case_version} · ${priorityName[item.priority]} priority · ${props.position}`}
+            title={item.title}
+          />
 
           {item.pick_reason && (
             <p className="text-[13px] text-ink-soft">
               <b className="font-semibold">Why in this run:</b> {item.pick_reason}
             </p>
           )}
+          <ItemDefinitions item={item} values={values} rowName={many ? `row ${result.row_position + 1}` : 'this case'} />
           {item.preconditions.length > 0 && (
             <RunPreconditions
               projectKey={props.projectKey}
-              item={item}
-              result={result}
+              preconditions={item.preconditions}
               values={values}
               canEdit={canEdit}
               rowName={many ? `row ${result.row_position + 1}` : 'this case'}
               marks={preMarks}
-              flight={flight}
+              busyOn={(i) => waiting(flight, result.id, ['pre'], i)?.on}
+              blocking={!!waiting(flight, result.id, ['block'])}
+              blocked={result.status === 'blocked'}
               failed={failed}
               onToggle={(i, v) =>
                 props
@@ -1073,93 +877,75 @@ function ItemPane(props: {
             </div>
           )}
 
-          <RowDefinitions
-            rowName={many ? `row ${result.row_position + 1}` : 'this case'}
-            texts={[...item.preconditions.map((p) => p.text), ...item.steps.flatMap((st) => [st.action, st.expected])].map((t) => withValues(t, values))}
-          />
-
-          <ol className="flex flex-col overflow-hidden rounded-xl border">
-            {item.steps.length === 0 && <li className="px-4 py-5 text-sm text-muted-foreground">This case has no steps.</li>}
-            {item.steps.map((st: RunStep, i) => {
+          <RunStepList
+            steps={item.steps}
+            values={values}
+            onOpenExpected={(n) => setViewing({ n, start: 0 })}
+            itemProps={(i) => {
+              const n = i + 1
+              return {
+                onDragOver: (e) => {
+                  if (!canShoot || !e.dataTransfer.types.includes('Files')) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'copy'
+                  if (dropStep !== n) setDropStep(n)
+                },
+                onDragLeave: (e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropStep((d) => (d === n ? null : d))
+                },
+                onDrop: (e) => {
+                  setDropStep(null)
+                  if (!canShoot || e.dataTransfer.files.length === 0) return
+                  e.preventDefault()
+                  const pics = pictureFiles(e.dataTransfer)
+                  const others = [...e.dataTransfer.files].filter((f) => !pics.includes(f))
+                  addShots(n, [...pics, ...others])
+                },
+                className: cn(dropStep === n && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed'),
+              }
+            }}
+            renderControls={(i) => {
               const n = i + 1
               const shots = stepFiles(n)
-              const expectedIcon = st.image && (
-                <OpenImageButton small label={`Open the expected screenshot of step ${n}`} onClick={() => setViewing({ n, start: 0 })} />
-              )
               return (
-                <li
-                  key={i}
-                  role="group"
-                  aria-label={`Step ${n}`}
-                  onDragOver={(e) => {
-                    if (!canShoot || !e.dataTransfer.types.includes('Files')) return
-                    e.preventDefault()
-                    e.dataTransfer.dropEffect = 'copy'
-                    if (dropStep !== n) setDropStep(n)
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropStep((d) => (d === n ? null : d))
-                  }}
-                  onDrop={(e) => {
-                    setDropStep(null)
-                    if (!canShoot || e.dataTransfer.files.length === 0) return
-                    e.preventDefault()
-                    const pics = pictureFiles(e.dataTransfer)
-                    const others = [...e.dataTransfer.files].filter((f) => !pics.includes(f))
-                    addShots(n, [...pics, ...others])
-                  }}
-                  className={cn(
-                    'grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-line-soft px-3 py-3 last:border-b-0',
-                    dropStep === n && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
-                  )}
-                >
-                  <span className="pt-0.5 text-[13px] text-muted-foreground">{n}</span>
-                  <div className="flex min-w-0 flex-col gap-1 text-sm">
-                    {st.shared_title && (i === 0 || item.steps[i - 1].shared_title !== st.shared_title) && (
-                      <span className="text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
-                    )}
-                    <span>
-                      {fill(st.action, values)}
-                      {!st.expected && expectedIcon}
-                    </span>
-                    {st.expected && (
-                      <span className="text-[13px] text-muted-foreground">
-                        Expected: {fill(st.expected, values)}
-                        {expectedIcon}
-                      </span>
-                    )}
-                  </div>
-                  {(canEdit || stepMark(i)) && (
-                    <span className="flex items-center gap-1">
-                      {canShoot && (shots.length === 0 && !upCount[n] ? <AddShotsButton n={n} onClick={() => pickShots(n)} /> : <span className="size-8 shrink-0" />)}
-                      {(['passed', 'failed'] as const).map((v) => (
-                        <button
-                          key={v}
-                          type="button"
-                          disabled={!canEdit}
-                          aria-pressed={stepMark(i) === v}
-                          aria-label={`Mark step ${n} ${v}`}
-                          onClick={() => props.onMark(i, v)}
-                          className={cn(
-                            'relative h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
-                            stepMark(i) === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
-                          )}
-                        >
-                          {/* The new mark shows at once. Until the server saved it, a turning circle covers the word (same width). */}
-                          {waiting(flight, result.id, ['step'], i)?.on === v ? (
-                            <>
-                              <span className="text-transparent">{v === 'passed' ? 'Pass' : 'Fail'}</span>
-                              <Spin className="absolute inset-0 m-auto" />
-                            </>
-                          ) : v === 'passed' ? (
-                            'Pass'
-                          ) : (
-                            'Fail'
-                          )}
-                        </button>
-                      ))}
-                    </span>
-                  )}
+                (canEdit || stepMark(i)) && (
+                  <span className="flex items-center gap-1">
+                    {canShoot && (shots.length === 0 && !upCount[n] ? <AddShotsButton n={n} onClick={() => pickShots(n)} /> : <span className="size-8 shrink-0" />)}
+                    {(['passed', 'failed'] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        disabled={!canEdit}
+                        aria-pressed={stepMark(i) === v}
+                        aria-label={`Mark step ${n} ${v}`}
+                        onClick={() => props.onMark(i, v)}
+                        className={cn(
+                          'relative h-7 rounded-md border px-2 text-xs font-medium text-ink-soft',
+                          stepMark(i) === v && (v === 'passed' ? 'border-green bg-green-soft text-green' : 'border-red bg-red-soft text-red'),
+                        )}
+                      >
+                        {/* The new mark shows at once. Until the server saved it, a turning circle covers the word (same width). */}
+                        {waiting(flight, result.id, ['step'], i)?.on === v ? (
+                          <>
+                            <span className="text-transparent">{v === 'passed' ? 'Pass' : 'Fail'}</span>
+                            <Spin className="absolute inset-0 m-auto" />
+                          </>
+                        ) : v === 'passed' ? (
+                          'Pass'
+                        ) : (
+                          'Fail'
+                        )}
+                      </button>
+                    ))}
+                  </span>
+                )
+              )
+            }}
+            renderBelow={(i) => {
+              const n = i + 1
+              const shots = stepFiles(n)
+              return (
+                <>
                   {failed?.kind === 'step' && failed.index === i && (
                     <p role="alert" className="col-span-2 col-start-2 text-[13px] leading-normal text-red">
                       The mark of step {n} is not saved. {failed.text}
@@ -1185,10 +971,10 @@ function ItemPane(props: {
                       )}
                     </div>
                   )}
-                </li>
+                </>
               )
-            })}
-          </ol>
+            }}
+          />
           <input
             ref={shotInput}
             type="file"
@@ -1207,8 +993,8 @@ function ItemPane(props: {
             <RunShotDialog
               key={`${viewing.n}-${result.id}`}
               title={many ? `Step ${viewing.n} · row ${result.row_position + 1}` : `Step ${viewing.n}`}
-              action={fill(item.steps[viewing.n - 1].action, values)}
-              expected={item.steps[viewing.n - 1].expected ? fill(item.steps[viewing.n - 1].expected, values) : undefined}
+              action={<Filled text={item.steps[viewing.n - 1].action} values={values} />}
+              expected={item.steps[viewing.n - 1].expected ? <Filled text={item.steps[viewing.n - 1].expected} values={values} /> : undefined}
               expectedImage={expectedOf(props.projectKey, item.steps[viewing.n - 1].image)}
               files={stepFiles(viewing.n)}
               start={viewing.start}

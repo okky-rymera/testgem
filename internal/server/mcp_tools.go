@@ -432,4 +432,5 @@ var mcpNotOffered = map[string]string{
 	"POST /api/projects/{key}/step-images":                                "file upload: get_screenshot_upload_link gives a link for it",
 	"POST /api/step-image-uploads/{token}":                                "file upload: the AI tool sends the file to the link of get_screenshot_upload_link",
 	"GET /api/projects/{key}/step-images/{id}":                            "file download",
+	"POST /api/projects/{key}/cases/preview":                              "a preview for the case editor screen; get_case gives the case",
 }
