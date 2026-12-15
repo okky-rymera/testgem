@@ -23,7 +23,7 @@ import {
 import type { Folder, SharedContent, SharedParam, SharedStep, SharedSummary, SharedVersion } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
-import { MentionProvider, TextChips } from '@/components/Mentions'
+import { MentionProvider, ParamProvider, TextChips } from '@/components/Mentions'
 import { Bar, SaveStatus, SkeletonCount, SkeletonLines, SkeletonList, SkeletonPage, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -31,7 +31,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ago, applyChange, caseId, folderPath, resultColor, resultName, showError, useLastChangeWins, useSaveState } from '@/lib/helpers'
+import { ago, applyChange, caseId, folderPath, placeholders, resultColor, resultName, showError, useLastChangeWins, useSaveState } from '@/lib/helpers'
 import { mentionOptions } from '@/lib/mentions'
 import { moveItem, useReorder, withHandlers } from '@/lib/reorder'
 import { cn } from '@/lib/utils'
@@ -410,144 +410,160 @@ function SharedForm(props: SharedFormProps) {
             )}
 
             <TabsContent value="steps" className="flex flex-col gap-5 pt-4">
-              {editing ? (
-                <SharedParams draft={draft} onChange={(params) => setDraft({ ...draft, params })} />
-              ) : (
-                saved && saved.params.length > 0 && <ParamSummary params={saved.params} canEdit={canEdit} onEdit={() => setEditing(true)} />
-              )}
-
-              <div className="overflow-hidden rounded-xl border">
-                <div className={cn('hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5', editing ? 'grid-cols-[60px_1fr_1fr_76px]' : 'grid-cols-[44px_1fr_1fr_44px]')}>
-                  {/* The number of a step in edit is after its handle. */}
-                  <span className={cn(editing && 'pl-9!')}>#</span>
-                  <span>Action</span>
-                  <span>Expected result</span>
-                  <span />
-                </div>
-                {(editing ? draft.steps : (saved?.steps ?? [])).map((st, i) =>
-                  editing ? (
-                    <div
-                      key={i}
-                      role="group"
-                      aria-label={`Step ${i + 1}`}
-                      {...withHandlers(img.dropProps(i), reorder.itemProps(i))}
-                      className={cn(
-                        'group/step relative grid grid-cols-[60px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[60px_1fr_1fr_76px]',
-                        img.dropAt === i && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
-                        reorder.dragging === i && 'opacity-50',
-                      )}
-                    >
-                      <DropLine at={reorder.lineAt(i)} />
-                      <span className="flex items-center py-2.5 pl-1 text-[13px] text-muted-foreground">
-                        {grips ? (
-                          <DragHandle
-                            reorder={reorder}
-                            index={i}
-                            label={`Move step ${i + 1}`}
-                            className="opacity-0 group-focus-within/step:opacity-100 group-hover/step:opacity-100 [@media(hover:none)]:opacity-100"
-                          />
-                        ) : (
-                          <span className="size-7 shrink-0" />
-                        )}
-                        <span className="pl-1">{i + 1}</span>
-                      </span>
-                      <div className="p-1.5">
-                        <GrowText aria-label={`Step ${i + 1} action`} placeholder="What to do" value={st.action} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { action: e.target.value })} />
-                      </div>
-                      <div className="col-start-2 p-1.5 sm:col-start-auto">
-                        <GrowText aria-label={`Step ${i + 1} expected result`} placeholder="What must happen" value={st.expected} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { expected: e.target.value })} />
-                      </div>
-                      <div className="col-start-2 flex justify-end gap-0.5 p-2 text-muted-foreground sm:col-start-auto">
-                        <StepImageTool
-                          n={i + 1}
-                          image={st.image}
-                          uploading={!!img.uploading[i]}
-                          onAdd={() => img.pick(i)}
-                          onOpen={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image, step: i })}
-                        />
-                        <IconButton
-                          label={`Delete step ${i + 1}`}
-                          disabled={draft.steps.length === 1 || img.anyUploading}
-                          onClick={() => {
-                            img.clearProblems()
-                            setDraft({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })
-                          }}
-                        >
-                          <Trash2 />
-                        </IconButton>
-                      </div>
-                      <StepNote n={i + 1} drop={img.dropAt === i} replace={!!st.image} problem={img.problems[i]} />
-                    </div>
-                  ) : (
-                    <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft text-sm last:border-b-0 sm:grid-cols-[44px_1fr_1fr_44px] [&>span]:px-3 [&>span]:py-3">
-                      <span className="text-[13px] text-muted-foreground">{i + 1}</span>
-                      <span className="whitespace-pre-wrap">
-                        <TextChips text={st.action} />
-                      </span>
-                      <span className="col-start-2 whitespace-pre-wrap text-ink-soft sm:col-start-auto">
-                        <TextChips text={st.expected} />
-                      </span>
-                      {st.image && (
-                        <div className="col-start-2 flex justify-end p-2 sm:col-start-auto">
-                          <OpenImageButton label={`Open the screenshot of step ${i + 1}`} onClick={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image })} />
-                        </div>
-                      )}
-                    </div>
-                  ),
+              {/* In edit, each {name} of the steps is a parameter: green, with a card of its default. */}
+              <ParamProvider
+                value={
+                  editing
+                    ? {
+                        kind: 'shared',
+                        params: sharedParamList(draft),
+                        rows: [],
+                        editable: true,
+                        onShow: (key) => document.querySelector<HTMLElement>(`input[aria-label="Default for ${key}"]`)?.focus(),
+                        onAdd: () => {},
+                      }
+                    : null
+                }
+              >
+                {editing ? (
+                  <SharedParams draft={draft} onChange={(params) => setDraft({ ...draft, params })} />
+                ) : (
+                  saved && saved.params.length > 0 && <ParamSummary params={saved.params} canEdit={canEdit} onEdit={() => setEditing(true)} />
                 )}
+
+                <div className="overflow-hidden rounded-xl border">
+                  <div className={cn('hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5', editing ? 'grid-cols-[60px_1fr_1fr_76px]' : 'grid-cols-[44px_1fr_1fr_44px]')}>
+                    {/* The number of a step in edit is after its handle. */}
+                    <span className={cn(editing && 'pl-9!')}>#</span>
+                    <span>Action</span>
+                    <span>Expected result</span>
+                    <span />
+                  </div>
+                  {(editing ? draft.steps : (saved?.steps ?? [])).map((st, i) =>
+                    editing ? (
+                      <div
+                        key={i}
+                        role="group"
+                        aria-label={`Step ${i + 1}`}
+                        {...withHandlers(img.dropProps(i), reorder.itemProps(i))}
+                        className={cn(
+                          'group/step relative grid grid-cols-[60px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[60px_1fr_1fr_76px]',
+                          img.dropAt === i && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
+                          reorder.dragging === i && 'opacity-50',
+                        )}
+                      >
+                        <DropLine at={reorder.lineAt(i)} />
+                        <span className="flex items-center py-2.5 pl-1 text-[13px] text-muted-foreground">
+                          {grips ? (
+                            <DragHandle
+                              reorder={reorder}
+                              index={i}
+                              label={`Move step ${i + 1}`}
+                              className="opacity-0 group-focus-within/step:opacity-100 group-hover/step:opacity-100 [@media(hover:none)]:opacity-100"
+                            />
+                          ) : (
+                            <span className="size-7 shrink-0" />
+                          )}
+                          <span className="pl-1">{i + 1}</span>
+                        </span>
+                        <div className="p-1.5">
+                          <GrowText aria-label={`Step ${i + 1} action`} placeholder="What to do" value={st.action} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { action: e.target.value })} />
+                        </div>
+                        <div className="col-start-2 p-1.5 sm:col-start-auto">
+                          <GrowText aria-label={`Step ${i + 1} expected result`} placeholder="What must happen" value={st.expected} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { expected: e.target.value })} />
+                        </div>
+                        <div className="col-start-2 flex justify-end gap-0.5 p-2 text-muted-foreground sm:col-start-auto">
+                          <StepImageTool
+                            n={i + 1}
+                            image={st.image}
+                            uploading={!!img.uploading[i]}
+                            onAdd={() => img.pick(i)}
+                            onOpen={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image, step: i })}
+                          />
+                          <IconButton
+                            label={`Delete step ${i + 1}`}
+                            disabled={draft.steps.length === 1 || img.anyUploading}
+                            onClick={() => {
+                              img.clearProblems()
+                              setDraft({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })
+                            }}
+                          >
+                            <Trash2 />
+                          </IconButton>
+                        </div>
+                        <StepNote n={i + 1} drop={img.dropAt === i} replace={!!st.image} problem={img.problems[i]} />
+                      </div>
+                    ) : (
+                      <div key={i} className="grid grid-cols-[44px_1fr] items-start border-b border-line-soft text-sm last:border-b-0 sm:grid-cols-[44px_1fr_1fr_44px] [&>span]:px-3 [&>span]:py-3">
+                        <span className="text-[13px] text-muted-foreground">{i + 1}</span>
+                        <span className="whitespace-pre-wrap">
+                          <TextChips text={st.action} />
+                        </span>
+                        <span className="col-start-2 whitespace-pre-wrap text-ink-soft sm:col-start-auto">
+                          <TextChips text={st.expected} />
+                        </span>
+                        {st.image && (
+                          <div className="col-start-2 flex justify-end p-2 sm:col-start-auto">
+                            <OpenImageButton label={`Open the screenshot of step ${i + 1}`} onClick={() => st.image && img.setViewing({ title: `Step ${i + 1} · screenshot`, action: st.action, expected: st.expected, image: st.image })} />
+                          </div>
+                        )}
+                      </div>
+                    ),
+                  )}
+                  {editing && (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-line-soft p-2">
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { action: '', expected: '', image: null }] })}>
+                        + Add step
+                      </Button>
+                      <span className="ml-auto pr-2 text-xs text-muted-foreground">
+                        Write <span className="font-mono">{'{name}'}</span> in a step. Each case fills it from its own test data. Paste or drop a picture on a step to add its screenshot.
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <MoveStatus text={reorder.liveText} />
+
+                <input {...img.inputProps} />
+                {img.viewing && <ImageView projectKey={key} viewing={img.viewing} readOnly={!editing} img={img} />}
+                {save.error && (
+                  <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
+                    {errorText(save.error)}
+                  </p>
+                )}
+
                 {editing && (
-                  <div className="flex flex-wrap items-center gap-2 border-t border-line-soft p-2">
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { action: '', expected: '', image: null }] })}>
-                      + Add step
-                    </Button>
-                    <span className="ml-auto pr-2 text-xs text-muted-foreground">
-                      Write <span className="font-mono">{'{name}'}</span> in a step. Each case fills it from its own test data. Paste or drop a picture on a step to add its screenshot.
+                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/30 bg-amber-soft px-4 py-3 text-[13px]">
+                    <Info className="size-4 shrink-0 text-amber" aria-hidden />
+                    <span className="min-w-0 flex-[1_1_300px]">
+                      {!saved ? (
+                        'A new shared step is in no case yet. Insert it into a case from the steps of the case.'
+                      ) : saved.used_in === 0 ? (
+                        'No case uses this shared step yet.'
+                      ) : (
+                        <>
+                          Saving updates{' '}
+                          <strong className="font-semibold">
+                            {saved.used_in} {saved.used_in === 1 ? 'case' : 'cases'}
+                          </strong>
+                          . Runs that are already open keep version {saved.version} until they close.
+                        </>
+                      )}
                     </span>
+                    {saved && saved.used_in > 0 && (
+                      <button type="button" className="font-medium text-blue hover:underline" onClick={() => setTab('used')}>
+                        See cases
+                      </button>
+                    )}
+                    <Button type="button" variant="outline" size="sm" disabled={img.anyUploading} onClick={cancel}>
+                      Cancel
+                    </Button>
+                    {img.anyUploading && <span className="text-muted-foreground">Wait for the screenshot to upload.</span>}
+                    <Button type="submit" size="sm" loading={save.isPending} disabled={img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
+                      {saved ? `Save as version ${saved.version + 1}` : 'Create shared step'}
+                    </Button>
                   </div>
                 )}
-              </div>
-              <MoveStatus text={reorder.liveText} />
-
-              <input {...img.inputProps} />
-              {img.viewing && <ImageView projectKey={key} viewing={img.viewing} readOnly={!editing} img={img} />}
-              {save.error && (
-                <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
-                  {errorText(save.error)}
-                </p>
-              )}
-
-              {editing && (
-                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/30 bg-amber-soft px-4 py-3 text-[13px]">
-                  <Info className="size-4 shrink-0 text-amber" aria-hidden />
-                  <span className="min-w-0 flex-[1_1_300px]">
-                    {!saved ? (
-                      'A new shared step is in no case yet. Insert it into a case from the steps of the case.'
-                    ) : saved.used_in === 0 ? (
-                      'No case uses this shared step yet.'
-                    ) : (
-                      <>
-                        Saving updates{' '}
-                        <strong className="font-semibold">
-                          {saved.used_in} {saved.used_in === 1 ? 'case' : 'cases'}
-                        </strong>
-                        . Runs that are already open keep version {saved.version} until they close.
-                      </>
-                    )}
-                  </span>
-                  {saved && saved.used_in > 0 && (
-                    <button type="button" className="font-medium text-blue hover:underline" onClick={() => setTab('used')}>
-                      See cases
-                    </button>
-                  )}
-                  <Button type="button" variant="outline" size="sm" disabled={img.anyUploading} onClick={cancel}>
-                    Cancel
-                  </Button>
-                  {img.anyUploading && <span className="text-muted-foreground">Wait for the screenshot to upload.</span>}
-                  <Button type="submit" size="sm" loading={save.isPending} disabled={img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
-                    {saved ? `Save as version ${saved.version + 1}` : 'Create shared step'}
-                  </Button>
-                </div>
-              )}
+              </ParamProvider>
             </TabsContent>
 
             {saved && (
@@ -624,20 +640,24 @@ function ParamSummary(props: { params: SharedParam[]; canEdit: boolean; onEdit: 
   )
 }
 
+/** The parameters of a shared step: one for each {name} that its steps use, in the order of first use, with no default when it has none yet. */
+function sharedParamList(draft: SharedContent): SharedParam[] {
+  return placeholders(draft.steps).map((key) => draft.params.find((p) => p.key === key) ?? { key, type: 'text', options: [], default: '' })
+}
+
 /** The {names} in the steps of a shared step, each with an optional default value. */
 function SharedParams(props: { draft: SharedContent; onChange: (params: SharedParam[]) => void }) {
-  const names = [...new Set(props.draft.steps.flatMap((s) => [...(s.action + ' ' + s.expected).matchAll(/\{([a-z][a-z0-9_]*)\}/g)].map((m) => m[1])))]
-  if (names.length === 0) return null
-  const get = (key: string): SharedParam => props.draft.params.find((p) => p.key === key) ?? { key, type: 'text', options: [], default: '' }
-  // Keep one entry for each name that the steps use, in the order of first use.
-  const set = (key: string, patch: Partial<SharedParam>) => props.onChange(names.map((n) => (n === key ? { ...get(n), ...patch } : get(n))))
+  const list = sharedParamList(props.draft)
+  if (list.length === 0) return null
+  // Keep one entry for each name that the steps use.
+  const set = (key: string, patch: Partial<SharedParam>) => props.onChange(list.map((p) => (p.key === key ? { ...p, ...patch } : p)))
   return (
     <section className="flex flex-col gap-2 rounded-xl border px-4 py-3">
       <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Parameters</h2>
       <p className="text-[13px] text-muted-foreground">Each case that uses this step fills these from its own test data. A value that a case leaves empty uses the default.</p>
       <div className="flex flex-col gap-2">
-        {names.map((n) => {
-          const p = get(n)
+        {list.map((p) => {
+          const n = p.key
           return (
             <div key={n} className="flex flex-wrap items-center gap-2">
               <span className="w-40 truncate font-mono text-[13px]">{`{${n}}`}</span>

@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import { errorText } from '@/api/client'
 
 import type { Folder, KeyCheck, Param, Precondition, RunCounts, SharedPick, Step } from '@/api/types'
+import { placeholderPattern } from '@/lib/textParts'
 
 export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string }
 
@@ -435,11 +436,11 @@ export const formatSize = (bytes: number) => (bytes > 1048576 ? `${(bytes / 1048
 export const afterColon = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 /** The {name} placeholders in the text of the steps. */
-export function placeholders(steps: Step[]): string[] {
+export function placeholders(steps: Pick<Step, 'action' | 'expected'>[]): string[] {
   const found = new Set<string>()
   for (const st of steps)
     for (const text of [st.action, st.expected])
-      for (const m of text.matchAll(/\{([a-z][a-z0-9_]*)\}/g)) found.add(m[1])
+      for (const m of text.matchAll(new RegExp(placeholderPattern.source, 'g'))) found.add(m[0].slice(1, -1))
   return [...found]
 }
 

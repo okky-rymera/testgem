@@ -313,6 +313,11 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               result of the case is its worst row.
             </p>
             <ul>
+              <li>
+                A step or a setup step that you are not editing shows each <Code>{'{name}'}</Code> in colour: green when the case has a parameter with that name, amber when
+                it has none. Rest the pointer on it to see its type and its value in each row (a secret shows •••), with a link to the test data (not in the Setup steps window), or
+                "Add parameter" for a new name. A click puts the cursor there.
+              </li>
               <li>A parameter is a text, a list (each row picks one option) or a secret.</li>
               <li>A text value can have more than one line: Enter adds a new line. A secret value is one line.</li>
               <li>A secret value shows as a mask to viewers and in the history, and it never goes to the AI model.</li>
@@ -440,7 +445,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <ul>
               <li>
                 A <Code>{'{name}'}</Code> in a shared step is a parameter. Each case fills it from its own test data. A value that a case leaves empty uses the default of the shared
-                step.
+                step. While you edit, each <Code>{'{name}'}</Code> of the steps is green; rest the pointer on it to see its default.
               </li>
               <li>A save makes a new version. Runs that are already open keep the old version until they close. The history of each case that uses it shows the change.</li>
               <li>
