@@ -1,6 +1,6 @@
 import { createContext } from 'react'
 
-import type { DefinitionEntry, Folder, RunDefinition } from '@/api/types'
+import type { DataRow, DefinitionEntry, Folder, Param, RunDefinition, SharedParam } from '@/api/types'
 import { defKey } from '@/lib/helpers'
 
 /** A definition that a text field can mention: its name, where it comes from, and its text. */
@@ -69,3 +69,19 @@ export const RunDefsContext = createContext<RunDefinition[]>([])
 
 /** Where a definition of a run comes from, in a few words: a folder name, a case ID, or "Project". */
 export const runDefFrom = (d: RunDefinition) => d.from || 'Project'
+
+/**
+ * The parameters that a {name} in the text fields inside can name: the ones of a case (kind case, with its data rows)
+ * or of a shared step (kind shared, with a default each). onShow moves to the parameter in the test data (none inside a dialog, which keeps the
+ * focus: the card has no link then); onAdd opens
+ * the dialog that adds a parameter with that name (a case only). No value: a {name} has no colour.
+ */
+export type ParamInfo = {
+  kind: 'case' | 'shared'
+  params: (Param | SharedParam)[]
+  rows: DataRow[]
+  editable: boolean
+  onShow?: (key: string) => void
+  onAdd: (name: string) => void
+}
+export const ParamContext = createContext<ParamInfo | null>(null)

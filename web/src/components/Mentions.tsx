@@ -1,4 +1,4 @@
-import { BookText } from 'lucide-react'
+import { BookText, Plus } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import {
   type ComponentProps,
@@ -16,8 +16,10 @@ import {
 } from 'react'
 
 import { DefinitionPart, FromTag } from '@/components/Definitions'
+import { Button } from '@/components/ui/button'
 import { defKey, definitionPreview, findMention, jsonPart, jsonPreview, mentionTitle } from '@/lib/helpers'
-import { MentionContext, MentionInfoContext, type MentionOption } from '@/lib/mentions'
+import { MentionContext, MentionInfoContext, type MentionOption, ParamContext, type ParamInfo } from '@/lib/mentions'
+import { hasColorParts, mentionPattern, textParts } from '@/lib/textParts'
 import { cn } from '@/lib/utils'
 
 /**
@@ -33,6 +35,11 @@ export function MentionProvider(props: { options: MentionOption[] | null; projec
       <MentionInfoContext value={info}>{props.children}</MentionInfoContext>
     </MentionContext>
   )
+}
+
+/** The {name} placeholders in the text fields inside are in colour, with a card of their parameter. null: no colour. */
+export function ParamProvider(props: { value: ParamInfo | null; children: ReactNode }) {
+  return <ParamContext value={props.value}>{props.children}</ParamContext>
 }
 
 /** The text before the caret that starts a mention: "[[" and what follows it on the line. */
@@ -70,8 +77,7 @@ const textStyles = [
   'boxSizing',
 ] as const
 
-const mentionSplit = /(\[\[[^[\]\n]{1,200}\]\])/g
-const hasMention = /\[\[[^[\]\n]{1,200}\]\]/
+const mentionSplit = new RegExp(mentionPattern.source, 'g')
 
 /** The whole mention around the caret: the caret is after its first "[" and before its last "]". */
 function mentionAt(text: string, pos: number) {
@@ -89,17 +95,29 @@ function mentionAt(text: string, pos: number) {
  */
 function placeInMention(e: MouseEvent<HTMLSpanElement>, length: number) {
   const name = e.currentTarget.querySelector('[data-name]')?.firstChild
-  let node: Node | null = null
-  let offset = length - 4
+  const at = caretAt(e)
+  const offset = name && at?.node === name ? at.offset : length - 4
+  return Math.min(Math.max(offset + 2, 2), length - 2)
+}
+
+/** The place in the text of a placeholder under the pointer, from its start ("{" included). */
+function placeInText(e: MouseEvent<HTMLSpanElement>, length: number) {
+  const at = caretAt(e)
+  const offset = at && at.node === e.currentTarget.firstChild ? at.offset : length
+  return Math.min(Math.max(offset, 0), length)
+}
+
+/** The text node and the place in it under the pointer, or null when the browser cannot tell. */
+function caretAt(e: MouseEvent<HTMLSpanElement>): { node: Node; offset: number } | null {
   if ('caretPositionFromPoint' in document) {
     const p = document.caretPositionFromPoint(e.clientX, e.clientY)
-    if (p) [node, offset] = [p.offsetNode, p.offset]
-  } else if ('caretRangeFromPoint' in document) {
-    const r = (document as Document).caretRangeFromPoint(e.clientX, e.clientY)
-    if (r) [node, offset] = [r.startContainer, r.startOffset]
+    return p ? { node: p.offsetNode, offset: p.offset } : null
   }
-  if (!name || node !== name) offset = length - 4
-  return Math.min(Math.max(offset + 2, 2), length - 2)
+  if ('caretRangeFromPoint' in document) {
+    const r = (document as Document).caretRangeFromPoint(e.clientX, e.clientY)
+    return r ? { node: r.startContainer, offset: r.startOffset } : null
+  }
+  return null
 }
 
 /** The definition that a mention finds, and if it is there: a key that the JSON of the definition does not have is not. */
@@ -117,11 +135,11 @@ function lookUp(name: string, options: MentionOption[]) {
 }
 
 /**
- * A mention with the card of its definition. The pointer on it for 0.3 s opens the card below it; the card stays while
- * the pointer is on the mention or the card, and closes with Esc. The card does not take the focus: it is a preview.
+ * A part of a text with a card. The pointer on it for 0.3 s opens the card below it; the card stays while the pointer
+ * is on the part or the card, and closes with Esc. The card does not take the focus: it is a preview. card gets a
+ * function that closes it, for an action in the card.
  */
-function MentionHover({ name, options, ...span }: { name: string; options: MentionOption[] } & ComponentProps<'span'>) {
-  const { option, keys, title } = lookUp(name, options)
+function HoverCard({ label, card, ...span }: { label: string; card: (close: () => void) => ReactNode } & ComponentProps<'span'>) {
   const [open, setOpen] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -150,26 +168,40 @@ function MentionHover({ name, options, ...span }: { name: string; options: Menti
           onCloseAutoFocus={(e) => e.preventDefault()}
           onPointerEnter={() => window.clearTimeout(timer.current)}
           onPointerLeave={leave}
-          // React passes a click in the card to the parents of the mention, also through the portal: a click on a toggle
+          // React passes a click in the card to the parents of the part, also through the portal: a click on a toggle
           // of the tree must not start the edit of the precondition line around the mention.
           onClick={(e) => e.stopPropagation()}
-          aria-label={option ? `Definition ${title}` : 'No definition'}
+          aria-label={label}
           className="z-50 flex max-h-[min(420px,70vh,var(--radix-popover-content-available-height))] w-[min(420px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-lg border bg-popover p-3.5 text-popover-foreground shadow-md outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
         >
-          {option ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold wrap-anywhere">{title}</span>
-                <FromTag>{option.from}</FromTag>
-              </div>
-              <DefinitionPart text={option.text} name={option.name} keys={keys} className="text-[13px]" />
-            </>
-          ) : (
-            <p className="text-[13px] text-muted-foreground">There is no definition named “{name}” here.</p>
-          )}
+          {card(() => setOpen(false))}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  )
+}
+
+/** A mention with the card of its definition. */
+function MentionHover({ name, options, ...span }: { name: string; options: MentionOption[] } & ComponentProps<'span'>) {
+  const { option, keys, title } = lookUp(name, options)
+  return (
+    <HoverCard
+      {...span}
+      label={option ? `Definition ${title}` : 'No definition'}
+      card={() =>
+        option ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold wrap-anywhere">{title}</span>
+              <FromTag>{option.from}</FromTag>
+            </div>
+            <DefinitionPart text={option.text} name={option.name} keys={keys} className="text-[13px]" />
+          </>
+        ) : (
+          <p className="text-[13px] text-muted-foreground">There is no definition named “{name}” here.</p>
+        )
+      }
+    />
   )
 }
 
@@ -253,29 +285,146 @@ function MentionTag({ name }: { name: string }) {
   )
 }
 
+const secretShown = '•••'
+const paramTypes: Record<string, string> = { text: 'Text', list: 'List', secret: 'Secret' }
+/** The rows that the card of a parameter lists; the others are a count. */
+const cardRows = 10
+
+/** The card of a {name} placeholder: its parameter with its type and values, or "No parameter" with an action to add it. */
+function ParamCard({ name, info, close }: { name: string; info: ParamInfo; close: () => void }) {
+  const p = info.params.find((x) => x.key === name)
+  if (!p)
+    return (
+      <>
+        <p className="text-[13px] text-muted-foreground">
+          No parameter named <span className="font-mono text-foreground">{`{${name}}`}</span>.
+        </p>
+        {info.editable && info.kind === 'case' && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="self-start"
+            onClick={() => {
+              close()
+              info.onAdd(name)
+            }}
+          >
+            <Plus aria-hidden />
+            Add parameter
+          </Button>
+        )}
+      </>
+    )
+  const secret = p.type === 'secret'
+  const shown = (v: string) => (secret && v !== '' ? secretShown : v)
+  const onShow = info.onShow
+  const show = onShow && (
+    <Button
+      type="button"
+      variant="link"
+      size="xs"
+      className="h-auto self-start px-0"
+      onClick={() => {
+        close()
+        onShow(name)
+      }}
+    >
+      {info.kind === 'shared' ? 'Edit in Parameters' : info.editable ? 'Edit in Test data' : 'Show in Test data'}
+    </Button>
+  )
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-sm font-semibold wrap-anywhere">{`{${name}}`}</span>
+        <span className="rounded bg-accent px-1.5 py-px text-[10px] font-medium">{paramTypes[p.type] ?? p.type}</span>
+      </div>
+      {'default' in p ? (
+        <p className="text-[13px]">
+          {p.default === '' ? <span className="text-muted-foreground">No default</span> : <>Default: {shown(p.default)}</>}
+        </p>
+      ) : info.rows.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">No data rows yet.</p>
+      ) : (
+        <ul aria-label={`Values of ${name}`} className="flex flex-col gap-0.5 text-[13px]">
+          {info.rows.slice(0, cardRows).map((row, i) => {
+            const v = row.values[name] ?? ''
+            return (
+              <li key={i} className="flex gap-3">
+                <span className="w-12 shrink-0 text-muted-foreground">Row {i + 1}</span>
+                {v === '' ? <span className="text-muted-foreground">empty</span> : <span className="min-w-0 truncate">{shown(v)}</span>}
+              </li>
+            )
+          })}
+          {info.rows.length > cardRows && (
+            <li className="text-muted-foreground">
+              and {info.rows.length - cardRows} more {info.rows.length - cardRows === 1 ? 'row' : 'rows'}
+            </li>
+          )}
+        </ul>
+      )}
+      {(info.editable || info.kind === 'case') && show}
+    </>
+  )
+}
+
+/**
+ * One {name} placeholder in the coloured copy of a field: green when there is a parameter with that name, amber when
+ * there is none. Only its colours and a ring (which takes no room), so the copy wraps at the same letters as the
+ * field. The pointer on it opens the card of the parameter; a click puts the caret at that letter.
+ */
+function ColorParam(props: { text: string; info: ParamInfo; editable: boolean; onClick: (offset: number) => void }) {
+  const name = props.text.slice(1, -1)
+  const ok = props.info.params.some((p) => p.key === name)
+  return (
+    <HoverCard
+      label={ok ? `Parameter ${name}` : 'No parameter'}
+      card={(close) => <ParamCard name={name} info={props.info} close={close} />}
+      // The press does not start a selection in the copy: the click puts the caret in the field.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => props.onClick(placeInText(e, props.text.length))}
+      className={cn(
+        'pointer-events-auto rounded-[5px]',
+        props.editable ? 'cursor-text' : 'cursor-default',
+        ok ? 'bg-green-soft text-green shadow-[0_0_0_1.5px_var(--green-soft)]' : 'bg-amber-soft text-amber shadow-[0_0_0_1.5px_var(--amber-soft)]',
+      )}
+    >
+      {props.text}
+    </HoverCard>
+  )
+}
+
 /** A text of a step or a precondition at rest: each {name} as a small code chip, and each [[name]] as a mention tag. */
 export function TextChips({ text }: { text: string }): ReactNode[] {
-  return text.split(/(\{[a-z][a-z0-9_]*\}|\[\[[^[\]\n]{1,200}\]\])/g).map((part, i) =>
-    /^\{[a-z][a-z0-9_]*\}$/.test(part) ? (
+  return textParts(text).map((part, i) =>
+    part.kind === 'param' ? (
       <span key={i} className="rounded-[5px] bg-green-soft px-1.5 py-px font-mono text-xs text-green">
-        {part}
+        {part.text}
       </span>
-    ) : /^\[\[.*\]\]$/.test(part) ? (
-      <MentionTag key={i} name={part.slice(2, -2)} />
+    ) : part.kind === 'mention' ? (
+      <MentionTag key={i} name={part.text.slice(2, -2)} />
     ) : (
-      part
+      part.text
     ),
   )
 }
 
 /**
  * The text of a field that is not in use, with each [[name]] as a tag: blue for a definition that the field can
- * mention, amber for a name with no definition. It lies over the field with the same letters, size and wrap, so nothing
- * moves when the field takes the focus and shows its own text again. A click on the plain text goes through it to the
- * field; a click on a name puts the caret in the name (onMention). A field that cannot change (editable false) shows
- * the tags and their cards only.
+ * mention, amber for a name with no definition. With options null (no mentions, or the definitions are not there
+ * yet) a mention is plain text. With params, each {name} is green or amber for its parameter. It lies over the field
+ * with the same letters, size and wrap, so nothing moves when the field takes the focus and shows its own text
+ * again. A click on the plain text goes through it to the field; a click on a name or a placeholder puts the caret
+ * there (onPlace). A field that cannot change (editable false) shows the colours and their cards only.
  */
-function MentionColors(props: { text: string; options: MentionOption[]; editable: boolean; scroll: number; onMention: (pos: number) => void }) {
+function MentionColors(props: {
+  text: string
+  options: MentionOption[] | null
+  params: ParamInfo | null
+  editable: boolean
+  scroll: number
+  onPlace: (pos: number) => void
+}) {
   const layer = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
     const el = layer.current
@@ -287,14 +436,15 @@ function MentionColors(props: { text: string; options: MentionOption[]; editable
     el.style.borderColor = 'transparent'
     el.scrollTop = props.scroll
   })
-  const parts = props.text.split(mentionSplit)
-  // Where each part starts in the text.
-  const starts = parts.map((_, i) => parts.slice(0, i).join('').length)
+  const { options, params } = props
   return (
     <div ref={layer} aria-hidden className="pointer-events-none overflow-hidden wrap-break-word whitespace-pre-wrap [grid-area:1/1]">
-      {parts.map((part, i) => {
-        if (i % 2 === 0) return part
-        return <ColorMention key={i} text={part} options={props.options} editable={props.editable} onClick={(offset) => props.onMention(starts[i] + offset)} />
+      {textParts(props.text).map((part, i) => {
+        if (part.kind === 'mention' && options)
+          return <ColorMention key={i} text={part.text} options={options} editable={props.editable} onClick={(offset) => props.onPlace(part.start + offset)} />
+        if (part.kind === 'param' && params)
+          return <ColorParam key={i} text={part.text} info={params} editable={props.editable} onClick={(offset) => props.onPlace(part.start + offset)} />
+        return part.text
       })}
       {/* A last empty line keeps its height, as in the field. */}
       {props.text.endsWith('\n') && '\u200b'}
@@ -367,10 +517,12 @@ function choices(text: string, whole: boolean, options: MentionOption[]): { item
  * takes the place of the whole mention. After the name of a JSON definition, a dot lists its keys: a pick inserts
  * "[[name.key]]". Up and Down move in the list, Enter or Tab inserts "[[name]]", Esc closes the list. The
  * focus stays in the field (the list is named by aria-activedescendant). A field that is disabled or read-only shows
- * the mention tags and their cards, with no list. Outside a MentionProvider it is a plain text field.
+ * the mention tags and their cards, with no list. Inside a ParamProvider with a value, each {name} at rest is green or
+ * amber, with the card of the parameter. Outside both it is a plain text field.
  */
 export function MentionTextarea({ ref, onKeyDown, onChange, onSelect, onClick, onFocus, onBlur, className, ...props }: ComponentProps<'textarea'>) {
   const options = useContext(MentionContext)
+  const params = useContext(ParamContext)
   const field = useRef<HTMLTextAreaElement | null>(null)
   // The mention that the list completes: "[[" and the text after it, or a whole mention (whole: its end is known).
   const [query, setQuery] = useState<{
@@ -416,7 +568,10 @@ export function MentionTextarea({ ref, onKeyDown, onChange, onSelect, onClick, o
     })
   }
 
-  /** A click on a name in the coloured copy: the field takes the focus with the caret there, and the list opens. */
+  /**
+   * A click on a name or a placeholder in the coloured copy: the field takes the focus with the caret there. In a
+   * mention the list opens.
+   */
   const clickMention = (pos: number) => {
     const el = field.current
     if (!el || el.disabled || el.readOnly) return
@@ -476,12 +631,15 @@ export function MentionTextarea({ ref, onKeyDown, onChange, onSelect, onClick, o
   const value = String(props.value ?? props.defaultValue ?? '')
   // Before the definitions are there, the field shows its own text: a name is not marked "no definition" by mistake.
   const { ready } = useContext(MentionInfoContext)
-  const colors = options !== null && ready && !focused && hasMention.test(value)
+  const mentionColors = options !== null && ready
+  const colors = !focused && hasColorParts(value, mentionColors, params !== null)
+  // The field and its copy share one cell of a grid.
+  const layered = options !== null || params !== null
 
   const textarea = (
     <textarea
       {...props}
-      className={cn(className, options && '[grid-area:1/1]', colors && 'text-transparent!')}
+      className={cn(className, layered && '[grid-area:1/1]', colors && 'text-transparent!')}
       onFocus={(e) => {
         setFocused(true)
         onFocus?.(e)
@@ -513,7 +671,7 @@ export function MentionTextarea({ ref, onKeyDown, onChange, onSelect, onClick, o
       }}
     />
   )
-  if (!options)
+  if (!layered)
     return (
       <textarea
         {...props}
@@ -533,7 +691,16 @@ export function MentionTextarea({ ref, onKeyDown, onChange, onSelect, onClick, o
       {/* The field and its coloured copy share one cell of a grid, so they have the same size. */}
       <div className="grid min-w-0">
         <Popover.Anchor asChild>{textarea}</Popover.Anchor>
-        {colors && <MentionColors text={value} options={options} editable={!props.disabled && !props.readOnly} scroll={scroll} onMention={clickMention} />}
+        {colors && (
+          <MentionColors
+            text={value}
+            options={mentionColors ? options : null}
+            params={params}
+            editable={!props.disabled && !props.readOnly}
+            scroll={scroll}
+            onPlace={clickMention}
+          />
+        )}
       </div>
       <Popover.Portal>
         <Popover.Content

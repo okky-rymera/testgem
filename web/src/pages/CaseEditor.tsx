@@ -28,7 +28,7 @@ import { PageBar } from '@/components/AppShell'
 import { Bar, SaveStatus, SkeletonPage } from '@/components/Loading'
 import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
 import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
-import { MentionProvider } from '@/components/Mentions'
+import { MentionProvider, ParamProvider } from '@/components/Mentions'
 import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
 import { SectionHead } from '@/components/SectionHead'
 import { TagInput } from '@/components/TagInput'
@@ -56,7 +56,7 @@ import {
   useLastChangeWins,
   useSaveState,
 } from '@/lib/helpers'
-import { folderMentionOptions, mentionOptions, projectOptions } from '@/lib/mentions'
+import { folderMentionOptions, mentionOptions, type ParamInfo, projectOptions } from '@/lib/mentions'
 import { moveItem } from '@/lib/reorder'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
@@ -152,6 +152,19 @@ function renameInCase(c: CaseContent, from: string, to: string, others: string[]
     steps: steps(c.steps),
     rows: c.data_set_id === null ? c.rows.map((row) => ({ ...row, values: Object.fromEntries(Object.entries(row.values).map(([k, v]) => [k, r(v)])) })) : c.rows,
   }
+}
+
+/**
+ * Moves to the column of the parameter in the Test data: the page scrolls to it, and its menu takes the focus. With no
+ * menu (a case that cannot change) the section takes the focus.
+ */
+function showParam(key: string) {
+  const section = document.getElementById('test-data')
+  if (!section) return
+  const menu = [...section.querySelectorAll<HTMLElement>('button[aria-label]')].find((b) => b.getAttribute('aria-label') === `Options for ${key}`)
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  section.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' })
+  ;(menu ?? section).focus({ preventScroll: true })
 }
 
 export function CaseEditor() {
@@ -304,6 +317,15 @@ function Editor(props: {
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : Number(search.get('folder')) || null)
   const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
   const [addParam, setAddParam] = useState<string | null>(null)
+  // A {name} in the preconditions and the steps shows in colour, with a card of its parameter.
+  const paramInfo: ParamInfo = {
+    kind: 'case',
+    params: draft.params,
+    rows: draft.rows,
+    editable: !readOnly,
+    onShow: showParam,
+    onAdd: setAddParam,
+  }
   // The header links of the preconditions open a new line, or the picker, through the list.
   const preListRef = useRef<{ addNew: () => void; addShared: () => void }>(null)
   const addPreRef = useRef<HTMLButtonElement>(null)
@@ -705,101 +727,108 @@ function Editor(props: {
                 {defView && <DefinitionViewDialog projectKey={key} def={defView} onClose={() => setDefView(null)} />}
               </Block>
 
-              <Block
-                title="Preconditions"
-                hint="What must be true before step 1."
-                actions={
-                  !readOnly && (
-                    <>
-                      <AddLink ref={addPreRef} onClick={() => preListRef.current?.addNew()}>
-                        Add a precondition
-                      </AddLink>
-                      <AddLink ref={addSharedPreRef} onClick={() => preListRef.current?.addShared()}>
-                        Add a shared step
-                      </AddLink>
-                    </>
-                  )
-                }
-              >
-                <div className="flex flex-col gap-1">
-                  {/* The preconditions of the folders come first, the top folder first: they are true before the ones of the case. */}
-                  <FolderPreconditionList
-                    projectKey={key}
-                    items={fromFolders}
-                    onSteps={(index) => setSetupOf({ own: false, index })}
-                    mentionsFor={(id) => folderMentionOptions(outerDefs.data, folders.data, id)}
-                  />
-                  <PreconditionList
-                    ref={preListRef}
-                    focusAdd={(kind) => (kind === 'new' ? addPreRef : addSharedPreRef).current?.focus()}
-                    empty={fromFolders.length === 0 && <p className="text-[13px] text-muted-foreground">No preconditions.</p>}
-                    projectKey={key}
-                    items={draft.preconditions}
-                    canEdit={!readOnly}
-                    label="Preconditions of this case"
-                    addSharedTo="this case"
-                    onAddShared={(x) =>
-                      setDraft((d) => ({
-                        ...d,
-                        preconditions: [...d.preconditions, sharedPrecondOf(x)],
-                      }))
-                    }
-                    onCommit={(i, text) => {
-                      setDraft((d) => ({
-                        ...d,
-                        preconditions:
-                          i < d.preconditions.length
-                            ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
-                            : [...d.preconditions, { text, steps: [], shared_step: false }],
-                      }))
-                    }}
-                    onDelete={(i) =>
-                      setDraft((d) => ({
-                        ...d,
-                        preconditions: d.preconditions.filter((_, j) => j !== i),
-                      }))
-                    }
-                    onMove={(from, to) =>
-                      setDraft((d) => ({
-                        ...d,
-                        preconditions: moveItem(d.preconditions, from, to),
-                      }))
-                    }
-                    onSteps={(index) => setSetupOf({ own: true, index })}
-                  />
-                </div>
-                {setupOf?.own && draft.preconditions[setupOf.index] && (
-                  <SetupStepsDialog
-                    projectKey={key}
-                    text={draft.preconditions[setupOf.index].text}
-                    steps={draft.preconditions[setupOf.index].steps}
-                    mode={readOnly ? 'read' : 'case'}
-                    onDone={(steps) =>
-                      setDraft((d) => ({
-                        ...d,
-                        preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)),
-                      }))
-                    }
-                    onClose={() => setSetupOf(null)}
-                  />
-                )}
-                {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
-                  // A precondition of a folder mentions the definitions of that folder, not the ones of the case.
-                  <MentionProvider options={folderMentionOptions(outerDefs.data, folders.data, fromFolders[setupOf.index].folder_id)}>
-                    <SetupStepsDialog
+              <ParamProvider value={paramInfo}>
+                <Block
+                  title="Preconditions"
+                  hint="What must be true before step 1."
+                  actions={
+                    !readOnly && (
+                      <>
+                        <AddLink ref={addPreRef} onClick={() => preListRef.current?.addNew()}>
+                          Add a precondition
+                        </AddLink>
+                        <AddLink ref={addSharedPreRef} onClick={() => preListRef.current?.addShared()}>
+                          Add a shared step
+                        </AddLink>
+                      </>
+                    )
+                  }
+                >
+                  <div className="flex flex-col gap-1">
+                    {/* The preconditions of the folders come first, the top folder first: they are true before the ones of the case. */}
+                    <FolderPreconditionList
                       projectKey={key}
-                      text={fromFolders[setupOf.index].text}
-                      steps={fromFolders[setupOf.index].steps}
-                      mode="read"
-                      folder={{
-                        id: fromFolders[setupOf.index].folder_id,
-                        name: fromFolders[setupOf.index].folder_name,
-                      }}
-                      onClose={() => setSetupOf(null)}
+                      items={fromFolders}
+                      onSteps={(index) => setSetupOf({ own: false, index })}
+                      mentionsFor={(id) => folderMentionOptions(outerDefs.data, folders.data, id)}
                     />
-                  </MentionProvider>
-                )}
-              </Block>
+                    <PreconditionList
+                      ref={preListRef}
+                      focusAdd={(kind) => (kind === 'new' ? addPreRef : addSharedPreRef).current?.focus()}
+                      empty={fromFolders.length === 0 && <p className="text-[13px] text-muted-foreground">No preconditions.</p>}
+                      projectKey={key}
+                      items={draft.preconditions}
+                      canEdit={!readOnly}
+                      label="Preconditions of this case"
+                      addSharedTo="this case"
+                      onAddShared={(x) =>
+                        setDraft((d) => ({
+                          ...d,
+                          preconditions: [...d.preconditions, sharedPrecondOf(x)],
+                        }))
+                      }
+                      onCommit={(i, text) => {
+                        setDraft((d) => ({
+                          ...d,
+                          preconditions:
+                            i < d.preconditions.length
+                              ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
+                              : [...d.preconditions, { text, steps: [], shared_step: false }],
+                        }))
+                      }}
+                      onDelete={(i) =>
+                        setDraft((d) => ({
+                          ...d,
+                          preconditions: d.preconditions.filter((_, j) => j !== i),
+                        }))
+                      }
+                      onMove={(from, to) =>
+                        setDraft((d) => ({
+                          ...d,
+                          preconditions: moveItem(d.preconditions, from, to),
+                        }))
+                      }
+                      onSteps={(index) => setSetupOf({ own: true, index })}
+                    />
+                  </div>
+                  {setupOf?.own && draft.preconditions[setupOf.index] && (
+                    // The dialog keeps the focus, so the card of a {name} has no link to the test data behind it.
+                    <ParamProvider value={{ ...paramInfo, onShow: undefined }}>
+                      <SetupStepsDialog
+                        projectKey={key}
+                        text={draft.preconditions[setupOf.index].text}
+                        steps={draft.preconditions[setupOf.index].steps}
+                        mode={readOnly ? 'read' : 'case'}
+                        onDone={(steps) =>
+                          setDraft((d) => ({
+                            ...d,
+                            preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)),
+                          }))
+                        }
+                        onClose={() => setSetupOf(null)}
+                      />
+                    </ParamProvider>
+                  )}
+                  {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
+                    // A precondition of a folder mentions the definitions of that folder, not the ones of the case, and has no parameters.
+                    <ParamProvider value={null}>
+                      <MentionProvider options={folderMentionOptions(outerDefs.data, folders.data, fromFolders[setupOf.index].folder_id)}>
+                        <SetupStepsDialog
+                          projectKey={key}
+                          text={fromFolders[setupOf.index].text}
+                          steps={fromFolders[setupOf.index].steps}
+                          mode="read"
+                          folder={{
+                            id: fromFolders[setupOf.index].folder_id,
+                            name: fromFolders[setupOf.index].folder_name,
+                          }}
+                          onClose={() => setSetupOf(null)}
+                        />
+                      </MentionProvider>
+                    </ParamProvider>
+                  )}
+                </Block>
+              </ParamProvider>
 
               {saved && (
                 <Block title="Linked issues">
@@ -807,27 +836,29 @@ function Editor(props: {
                 </Block>
               )}
 
-              <Block title="Steps">
-                <StepsEditor
-                  projectKey={key}
-                  steps={draft.steps}
-                  readOnly={readOnly}
-                  onChange={(next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) }))}
-                  ask={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
-                />
-                {unknown.length > 0 && !readOnly && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
-                    The steps use {unknown.length === 1 ? 'a name' : 'names'} with no test data column:
-                    {unknown.map((p) => (
-                      <button key={p} type="button" onClick={() => setAddParam(p)} className="rounded border border-amber/40 bg-card px-2 py-0.5 font-mono text-xs hover:bg-amber-soft">
-                        {`{${p}}`} · Create parameter
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </Block>
+              <ParamProvider value={paramInfo}>
+                <Block title="Steps">
+                  <StepsEditor
+                    projectKey={key}
+                    steps={draft.steps}
+                    readOnly={readOnly}
+                    onChange={(next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) }))}
+                    ask={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
+                  />
+                  {unknown.length > 0 && !readOnly && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
+                      The steps use {unknown.length === 1 ? 'a name' : 'names'} with no test data column:
+                      {unknown.map((p) => (
+                        <button key={p} type="button" onClick={() => setAddParam(p)} className="rounded border border-amber/40 bg-card px-2 py-0.5 font-mono text-xs hover:bg-amber-soft">
+                          {`{${p}}`} · Create parameter
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </Block>
+              </ParamProvider>
 
-              <Block title="Test data">
+              <Block id="test-data" title="Test data">
                 <DataEditor
                   params={draft.params}
                   rows={draft.rows}
@@ -932,10 +963,11 @@ function Meta({ label, id, error, children }: { label: string; id: string; error
   )
 }
 
-function Block({ title, hint, actions, children }: { title: string; hint?: string; actions?: ReactNode; children: React.ReactNode }) {
+function Block({ id: sectionId, title, hint, actions, children }: { id?: string; title: string; hint?: string; actions?: ReactNode; children: React.ReactNode }) {
   const id = useId()
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-2.5">
+    // A section with an id can take the focus, for a link to it.
+    <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-labelledby={id} className="flex flex-col gap-2.5 outline-none">
       <SectionHead id={id} title={title} hint={hint} actions={actions || undefined} />
       {children}
     </section>
