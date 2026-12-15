@@ -600,10 +600,10 @@ export function fileURL(linesURL: string) {
   return linesURL.split('#')[0]
 }
 
-/** A tag as the server stores it: lower case, "-" in place of each other sign. "" when nothing is left. */
+/** A tag as the server stores it: lower case, letters, digits, ".", "_", "-" and ":" (area:checkout), "-" in place of each other sign (with a ":" next to it), no "-" or ":" at the start or end. "" when nothing is left. */
 export const cleanTag = (text: string) =>
   text
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/:*[^a-z0-9._:-]+:*/g, '-')
+    .replace(/^[-:]+|[-:]+$/g, '')

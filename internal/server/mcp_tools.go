@@ -59,7 +59,7 @@ Roles: a viewer can only read. A tester can change cases, shared steps and runs.
 // caseListQuery are the query values of the case list. The names are the ones
 // that listCases reads.
 var caseListQuery = []mcpQuery{
-	{name: "q", desc: `Search text. It also takes filters: priority:high, automated:yes|no, status:manual|automated|draft|drifted|flaky, tag:smoke, owner:me, owner:none, owner:"part of a name".`},
+	{name: "q", desc: `Search text. It also takes filters: priority:high, automated:yes|no, status:manual|automated|draft|drifted|flaky, tag:smoke, tag:area:checkout (a tag can have a colon), owner:me, owner:none, owner:"part of a name".`},
 	{name: "folder", desc: `A folder ID (the cases directly in that folder; add subfolders "1" for the cases of the folders inside it too), or "none" for cases with no folder.`},
 	{name: "subfolders", desc: `"1": with folder, also the cases of the folders inside it.`, enum: []string{"1"}},
 	{name: "priority", desc: "Only cases with this priority.", enum: []string{"high", "medium", "low"}},
@@ -155,7 +155,7 @@ var mcpTools = []mcpTool{
 	{name: "search_project", method: mGet, path: "/projects/{key}/search",
 		desc: "Search the folders and the cases of a project in one list, as the search page does. A folder is found by its name or description; a case by its ID, its title, or the name of its folder or a folder above it. Best match first. The answer has the count of each kind and of each filter option (facets). Folders show only for words with no filter of status, priority, owner or tag. With no words and no filter the answer is empty.",
 		query: []mcpQuery{
-			{name: "q", desc: `Search words. They also take the filters of list_cases: priority:high, status:flaky, tag:smoke, owner:me.`},
+			{name: "q", desc: `Search words. They also take the filters of list_cases: priority:high, status:flaky, tag:smoke, tag:area:checkout, owner:me.`},
 			{name: "kind", desc: "Which results to list (the counts are for both).", enum: []string{"all", "folders", "cases"}},
 			{name: "folder", desc: `A folder ID: only what is inside that folder, also in the folders inside it. "none": only cases with no folder.`},
 			{name: "status", desc: "A comma list of: manual, automated, draft, drifted, flaky, quarantined, ready. A case with one of them."},

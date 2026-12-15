@@ -172,6 +172,10 @@ const sections: { title: string; topics: Topic[] }[] = [
         body: (
           <>
             <p>A case has a title, preconditions, a priority, an owner, tags and steps. Each step has an action. Add an expected result only to a step that the tester must check. A step that only goes to a page or sets something up needs none: the next step shows if it did not work.</p>
+            <p>
+              A tag is in lower case, with letters, digits, ".", "_", "-" and ":", for example <Code>smoke</Code> or <Code>area:checkout</Code>. Each other sign becomes "-", and
+              a "-" or ":" at the start or end goes.
+            </p>
             <ul>
               <li>Each save makes a new version. The History tab shows what changed, and "Restore" adds a new version with the old content.</li>
               <li>
@@ -260,6 +264,7 @@ const sections: { title: string; topics: Topic[] }[] = [
             <Block label="Examples of searches">{`priority:high automated:no saved card
 status:draft          (also: manual, automated, drifted, flaky)
 tag:smoke owner:me    (also: owner:none, owner:"Maya Reyes")
+tag:area:checkout     (a tag with a colon)
 CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <p>
               A folder can have a description, for example what its cases test. It shows below the name of the open folder. To change the name or the description, click it
