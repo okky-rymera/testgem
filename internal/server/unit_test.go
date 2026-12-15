@@ -1384,6 +1384,18 @@ func TestPrecondSummaryAndEqual(t *testing.T) {
 	if got := precondSummary(top, a); got != "removed 1" {
 		t.Errorf("summary of a removed first line: %q", got)
 	}
+	// A new order is a move, not a removed and an added line.
+	if got := precondSummary(a, []api.Precondition{a[1], a[0]}); got != "moved 1" {
+		t.Errorf("summary of a swap: %q", got)
+	}
+	abc := []api.Precondition{{Text: "A.", Steps: []api.Step{}}, {Text: "B.", Steps: []api.Step{}}, {Text: "C.", Steps: []api.Step{}}}
+	if got := precondSummary(abc, []api.Precondition{abc[2], abc[1], abc[0]}); got != "moved 2" {
+		t.Errorf("summary of a reversed list: %q", got)
+	}
+	abcd := append(abc, api.Precondition{Text: "D.", Steps: []api.Step{}})
+	if got := precondSummary(abcd, []api.Precondition{abcd[1], abcd[0], abcd[2], {Text: "X.", Steps: []api.Step{}}}); got != "changed 1, moved 1" {
+		t.Errorf("summary of a move and a changed line: %q", got)
+	}
 	words := func(old, cur []string) []lineDiff {
 		return diffLines(len(old), len(cur), func(i, j int) bool { return old[i] == cur[j] })
 	}

@@ -56,6 +56,7 @@ import {
   useSaveState,
 } from '@/lib/helpers'
 import { folderMentionOptions, mentionOptions, projectOptions } from '@/lib/mentions'
+import { moveItem } from '@/lib/reorder'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
@@ -723,6 +724,12 @@ function Editor(props: {
                       setDraft((d) => ({
                         ...d,
                         preconditions: d.preconditions.filter((_, j) => j !== i),
+                      }))
+                    }
+                    onMove={(from, to) =>
+                      setDraft((d) => ({
+                        ...d,
+                        preconditions: moveItem(d.preconditions, from, to),
                       }))
                     }
                     onSteps={(index) => setSetupOf({ own: true, index })}

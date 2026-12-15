@@ -478,9 +478,12 @@ func precondChangeTexts(key string, list []api.Precondition) []string {
 
 // precondSummary says in a few words what changed.
 func precondSummary(old, cur []api.Precondition) string {
-	added, removed, changed := 0, 0, 0
-	for _, d := range diffLines(len(old), len(cur), func(i, j int) bool { return precondsEqual(old[i:i+1], cur[j:j+1]) }) {
+	added, removed, changed, moved := 0, 0, 0, 0
+	same := func(i, j int) bool { return precondsEqual(old[i:i+1], cur[j:j+1]) }
+	for _, d := range lineChanges(diffLines(len(old), len(cur), same), same) {
 		switch {
+		case d.Moved:
+			moved++
 		case d.Old < 0:
 			added++
 		case d.New < 0:
@@ -496,10 +499,56 @@ func precondSummary(old, cur []api.Precondition) string {
 	if changed > 0 {
 		parts = append(parts, fmt.Sprintf("changed %d", changed))
 	}
+	if moved > 0 {
+		parts = append(parts, fmt.Sprintf("moved %d", moved))
+	}
 	if removed > 0 {
 		parts = append(parts, fmt.Sprintf("removed %d", removed))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// lineChange is one change of a list: a line of diffLines, or a line that
+// moved (Moved, with its old and its new place).
+type lineChange struct {
+	Old, New int
+	Moved    bool
+}
+
+// lineChanges turns the lines of diffLines into changes. A line that leaves
+// one place and comes back the same at another place is one moved line, not a
+// removed line and an added line. The lines pair in their order, so a line
+// that is in the list two times moves as two lines.
+func lineChanges(diffs []lineDiff, same func(i, j int) bool) []lineChange {
+	to := map[int]int{}
+	taken := map[int]bool{}
+	for _, a := range diffs {
+		if a.Old < 0 {
+			continue
+		}
+		for _, b := range diffs {
+			if b.New >= 0 && !taken[b.New] && same(a.Old, b.New) {
+				to[a.Old] = b.New
+				taken[b.New] = true
+				break
+			}
+		}
+	}
+	out := []lineChange{}
+	for _, d := range diffs {
+		o, n := d.Old, d.New
+		if j, ok := to[o]; ok && o >= 0 {
+			out = append(out, lineChange{Old: o, New: j, Moved: true})
+			o = -1
+		}
+		if taken[n] {
+			n = -1
+		}
+		if o >= 0 || n >= 0 {
+			out = append(out, lineChange{Old: o, New: n})
+		}
+	}
+	return out
 }
 
 // lineDiff is one line that differs between an old and a new list: the place
@@ -681,7 +730,12 @@ func (s *Server) listCaseFolderChanges(w http.ResponseWriter, r *http.Request) {
 		}
 		c.FolderName = names[c.FolderID]
 		c.Changes = []api.FieldChange{}
-		for _, d := range diffLines(len(before), len(after), func(i, j int) bool { return before[i] == after[j] }) {
+		same := func(i, j int) bool { return before[i] == after[j] }
+		for _, d := range lineChanges(diffLines(len(before), len(after), same), same) {
+			if d.Moved {
+				c.Changes = append(c.Changes, api.FieldChange{Field: fmt.Sprintf("Precondition %d → %d", d.Old+1, d.New+1), Old: before[d.Old], New: after[d.New]})
+				continue
+			}
 			var o, n string
 			place := d.New
 			if d.Old >= 0 {

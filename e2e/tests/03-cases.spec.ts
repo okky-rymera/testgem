@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 import { Api, mainMenu, pageAs, png, type T, test } from './lib'
 
@@ -90,9 +90,20 @@ test('steps can be moved and deleted', async ({ page }) => {
   ])
 
   await page.goto('/p/STP/cases/1')
-  await expect(page.getByRole('button', { name: 'Move step 1 up' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Move step 3 down' })).toBeDisabled()
-  await page.getByRole('button', { name: 'Move step 3 up' }).click()
+  const handle = (n: number) => page.getByRole('button', { name: `Move step ${n}`, exact: true })
+  // A drag of the handle of step 3 to the top half of step 1 puts it first.
+  await handle(3).dragTo(page.getByRole('group', { name: 'Step 1', exact: true }), { targetPosition: { x: 30, y: 4 } })
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Third')
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('First')
+  // A click on a handle opens its menu: the way with no drag. The first step cannot go up.
+  await handle(1).click()
+  await expect(page.getByRole('menuitem', { name: 'Move up' })).toBeDisabled()
+  await expect(page.getByRole('menuitem', { name: 'Move to top' })).toBeDisabled()
+  await page.getByRole('menuitem', { name: 'Move down' }).click()
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('First')
+  await expect(page.getByLabel('Step 2 action')).toHaveValue('Third')
+  // The focus stays on the handle of the moved step, at its new place.
+  await expect(handle(2)).toBeFocused()
   await page.getByRole('button', { name: 'Delete step 1' }).click()
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Third')
   await expect(page.getByLabel('Step 2 action')).toHaveValue('Second')
@@ -103,6 +114,9 @@ test('steps can be moved and deleted', async ({ page }) => {
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Third')
   await expect(page.getByLabel('Step 2 expected result')).toHaveValue('Two')
   await expect(page.getByLabel('Step 3 action')).toBeHidden()
+  // One step has nothing to move: no handle.
+  await page.getByRole('button', { name: 'Delete step 2' }).click()
+  await expect(handle(1)).toHaveCount(0)
 })
 
 test('each save makes a version, and a restore adds a new version', async ({ page }) => {
@@ -357,7 +371,7 @@ test('test data: parameters, rows, and a secret value that a viewer cannot read'
   const pinHeader = page.getByRole('columnheader', { name: /card_pin/ })
   await expect(pinHeader).toContainText('secret')
   await expect(pinHeader).toContainText('not used')
-  await expect(page.getByRole('columnheader', { name: /^card\b/ }).first()).not.toContainText('not used')
+  await expect(page.getByRole('columnheader', { name: /\bcard\b/ }).first()).not.toContainText('not used')
 
   await page.getByRole('button', { name: '+ Add row' }).click()
   await page.getByRole('button', { name: '+ Add row' }).click()
@@ -748,6 +762,131 @@ test('a folder has preconditions for each case in it, and in the folders inside 
   await expect(own).toContainText('The shop has one product in stock.')
   await page.reload()
   await expect(own).toContainText('The shop has one product in stock.')
+})
+
+/** The opened lines of a shared step precondition start under its title, after the handle and the dot. */
+async function expectStepsUnderTitle(page: Page, list: Locator) {
+  await list.getByRole('button', { name: '1 step of PORD-S1' }).click()
+  const step = list.getByRole('listitem').filter({ hasText: 'Open the sign-in page.' }).last()
+  await expect(step).toBeVisible()
+  const title = (await list.getByRole('link', { name: 'Sign in' }).boundingBox())!
+  expect((await step.boundingBox())!.x).toBeGreaterThanOrEqual(title.x)
+  await list.getByRole('button', { name: '1 step of PORD-S1' }).click()
+}
+
+test('the preconditions of a folder and of a case take a new order by their handles', async ({ page, browser }) => {
+  await api.project('Precondition Order', 'PORD')
+  const folder = await api.call<{ id: number }>('POST', '/projects/PORD/folders', { name: 'Checkout', parent_id: null, kind: 'case' })
+  const shared = await api.call<T.SharedStep>('POST', '/projects/PORD/shared-steps', {
+    title: 'Sign in',
+    owner_id: null,
+    folder_id: null,
+    steps: [{ action: 'Open the sign-in page.', expected: 'The form shows.' }],
+    params: [],
+  })
+  const line = (text: string) => ({ text, steps: [], shared_step: false })
+  await api.call('PATCH', `/projects/PORD/folders/${folder.id}`, {
+    preconditions: [line('The shop is open.'), line('The cart is empty.'), { text: '', shared_step: true, steps: [{ kind: 'shared', shared_number: shared.number }] }],
+    preconditions_rev: 0,
+  })
+  await api.newCase('PORD', 'Pay with a saved card', [['Pay.', 'Paid.']], {
+    folder_id: folder.id,
+    preconditions: [line('A card is saved.'), line('The customer is signed in.')],
+  })
+  const handle = (text: string) => page.getByRole('button', { name: `Move the precondition “${text}”` })
+
+  // In a folder, a drop saves the new order at once.
+  await page.goto(`/p/PORD/cases?folder=${folder.id}`)
+  const own = page.getByRole('list', { name: 'Preconditions of Checkout' })
+  const lines = own.getByRole('listitem')
+  // The line starts the drag, not the button of its handle (Firefox starts no drag from a button): a press makes it draggable.
+  await expect(handle('The cart is empty.')).not.toHaveAttribute('draggable')
+  await expect(lines.nth(1)).not.toHaveAttribute('draggable', 'true')
+  await handle('The cart is empty.').hover()
+  await page.mouse.down()
+  await expect(lines.nth(1)).toHaveAttribute('draggable', 'true')
+  // The press ends with no drag: it is a click, and the menu of the handle opens.
+  await page.mouse.up()
+  await expect(page.getByRole('menuitem', { name: 'Move up' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(lines.nth(1)).not.toHaveAttribute('draggable', 'true')
+  await handle('The cart is empty.').dragTo(lines.nth(0), { targetPosition: { x: 30, y: 4 } })
+  await expect(lines.nth(0)).toContainText('The cart is empty.')
+  await expect(lines.nth(0).getByRole('status')).toHaveText('Saved')
+  await expect(lines.nth(1)).toContainText('The shop is open.')
+  // The drop ends the press: after the save, no line can start a drag from its text.
+  await expect(own.locator('li[draggable="true"]')).toHaveCount(0)
+  // The menu of the handle moves the shared step line to the top.
+  await handle('Sign in').click()
+  await page.getByRole('menuitem', { name: 'Move to top' }).click()
+  await expect(lines.nth(0).getByRole('link', { name: 'Sign in' })).toBeVisible()
+  await expect(lines.nth(0).getByRole('status')).toHaveText('Saved')
+  await page.reload()
+  await expect(lines.nth(0)).toContainText('Sign in')
+  await expect(lines.nth(1)).toContainText('The cart is empty.')
+  await expect(lines.nth(2)).toContainText('The shop is open.')
+  await expectStepsUnderTitle(page, own)
+
+  // The case gets the folder lines in the new order. Its own lines move in the draft, and "Save case" makes a version.
+  await page.goto('/p/PORD/cases/1')
+  await page.getByRole('button', { name: '3 more from the folder Checkout' }).click()
+  await expect(page.getByRole('list', { name: 'Preconditions from the folders' }).getByRole('listitem').nth(0)).toContainText('Sign in')
+  const mine = page.getByRole('list', { name: 'Preconditions of this case' }).getByRole('listitem')
+  await handle('The customer is signed in.').click()
+  await page.getByRole('menuitem', { name: 'Move up' }).click()
+  await expect(mine.nth(0)).toContainText('The customer is signed in.')
+  await expect(handle('The customer is signed in.')).toBeFocused()
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await page.reload()
+  await expect(mine.nth(0)).toContainText('The customer is signed in.')
+  await expect(mine.nth(1)).toContainText('A card is saved.')
+  // The History tab says that a folder line moved, from its old place to its new place.
+  await page.getByRole('tab', { name: /^History/ }).click()
+  await page.getByRole('button', { name: /The preconditions of the folder Checkout changed/ }).first().click()
+  await expect(page.getByText('Precondition 3 → 1')).toBeVisible()
+  await expect(page.getByText('Moved', { exact: true })).toBeVisible()
+
+  // A viewer has no handles.
+  await api.member('Vic Order', 'vic.order@example.test', 'viewer', 'viewer pass 123')
+  const viewer = await pageAs(browser, 'vic.order@example.test', 'viewer pass 123')
+  await viewer.goto(`/p/PORD/cases?folder=${folder.id}`)
+  await expect(viewer.getByRole('list', { name: 'Preconditions of Checkout' })).toContainText('The cart is empty.')
+  await expect(viewer.getByRole('button', { name: /^Move the precondition/ })).toHaveCount(0)
+  await expectStepsUnderTitle(viewer, viewer.getByRole('list', { name: 'Preconditions of Checkout' }))
+  await viewer.goto('/p/PORD/cases/1')
+  await expect(viewer.getByRole('list', { name: 'Preconditions of this case' })).toContainText('A card is saved.')
+  await expect(viewer.getByRole('button', { name: /^Move / })).toHaveCount(0)
+  await viewer.context().close()
+})
+
+test('an opened shared step precondition stays open when it moves', async ({ page }) => {
+  await api.project('Open Line Order', 'OLO')
+  const folder = await api.call<{ id: number }>('POST', '/projects/OLO/folders', { name: 'Checkout', parent_id: null, kind: 'case' })
+  const shared = async (title: string) =>
+    api.call<T.SharedStep>('POST', '/projects/OLO/shared-steps', {
+      title,
+      owner_id: null,
+      folder_id: null,
+      steps: [{ action: `${title}: open the page.`, expected: 'It shows.' }],
+      params: [],
+    })
+  const one = await shared('Sign in')
+  const two = await shared('Fill the cart')
+  const line = (n: number) => ({ text: '', shared_step: true, steps: [{ kind: 'shared', shared_number: n }] })
+  await api.call('PATCH', `/projects/OLO/folders/${folder.id}`, { preconditions: [line(one.number), line(two.number)], preconditions_rev: 0 })
+
+  await page.goto(`/p/OLO/cases?folder=${folder.id}`)
+  const lines = page.getByRole('list', { name: 'Preconditions of Checkout' })
+  await lines.getByRole('button', { name: '1 step of OLO-S1' }).click()
+  await page.getByRole('button', { name: 'Move the precondition “Sign in”' }).click()
+  await page.getByRole('menuitem', { name: 'Move down' }).click()
+  await expect(lines.getByRole('listitem').nth(0)).toContainText('Fill the cart')
+  // The open lines go with their shared step, not with the place.
+  await expect(lines.getByRole('button', { name: '1 step of OLO-S1' })).toHaveAttribute('aria-expanded', 'true')
+  await expect(lines.getByRole('button', { name: '1 step of OLO-S2' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(lines.getByText('Sign in: open the page.')).toBeVisible()
+  await expect(lines.getByText('Fill the cart: open the page.')).toBeHidden()
 })
 
 test('a folder has tags that each case in it and in its subfolders gets', async ({ page, browser }) => {
@@ -1257,12 +1396,19 @@ test('a parameter can get another name, place and type, and a CSV file adds rows
   await expect(page.getByLabel('Step 1 expected result')).toHaveValue('The {card_brand} order is confirmed.')
   await expect(page.getByLabel('Row 1 card_brand')).toHaveValue('Visa')
 
-  // Move: the secret column goes to the first place.
-  await page.getByRole('button', { name: 'Options for pin' }).click()
-  await page.getByRole('menuitem', { name: 'Move left' }).click()
+  // Move: a drag of the handle of the secret column to the left half of the first column puts it first.
+  await page.getByRole('button', { name: 'Move the column pin' }).dragTo(page.getByRole('columnheader').nth(1), { targetPosition: { x: 4, y: 10 } })
+  await expect(page.getByRole('columnheader').nth(1)).toContainText('pin')
+  // The menu of the handle moves it back, and the options menu has no move.
+  await page.getByRole('button', { name: 'Move the column pin' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Move left' })).toBeDisabled()
+  await page.getByRole('menuitem', { name: 'Move right' }).click()
+  await expect(page.getByRole('columnheader').nth(1)).toContainText('card_brand')
+  await page.getByRole('button', { name: 'Move the column pin' }).click()
+  await page.getByRole('menuitem', { name: 'Move to start' }).click()
   await expect(page.getByRole('columnheader').nth(1)).toContainText('pin')
   await page.getByRole('button', { name: 'Options for pin' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Move left' })).toBeDisabled()
+  await expect(page.getByRole('menuitem', { name: 'Move left' })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
   // A secret that becomes a text loses its values.
@@ -1288,15 +1434,20 @@ test('a parameter can get another name, place and type, and a CSV file adds rows
   await expect(page.getByLabel('Row 2 pin')).toHaveValue('2222')
   await expect(page.getByLabel('Row 3 card_brand')).toHaveValue('Amex "Gold"')
   await expect(page.getByText('3 parameters · 3 rows · the case runs once per row')).toBeVisible()
+  // A row moves by its handle: the Amex row goes to the top.
+  await page.getByRole('button', { name: 'Move row 3' }).dragTo(page.getByRole('row').nth(1), { targetPosition: { x: 10, y: 4 } })
+  await expect(page.getByLabel('Row 1 card_brand')).toHaveValue('Amex "Gold"')
+  await expect(page.getByLabel('Row 2 card_brand')).toHaveValue('Visa')
 
   await page.getByRole('button', { name: 'Save as version 2' }).click()
   await expect(page.getByText('Saved as version 2')).toBeVisible()
   await page.reload()
-  await expect(page.getByLabel('Row 3 country')).toHaveValue('US')
+  await expect(page.getByLabel('Row 1 country')).toHaveValue('US')
+  await expect(page.getByLabel('Row 3 country')).toHaveValue('Germany, EU')
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Pay with {card_brand} and {pin}.')
   // The old secret value is not in the saved case.
   const saved = await api.call<T.Case>('GET', '/projects/PRM/cases/1')
-  expect(saved.rows[0].values).toEqual({ card_brand: 'Visa' })
+  expect(saved.rows[1].values).toEqual({ card_brand: 'Visa' })
 
   // A file with no values is refused.
   await page.getByLabel('CSV file with data rows').setInputFiles({ name: 'empty.csv', mimeType: 'text/csv', buffer: Buffer.from('card_brand,country\n') })

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { errorText } from '@/api/client'
 import { canManage, useDataSetActions, useDataSets, useDefinitions, useMe, useRowSuggestionActions, useRowSuggestions } from '@/api/hooks'
 import type { DataRow, DataSet, Param, ParamType } from '@/api/types'
+import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
 import { Field } from '@/components/Field'
 import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { MentionProvider } from '@/components/Mentions'
@@ -18,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils'
 import { findMention, mentionsIn, paramKey, parseCSV, resultColor, resultName, showError } from '@/lib/helpers'
 import { MentionContext, type MentionOption, mentionOptions } from '@/lib/mentions'
+import { moveItem, useReorder } from '@/lib/reorder'
 
 import { GrowText, IconButton } from './Steps'
 
@@ -81,11 +83,21 @@ export function DataEditor(props: {
   const showLast = props.lastRun !== undefined && rows.some((r) => r.row_key !== '')
   // The results of the case load for the first time: a row with no result yet is not "Not run".
 
-  const moveParam = (i: number, by: number) => {
-    const next = [...params]
-    ;[next[i], next[i + by]] = [next[i + by], next[i]]
-    onChange(next, rows)
-  }
+  // The columns and the rows take a new order by the handle of each. A row keeps its key, so its last result goes with it.
+  const columns = useReorder({
+    count: params.length,
+    disabled: readOnly,
+    axis: 'x',
+    name: (i) => `the column ${params[i].key}`,
+    onMove: (from, to) => onChange(moveItem(params, from, to), rows),
+  })
+  const rowOrder = useReorder({
+    count: rows.length,
+    disabled: readOnly,
+    name: (i) => `row ${i + 1}`,
+    onMove: (from, to) => onChange(params, moveItem(rows, from, to)),
+  })
+  const rowGrips = !readOnly && rows.length > 1
 
   /** Saves the "edit parameter" dialog: another name, another type, or other options. */
   function changeParam(old: Param, p: Param) {
@@ -215,10 +227,23 @@ export function DataEditor(props: {
           <table className="w-full min-w-max border-collapse text-sm">
             <thead>
               <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground">
-                <th className="w-11 px-3 py-2.5 font-semibold">#</th>
+                <th className={cn('py-2.5 font-semibold', rowGrips ? 'w-16 pr-3 pl-9' : 'w-11 px-3')}>#</th>
                 {params.map((p, i) => (
-                  <th key={p.key} className="px-3 py-2 font-semibold">
+                  <th
+                    key={p.key}
+                    {...columns.itemProps(i)}
+                    className={cn('group/col relative px-3 py-2 font-semibold', columns.on && 'pl-1', columns.dragging === i && 'opacity-50')}
+                  >
+                    <DropLine at={columns.lineAt(i)} axis="x" />
                     <span className="flex items-center gap-1.5">
+                      {columns.on && (
+                        <DragHandle
+                          reorder={columns}
+                          index={i}
+                          label={`Move the column ${p.key}`}
+                          className="-mr-1 opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 [@media(hover:none)]:opacity-100"
+                        />
+                      )}
                       <span className="font-mono text-foreground">{p.key}</span>
                       {p.type !== 'text' && <span className="rounded bg-accent px-1.5 py-px text-[10px] font-medium">{p.type}</span>}
                       {!props.usedInSteps.includes(p.key) && (
@@ -232,7 +257,7 @@ export function DataEditor(props: {
                             <button
                               type="button"
                               aria-label={`Options for ${p.key}`}
-                              title={`Options for ${p.key}: rename, change type, move, delete`}
+                              title={`Options for ${p.key}: rename, change type, delete`}
                               className="flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-foreground [&_svg]:size-3.5"
                             >
                               <MoreHorizontal aria-hidden />
@@ -240,12 +265,6 @@ export function DataEditor(props: {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="start">
                             <DropdownMenuItem onSelect={() => setEditing(p)}>Rename or change type</DropdownMenuItem>
-                            <DropdownMenuItem disabled={i === 0} onSelect={() => moveParam(i, -1)}>
-                              Move left
-                            </DropdownMenuItem>
-                            <DropdownMenuItem disabled={i === params.length - 1} onSelect={() => moveParam(i, 1)}>
-                              Move right
-                            </DropdownMenuItem>
                             <DropdownMenuItem
                               variant="destructive"
                               onSelect={() => {
@@ -281,8 +300,27 @@ export function DataEditor(props: {
                 </tr>
               )}
               {rows.map((row, r) => (
-                <tr key={r} className="border-b border-line-soft last:border-b-0">
-                  <td className="px-3 pt-3 align-top text-[13px] text-muted-foreground">{r + 1}</td>
+                <tr
+                  key={r}
+                  {...rowOrder.itemProps(r)}
+                  className={cn('group/row relative border-b border-line-soft last:border-b-0', rowOrder.dragging === r && 'opacity-50')}
+                >
+                  {rowGrips ? (
+                    <td className="pt-1.5 pr-3 pl-1 align-top text-[13px] text-muted-foreground">
+                      <span className="flex items-center gap-1">
+                        <DragHandle
+                          reorder={rowOrder}
+                          index={r}
+                          label={`Move row ${r + 1}`}
+                          className="opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100"
+                        />
+                        {r + 1}
+                      </span>
+                      <DropLine at={rowOrder.lineAt(r)} />
+                    </td>
+                  ) : (
+                    <td className="px-3 pt-3 align-top text-[13px] text-muted-foreground">{r + 1}</td>
+                  )}
                   {params.map((p) => (
                     <td key={p.key} className="p-1.5 align-top">
                       {p.type === 'list' ? (
@@ -338,6 +376,8 @@ export function DataEditor(props: {
               ))}
             </tbody>
           </table>
+          <MoveStatus text={columns.liveText} />
+          <MoveStatus text={rowOrder.liveText} />
         </div>
       )}
 

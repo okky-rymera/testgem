@@ -6,12 +6,14 @@ import { errorText } from '@/api/client'
 import { useStepImageUploading } from '@/api/hooks'
 import type { FolderPrecondition, Precondition, SharedPick, Step } from '@/api/types'
 import type { MentionOption } from '@/lib/mentions'
+import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
 import { MentionProvider, MentionTextarea, TextChips } from '@/components/Mentions'
 import { SharedPickerDialog, SharedPickerView } from '@/components/SharedPicker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { emptyStep, pickerFrame, showError } from '@/lib/helpers'
+import { moveItem, useReorder } from '@/lib/reorder'
 import { StepsEditor } from '@/pages/case-editor/Steps'
 
 const stepWord = (n: number) => `${n} setup ${n === 1 ? 'step' : 'steps'}`
@@ -96,11 +98,12 @@ function LineStatus({ saved }: { saved: boolean }) {
 /**
  * A precondition that is a shared step: the bullet, the icon of a shared step, the title as a link to the shared step,
  * its ID, and "N steps", which opens its lines below the line (as the shared step row in a list of steps). It has no
- * pencil: its text is the title of the shared step. after: the parts at the end of the line (the folder, "Delete").
+ * pencil: its text is the title of the shared step. before: the handle of a list in a new order. after: the parts at
+ * the end of the line (the folder, "Delete").
  * row: the classes of the line, with its hover background when the person can edit. The lines are below the row, out
  * of that background, so it holds only the line.
  */
-function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: string; status?: ReactNode; soft?: boolean; after?: ReactNode }) {
+function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: string; status?: ReactNode; soft?: boolean; before?: ReactNode; after?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const linesId = useId()
   const st = props.p.steps[0]
@@ -112,6 +115,7 @@ function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: st
   return (
     <>
       <div className={props.row}>
+        {props.before}
         <span className={cn(edit ? lineInner : lineBox, 'cursor-default', props.soft && 'text-ink-soft')}>
           <span className={dot} aria-hidden />
           <Repeat2 className="-mx-0.5 mt-[3.5px] size-3.5 shrink-0 text-blue-dark" role="img" aria-label="Shared step" />
@@ -141,8 +145,9 @@ function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: st
         )}
         {props.after}
       </div>
-      {/* The list stays in the page while it is closed, so that the toggle always names a list that exists. */}
-      <ol id={linesId} hidden={!open} className="mb-1.5 flex list-decimal flex-col gap-1 pl-[37px] text-[13px] leading-normal text-ink-soft">
+      {/* The list stays in the page while it is closed, so that the toggle always names a list that exists. Its lines
+          start under the title: after the dot, and after the handle (28 px and a 4 px gap) when the line has one. */}
+      <ol id={linesId} hidden={!open} className={cn('mb-1.5 flex list-decimal flex-col gap-1 text-[13px] leading-normal text-ink-soft', props.before ? 'pl-[69px]' : 'pl-[37px]')}>
         {lines.map((line, j) => (
           <li key={j}>
             {line.action}
@@ -178,6 +183,11 @@ type Pending = { id: number; text: string; shared: boolean }
  * "Add a shared step" opens the shared step picker, and onAddShared adds the
  * picked shared step as a new precondition. A failed save shows its message
  * below the links.
+ *
+ * With more than one line, each line has a handle: a drag or its menu puts the
+ * line at a new place (onMove). When onMove gives a promise (a folder), the new
+ * order shows at once with "Saving…" on the line; the handles and the lines
+ * wait until the save ends, and a failed save puts the old order back.
  */
 export function PreconditionList(props: {
   projectKey: string
@@ -197,8 +207,13 @@ export function PreconditionList(props: {
   onCommit: (index: number, text: string) => void | Promise<unknown>
   onDelete: (index: number) => void | Promise<unknown>
   onSteps: (index: number) => void
+  /** A line goes to a new place. */
+  onMove?: (from: number, to: number) => void | Promise<unknown>
 }) {
-  const { items, canEdit } = props
+  const { canEdit } = props
+  // The new order of a folder shows while it saves.
+  const [moving, setMoving] = useState<Precondition[] | null>(null)
+  const items = moving ?? props.items
   const [open, setOpen] = useState<Open | null>(null)
   const [saving, setSaving] = useState<Saving | null>(null)
   // A line that ends by Enter or Esc must not end again when it loses the focus.
@@ -222,6 +237,7 @@ export function PreconditionList(props: {
   }
   // A click on "Delete": the button shows the spinner until the line is gone. A failed delete says why.
   const del = (i: number) => {
+    if (moving) return
     const done = props.onDelete(i)
     if (!(done instanceof Promise)) return
     const k = lineKey(items[i])
@@ -230,6 +246,7 @@ export function PreconditionList(props: {
   }
 
   const start = (index: number, text: string) => {
+    if (moving) return
     window.clearTimeout(timer.current)
     closing.current = false
     setSaving(null)
@@ -335,6 +352,43 @@ export function PreconditionList(props: {
     return !!sel && !sel.isCollapsed && el.contains(sel.anchorNode)
   }
 
+  const reorder = useReorder({
+    count: items.length,
+    disabled: moving !== null,
+    name: (i) => `the precondition “${items[i].text}”`,
+    onMove: (from, to) => {
+      const done = props.onMove?.(from, to)
+      if (!(done instanceof Promise)) return
+      window.clearTimeout(timer.current)
+      setMoving(moveItem(items, from, to))
+      setSaving({ index: to, saved: false })
+      done.then(
+        () => {
+          setMoving(null)
+          setSaving({ index: to, saved: true })
+          timer.current = window.setTimeout(() => setSaving(null), 2000)
+        },
+        (err) => {
+          setMoving(null)
+          setSaving(null)
+          showError(err)
+        },
+      )
+    },
+  })
+  const grips = canEdit && props.onMove !== undefined && items.length > 1
+  // The handle of a line: off while a new order saves, gone while the line is open.
+  const grip = (i: number, p: Precondition) =>
+    grips && (
+      <DragHandle
+        reorder={reorder}
+        index={i}
+        label={`Move the precondition “${p.text}”`}
+        busy={moving !== null && saving?.index === i}
+        className="mt-[1.5px] opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100"
+      />
+    )
+
   const status = (index: number) => (saving?.index === index && index < items.length ? <LineStatus saved={saving.saved} /> : null)
   // The delete of a line runs: its icons stay in view, with the spinner on "Delete".
   const isDeleting = (p: Precondition) => deleting.includes(lineKey(p))
@@ -369,15 +423,28 @@ export function PreconditionList(props: {
     </div>
   )
 
+  // A shared step line keeps its open lines when it moves: its key goes with its content (and a count for a repeat).
+  // The other lines keep the key of their place, so a line that a person edits stays the same element.
+  const seen = new Map<string, number>()
+  const lineKeys = items.map((p, i) => {
+    if (!p.shared_step) return String(i)
+    const k = lineKey(p)
+    const n = (seen.get(k) ?? 0) + 1
+    seen.set(k, n)
+    return `shared:${k}:${n}`
+  })
+
   return (
     <div className="flex flex-col">
       {items.length > 0 && (
         <ul aria-label={props.label} className="flex max-w-[760px] flex-col gap-0.5">
           {items.map((p, i) => (
             <li
-              key={i}
+              key={lineKeys[i]}
+              {...reorder.itemProps(i)}
               className={cn(
-                'flex min-w-0',
+                'relative flex min-w-0',
+                reorder.dragging === i && 'opacity-50',
                 p.shared_step && open?.index !== i
                   ? // The line has the hover background, and its lines are below it.
                     'flex-col'
@@ -390,6 +457,7 @@ export function PreconditionList(props: {
                   p={p}
                   row={cn('flex min-w-0 items-start', canEdit ? editRow : 'gap-1.5')}
                   status={status(i)}
+                  before={grip(i, p)}
                   after={
                     canEdit && (
                       <span className={cn('mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
@@ -401,9 +469,14 @@ export function PreconditionList(props: {
                   }
                 />
               ) : open?.index === i ? (
-                <div className="min-w-0 flex-1">{field(open)}</div>
+                <>
+                  {/* The open line has no handle: its place stays, so the text does not jump. */}
+                  {grips && <span className="w-8 shrink-0" />}
+                  <div className="min-w-0 flex-1">{field(open)}</div>
+                </>
               ) : canEdit ? (
                 <>
+                  {grip(i, p)}
                   <button
                     ref={(el) => {
                       lineRefs.current[i] = el
@@ -446,10 +519,12 @@ export function PreconditionList(props: {
                   {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
                 </>
               )}
+              <DropLine at={reorder.lineAt(i)} />
             </li>
           ))}
         </ul>
       )}
+      <MoveStatus text={reorder.liveText} />
       {/* New lines that save. They are not in the list yet: their place comes with the save. */}
       {pending.length > 0 && (
         <div className="flex max-w-[760px] flex-col gap-0.5">

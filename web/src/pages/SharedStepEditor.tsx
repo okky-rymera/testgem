@@ -22,6 +22,7 @@ import {
 } from '@/api/hooks'
 import type { Folder, SharedContent, SharedParam, SharedStep, SharedSummary, SharedVersion } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
+import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
 import { MentionProvider, TextChips } from '@/components/Mentions'
 import { Bar, SaveStatus, SkeletonCount, SkeletonLines, SkeletonList, SkeletonPage, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
@@ -32,6 +33,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ago, applyChange, caseId, folderPath, resultColor, resultName, showError, useLastChangeWins, useSaveState } from '@/lib/helpers'
 import { mentionOptions } from '@/lib/mentions'
+import { moveItem, useReorder, withHandlers } from '@/lib/reorder'
 import { cn } from '@/lib/utils'
 
 import { GrowText, IconButton, ImageView } from './case-editor/Steps'
@@ -169,6 +171,17 @@ function SharedForm(props: SharedFormProps) {
   const { onDirty } = props
   useEffect(() => onDirty?.(editing && dirty), [onDirty, editing, dirty])
   const img = useStepImageEditing({ projectKey: key, items: draft.steps, readOnly: !editing, onChange: (next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) })) })
+  // A screenshot uploads to the place of its step, so the steps keep their places until it is done.
+  const reorder = useReorder({
+    count: draft.steps.length,
+    disabled: !editing || img.anyUploading,
+    name: (i) => `step ${i + 1}`,
+    onMove: (from, to) => {
+      img.clearProblems()
+      setDraft((d) => ({ ...d, steps: moveItem(d.steps, from, to) }))
+    },
+  })
+  const grips = editing && draft.steps.length > 1
   const setStep = (i: number, patch: Partial<SharedContent['steps'][number]>) =>
     setDraft({ ...draft, steps: draft.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
   const tab = saved ? (search.get('tab') ?? 'steps') : 'steps'
@@ -404,8 +417,9 @@ function SharedForm(props: SharedFormProps) {
               )}
 
               <div className="overflow-hidden rounded-xl border">
-                <div className={cn('hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5', editing ? 'grid-cols-[44px_1fr_1fr_76px]' : 'grid-cols-[44px_1fr_1fr_44px]')}>
-                  <span>#</span>
+                <div className={cn('hidden border-b bg-surface-soft text-xs font-semibold text-muted-foreground sm:grid [&>span]:px-3 [&>span]:py-2.5', editing ? 'grid-cols-[60px_1fr_1fr_76px]' : 'grid-cols-[44px_1fr_1fr_44px]')}>
+                  {/* The number of a step in edit is after its handle. */}
+                  <span className={cn(editing && 'pl-9!')}>#</span>
                   <span>Action</span>
                   <span>Expected result</span>
                   <span />
@@ -416,13 +430,27 @@ function SharedForm(props: SharedFormProps) {
                       key={i}
                       role="group"
                       aria-label={`Step ${i + 1}`}
-                      {...img.dropProps(i)}
+                      {...withHandlers(img.dropProps(i), reorder.itemProps(i))}
                       className={cn(
-                        'grid grid-cols-[44px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[44px_1fr_1fr_76px]',
+                        'group/step relative grid grid-cols-[60px_1fr] items-start border-b border-line-soft last:border-b-0 sm:grid-cols-[60px_1fr_1fr_76px]',
                         img.dropAt === i && 'rounded-[10px] bg-blue-faint outline-2 -outline-offset-4 outline-blue outline-dashed',
+                        reorder.dragging === i && 'opacity-50',
                       )}
                     >
-                      <span className="px-3 py-3.5 text-[13px] text-muted-foreground">{i + 1}</span>
+                      <DropLine at={reorder.lineAt(i)} />
+                      <span className="flex items-center py-2.5 pl-1 text-[13px] text-muted-foreground">
+                        {grips ? (
+                          <DragHandle
+                            reorder={reorder}
+                            index={i}
+                            label={`Move step ${i + 1}`}
+                            className="opacity-0 group-focus-within/step:opacity-100 group-hover/step:opacity-100 [@media(hover:none)]:opacity-100"
+                          />
+                        ) : (
+                          <span className="size-7 shrink-0" />
+                        )}
+                        <span className="pl-1">{i + 1}</span>
+                      </span>
                       <div className="p-1.5">
                         <GrowText aria-label={`Step ${i + 1} action`} placeholder="What to do" value={st.action} onPaste={img.onPaste(i)} onChange={(e) => setStep(i, { action: e.target.value })} />
                       </div>
@@ -478,6 +506,7 @@ function SharedForm(props: SharedFormProps) {
                   </div>
                 )}
               </div>
+              <MoveStatus text={reorder.liveText} />
 
               <input {...img.inputProps} />
               {img.viewing && <ImageView projectKey={key} viewing={img.viewing} readOnly={!editing} img={img} />}
