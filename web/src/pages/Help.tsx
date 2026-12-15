@@ -272,7 +272,7 @@ const sections: { title: string; topics: Topic[] }[] = [
               or <Code>F12</Code>), words of a title, or a folder name. Enter opens the result. {modKey === '⌘' ? '⌘Enter' : 'Ctrl+Enter'} opens all results on the search page.
             </p>
             <p>
-              "Advanced search" below the box opens the search page. It looks at case titles and IDs, folder names and descriptions, and the folder of each case. It
+              "Advanced search" below the box opens the search page. It looks at case titles and IDs, folder names and descriptions (the words of a description, without its Markdown marks), and the folder of each case. It
               does not look in the steps of a case. The filters at the left choose the kind (folders or cases), a folder (with the folders inside it), the status, the
               priority, the owner and the tags (a case has the tags of its folders too). A filter of cases hides the folders. The number next to an option says how many results it gives with the other
               filters. The address keeps the words and the filters, so you can share the link.
@@ -285,7 +285,7 @@ tag:area:checkout     (a tag with a colon)
 CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <p>
               A folder can have a description, for example what its cases test. It shows below the name of the open folder. To change the name or the description, click it
-              and type. Each one saves on its own:
+              and type. A click on a link in the description follows the link; the pencil after the description opens it too. Each one saves on its own:
             </p>
             <ul>
               <li>Enter, or a click outside the field, saves the text. "Saved" shows for a moment.</li>
@@ -294,6 +294,11 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>An empty name puts the old name back.</li>
               <li>A description has 2,000 characters at most. An emoji counts as one character.</li>
             </ul>
+            <p>
+              A description can use Markdown: <Code># </Code> for a heading, <Code>**bold**</Code>, <Code>_italic_</Code>, <Code>- </Code> for a list,{' '}
+              <Code>`code`</Code>, <Code>```</Code> on the lines above and below a code block, and <Code>[text](link)</Code> for a link. Links open in a new tab.
+              Pictures and HTML are not shown.
+            </p>
             <p>With no description, choose "Add a description". A folder of shared steps has the same, above its list.</p>
             <p>
               Select cases with the checkboxes, in the case list or on the search page, to move them to a folder, set the priority or the owner, add or remove a tag, or

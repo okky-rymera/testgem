@@ -412,10 +412,12 @@ test('shared steps have folders, copies and old versions, and a lead converts on
   // The name and the description of the open folder show above its shared steps. Change them in place.
   const section = page.getByRole('region', { name: 'Account' })
   await section.getByRole('button', { name: 'Add a description' }).click()
-  await section.getByLabel('Folder description').fill('Steps for the account pages.')
+  await section.getByLabel('Folder description').fill('**Steps** for the account pages.')
   await section.getByLabel('Folder description').press('Enter')
   await expect(section.getByRole('status')).toHaveText('Saved')
-  await expect(section.getByRole('button', { name: /^Steps for the account pages\./ })).toBeVisible()
+  // The description is Markdown, shown formatted.
+  await expect(section.locator('header strong')).toHaveText('Steps')
+  await expect(section.getByText('Steps for the account pages.')).toBeVisible()
   await expect(section.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
   // The menu of a folder has no "Rename": the heading changes the name.
   await folders.getByRole('button', { name: 'Account', exact: true }).hover()

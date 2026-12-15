@@ -299,7 +299,7 @@ export interface Folder {
   id: number /* int64 */;
   parent_id: number /* int64 */ | null;
   name: string;
-  description: string; // plain text, "" when the folder has none
+  description: string; // Markdown, shown formatted; "" when the folder has none
   count: number /* int */; // items directly in this folder
   /**
    * Preconditions are for each case in the folder and in the folders inside
@@ -322,7 +322,7 @@ export interface FolderInput {
   parent_id: number /* int64 */ | null;
   kind: FolderKind;
   /**
-   * Description is plain text, 2000 characters at most. On an update, no
+   * Description is Markdown, shown formatted, 2000 characters at most. On an update, no
    * value keeps the description; "" removes it.
    */
   description: string | null;
@@ -577,7 +577,7 @@ export interface SearchFolder {
   id: number /* int64 */;
   parent_id: number /* int64 */ | null;
   name: string;
-  description: string;
+  description: string; // the text of the Markdown description, without its marks
   /**
    * DescriptionMatch is true when the words are in the description, not in the name.
    */

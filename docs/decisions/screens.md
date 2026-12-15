@@ -80,3 +80,15 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 - The parts of the tab are 40 px apart (`gap-10`); the parts of a folder have 32 px above them.
 - The lines of preconditions and of definitions use the full width (the 760 px cap is removed). The hover background spans the row, and the icons (add setup steps, delete) and the folder name of a folder line are at the right edge. A click on the empty part of a precondition row opens it too.
 - In a case, "Add a definition", "Add a precondition" and "Add a shared step" are in the header, not below the list. "No definitions." and "No preconditions." show when the part is empty. In a folder, the links are in the header when the folder has items of its own; else they stay in the folder heading, as before.
+
+## Folder description as Markdown, 2026-12-15 (build decisions; the owner has not reviewed these beyond the plan)
+
+- A folder description (case folders and shared step folders, `FolderHeading.tsx`) shows as formatted Markdown (`components/Markdown.tsx`). The field still edits the raw text.
+- Renderer: `react-markdown` (CommonMark) with `remark-breaks`. It builds React elements, so there is no `dangerouslySetInnerHTML` and no sanitizer; `marked` + `DOMPurify` was left out because it puts an HTML string in the page. It needs no change of the content security policy.
+- `remark-breaks`: one line break is a line break, as in GitHub comments, so the descriptions saved before (plain text with Shift+Enter lines) look the same.
+- No `remark-gfm` (no tables, task lists, strikethrough or bare-URL links), for a small bundle. `<https://…>` and `[text](url)` links work.
+- Raw HTML is never shown or run (`skipHtml`). A picture shows as its alt text. The default `urlTransform` drops `javascript:` and `data:` links. Links open in a new tab with `rel="noopener noreferrer"`.
+- Headings are one level lower (`#` is an `h2`), because the folder name is the `h1`. All levels are small (15 px for the first, 14 px for the others), so a long text does not push the list down much. A code block scrolls on its own and does not make the column wider.
+- The formatted text is not inside a button (a link or a heading in a button loses its role). It is a box: a click on it opens the field, except a click on a link and a drag that selects text. The pencil after it is a real button, "Edit the description", for the keyboard, and gets the focus back after a save or Esc.
+- "Saving…" and "Saved" of the description show at the right end of the first line, before the pencil (the pencil stays, so the focus can go back to it).
+- The field has a muted hint at its bottom left, "Markdown: **bold**, _italic_, `code`, [link](url), - list, # heading", and keeps the room for it at all times (the count shows at the bottom right from 1,800 characters, as before). So the field is 20 px higher than the text at rest; the text itself does not move.

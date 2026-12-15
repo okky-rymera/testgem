@@ -23,3 +23,7 @@ Decisions about the MCP server, secret values over MCP, and step screenshots ove
 - A deleted API token does not stop a link that it made before (15 minutes at most).
 - The link uses `TESTGEM_PUBLIC_URL`. The answer fields `url` and `command` are plain fields of the MCP scrub: a secret value in the address does not change the link.
 - The screenshots of a run (files of a result) still have no MCP tool.
+
+## Folder description as Markdown (2026-12-15, build decisions, the owner has not reviewed these)
+
+- A folder description is Markdown. The tool texts of `create_folder`, `update_folder`, `list_folders` and `search_project`, and the instructions (a "Folders:" part), say so, so an outside AI tool writes formatted text on purpose. `list_folders` and the folder tools take and give the raw Markdown; `search_project` gives the text without the marks. No new tool or route. The secret rules are the same: they work on the raw text, and the search hides the secret values before it strips the marks, so a secret with a Markdown character (`P*ss_w0rd!`) stays "[secret]", and its stripped form finds nothing.

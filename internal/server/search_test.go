@@ -447,3 +447,27 @@ func TestOverviewDriftedLinksToSearch(t *testing.T) {
 		t.Errorf("status=drifted: %v", got)
 	}
 }
+
+// A folder description is Markdown: the search matches the words without the
+// marks, and the result shows the text without them.
+func TestProjectSearchFolderDescriptionWithoutMarkdown(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout", Key: "CHK"}, nil)
+	desc := "## Scope\nPay with a **saved** card, see [the docs](https://example.com)."
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase, Description: &desc}, nil)
+	var r api.SearchResult
+	a.must(200, "GET", "/api/projects/CHK/search?q="+url.QueryEscape("saved card"), nil, &r)
+	if len(r.Items) != 1 || r.Items[0].Folder == nil {
+		t.Fatalf("q=saved card: %v, want the folder Payment", results(r))
+	}
+	f := r.Items[0].Folder
+	if want := "Scope Pay with a saved card, see the docs."; !f.DescriptionMatch || f.Description != want {
+		t.Errorf("the folder found: match %v, description %q, want %q", f.DescriptionMatch, f.Description, want)
+	}
+	// The address of a link is not a word of the text.
+	a.must(200, "GET", "/api/projects/CHK/search?q=example.com", nil, &r)
+	if len(r.Items) != 0 {
+		t.Errorf("q=example.com: %v, want nothing", results(r))
+	}
+}

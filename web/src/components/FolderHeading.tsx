@@ -2,6 +2,7 @@ import { Check, Loader2, Pencil } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { Folder } from '@/api/types'
+import { Markdown } from '@/components/Markdown'
 import { AddLink } from '@/components/Preconditions'
 import { charCount, cutText, maxFolderDescription, showError } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
@@ -19,9 +20,12 @@ type Saving = { text: string; saved: boolean }
  * saves on its own: Enter or a click outside saves, Esc cancels, and
  * Shift+Enter makes a new line in the description. An empty name keeps the
  * old name. At rest the hover background hugs the text and the pencil is after
- * it; an empty description is the link "Add a description". The field takes the
- * full width, and its text is at the place of the text at rest, so a click does
- * not move the page. A viewer sees plain text.
+ * it; an empty description is the link "Add a description". The description is
+ * Markdown, shown formatted: a click on a link follows the link, and the pencil
+ * button is the way in by the keyboard. The field takes the full width, and its
+ * text stays at the place of the text at rest; the description field is 20 px
+ * taller, for the Markdown hint.
+ * A viewer sees the formatted text.
  */
 export function FolderHeading(props: {
   folder: Folder
@@ -151,13 +155,13 @@ export function FolderHeading(props: {
         <h1 className={nameBox}>
           <span className="truncate">{folder.name}</span>
         </h1>
-        {folder.description && <p className={cn(descBox, 'text-ink-soft')}>{folder.description}</p>}
+        {folder.description && <Markdown text={folder.description} className="py-[5px]" />}
       </div>
     )
   }
 
-  // "Saving…", then "Saved" for 2 seconds, right after the text. In the description it is
-  // inline text, so it sits on the last line of the text.
+  // "Saving…", then "Saved" for 2 seconds, right after the name, or at the right end of the
+  // first line of the description (the description is blocks of formatted text).
   const status = (field: Field) => {
     const s = saving[field]
     if (!s) return null
@@ -171,8 +175,8 @@ export function FolderHeading(props: {
         {text}
       </span>
     ) : (
-      <span role="status" className={cn('ml-2.5 text-xs font-medium whitespace-nowrap', color)}>
-        <Icon className={cn(icon, 'mr-1 inline-block align-[-2px]')} aria-hidden />
+      <span role="status" className={cn('mt-[2.5px] inline-flex shrink-0 items-center gap-1 text-xs font-medium whitespace-nowrap', color)}>
+        <Icon className={icon} aria-hidden />
         {text}
       </span>
     )
@@ -227,8 +231,7 @@ export function FolderHeading(props: {
                 descBox,
                 on(desc.failed),
                 penRoom,
-                'resize-none overflow-hidden text-foreground placeholder:text-muted-foreground',
-                length >= 1800 && 'pb-6',
+                'resize-none overflow-hidden pb-6 text-foreground placeholder:text-muted-foreground',
               )}
               value={desc.draft}
               autoFocus={desc.focus}
@@ -239,6 +242,9 @@ export function FolderHeading(props: {
               onKeyDown={(e) => keys(e, 'description')}
               onBlur={() => void finish('description', false)}
             />
+            <span className="pointer-events-none absolute right-24 bottom-[7px] left-0 truncate text-[11px] leading-none text-muted-foreground">
+              Markdown: **bold**, _italic_, `code`, [link](url), - list, # heading
+            </span>
             {length >= 1800 && (
               <span aria-live="polite" className="pointer-events-none absolute right-0 bottom-[7px] text-[11px] leading-none text-muted-foreground">
                 {length.toLocaleString('en-US')} / {maxFolderDescription.toLocaleString('en-US')}
@@ -246,22 +252,32 @@ export function FolderHeading(props: {
             )}
           </>
         ) : description ? (
-          <button
-            ref={descButton}
-            type="button"
-            title="Edit the description"
-            className={cn(trigger, 'items-start')}
-            onClick={(e) => !selecting(e.currentTarget) && start('description')}
-          >
-            <span className={cn(hug, 'flex items-start gap-1.5 py-1 text-sm leading-normal text-ink-soft')}>
-              <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
-                {description}
-                {status('description')}
-              </span>
-              {/* In the middle of the first line, which is 21 px high. */}
-              <Pencil className={cn(pen, 'mt-[3.5px] size-3.5')} aria-hidden />
-            </span>
-          </button>
+          // The formatted text holds links and headings, so it is not inside a button. A click
+          // on the text opens the field; a click on a link follows the link. The pencil is a
+          // real button, for the keyboard.
+          <div className="group -mx-[9px] flex w-fit max-w-[calc(100%+18px)]">
+            <div
+              className={cn(hug, 'flex cursor-text items-start gap-1.5 py-1 group-focus-within:bg-accent/60')}
+              onClick={(e) => {
+                if ((e.target as Element).closest('a, button') || selecting(e.currentTarget)) return
+                start('description')
+              }}
+            >
+              <Markdown text={description} className="min-w-0" />
+              {status('description')}
+              <button
+                ref={descButton}
+                type="button"
+                aria-label="Edit the description"
+                title="Edit the description"
+                // In the middle of the first line, which is 21 px high.
+                className={cn(pen, 'mt-[3.5px] rounded-sm focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none')}
+                onClick={() => start('description')}
+              >
+                <Pencil className="size-3.5" aria-hidden />
+              </button>
+            </div>
+          </div>
         ) : (
           // An empty description is a text link with the height of one line of text, so the
           // field opens at the same place. The other add links share the row.

@@ -26,6 +26,9 @@ Cases:
 - Parameters ("params") have a "key" and a "type": text, list (with "options") or secret. A step uses a parameter as {key}. Each data row ("rows") has "values" (parameter key to value) and a "row_key": keep the row_key of a row that exists. The case runs one time for each row.
 - To archive a case (for example a duplicate), use move_case with "archived": true.
 
+Folders:
+- A folder description is Markdown (headings, bold, italic, lists, links, inline code, code blocks). The screens show it formatted; HTML and pictures are not shown. Write it short: it shows above the list of the folder.
+
 Definitions:
 - A definition is a named description of an object that the tests need, for example "Variable – all wholesale" with its variations and prices. A step, a precondition, a setup step or a data row value mentions it with [[name]], for example: Find "[[Variable – all wholesale]]".
 - A definition belongs to the project, to a folder of cases (create_definition with folder_id), or to one case (the "definitions" of the case in get_case and save_case). list_definitions with "case" gives all that a case can mention.
@@ -140,12 +143,12 @@ var mcpTools = []mcpTool{
 
 	// ---- folders and tags --------------------------------------------------
 	{name: "list_folders", method: mGet, path: "/projects/{key}/folders",
-		desc:  "List the folders of the cases, or of the shared steps. A folder of cases has its own preconditions and preconditions_rev, and its own tags. Each case in the folder and in the folders inside it gets these preconditions, and counts as having these tags (run types, search, the tag filter).",
+		desc:  "List the folders of the cases, or of the shared steps. A folder of cases has its own preconditions and preconditions_rev, and its own tags. Each case in the folder and in the folders inside it gets these preconditions, and counts as having these tags (run types, search, the tag filter). A description is Markdown; the screens show it formatted.",
 		query: []mcpQuery{{name: "kind", desc: "Folders of cases (default) or of shared steps.", enum: []string{"case", "shared"}}}},
 	{name: "create_folder", method: mPost, path: "/projects/{key}/folders", body: api.FolderInput{},
-		desc: "Make a folder. kind is \"case\" or \"shared\". parent_id makes it a folder in a folder. description is optional plain text, 2000 characters at most. Tester, lead or admin."},
+		desc: "Make a folder. kind is \"case\" or \"shared\". parent_id makes it a folder in a folder. description is optional Markdown (headings, **bold**, _italic_, lists, [links](url), `code`, code blocks; a single line break is a line break; no HTML or pictures: testgem does not show them), 2000 characters at most. Tester, lead or admin."},
 	{name: "update_folder", method: mPatch, unscrubs: true, path: "/projects/{key}/folders/{id}", body: api.FolderUpdate{},
-		desc: "Rename a folder, or change its description (plain text, 2000 characters at most), or its preconditions. Send only the field to change: no name keeps the name, no description keeps it, and \"\" removes the description. preconditions replaces the full list of the folder (folders of cases only) and needs preconditions_rev, as list_folders gave it; testgem refuses the save when another member changed the list first. Each precondition is a state in one line (text), with optional setup steps (steps) that make it true. A precondition with shared_step true is a shared step: its steps are that one shared step (kind shared, shared_number), and its text is the title of the shared step (testgem sets it). tags replaces the tags of the folder (folders of cases only, 50 at most; [] removes all): each case in the folder and in the folders inside it counts as having them. Tester, lead or admin."},
+		desc: "Rename a folder, or change its description (Markdown, as in create_folder, 2000 characters at most), or its preconditions. Send only the field to change: no name keeps the name, no description keeps it, and \"\" removes the description. preconditions replaces the full list of the folder (folders of cases only) and needs preconditions_rev, as list_folders gave it; testgem refuses the save when another member changed the list first. Each precondition is a state in one line (text), with optional setup steps (steps) that make it true. A precondition with shared_step true is a shared step: its steps are that one shared step (kind shared, shared_number), and its text is the title of the shared step (testgem sets it). tags replaces the tags of the folder (folders of cases only, 50 at most; [] removes all): each case in the folder and in the folders inside it counts as having them. Tester, lead or admin."},
 	{name: "delete_folder", method: mDelete, path: "/projects/{key}/folders/{id}",
 		desc: "Delete a folder and the folders in it. Their cases and shared steps stay, with no folder. Tester, lead or admin."},
 	{name: "list_tags", method: mGet, path: "/projects/{key}/tags",
@@ -155,7 +158,7 @@ var mcpTools = []mcpTool{
 	{name: "list_cases", method: mGet, path: "/projects/{key}/cases", query: caseListQuery,
 		desc: "List the cases of a project, one page at a time, with the total. Each case has its number, title, priority, tags, folder, owner and states. Use get_case for the steps."},
 	{name: "search_project", method: mGet, path: "/projects/{key}/search",
-		desc: "Search the folders and the cases of a project in one list, as the search page does. A folder is found by its name or description; a case by its ID, its title, or the name of its folder or a folder above it. Best match first. The answer has the count of each kind and of each filter option (facets). Folders show only for words with no filter of status, priority, owner or tag. With no words and no filter the answer is empty.",
+		desc: "Search the folders and the cases of a project in one list, as the search page does. A folder is found by its name or description; a case by its ID, its title, or the name of its folder or a folder above it. A folder is found by the words of its description without the Markdown marks, and the description of a found folder is that plain text (use list_folders for the Markdown). Best match first. The answer has the count of each kind and of each filter option (facets). Folders show only for words with no filter of status, priority, owner or tag. With no words and no filter the answer is empty.",
 		query: []mcpQuery{
 			{name: "q", desc: `Search words. They also take the filters of list_cases: priority:high, status:flaky, tag:smoke, tag:area:checkout, owner:me.`},
 			{name: "kind", desc: "Which results to list (the counts are for both).", enum: []string{"all", "folders", "cases"}},
