@@ -425,6 +425,67 @@ test('test data: parameters, rows, and a secret value that a viewer cannot read'
   await expect(page.getByText('Data-driven · 1 row')).toBeVisible()
 })
 
+test('the test data opens in a large view, and an edit there stays in the case', async ({ page, browser }) => {
+  await api.project('Wide Data', 'WIDE')
+  const keys = ['card_number', 'card_holder', 'expiry_month', 'expiry_year', 'billing_street', 'billing_city', 'billing_country', 'delivery_note']
+  await api.newCase('WIDE', 'Pay with a card', [['Pay with {card_number}.', 'The order is confirmed.']], {
+    params: keys.map((key) => ({ key, type: 'text', options: [] })),
+    rows: Array.from({ length: 30 }, (_, i) => i + 1).map((n) => ({ row_key: '', values: Object.fromEntries(keys.map((k) => [k, `${k} ${n}`])) })),
+  })
+  await api.member('Wade Viewer', 'wide-viewer@example.test', 'viewer', 'viewer pass 1')
+
+  await page.goto('/p/WIDE/cases/1')
+  const expand = page.getByRole('button', { name: 'Expand the test data' })
+  await expand.click()
+  const view = page.getByRole('dialog', { name: 'Test data' })
+  await expect(view).toBeVisible()
+  await expect(page.getByText('The test data is open in a large view.')).toBeVisible()
+
+  // The long table scrolls down inside the popup, and the header row stays at the top.
+  const box = view.locator('table').locator('..')
+  expect(await box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  await box.evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
+  await expect(view.getByLabel('Row 30 card_number')).toBeInViewport()
+  await expect(view.getByRole('columnheader', { name: /card_number/ })).toBeInViewport()
+  await expect(view.getByRole('columnheader', { name: '#', exact: true })).toBeInViewport()
+  // The wide table scrolls right inside the popup, and the "#" header stays in view.
+  expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+  await box.evaluate((el) => el.scrollTo({ left: el.scrollWidth }))
+  await expect(view.getByRole('columnheader', { name: /delivery_note/ })).toBeInViewport()
+  await expect(view.getByRole('columnheader', { name: '#', exact: true })).toBeInViewport()
+
+  // An edit in the popup changes the case draft.
+  await view.getByLabel('Row 1 delivery_note').fill('Leave at the door')
+  await view.getByRole('button', { name: '+ Add row' }).click()
+  await expect(view.getByText('8 parameters · 31 rows · the case runs once per row')).toBeVisible()
+  await expect(view).toContainText('Changes stay in the case when you close this view.')
+  await page.keyboard.press('Escape')
+  await expect(view).toBeHidden()
+  await expect(expand).toBeFocused()
+  await expect(page.getByLabel('Row 1 delivery_note')).toHaveValue('Leave at the door')
+  await expect(page.getByText('8 parameters · 31 rows · the case runs once per row')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Row 1 delivery_note')).toHaveValue('Leave at the door')
+
+  // "Done" closes the popup too.
+  await expand.click()
+  await view.getByRole('button', { name: 'Done' }).click()
+  await expect(view).toBeHidden()
+
+  // A viewer reads the table in the popup and cannot change it.
+  const viewer = await pageAs(browser, 'wide-viewer@example.test', 'viewer pass 1')
+  await viewer.goto('/p/WIDE/cases/1')
+  await viewer.getByRole('button', { name: 'Expand the test data' }).click()
+  const read = viewer.getByRole('dialog', { name: 'Test data' })
+  await expect(read).toContainText('Read only.')
+  await expect(read.getByLabel('Row 1 delivery_note')).toBeDisabled()
+  await expect(read.getByRole('button', { name: 'Add parameter' })).toBeHidden()
+  await viewer.context().close()
+})
+
 test('folders hold cases, and a deleted folder does not delete its cases', async ({ page }) => {
   await api.project('Folders', 'FOLD')
   await api.newCase('FOLD', 'Case with no folder')
@@ -1606,6 +1667,10 @@ test('test data becomes a data set that a second case uses, and a change shows i
   await page.getByRole('button', { name: 'Edit data set' }).click()
   const edit = page.getByRole('dialog', { name: 'Edit data set' })
   await expect(edit).toContainText('1 other case uses this data set.')
+  // "Expand" makes the window nearly as wide as the screen; the edit works there as well.
+  await edit.getByRole('button', { name: 'Expand the test data' }).click()
+  await expect.poll(async () => (await edit.boundingBox())?.width ?? 0).toBeGreaterThan(1000)
+  await expect(edit.getByRole('button', { name: 'Shrink the test data' })).toBeVisible()
   await edit.getByRole('button', { name: '+ Add row' }).click()
   await edit.getByLabel('Row 3 card').fill('JCB')
   await edit.getByRole('button', { name: 'Save data set' }).click()

@@ -1,5 +1,5 @@
-import { MoreHorizontal, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, useContext, useRef, useState } from 'react'
+import { Maximize2, Minimize2, MoreHorizontal, Sparkles, Trash2 } from 'lucide-react'
+import { type FormEvent, type Ref, useContext, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -11,6 +11,7 @@ import { Field } from '@/components/Field'
 import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { MentionProvider } from '@/components/Mentions'
 import { NameDialog } from '@/components/NameDialog'
+import { AddLink } from '@/components/Preconditions'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -67,6 +68,8 @@ export function DataEditor(props: {
   fill?: { number: number; unsaved: boolean }
   /** Adds a row that the AI suggests, on the newest test data, when the server answers. Without it, the suggestions do not show. */
   onAddRow?: (values: Record<string, string>) => void
+  /** The editor fills a large popup: the table takes the free height and scrolls inside it. */
+  large?: boolean
 }) {
   const { params, rows, onChange } = props
   const linked = props.dataSet != null
@@ -160,7 +163,7 @@ export function DataEditor(props: {
     )
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className={cn('flex flex-col gap-3', props.large && 'min-h-0 flex-1')}>
       {linked && (
         <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-line bg-blue-faint px-3 py-2 text-[13px] text-blue-dark">
           <span className="flex-1">
@@ -223,16 +226,17 @@ export function DataEditor(props: {
       </div>
 
       {params.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border">
+        // The table scrolls both ways inside its box. The header row and the "#" column stay in place.
+        <div className={cn('overflow-auto rounded-xl border bg-card', props.large ? 'min-h-40' : 'max-h-[70vh]')}>
           <table className="w-full min-w-max border-collapse text-sm">
             <thead>
-              <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground">
-                <th className={cn('py-2.5 font-semibold', rowGrips ? 'w-16 pr-3 pl-9' : 'w-11 px-3')}>#</th>
+              <tr className="text-left text-xs text-muted-foreground">
+                <th className={cn(headCell, 'left-0 z-20 py-2.5 font-semibold', rowGrips ? 'w-16 pr-3 pl-9' : 'w-11 px-3')}>#</th>
                 {params.map((p, i) => (
                   <th
                     key={p.key}
                     {...columns.itemProps(i)}
-                    className={cn('group/col relative px-3 py-2 font-semibold', columns.on && 'pl-1', columns.dragging === i && 'opacity-50')}
+                    className={cn(headCell, 'group/col px-3 py-2 font-semibold', columns.on && 'pl-1', columns.dragging === i && 'opacity-50')}
                   >
                     <DropLine at={columns.lineAt(i)} axis="x" />
                     <span className="flex items-center gap-1.5">
@@ -287,8 +291,8 @@ export function DataEditor(props: {
                     </span>
                   </th>
                 ))}
-                {showLast && <th className="px-3 py-2.5 font-semibold">Last run</th>}
-                <th className="w-10" />
+                {showLast && <th className={cn(headCell, 'px-3 py-2.5 font-semibold')}>Last run</th>}
+                <th className={cn(headCell, 'w-10')} />
               </tr>
             </thead>
             <tbody>
@@ -306,7 +310,7 @@ export function DataEditor(props: {
                   className={cn('group/row relative border-b border-line-soft last:border-b-0', rowOrder.dragging === r && 'opacity-50')}
                 >
                   {rowGrips ? (
-                    <td className="pt-1.5 pr-3 pl-1 align-top text-[13px] text-muted-foreground">
+                    <td className={cn(firstCell, 'pt-1.5 pr-3 pl-1 align-top text-[13px] text-muted-foreground')}>
                       <span className="flex items-center gap-1">
                         <DragHandle
                           reorder={rowOrder}
@@ -316,10 +320,9 @@ export function DataEditor(props: {
                         />
                         {r + 1}
                       </span>
-                      <DropLine at={rowOrder.lineAt(r)} />
                     </td>
                   ) : (
-                    <td className="px-3 pt-3 align-top text-[13px] text-muted-foreground">{r + 1}</td>
+                    <td className={cn(firstCell, 'px-3 pt-3 align-top text-[13px] text-muted-foreground')}>{r + 1}</td>
                   )}
                   {params.map((p) => (
                     <td key={p.key} className="p-1.5 align-top">
@@ -366,6 +369,8 @@ export function DataEditor(props: {
                     </td>
                   )}
                   <td className="pt-1.5 pr-2 align-top text-muted-foreground">
+                    {/* Not in the sticky "#" cell: a sticky cell holds the line, and it must go across the row. */}
+                    {rowGrips && <DropLine at={rowOrder.lineAt(r)} />}
                     {!readOnly && (
                       <IconButton label={`Delete row ${r + 1}`} onClick={() => onChange(params, rows.filter((_, i) => i !== r))}>
                         <Trash2 />
@@ -441,6 +446,22 @@ export function DataEditor(props: {
   )
 }
 
+// A cell of the header row: it stays at the top while the table scrolls. The line below it is a shadow, because the
+// border of the row does not move with a sticky cell.
+const headCell = 'sticky top-0 z-10 bg-surface-soft shadow-[inset_0_-1px_0_var(--border)]'
+// A "#" cell of a row: it stays at the left while the table scrolls. It needs a background, so no text shows through.
+const firstCell = 'sticky left-0 z-[1] bg-card'
+
+/** "Expand" opens the test data in a large view; "Shrink" makes it small again. */
+export function ExpandButton(props: { ref?: Ref<HTMLButtonElement>; open: boolean; onClick: () => void }) {
+  const Icon = props.open ? Minimize2 : Maximize2
+  return (
+    <AddLink ref={props.ref} icon={Icon} label={props.open ? 'Shrink the test data' : 'Expand the test data'} onClick={props.onClick}>
+      {props.open ? 'Shrink' : 'Expand'}
+    </AddLink>
+  )
+}
+
 /** Asks the AI for data rows. The rows show below the table when the AI is done. */
 function FillButton(props: { projectKey: string; number: number; unsaved: boolean }) {
   const { ask } = useRowSuggestionActions(props.projectKey, props.number)
@@ -454,7 +475,13 @@ function FillButton(props: { projectKey: string; number: number; unsaved: boolea
       disabled={props.unsaved || waiting}
       loading={ask.isPending}
       title={props.unsaved ? 'Save the case first. The AI reads the saved case.' : 'The AI reads the steps and the rows of this case, without the secret values, and suggests new rows.'}
-      onClick={() => ask.mutate(undefined, { onSuccess: (q) => toast.success(q.message), onError: (err) => showError(err) })}
+      // The large view of the test data can close during the request, and take this button away: the message must still show.
+      onClick={() =>
+        ask
+          .mutateAsync()
+          .then((q) => toast.success(q.message))
+          .catch(showError)
+      }
     >
       <Sparkles aria-hidden /> {waiting ? 'The AI looks for rows…' : 'Fill with AI'}
     </Button>
@@ -634,15 +661,25 @@ function EditDataSetForm(props: { projectKey: string; start: DataSet; onSaved: (
   const [name, setName] = useState(props.start.name)
   const [params, setParams] = useState(props.start.params)
   const [rows, setRows] = useState(props.start.rows)
+  // The dialog grows to nearly the whole screen, for a wide table.
+  const [big, setBig] = useState(false)
   const others = props.start.used_in - 1
   // A data set is for many cases: its rows mention the definitions of the project only.
   const defs = useDefinitions(props.projectKey)
   return (
     <MentionProvider options={mentionOptions([], defs.data)} ready={defs.data !== undefined}>
       <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-        <DialogContent className="sm:max-w-3xl">
+        <DialogContent className={big ? 'flex h-[90vh] w-[95vw] max-w-none flex-col sm:max-w-none' : 'sm:max-w-3xl'}>
           <DialogHeader>
-            <DialogTitle>Edit data set</DialogTitle>
+            <div className="flex items-center gap-3 pr-8">
+              <DialogTitle>Edit data set</DialogTitle>
+              {/* "Shrink" stays when the last parameter is deleted in the large window. */}
+              {(big || params.length > 0) && (
+                <div className="ml-auto">
+                  <ExpandButton open={big} onClick={() => setBig((b) => !b)} />
+                </div>
+              )}
+            </div>
             <DialogDescription>
               {others > 0
                 ? `${others} other ${others === 1 ? 'case uses' : 'cases use'} this data set. They change too. An open run keeps the rows that it started with.`
@@ -663,6 +700,7 @@ function EditDataSetForm(props: { projectKey: string; start: DataSet; onSaved: (
             }}
             addRequest={null}
             onAddRequestDone={() => {}}
+            large={big}
           />
           {save.isError && (
             <p role="alert" className="text-[13px] text-red">

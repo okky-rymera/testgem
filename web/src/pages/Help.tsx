@@ -345,6 +345,10 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
                 it moves. A Playwright tag with a row number, such as <Code>@CHK-TC128:2</Code>, means the row at place 2: after a move, it reports for the row that is at
                 that place now.
               </li>
+              <li>
+                A wide or long table scrolls; its header and the row numbers stay in place. "Expand" opens the test data in a large view. Edit it there as in the page; a
+                close keeps the changes in the case, and the case saves as usual. "Expand" in "Edit data set" makes that window large.
+              </li>
             </ul>
             <H>Data sets</H>
             <p>

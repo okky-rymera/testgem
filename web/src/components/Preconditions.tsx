@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, type LucideIcon, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
@@ -32,16 +32,20 @@ const lineBox = cn(lineInner, '-ml-[9px] max-w-[calc(100%+8px)]')
  * A muted link that adds an empty value, for example "Add a description" or
  * "Add a precondition". It is 13 px, smaller than the text that it adds, with
  * the height of one line of that text, so the field opens at the same place.
+ * Another icon and a label make the same link for another action, for example "Expand".
  */
-export function AddLink(props: { ref?: Ref<HTMLButtonElement>; onClick: () => void; children: ReactNode }) {
+export function AddLink(props: { ref?: Ref<HTMLButtonElement>; onClick: () => void; children: ReactNode; icon?: LucideIcon; label?: string }) {
+  const Icon = props.icon ?? Plus
   return (
     <button
       ref={props.ref}
       type="button"
+      aria-label={props.label}
+      title={props.label}
       className="flex min-h-[31px] w-fit cursor-pointer items-center gap-1.5 rounded py-[5px] text-[13px] leading-normal text-muted-foreground underline-offset-3 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       onClick={props.onClick}
     >
-      <Plus className="size-3.5 shrink-0" aria-hidden />
+      <Icon className="size-3.5 shrink-0" aria-hidden />
       {props.children}
     </button>
   )
