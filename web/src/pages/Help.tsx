@@ -214,8 +214,8 @@ const sections: { title: string; topics: Topic[] }[] = [
             </ul>
             <H>Preconditions</H>
             <p>
-              A precondition is a state that must be true before step 1, in one line: "Payment test mode is on". It is not an action. Click "Add a precondition", type the
-              state, and press Enter. Click a line to change it. An empty line is a delete. Esc puts the old text back.
+              A precondition is a state that must be true before step 1, in one line: "Payment test mode is on". It is not an action. Click "Add a precondition" (on the right of the
+              title Preconditions), type the state, and press Enter. Click a line to change it. An empty line is a delete. Esc puts the old text back.
             </p>
             <ul>
               <li>
@@ -229,8 +229,9 @@ const sections: { title: string; topics: Topic[] }[] = [
               </li>
               <li>A change to the preconditions of a case is saved with "Save case", and makes a version.</li>
               <li>
-                A folder of cases can have preconditions too. Each case in the folder, and in the folders inside it, gets them. In a case they are in one closed line below its
-                own preconditions, for example "2 more from the folders Checkout and Payment". Each one ends with the name of its folder. Change them in the folder.
+                A folder of cases can have preconditions too. Each case in the folder, and in the folders inside it, gets them. In a case they are in one closed line above its
+                own preconditions, for example "2 from the folders Checkout and Payment". They come first, the top folder first. Each one ends with the name of its folder.
+                Change them in the folder.
               </li>
               <li>
                 On a folder, each line saves on its own, as the name does. A delete offers Undo. A change makes no version of a case: the History tab of each case shows it as
@@ -347,7 +348,8 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <ul>
               <li>
                 A definition belongs to the project (the page Definitions), to a folder of cases (above the preconditions of the folder), or to one case (the part
-                Definitions of the case, above its preconditions). A case or a folder lists only its own definitions there.
+                Definitions of the case, above its preconditions). A case or a folder lists only its own definitions there. "Add a definition" is on the right of the title
+                Definitions.
               </li>
               <li>
                 Type <Code>[[</Code> in a step, a precondition or a data value: a list shows the definitions that the text can use. The arrow keys move, and Enter or Tab puts
@@ -514,8 +516,8 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             </p>
             <ul>
               <li>
-                A run copies each case when it starts, with the shared steps written out. It also copies the preconditions of the case and of its folders, with their setup
-                steps. A later change of a case or a folder does not change an open run.
+                A run copies each case when it starts, with the shared steps written out. It also copies the preconditions of its folders (the top folder first) and of the
+                case, in that order, with their setup steps. A later change of a case or a folder does not change an open run.
               </li>
               <li>
                 The tester marks each precondition "met" or "not met" for each data row. When one is not met, testgem offers "Mark row … blocked". It does not set the result by

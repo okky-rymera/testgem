@@ -681,14 +681,16 @@ test('a shared step is a precondition of a folder and of a case, and shows its c
   // The line is the shared step: its title is a link, then its ID and "2 steps", which opens its lines.
   const list = page.getByRole('list', { name: 'Preconditions of Checkout' })
   await expect(list.getByRole('link', { name: 'Sign in as returning customer' })).toBeVisible()
+  // The link of the heading is gone: the focus goes to the one of the title.
+  await expect(page.getByRole('button', { name: 'Add a shared step' })).toBeFocused()
   await expect(list).toContainText('SPC-S1')
   await expect(list.getByText('Open the sign-in page.')).toBeHidden()
   await list.getByRole('button', { name: '2 steps of SPC-S1' }).click()
   await expect(list.getByText('Open the sign-in page.')).toBeVisible()
-  // The heading row is gone; the links are below the list now.
+  // The heading row is gone; the links are on the right of the title Preconditions now.
   await expect(page.getByRole('button', { name: 'Add a shared step' })).toHaveCount(1)
 
-  // A failed add says so below the links, and the list stays as it was.
+  // A failed add says so below the list, and the list stays as it was.
   await page.route(`**/api/projects/SPC/folders/${folder.id}`, (route) =>
     route.request().method() === 'PATCH' ? route.fulfill({ status: 422, json: { error: 'Use 50 preconditions or less.', field: 'preconditions' } }) : route.fallback(),
   )

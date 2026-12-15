@@ -260,14 +260,14 @@ export function FromTag({ children }: { children: ReactNode }) {
  */
 export function DefinitionLines(props: { items: DefRow[]; label: string; onOpen: (index: number) => void; openLabel: (name: string) => string }) {
   return (
-    <ul aria-label={props.label} className="flex max-w-[760px] flex-col gap-0.5">
+    <ul aria-label={props.label} className="flex flex-col gap-0.5">
       {props.items.map((d, i) => (
         <li key={`${defKey(d.name)}-${i}`} className="flex min-w-0">
           <button
             type="button"
             aria-label={props.openLabel(d.name)}
             onClick={() => props.onOpen(i)}
-            className="-ml-[9px] flex w-fit max-w-[calc(100%+9px)] min-w-0 items-start gap-2 rounded-lg border border-transparent px-2 py-1 text-left hover:bg-accent/60 focus-visible:border-ring focus-visible:bg-accent/60 focus-visible:outline-none"
+            className="-ml-[9px] flex w-[calc(100%+9px)] min-w-0 items-start gap-2 rounded-lg border border-transparent px-2 py-1 text-left hover:bg-accent/60 focus-visible:border-ring focus-visible:bg-accent/60 focus-visible:outline-none"
           >
             <BookText className="mt-[3.5px] size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 text-sm leading-normal wrap-anywhere">{d.name}</span>

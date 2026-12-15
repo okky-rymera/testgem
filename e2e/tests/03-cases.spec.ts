@@ -739,9 +739,15 @@ test('a folder has preconditions for each case in it, and in the folders inside 
   const own = page.getByRole('list', { name: 'Preconditions of Checkout' })
   await expect(own).toContainText('Saved')
   await expect(own).toContainText('The shop has one product in stock.')
-  // The folder has a precondition now: "Add a precondition" is below the list, not next to "Add a description".
-  await expect(page.getByRole('heading', { name: 'Preconditions', exact: true })).toBeVisible()
-  expect((await addPre.boundingBox())!.y).toBeGreaterThan(top1 + 40)
+  // The folder has a precondition now: "Add a precondition" is on the right of the title Preconditions, not next to "Add a description".
+  const preHead = page.getByRole('heading', { name: 'Preconditions', exact: true })
+  await expect(preHead).toBeVisible()
+  await expect(addPre).toHaveCount(1)
+  const headBox = (await preHead.boundingBox())!
+  const addBox = (await addPre.boundingBox())!
+  expect(addBox.y).toBeGreaterThan(top1 + 40)
+  expect(Math.abs(addBox.y + addBox.height / 2 - (headBox.y + headBox.height / 2))).toBeLessThan(4)
+  expect(addBox.x).toBeGreaterThan(headBox.x + headBox.width)
 
   // The folder inside it and its case show the line closed, with the name of the folder.
   await page.goto(`/p/FPRE/cases?folder=${inner.id}`)
@@ -753,6 +759,34 @@ test('a folder has preconditions for each case in it, and in the folders inside 
   await page.getByRole('tab', { name: /^History/ }).click()
   await expect(page.getByText('The preconditions of the folder Checkout changed, and this case changed with it')).toBeVisible()
   await expect(page.getByText('Folder · not a version')).toBeVisible()
+
+  // In the case, the line of the folders comes before the own preconditions, and the add links are in the header of the part.
+  await page.getByRole('tab', { name: /^Steps/ }).click()
+  const pres = page.getByRole('region', { name: 'Preconditions' })
+  await pres.getByRole('button', { name: 'Add a precondition' }).click()
+  await page.getByLabel('New precondition').fill('A card is saved.')
+  await page.getByLabel('New precondition').press('Enter')
+  const caseOwn = pres.getByRole('list', { name: 'Preconditions of this case' })
+  await expect(caseOwn).toContainText('A card is saved.')
+  const folderLine = pres.getByRole('button', { name: '1 from the folder Checkout' })
+  expect((await folderLine.boundingBox())!.y).toBeLessThan((await caseOwn.boundingBox())!.y)
+  expect((await pres.getByRole('button', { name: 'Add a precondition' }).boundingBox())!.y).toBeLessThan((await folderLine.boundingBox())!.y)
+  // After a keyboard end on a line that is gone, the focus goes back to the link of the header.
+  const preAdd = pres.getByRole('button', { name: 'Add a precondition' })
+  await preAdd.click()
+  await page.getByLabel('New precondition').press('Escape')
+  await expect(preAdd).toBeFocused()
+  await caseOwn.getByRole('button', { name: 'A card is saved.', exact: true }).click()
+  await page.getByLabel('Precondition 1').fill('')
+  await page.getByLabel('Precondition 1').press('Enter')
+  await expect(caseOwn).toBeHidden()
+  await expect(preAdd).toBeFocused()
+  await preAdd.click()
+  await page.getByLabel('New precondition').fill('A card is saved.')
+  await page.getByLabel('New precondition').press('Enter')
+  await expect(caseOwn).toContainText('A card is saved.')
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
 
   // A delete offers Undo, which puts the line back.
   await page.goto(`/p/FPRE/cases?folder=${top.id}`)
@@ -829,7 +863,7 @@ test('the preconditions of a folder and of a case take a new order by their hand
 
   // The case gets the folder lines in the new order. Its own lines move in the draft, and "Save case" makes a version.
   await page.goto('/p/PORD/cases/1')
-  await page.getByRole('button', { name: '3 more from the folder Checkout' }).click()
+  await page.getByRole('button', { name: '3 from the folder Checkout' }).click()
   await expect(page.getByRole('list', { name: 'Preconditions from the folders' }).getByRole('listitem').nth(0)).toContainText('Sign in')
   const mine = page.getByRole('list', { name: 'Preconditions of this case' }).getByRole('listitem')
   await handle('The customer is signed in.').click()

@@ -4,6 +4,7 @@ import type { DefinitionEntry, Folder } from '@/api/types'
 import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
 import { SkeletonLines } from '@/components/Loading'
 import { AddLink } from '@/components/Preconditions'
+import { SectionHead } from '@/components/SectionHead'
 import { useDefinitionActions } from '@/api/hooks'
 import { errorText } from '@/api/client'
 import { defKey } from '@/lib/helpers'
@@ -14,7 +15,8 @@ import { cn } from '@/lib/utils'
  * inside it can mention them. Each one saves at once, in a dialog. The definitions of the folders above and of the
  * project do not show here: the [[ list of a text offers them.
  *
- * With no own definition, "Add a definition" is in the folder heading: it sets adding. With some, it is below them.
+ * With no own definition, "Add a definition" is in the folder heading: it sets adding. With some, it is on the right of
+ * the title Definitions.
  */
 export function FolderDefinitions(props: {
   projectKey: string
@@ -37,11 +39,11 @@ export function FolderDefinitions(props: {
   if (props.loading) return <SkeletonLines lines={1} label="Loading the definitions" className="mt-3 max-w-60" />
   if (props.error) return <p className="mt-3 text-[13px] text-red">{errorText(props.error)}</p>
   const add = canEdit && own.length > 0
-  if (own.length === 0 && !props.adding && !add) return null
+  if (own.length === 0 && !props.adding) return null
 
   return (
-    <div className={cn('flex flex-col', own.length > 0 ? 'mt-3' : 'mt-0.5')}>
-      {own.length > 0 && <h2 className="mb-0.5 text-sm leading-normal font-semibold text-foreground">Definitions</h2>}
+    <div className={cn('flex flex-col', own.length > 0 ? 'mt-8 gap-2.5' : 'mt-0.5')}>
+      {own.length > 0 && <SectionHead title="Definitions" actions={add && <AddLink onClick={() => setOpen('new')}>Add a definition</AddLink>} />}
       {own.length > 0 && (
         <DefinitionLines
           items={own}
@@ -50,7 +52,6 @@ export function FolderDefinitions(props: {
           onOpen={(i) => setOpen(own[i])}
         />
       )}
-      {add && <AddLink onClick={() => setOpen('new')}>Add a definition</AddLink>}
 
       {(props.adding || open === 'new') && (
         <DefinitionDialog

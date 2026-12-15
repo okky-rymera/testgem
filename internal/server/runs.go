@@ -310,7 +310,8 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 type runContent struct {
-	// Preconditions: the ones of the case, then the ones of its folders.
+	// Preconditions: the ones of its folders (top folder first), then the ones
+	// of the case. A run made before 2026-12-15 has the ones of the case first.
 	Preconditions []api.RunPrecondition `json:"preconditions"`
 	Steps         []api.RunStep         `json:"steps"`
 	Params        []api.Param           `json:"params"`
@@ -915,19 +916,20 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		}
 		return out
 	}
-	for _, p := range content.Preconditions {
-		text := p.Text
-		if !p.SharedStep {
-			text = rd.name(ownerCaseVersion, versionID, text)
-		}
-		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: text, Steps: writeOut(p.Steps, ownerCaseVersion, versionID), SharedStep: p.SharedStep})
-	}
+	// The preconditions of the folders come first, the top folder first: they are true before the ones of the case.
 	for _, p := range folder {
 		text := p.Text
 		if !p.SharedStep {
 			text = rd.name(ownerFolder, p.FolderID, text)
 		}
 		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: text, Folder: p.FolderName, Steps: writeOut(p.Steps, ownerFolder, p.FolderID), SharedStep: p.SharedStep})
+	}
+	for _, p := range content.Preconditions {
+		text := p.Text
+		if !p.SharedStep {
+			text = rd.name(ownerCaseVersion, versionID, text)
+		}
+		snap.Preconditions = append(snap.Preconditions, api.RunPrecondition{Text: text, Steps: writeOut(p.Steps, ownerCaseVersion, versionID), SharedStep: p.SharedStep})
 	}
 	snap.Steps = writeOut(content.Steps, ownerCaseVersion, versionID)
 	for _, row := range content.Rows {

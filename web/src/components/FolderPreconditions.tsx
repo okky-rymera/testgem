@@ -1,11 +1,12 @@
-import { type Ref, useState } from 'react'
+import { type Ref, useImperativeHandle, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import { useSaveFolderPreconditions } from '@/api/hooks'
 import type { DefinitionEntry, Folder, FolderPrecondition, Precondition } from '@/api/types'
 import { MentionProvider } from '@/components/Mentions'
-import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
+import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
+import { SectionHead } from '@/components/SectionHead'
 import { sharedPrecondOf, showError } from '@/lib/helpers'
 import { folderMentionOptions } from '@/lib/mentions'
 import { moveItem } from '@/lib/reorder'
@@ -16,12 +17,15 @@ import { cn } from '@/lib/utils'
  * description. Each case in the folder and in the folders inside it gets them.
  * Each line saves on its own, as the name and the description do, and so
  * does a new order. A delete offers Undo. The preconditions of the folders
- * above show in one closed line.
+ * above show in one closed line above the own ones, the top folder first.
  *
  * With no own precondition, "Add a precondition" and "Add a shared step" are
  * in the folder heading (next to "Add a description" when that is empty too).
  * "Add a precondition" sets adding, and opens a new line through listRef;
- * "Add a shared step" opens the picker through listRef.
+ * "Add a shared step" opens the picker through listRef. With some, the links
+ * are on the right of the title Preconditions. After a keyboard end, the focus
+ * goes to the link of the title, or with no own line to the one of the folder
+ * heading (focusHeadingAdd).
  */
 export function FolderPreconditions(props: {
   projectKey: string
@@ -31,7 +35,8 @@ export function FolderPreconditions(props: {
   defs: DefinitionEntry[] | undefined
   canEdit: boolean
   adding: boolean
-  onAddingEnd: (focusAdd: boolean) => void
+  onAddingEnd: () => void
+  focusHeadingAdd: (kind: 'new' | 'shared') => void
   listRef: Ref<{ addNew: () => void; addShared: () => void }>
 }) {
   const { folder, canEdit } = props
@@ -43,6 +48,12 @@ export function FolderPreconditions(props: {
   } | null>(null)
   // The shared steps that are being added: the section shows with their lines while they save.
   const [addingShared, setAddingShared] = useState(0)
+  // The list, for the links of the title. The links of the folder heading reach it through listRef.
+  type ListApi = { addNew: () => void; addShared: () => void }
+  const listApi = useRef<ListApi | null>(null)
+  const addRef = useRef<HTMLButtonElement>(null)
+  const addSharedRef = useRef<HTMLButtonElement>(null)
+  useImperativeHandle(props.listRef, () => ({ addNew: () => listApi.current?.addNew(), addShared: () => listApi.current?.addShared() }))
 
   const above: FolderPrecondition[] = []
   for (let f = props.folders.find((x) => x.id === folder.parent_id); f && above.length < 500; f = props.folders.find((x) => x.id === f?.parent_id))
@@ -82,52 +93,75 @@ export function FolderPreconditions(props: {
 
   return (
     // The title shows also above the line of the folders above: below the definitions, the line needs its part.
-    <div className={cn('flex flex-col', section || above.length > 0 ? 'mt-3' : 'mt-0.5')}>
-      {(section || above.length > 0) && <h2 className="mb-0.5 text-sm leading-normal font-semibold text-foreground">Preconditions</h2>}
-      <PreconditionList
-        projectKey={props.projectKey}
-        items={own}
-        addSharedTo={folder.name}
-        // A new precondition saves at once, at the end of the newest list. The list shows "Saved" at its place.
-        onAddShared={(x) => {
-          let at = 0
-          setAddingShared((n) => n + 1)
-          return save((list) => {
-            at = list.length
-            return [...list, sharedPrecondOf(x)]
-          })
-            .then(() => at)
-            .finally(() => setAddingShared((n) => n - 1))
-        }}
-        canEdit={canEdit}
-        label={`Preconditions of ${folder.name}`}
-        hideAdd={own.length === 0}
-        ref={props.listRef}
-        onNewClosed={props.onAddingEnd}
-        onCommit={(i, text) => {
-          const seen = own[i]
-          return save((list): Precondition[] => {
-            if (!seen) return [...list, { text, steps: [], shared_step: false }]
-            const at = found(list, seen, i)
-            return list.map((p, j) => (j === at ? { ...p, text } : p))
-          })
-        }}
-        onDelete={remove}
-        // The line goes to the place of the line that the person saw there. When another save changed either line first, the move stops.
-        onMove={(from, to) => {
-          const seen = own[from]
-          const there = own[to]
-          return save((list) => moveItem(list, found(list, seen, from), found(list, there, to)))
-        }}
-        onSteps={(index) => setSetupOf({ own: true, index })}
-      />
-      <FolderPreconditionList
-        projectKey={props.projectKey}
-        items={above}
-        hasOwn={own.length > 0}
-        onSteps={(index) => setSetupOf({ own: false, index })}
-        mentionsFor={(id) => folderMentionOptions(props.defs, props.folders, id)}
-      />
+    <div className={cn('flex flex-col', section || above.length > 0 ? 'mt-8' : 'mt-0.5')}>
+      {(section || above.length > 0) && (
+        <SectionHead
+          title="Preconditions"
+          actions={
+            canEdit &&
+            own.length > 0 && (
+              <>
+                <AddLink ref={addRef} onClick={() => listApi.current?.addNew()}>
+                  Add a precondition
+                </AddLink>
+                <AddLink ref={addSharedRef} onClick={() => listApi.current?.addShared()}>
+                  Add a shared step
+                </AddLink>
+              </>
+            )
+          }
+        />
+      )}
+      <div className={cn('flex flex-col gap-1', (section || above.length > 0) && 'mt-2.5')}>
+        <FolderPreconditionList
+          projectKey={props.projectKey}
+          items={above}
+          onSteps={(index) => setSetupOf({ own: false, index })}
+          mentionsFor={(id) => folderMentionOptions(props.defs, props.folders, id)}
+        />
+        <PreconditionList
+          projectKey={props.projectKey}
+          items={own}
+          addSharedTo={folder.name}
+          // A new precondition saves at once, at the end of the newest list. The list shows "Saved" at its place.
+          onAddShared={(x) => {
+            let at = 0
+            setAddingShared((n) => n + 1)
+            return save((list) => {
+              at = list.length
+              return [...list, sharedPrecondOf(x)]
+            })
+              .then(() => at)
+              .finally(() => setAddingShared((n) => n - 1))
+          }}
+          canEdit={canEdit}
+          label={`Preconditions of ${folder.name}`}
+          ref={listApi}
+          onNewClosed={props.onAddingEnd}
+          focusAdd={(kind) => {
+            // The links of the title show with the own lines; else the ones of the folder heading.
+            const el = (kind === 'new' ? addRef : addSharedRef).current
+            if (el?.isConnected) el.focus()
+            else props.focusHeadingAdd(kind)
+          }}
+          onCommit={(i, text) => {
+            const seen = own[i]
+            return save((list): Precondition[] => {
+              if (!seen) return [...list, { text, steps: [], shared_step: false }]
+              const at = found(list, seen, i)
+              return list.map((p, j) => (j === at ? { ...p, text } : p))
+            })
+          }}
+          onDelete={remove}
+          // The line goes to the place of the line that the person saw there. When another save changed either line first, the move stops.
+          onMove={(from, to) => {
+            const seen = own[from]
+            const there = own[to]
+            return save((list) => moveItem(list, found(list, seen, from), found(list, there, to)))
+          }}
+          onSteps={(index) => setSetupOf({ own: true, index })}
+        />
+      </div>
       {setupOf?.own && own[setupOf.index] && (
         <SetupStepsDialog
           projectKey={props.projectKey}

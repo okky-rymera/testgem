@@ -57,3 +57,10 @@ Decisions about preconditions of cases and folders, and their marks in a run. Mo
 - Folder: a move saves at once. The new order shows at once with "Saving…" on the moved line, then "Saved"; the handles and the lines wait until the save ends. A failed save puts the saved order back and shows the error. The move finds its two lines by what the person saw (`found`), so a list that another save changed first gives the 409 message.
 - The history of a folder change calls a line that left one place and came back the same at another place "moved", not "added" and "removed" (`lineChanges` in `preconds.go`): the summary says "moved N", and the line is "Precondition 3 → 1" with the text, shown with a "Moved" pill in the History tab.
 - An open run keeps its copy of the preconditions, so its marks (by place in that copy) stay right. A new run gets the new order.
+
+## Decisions of 2026-12-15 (owner asked: folder preconditions first)
+
+- The preconditions of the folders come first, the top folder first, then the own ones: in a case, in a folder (the folders above it), and in a new run (owner chose "Editor and new runs"). This changes the run order of the build above for new runs. A run made before keeps its order and its marks (`pre_marks` are keyed by the place in each run's own copy).
+- They stay one closed line, now above the own lines (not reviewed by the owner): they never show as rows that look like steps, and a long folder list would push the own lines that a person edits far down. Open, the lines are muted, each with its folder name at the right edge, with no edit and no delete.
+- The line says "N from the folder X" or "N from the folders A and B", with no "more": it comes first now.
+- The Gherkin compare (`casePres`, in any order) and the AI prompt lines (`modelPreconds`) keep their order (own, then folders): the task did not ask for them, and a compare change needs a `compareRule` bump.

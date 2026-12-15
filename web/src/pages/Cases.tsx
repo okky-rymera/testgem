@@ -48,6 +48,7 @@ export function Cases() {
   // The folder whose field "Add a tag" is open.
   const [addingTag, setAddingTag] = useState<number | null>(null)
   const addPreButton = useRef<HTMLButtonElement>(null)
+  const addSharedPreButton = useRef<HTMLButtonElement>(null)
   // The folder whose first definition is open in the dialog, from the link in the heading.
   const [addingDef, setAddingDef] = useState<number | null>(null)
   const preList = useRef<{ addNew: () => void; addShared: () => void }>(null)
@@ -264,7 +265,9 @@ export function Cases() {
                             >
                               Add a precondition
                             </AddLink>
-                            <AddLink onClick={() => preList.current?.addShared()}>Add a shared step</AddLink>
+                            <AddLink ref={addSharedPreButton} onClick={() => preList.current?.addShared()}>
+                              Add a shared step
+                            </AddLink>
                           </>
                         )}
                       </>
@@ -301,10 +304,8 @@ export function Cases() {
                     canEdit={canWrite(me)}
                     adding={addingPre === current.id}
                     listRef={preList}
-                    onAddingEnd={(focusAdd) => {
-                      setAddingPre(null)
-                      if (focusAdd) requestAnimationFrame(() => addPreButton.current?.focus())
-                    }}
+                    onAddingEnd={() => setAddingPre(null)}
+                    focusHeadingAdd={(kind) => (kind === 'new' ? addPreButton : addSharedPreButton).current?.focus()}
                   />
                 </MentionProvider>
               </>

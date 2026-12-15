@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -168,20 +169,21 @@ func TestFolderPreconditions(t *testing.T) {
 	}
 }
 
-// A run copies the own preconditions, then the ones of the folders, with the
-// shared steps written out. A tester marks each one met or not met.
+// A run copies the preconditions of the folders (the top folder first), then
+// the own ones, with the shared steps written out. A tester marks each one met or not met.
 func TestRunPreconditions(t *testing.T) {
-	a, checkout, _ := precondProject(t)
+	a, checkout, payment := precondProject(t)
 	setFolderPreconds(a.client, 204, checkout, 0, []api.Precondition{{Text: "The shop is open.", Steps: []api.Step{{Kind: api.StepShared, SharedNumber: one(1)}}}})
 	var run api.Run
 	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round"}, &run)
 	path := fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number)
 	a.must(200, "GET", path, nil, &run)
 	pre := run.Items[0].Preconditions
-	if len(pre) != 2 || pre[0].Text != "A card is saved." || pre[0].Folder != "" || pre[1].Text != "The shop is open." || pre[1].Folder != "Checkout" {
+	// The ones of the folders come first.
+	if len(pre) != 2 || pre[0].Text != "The shop is open." || pre[0].Folder != "Checkout" || pre[1].Text != "A card is saved." || pre[1].Folder != "" {
 		t.Fatalf("the preconditions of the run item: %+v", pre)
 	}
-	if s := pre[1].Steps; len(s) != 1 || s[0].Action != "Sign in with {password}." || s[0].SharedTitle != "Sign in" {
+	if s := pre[0].Steps; len(s) != 1 || s[0].Action != "Sign in with {password}." || s[0].SharedTitle != "Sign in" {
 		t.Errorf("the setup steps of a folder precondition: %+v", s)
 	}
 	if d := run.Items[0].Defaults["password"]; d != "hunter2-long" {
@@ -214,6 +216,20 @@ func TestRunPreconditions(t *testing.T) {
 	}
 	a.must(422, "PUT", resultPath, api.ResultUpdate{Status: "failed", PreMarks: map[string]string{"first": "met"}}, nil)
 	a.must(422, "PUT", resultPath, api.ResultUpdate{Status: "failed", PreMarks: map[string]string{"01": "met"}}, nil)
+
+	// A new run lists the top folder first, then the folder inside it, then the case.
+	setFolderPreconds(a.client, 204, checkout, 2, []api.Precondition{{Text: "The shop is open."}})
+	setFolderPreconds(a.client, 204, payment, 0, []api.Precondition{{Text: "The bank page is up."}})
+	var second api.Run
+	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round 2"}, &second)
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", second.Number), nil, &second)
+	got := []string{}
+	for _, p := range second.Items[0].Preconditions {
+		got = append(got, p.Folder+": "+p.Text)
+	}
+	if want := []string{"Checkout: The shop is open.", "Payment: The bank page is up.", ": A card is saved."}; !slices.Equal(got, want) {
+		t.Errorf("the order of the preconditions of a new run: %q, want %q", got, want)
+	}
 }
 
 // A shared step in a setup step counts as a use: in the count, in "Used in",
@@ -556,12 +572,13 @@ func TestSharedStepPrecondition(t *testing.T) {
 	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round"}, &run)
 	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number), nil, &run)
 	pre := run.Items[0].Preconditions
-	if len(pre) != 3 || !pre[1].SharedStep || pre[1].Text != "Sign in as a customer" || !pre[2].SharedStep || pre[2].Folder != "Checkout" ||
-		len(pre[1].Steps) != 1 || pre[1].Steps[0].Action != "Sign in with {password}." {
+	// The one of the folder comes first, then the ones of the case.
+	if len(pre) != 3 || !pre[0].SharedStep || pre[0].Folder != "Checkout" || !pre[2].SharedStep || pre[2].Text != "Sign in as a customer" || pre[2].Folder != "" ||
+		len(pre[2].Steps) != 1 || pre[2].Steps[0].Action != "Sign in with {password}." {
 		t.Fatalf("the preconditions of the run item: %+v", pre)
 	}
-	if pre[0].SharedStep {
-		t.Errorf("a plain precondition has the mark in the run: %+v", pre[0])
+	if pre[1].SharedStep {
+		t.Errorf("a plain precondition has the mark in the run: %+v", pre[1])
 	}
 
 	// Convert back to steps: the precondition keeps the title as its text, and gets the lines.
