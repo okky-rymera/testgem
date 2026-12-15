@@ -72,6 +72,8 @@ var caseListQuery = []mcpQuery{
 	{name: "quarantined", desc: `"1": only cases in quarantine.`, enum: []string{"1"}},
 	{name: "ready", desc: `"1": only manual cases that the AI rated as ready to automate.`, enum: []string{"1"}},
 	{name: "archived", desc: `"1": the archived cases in place of the others.`, enum: []string{"1"}},
+	{name: "sort", desc: "The order (default id). status: AI draft, drifted, follows steps, automated, manual. priority: high to low. owner: by name, cases with no owner last.", enum: []string{"id", "title", "status", "priority", "owner"}},
+	{name: "dir", desc: "asc (default) or desc.", enum: []string{"asc", "desc"}},
 	{name: "limit", desc: "How many cases (1 to 200, default 50)."},
 	{name: "offset", desc: "How many cases to skip, for the next page."},
 }

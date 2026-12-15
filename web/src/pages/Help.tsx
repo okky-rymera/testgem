@@ -253,6 +253,12 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>A long title shows on up to two lines. When it is longer, point at it or move to the row with the keyboard to see the full title. The cases of a run show their titles the same way.</li>
               <li>"All test cases" shows the cases of all folders. "No folder" shows the cases that are in no folder.</li>
               <li>
+                The list is sorted by title, A to Z. Click the heading ID, Title, Status, Priority or Owner to sort it another way; click it again for the other
+                direction. The arrow shows the sorted column. Status
+                sorts AI draft, Drifted, Follows steps, Automated, Manual; Priority sorts High, Medium, Low; Title and Owner sort A to Z in any letter case, and cases with
+                no owner come last. The order stays in the address, also for the next page and another folder. With "Include subfolders" the list has the same order.
+              </li>
+              <li>
                 A folder can have tags: click "Add a tag" below its name, type a tag and press Enter. Each add and each remove saves at once. Each case in the folder, and in
                 the folders inside it, counts as having these tags: a run type with a tag picks it, and the search page and <Code>tag:</Code> find it. In a case they show after
                 its own tags with a folder icon; point at one to see its folder. Change them in the folder. A tester, a lead or an admin changes them; the activity log keeps each change.

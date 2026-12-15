@@ -1,4 +1,4 @@
-import { Folder as FolderIcon, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Folder as FolderIcon, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 
@@ -25,7 +25,7 @@ import { Switch } from '@/components/ui/switch'
 import { mentionOptions, projectOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 import { ClampedTitle } from '@/components/ClampedTitle'
-import { caseId, folderPath, folderTotals, priorityName, resultColor, resultName, showError, useSearchChange } from '@/lib/helpers'
+import { caseId, caseSortOf, folderPath, folderTotals, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
 
 
 const PAGE = 50
@@ -51,10 +51,13 @@ export function Cases() {
   // The folder whose first definition is open in the dialog, from the link in the heading.
   const [addingDef, setAddingDef] = useState<number | null>(null)
   const preList = useRef<{ addNew: () => void; addShared: () => void }>(null)
+  // The column heading that was clicked last, for its spinner while the new order loads.
+  const [sorting, setSorting] = useState<CaseSort | null>(null)
 
   const folder = search.get('folder') ?? ''
   const page = Number(search.get('page') ?? '1')
-  const set = (name: string, value: string) =>
+  const set = (name: string, value: string) => {
+    setSorting(null)
     change((next) => {
       if (value) next.set(name, value)
       else next.delete(name)
@@ -62,6 +65,7 @@ export function Cases() {
       // Another folder starts with its own cases only.
       if (name === 'folder') next.delete('sub')
     })
+  }
 
   const list = folders.data ?? []
   const current = list.find((f) => String(f.id) === folder)
@@ -77,6 +81,30 @@ export function Cases() {
   const params: Record<string, string> = { limit: String(PAGE), offset: String((page - 1) * PAGE) }
   if (folder) params.folder = folder
   if (sub) params.subfolders = '1'
+  // The sort of a column. With no sort in the address: by title, A to Z (also with subfolders).
+  const shownSort = caseSortOf(search) ?? { sort: 'title' as const, desc: false }
+  params.sort = shownSort.sort
+  if (shownSort.desc) params.dir = 'desc'
+  // A click on the sorted column turns the direction; another column sorts ascending. A new sort goes to page 1.
+  const sortOn = (col: CaseSort) => {
+    const desc = shownSort.sort === col ? !shownSort.desc : false
+    setSorting(col)
+    change((next) => {
+      if (col === 'title' && !desc) next.delete('sort')
+      else next.set('sort', col)
+      if (desc) next.set('dir', 'desc')
+      else next.delete('dir')
+      next.delete('page')
+    })
+  }
+  const sortHeading = (col: CaseSort, name: string) => (
+    <SortHeading
+      name={name}
+      dir={shownSort.sort === col ? (shownSort.desc ? 'descending' : 'ascending') : null}
+      busy={cases.isPlaceholderData && sorting === col}
+      onClick={() => sortOn(col)}
+    />
+  )
   // A folder in the address waits for the list of folders: the switch needs it.
   const folderWaits = folder !== '' && folder !== 'none' && folders.isPending
   // An old address with a search or a filter goes to the search page (below), with no request of the list.
@@ -346,14 +374,14 @@ export function Cases() {
                       )}
                     </span>
                   )}
-                <div className={cn(cols, 'flex-1 items-center text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5', !editable && '[&>span:first-child]:pl-5')}>
-                  <span>ID</span>
-                  <span>Title</span>
-                  <span>Status</span>
-                  <span>Priority</span>
-                  <span>Tags</span>
-                  <span>Last 5 runs</span>
-                  <span>Owner</span>
+                <div role="row" className={cn(cols, 'flex-1 items-center text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5', !editable && '[&>span:first-child]:pl-5')}>
+                  {sortHeading('id', 'ID')}
+                  {sortHeading('title', 'Title')}
+                  {sortHeading('status', 'Status')}
+                  {sortHeading('priority', 'Priority')}
+                  <span role="columnheader">Tags</span>
+                  <span role="columnheader">Last 5 runs</span>
+                  {sortHeading('owner', 'Owner')}
                 </div>
                 </div>
                 {rowsWait && <CaseRowsSkeleton editable={editable} />}
@@ -502,6 +530,34 @@ function FolderRow(props: {
       </button>
       {props.count !== undefined && <span className="min-w-6 text-right text-xs font-normal text-muted-foreground tabular-nums">{props.count}</span>}
     </div>
+  )
+}
+
+/** A column heading that sorts the list: a button with the arrow of the sorted column, and `aria-sort`. */
+function SortHeading({ name, dir, busy, onClick }: { name: string; dir: 'ascending' | 'descending' | null; busy: boolean; onClick: () => void }) {
+  const Arrow = dir === 'descending' ? ArrowDown : ArrowUp
+  // The arrow turns at once; after LOAD_DELAY a spinner shows in its place until the new order comes.
+  const late = useDelayed(busy)
+  return (
+    <span role="columnheader" aria-sort={dir ?? undefined}>
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn(
+          'group/sort -mx-1 -my-0.5 inline-flex items-center gap-1 rounded px-1 py-0.5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring [&_svg]:size-3.5',
+          dir && 'text-foreground',
+        )}
+      >
+        {name}
+        {late ? (
+          <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />
+        ) : dir ? (
+          <Arrow aria-hidden />
+        ) : (
+          <ArrowUpDown aria-hidden className="opacity-0 group-hover/sort:opacity-100 group-focus-visible/sort:opacity-100 [@media(hover:none)]:opacity-100" />
+        )}
+      </button>
+    </span>
   )
 }
 

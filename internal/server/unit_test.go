@@ -1870,3 +1870,27 @@ func TestFolderIDOf(t *testing.T) {
 		}
 	}
 }
+
+func TestCaseListOrder(t *testing.T) {
+	for _, c := range []struct{ sort, dir, want string }{
+		{"", "", "c.number"},
+		{"id", "asc", "c.number"},
+		{"", "desc", "c.number desc"},
+		{"title", "", "lower(v.title), c.number"},
+		{"title", "desc", "lower(v.title) desc, c.number"},
+		{"priority", "", "case v.priority when 'high' then 0 when 'medium' then 1 else 2 end, c.number"},
+		{"owner", "desc", "case when u.id is null then 1 else 0 end, lower(u.name) desc, c.number"},
+	} {
+		if got, problem := caseListOrder(c.sort, c.dir); got != c.want || problem != "" {
+			t.Errorf("%q %q: got %q (%q), want %q", c.sort, c.dir, got, problem, c.want)
+		}
+	}
+	if got, _ := caseListOrder("status", "desc"); !strings.HasPrefix(got, "case when c.review_state = 'draft' then 0") || !strings.HasSuffix(got, "end desc, c.number") {
+		t.Errorf("status desc: %q", got)
+	}
+	for _, c := range [][2]string{{"bogus", ""}, {"title", "up"}, {"c.number; drop table x", ""}, {"ID", ""}} {
+		if got, problem := caseListOrder(c[0], c[1]); got != "" || problem == "" {
+			t.Errorf("%q %q: got %q with no message", c[0], c[1], got)
+		}
+	}
+}
