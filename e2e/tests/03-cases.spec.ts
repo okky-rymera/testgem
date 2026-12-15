@@ -890,7 +890,7 @@ test('a folder has preconditions for each case in it, and in the folders inside 
   await expect(own).toContainText('The shop has one product in stock.')
 })
 
-/** The opened lines of a shared step precondition start under its title, after the handle and the dot. */
+/** The opened lines of a shared step precondition are indented: their numbers start under its title. */
 async function expectStepsUnderTitle(page: Page, list: Locator) {
   await list.getByRole('button', { name: '1 step of PORD-S1' }).click()
   const step = list.getByRole('listitem').filter({ hasText: 'Open the sign-in page.' }).last()
