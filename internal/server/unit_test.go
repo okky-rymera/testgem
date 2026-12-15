@@ -1757,6 +1757,11 @@ func TestCleanTags(t *testing.T) {
 	if want := []string{"smoke", "ui-test", "a-b"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("cleanTags = %v, want %v", got, want)
 	}
+	// A colon stays inside a tag; at the start or end it goes, as "-" does.
+	got = cleanTags([]string{"Area:Checkout", ":smoke:", "env: staging", ":", "a::b"})
+	if want := []string{"area:checkout", "smoke", "env-staging", "a::b"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("cleanTags with a colon = %v, want %v", got, want)
+	}
 }
 
 func TestDefinitionNames(t *testing.T) {

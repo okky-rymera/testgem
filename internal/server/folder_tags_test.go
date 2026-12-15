@@ -284,3 +284,59 @@ func TestAIPicksFolderTags(t *testing.T) {
 		t.Fatalf("what went to the model: %s", sent)
 	}
 }
+
+// A tag can have a colon (area:checkout), in a case, a folder and a bulk
+// change, and the filter tag: takes all text after its first colon.
+func TestTagsWithColon(t *testing.T) {
+	// Checkout > Payment, with CHK-TC1 in Payment, and CHK-TC2 with no folder.
+	a, checkout, _ := precondProject(t)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Search the shop",
+		Tags: []string{"Area:Checkout", ":smoke"}, Steps: []api.Step{{Kind: api.StepInline, Action: "Search."}}}}, nil)
+	var c api.Case
+	a.must(200, "GET", "/api/projects/CHK/cases/2", nil, &c)
+	if !reflect.DeepEqual(c.Tags, []string{"area:checkout", "smoke"}) {
+		t.Fatalf("the tags of the case: %v", c.Tags)
+	}
+	setFolderTags(a.client, 204, checkout, []string{"Env:Staging"})
+	if got := folderOf(t, a.client, checkout).Tags; !reflect.DeepEqual(got, []string{"env:staging"}) {
+		t.Fatalf("the tags of the folder: %v", got)
+	}
+
+	listQ := func(q string) []int {
+		var l api.CaseList
+		a.must(200, "GET", "/api/projects/CHK/cases?q="+q, nil, &l)
+		out := []int{}
+		for _, c := range l.Cases {
+			out = append(out, c.Number)
+		}
+		return out
+	}
+	if got := listQ("tag:area:checkout"); !reflect.DeepEqual(got, []int{2}) {
+		t.Errorf("the case list with tag:area:checkout: %v, want [2]", got)
+	}
+	if got := listQ("tag:env:staging"); !reflect.DeepEqual(got, []int{1}) {
+		t.Errorf("the case list with tag:env:staging: %v, want [1] (from the folder)", got)
+	}
+	var r api.SearchResult
+	a.must(200, "GET", "/api/projects/CHK/search?q=tag:area:checkout", nil, &r)
+	if len(r.Items) != 1 || r.Items[0].Case == nil || r.Items[0].Case.Number != 2 {
+		t.Errorf("the search with tag:area:checkout: %+v", r.Items)
+	}
+	var tags []string
+	a.must(200, "GET", "/api/projects/CHK/tags", nil, &tags)
+	if !slices.Contains(tags, "area:checkout") || !slices.Contains(tags, "env:staging") {
+		t.Errorf("the tag suggestions: %v", tags)
+	}
+
+	// A bulk change adds and removes a tag with a colon.
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{1}, AddTags: []string{"Team:Payments"}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if !reflect.DeepEqual(c.Tags, []string{"team:payments"}) {
+		t.Fatalf("the tags after the bulk add: %v", c.Tags)
+	}
+	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{1}, RemoveTags: []string{"team:payments"}}, nil)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if len(c.Tags) != 0 {
+		t.Errorf("the tags after the bulk remove: %v", c.Tags)
+	}
+}

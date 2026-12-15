@@ -26,7 +26,7 @@ const secretMask = "•••"
 
 var (
 	paramKeyRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	tagRe      = regexp.MustCompile(`[^a-z0-9._-]+`)
+	tagRe      = regexp.MustCompile(`:*[^a-z0-9._:-]+:*`)
 )
 
 // versionMeta says who made a version, from what, and how it was accepted.
@@ -644,12 +644,14 @@ func caseNumber(r *http.Request) int {
 	return int(n)
 }
 
-// cleanTags gives the tags in lower case, with "-" in place of each other
-// sign, each one time. An empty tag goes.
+// cleanTags gives the tags in lower case, with letters, digits, ".", "_",
+// "-" and ":" (area:checkout): "-" in place of each other sign (with a ":"
+// next to it), no "-" or ":" at the start or end, each one time. An empty
+// tag goes.
 func cleanTags(in []string) []string {
 	tags := []string{}
 	for _, t := range in {
-		t = strings.Trim(tagRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(t)), "-"), "-")
+		t = strings.Trim(tagRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(t)), "-"), "-:")
 		if t != "" && !slices.Contains(tags, t) {
 			tags = append(tags, t)
 		}

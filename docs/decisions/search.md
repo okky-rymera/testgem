@@ -56,3 +56,10 @@ Build decisions (the owner has not reviewed these):
 - The bulk "Remove tag" removes own tags only. A folder tag is changed in its folder.
 - The tags show and change only in the folder heading of the case list ("Add a tag", chips with a remove button, "Saving…"/"Saved"), not in the folder tree. With no tag and no precondition, "Add a tag" is in the row "Add a description · Add a precondition · Add a shared step". The new shared `TagInput` (chips, Enter or comma adds, Backspace removes the last, a pick of a suggestion adds at once) is used by the case editor too, with the suggestions of `GET /tags` in a `<datalist>`.
 - No new route: the PATCH of a folder (`update_folder` over MCP) takes `tags`.
+
+## Tags with a colon (2026-12-15, build decisions, the owner has not reviewed these)
+
+- A tag of a case or a folder may have ":" (`area:checkout`, `env:staging`). Before, the colon became "-". The one rule is `tagRe` and `cleanTags` (`cases.go`), used by cases, folders (`folderTags`) and the bulk "add a tag"; `cleanTag` of `helpers.ts` is its copy for the tag box.
+- A "-" or ":" at the start or end goes (`:smoke` is `smoke`). A ":" next to a sign that becomes "-" goes into that "-" (`env: staging` is `env-staging`, not `env:-staging`). Two colons inside stay (`a::b`).
+- The filter `tag:` takes all text after its first colon (`strings.Cut`), so `tag:area:checkout` is the tag `area:checkout` with no parser change. `hasCaseFilter` of the screens matches it already. Run types and folder tags compare tags whole, so they need no change.
+- No migration: no stored tag had a colon.
