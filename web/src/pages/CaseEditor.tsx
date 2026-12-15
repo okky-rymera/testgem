@@ -34,6 +34,7 @@ import { SectionHead } from '@/components/SectionHead'
 import { TagInput } from '@/components/TagInput'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -62,7 +63,7 @@ import { moveItem } from '@/lib/reorder'
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
 import { CodeMapTab } from './case-editor/CodeMap'
-import { DataEditor } from './case-editor/Data'
+import { DataEditor, ExpandButton } from './case-editor/Data'
 import { History } from './case-editor/History'
 import { Issues } from './case-editor/Issues'
 import { PreviewRunDialog } from './case-editor/PreviewRun'
@@ -327,6 +328,9 @@ function Editor(props: {
     onShow: showParam,
     onAdd: setAddParam,
   }
+  // The test data is open in the large popup. A new case or version makes a new editor, so it closes then.
+  const [dataOpen, setDataOpen] = useState(false)
+  const expandRef = useRef<HTMLButtonElement>(null)
   // The header links of the preconditions open a new line, or the picker, through the list.
   const preListRef = useRef<{ addNew: () => void; addShared: () => void }>(null)
   const addPreRef = useRef<HTMLButtonElement>(null)
@@ -419,6 +423,49 @@ function Editor(props: {
   }
 
   const id = saved ? caseId(key, saved.number) : 'New case'
+
+  // The table of the test data, in the page or in the large popup. Only one of them is on the screen at a time.
+  const dataEditor = (large: boolean) => (
+    <DataEditor
+      params={draft.params}
+      rows={draft.rows}
+      usedInSteps={used}
+      readOnly={readOnly}
+      onChange={(params, rows) => set({ params, rows })}
+      onAddRow={(values) =>
+        // The row goes in when the server answers, on the newest test data. A case that uses a data set now gets no row of its own.
+        setDraft((d) =>
+          d.data_set_id !== null ? d : { ...d, rows: [...d.rows, { row_key: '', values: suggestedValues(d.params, values) }] },
+        )
+      }
+      addRequest={addParam}
+      onAddRequestDone={() => setAddParam(null)}
+      onRename={(from, to) => {
+        const rename = (steps: Step[]) =>
+          steps.map((st) =>
+            st.kind === 'shared' ? st : { ...st, action: renamePlaceholder(st.action, from, to), expected: renamePlaceholder(st.expected, from, to) },
+          )
+        // A new name also changes the {name} in the preconditions and their setup steps.
+        setDraft((d) => ({
+          ...d,
+          preconditions: d.preconditions.map((p) => ({ ...p, text: renamePlaceholder(p.text, from, to), steps: rename(p.steps) })),
+          steps: rename(d.steps),
+        }))
+      }}
+      lastRun={saved ? lastRun : undefined}
+      lastRunLoading={!!saved && results.isLoading}
+      projectKey={key}
+      fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
+      dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
+      onDataSet={(d) =>
+        d
+          ? set({ data_set_id: d.id, data_set_name: d.name, params: d.params, rows: d.rows })
+          : // The case gets its own copy of the rows. They are new rows, with new keys.
+            set({ data_set_id: null, data_set_name: '', rows: draft.rows.map((row) => ({ ...row, row_key: '' })) })
+      }
+      large={large}
+    />
+  )
 
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
@@ -881,46 +928,42 @@ function Editor(props: {
                 </Block>
               </ParamProvider>
 
-              <Block id="test-data" title="Test data">
-                <DataEditor
-                  params={draft.params}
-                  rows={draft.rows}
-                  usedInSteps={used}
-                  readOnly={readOnly}
-                  onChange={(params, rows) => set({ params, rows })}
-                  onAddRow={(values) =>
-                    // The row goes in when the server answers, on the newest test data. A case that uses a data set now gets no row of its own.
-                    setDraft((d) =>
-                      d.data_set_id !== null ? d : { ...d, rows: [...d.rows, { row_key: '', values: suggestedValues(d.params, values) }] },
-                    )
-                  }
-                  addRequest={addParam}
-                  onAddRequestDone={() => setAddParam(null)}
-                  onRename={(from, to) => {
-                    const rename = (steps: Step[]) =>
-                      steps.map((st) =>
-                        st.kind === 'shared' ? st : { ...st, action: renamePlaceholder(st.action, from, to), expected: renamePlaceholder(st.expected, from, to) },
-                      )
-                    // A new name also changes the {name} in the preconditions and their setup steps.
-                    setDraft((d) => ({
-                      ...d,
-                      preconditions: d.preconditions.map((p) => ({ ...p, text: renamePlaceholder(p.text, from, to), steps: rename(p.steps) })),
-                      steps: rename(d.steps),
-                    }))
-                  }}
-                  lastRun={saved ? lastRun : undefined}
-                  lastRunLoading={!!saved && results.isLoading}
-                  projectKey={key}
-                  fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
-                  dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
-                  onDataSet={(d) =>
-                    d
-                      ? set({ data_set_id: d.id, data_set_name: d.name, params: d.params, rows: d.rows })
-                      : // The case gets its own copy of the rows. They are new rows, with new keys.
-                        set({ data_set_id: null, data_set_name: '', rows: draft.rows.map((row) => ({ ...row, row_key: '' })) })
-                  }
-                />
+              <Block
+                id="test-data"
+                title="Test data"
+                actions={draft.params.length > 0 && <ExpandButton ref={expandRef} open={false} onClick={() => setDataOpen(true)} />}
+              >
+                {dataOpen ? <p className="text-[13px] text-muted-foreground">The test data is open in a large view.</p> : dataEditor(false)}
               </Block>
+              <Dialog open={dataOpen} onOpenChange={setDataOpen}>
+                <DialogContent
+                  className="flex h-[90vh] w-[95vw] max-w-none flex-col sm:max-w-none"
+                  // The button that opened the popup gets the focus back, also after the table in the page shows again.
+                  onCloseAutoFocus={(e) => {
+                    e.preventDefault()
+                    expandRef.current?.focus()
+                  }}
+                >
+                  <DialogHeader>
+                    <DialogTitle>Test data</DialogTitle>
+                    <DialogDescription>
+                      {readOnly
+                        ? 'Read only.'
+                        : draft.data_set_id !== null
+                          ? 'The rows come from the data set. Change them with "Edit data set".'
+                          : dirty
+                          ? 'Changes stay in the case when you close this view. Save the case to keep them.'
+                          : 'Edits here change the case. Save the case to keep them.'}
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{dataEditor(true)}</div>
+                  <DialogFooter>
+                    <Button type="button" onClick={() => setDataOpen(false)}>
+                      Done
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
             </MentionProvider>
           </TabsContent>
 

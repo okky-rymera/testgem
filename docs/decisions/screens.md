@@ -92,3 +92,12 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 - The formatted text is not inside a button (a link or a heading in a button loses its role). It is a box: a click on it opens the field, except a click on a link and a drag that selects text. The pencil after it is a real button, "Edit the description", for the keyboard, and gets the focus back after a save or Esc.
 - "Saving…" and "Saved" of the description show at the right end of the first line, before the pencil (the pencil stays, so the focus can go back to it).
 - The field has a muted hint at its bottom left, "Markdown: **bold**, _italic_, `code`, [link](url), - list, # heading", and keeps the room for it at all times (the count shows at the bottom right from 1,800 characters, as before). So the field is 20 px higher than the text at rest; the text itself does not move.
+
+## Decisions made in the large test data view build, 2026-12-15 (the owner has not reviewed these)
+
+- The usual pattern (GitHub "Expand" on a file view, Airtable and Notion "expand"): an icon button with a label in the header of the part, and a popup of nearly the whole screen with the same live content. Esc, ×, "Done" and a click outside close it.
+- "Expand" (`ExpandButton` in `case-editor/Data.tsx`, label "Expand the test data") shows only when the case has a parameter, also for a viewer and for a case that uses a data set: reading a wide table is the point.
+- The popup is 95vw × 90vh. One `DataEditor` is on the screen at a time: in the page, or in the popup (the page shows "The test data is open in a large view."). So the inner dialogs and the "Create parameter" request open once, and the labels of the cells are not there twice.
+- The popup edits the case draft, with the same props as the page. A close keeps the edits; the case saves as usual. No save in the popup. Its description says "Read only." for a viewer, and that the changes stay in the case when the case has changes.
+- The table scrolls both ways in its box. In the page the box is at most 70vh high; in the popup it takes up to the free height (at least 160 px). The header row and the "#" column are sticky; the line below the header is an inset shadow, because the border of a row does not move with a sticky cell. The drop line of a row move is in the last cell, because a sticky cell would hold it.
+- "Edit data set" is already a dialog: its "Expand" grows that dialog to 95vw × 90vh ("Shrink" makes it small again), in place of a second popup on top of it.
