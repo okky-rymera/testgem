@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
@@ -30,6 +30,7 @@ import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
 import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
 import { MentionProvider } from '@/components/Mentions'
 import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
+import { SectionHead } from '@/components/SectionHead'
 import { TagInput } from '@/components/TagInput'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -303,6 +304,10 @@ function Editor(props: {
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : Number(search.get('folder')) || null)
   const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
   const [addParam, setAddParam] = useState<string | null>(null)
+  // The header links of the preconditions open a new line, or the picker, through the list.
+  const preListRef = useRef<{ addNew: () => void; addShared: () => void }>(null)
+  const addPreRef = useRef<HTMLButtonElement>(null)
+  const addSharedPreRef = useRef<HTMLButtonElement>(null)
   // The setup steps that show in the popup: an own precondition, or one of a folder.
   const [setupOf, setSetupOf] = useState<{
     own: boolean
@@ -636,9 +641,13 @@ function Editor(props: {
             {saved && <TabsTrigger value="history">History · {saved.versions}</TabsTrigger>}
           </TabsList>
 
-          <TabsContent value="steps" className="flex flex-col gap-7 pt-4">
+          <TabsContent value="steps" className="flex flex-col gap-10 pt-4">
             <MentionProvider options={mentionList} project={projectOptions(outerDefs.data)} ready={outerDefs.data !== undefined}>
-              <Block title="Definitions" hint="Objects that a step can mention as [[name]].">
+              <Block
+                title="Definitions"
+                hint="Objects that a step can mention as [[name]]."
+                actions={!readOnly && <AddLink onClick={() => setDefOpen({ index: -1 })}>Add a definition</AddLink>}
+              >
                 <div className="flex flex-col">
                   {draft.definitions.length > 0 && (
                     <DefinitionLines
@@ -652,8 +661,7 @@ function Editor(props: {
                       }
                     />
                   )}
-                  {!readOnly && <AddLink onClick={() => setDefOpen({ index: -1 })}>Add a definition</AddLink>}
-                  {readOnly && draft.definitions.length === 0 && <p className="text-[13px] text-muted-foreground">No definitions.</p>}
+                  {draft.definitions.length === 0 && <p className="text-[13px] text-muted-foreground">No definitions.</p>}
                   {!readOnly && unknownMentions.length > 0 && (
                     <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
                       The case mentions {unknownMentions.length === 1 ? 'a name' : 'names'} with no definition:
@@ -697,9 +705,34 @@ function Editor(props: {
                 {defView && <DefinitionViewDialog projectKey={key} def={defView} onClose={() => setDefView(null)} />}
               </Block>
 
-              <Block title="Preconditions" hint="What must be true before step 1.">
-                <div className="flex flex-col">
+              <Block
+                title="Preconditions"
+                hint="What must be true before step 1."
+                actions={
+                  !readOnly && (
+                    <>
+                      <AddLink ref={addPreRef} onClick={() => preListRef.current?.addNew()}>
+                        Add a precondition
+                      </AddLink>
+                      <AddLink ref={addSharedPreRef} onClick={() => preListRef.current?.addShared()}>
+                        Add a shared step
+                      </AddLink>
+                    </>
+                  )
+                }
+              >
+                <div className="flex flex-col gap-1">
+                  {/* The preconditions of the folders come first, the top folder first: they are true before the ones of the case. */}
+                  <FolderPreconditionList
+                    projectKey={key}
+                    items={fromFolders}
+                    onSteps={(index) => setSetupOf({ own: false, index })}
+                    mentionsFor={(id) => folderMentionOptions(outerDefs.data, folders.data, id)}
+                  />
                   <PreconditionList
+                    ref={preListRef}
+                    focusAdd={(kind) => (kind === 'new' ? addPreRef : addSharedPreRef).current?.focus()}
+                    empty={fromFolders.length === 0 && <p className="text-[13px] text-muted-foreground">No preconditions.</p>}
                     projectKey={key}
                     items={draft.preconditions}
                     canEdit={!readOnly}
@@ -711,7 +744,7 @@ function Editor(props: {
                         preconditions: [...d.preconditions, sharedPrecondOf(x)],
                       }))
                     }
-                    onCommit={(i, text) =>
+                    onCommit={(i, text) => {
                       setDraft((d) => ({
                         ...d,
                         preconditions:
@@ -719,7 +752,7 @@ function Editor(props: {
                             ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
                             : [...d.preconditions, { text, steps: [], shared_step: false }],
                       }))
-                    }
+                    }}
                     onDelete={(i) =>
                       setDraft((d) => ({
                         ...d,
@@ -733,13 +766,6 @@ function Editor(props: {
                       }))
                     }
                     onSteps={(index) => setSetupOf({ own: true, index })}
-                  />
-                  <FolderPreconditionList
-                    projectKey={key}
-                    items={fromFolders}
-                    hasOwn={draft.preconditions.length > 0}
-                    onSteps={(index) => setSetupOf({ own: false, index })}
-                    mentionsFor={(id) => folderMentionOptions(outerDefs.data, folders.data, id)}
                   />
                 </div>
                 {setupOf?.own && draft.preconditions[setupOf.index] && (
@@ -906,13 +932,11 @@ function Meta({ label, id, error, children }: { label: string; id: string; error
   )
 }
 
-function Block({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Block({ title, hint, actions, children }: { title: string; hint?: string; actions?: ReactNode; children: React.ReactNode }) {
+  const id = useId()
   return (
-    <section className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-baseline gap-x-2.5">
-        <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</h2>
-        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
-      </div>
+    <section aria-labelledby={id} className="flex flex-col gap-2.5">
+      <SectionHead id={id} title={title} hint={hint} actions={actions || undefined} />
       {children}
     </section>
   )

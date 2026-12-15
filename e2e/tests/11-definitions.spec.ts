@@ -229,7 +229,7 @@ test('Definitions is above Preconditions, a precondition shows the card of a men
   await page.mouse.move(0, 0)
 
   // A precondition of a folder above finds the definition of that folder, not the one of the folder of the case.
-  await page.getByRole('button', { name: '1 more from the folder Top' }).click()
+  await page.getByRole('button', { name: '1 from the folder Top' }).click()
   await page.getByRole('list', { name: 'Preconditions from the folders' }).getByText('Product', { exact: true }).hover()
   await expect(page.getByRole('dialog', { name: 'Definition Product' })).toContainText('The product of Top.')
 

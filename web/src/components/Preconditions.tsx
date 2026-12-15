@@ -159,8 +159,8 @@ function SharedPrecondLine(props: { projectKey: string; p: Precondition; row: st
   )
 }
 
-/** One hover background holds the whole line: the text, the pencil, the setup steps and the icons. */
-const editRow = 'group/item -ml-[9px] w-fit max-w-[calc(100%+9px)] gap-1 rounded-lg pr-0.5 focus-within:bg-accent/60 hover:bg-accent/60'
+/** One hover background holds the whole line, across the full width: the text, the pencil, the setup steps, and the icons at the right edge. */
+const editRow = 'group/item -ml-[9px] w-[calc(100%+9px)] gap-1 rounded-lg pr-0.5 focus-within:bg-accent/60 hover:bg-accent/60'
 
 /** A line that is open: its place (the length of the list for a new one), its text, and if its last save failed. */
 type Open = { index: number; draft: string; error: string }
@@ -180,9 +180,11 @@ type Pending = { id: number; text: string; shared: boolean }
  * own). Then the line shows "Saving…" and "Saved", and a failed save opens the
  * field again with the text and the message.
  *
- * "Add a shared step" opens the shared step picker, and onAddShared adds the
- * picked shared step as a new precondition. A failed save shows its message
- * below the links.
+ * The parent shows the links "Add a precondition" and "Add a shared step",
+ * and calls ref.addNew() or ref.addShared(). The picker of a shared step gives
+ * it to onAddShared as a new precondition. A failed save shows its message
+ * below the list. After a keyboard end on a line that is gone, focusAdd puts
+ * the focus on a link of the parent.
  *
  * With more than one line, each line has a handle: a drag or its menu puts the
  * line at a new place (onMove). When onMove gives a promise (a folder), the new
@@ -199,11 +201,13 @@ export function PreconditionList(props: {
   onAddShared: (x: SharedPick) => void | Promise<number>
   /** The name of the list for a screen reader. */
   label: string
-  /** No "Add" links: the parent shows them in another place, and calls ref.addNew() or ref.addShared(). */
-  hideAdd?: boolean
   ref?: Ref<{ addNew: () => void; addShared: () => void }>
-  /** A new line closed with no saved text, or its text was saved. focusAdd: the person used the keyboard and nothing was saved. */
-  onNewClosed?: (focusAdd: boolean) => void
+  /** Put the focus on the link "Add a precondition" (new) or "Add a shared step" (shared) of the parent. */
+  focusAdd?: (kind: 'new' | 'shared') => void
+  /** A new line closed with no saved text, or its text was saved. */
+  onNewClosed?: () => void
+  /** What shows when the list has no line, none that saves, and no new line open. */
+  empty?: ReactNode
   onCommit: (index: number, text: string) => void | Promise<unknown>
   onDelete: (index: number) => void | Promise<unknown>
   onSteps: (index: number) => void
@@ -219,8 +223,6 @@ export function PreconditionList(props: {
   // A line that ends by Enter or Esc must not end again when it loses the focus.
   const closing = useRef(false)
   const timer = useRef<number | undefined>(undefined)
-  const addRef = useRef<HTMLButtonElement>(null)
-  const addSharedRef = useRef<HTMLButtonElement>(null)
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([])
   useEffect(() => () => window.clearTimeout(timer.current), [])
   // The picker of "Add a shared step", and the message of a failed add.
@@ -271,9 +273,9 @@ export function PreconditionList(props: {
       window.clearTimeout(timer.current)
       setSaving({ index, saved: true })
       timer.current = window.setTimeout(() => setSaving(null), 2000)
-      // The links of the folder heading go away with the first precondition: the focus goes to the link below the list.
+      // The links of the folder heading go away with the first precondition: the focus goes to the link of the title.
       requestAnimationFrame(() => {
-        if (!document.activeElement || document.activeElement === document.body) addSharedRef.current?.focus()
+        if (!document.activeElement || document.activeElement === document.body) props.focusAdd?.('shared')
       })
     } catch (err) {
       setAddError(`The shared step was not added. ${errorText(err)}`)
@@ -281,12 +283,12 @@ export function PreconditionList(props: {
       settle()
     }
   }
-  // After a keyboard end, the focus goes back to the line, or to "Add" for a line that is gone.
+  // After a keyboard end, the focus goes back to the line, or to "Add a precondition" for a line that is gone.
   const back = (index: number) =>
     requestAnimationFrame(() => {
       const el = lineRefs.current[index]
       if (el && el.isConnected) el.focus()
-      else addRef.current?.focus()
+      else props.focusAdd?.('new')
     })
 
   async function finish(keyboard: boolean) {
@@ -299,7 +301,7 @@ export function PreconditionList(props: {
     if (keyboard) back(cur.index)
     if (!isNew && text === items[cur.index].text) return
     if (isNew && text === '') {
-      props.onNewClosed?.(keyboard)
+      props.onNewClosed?.()
       return
     }
     const done = text === '' ? props.onDelete(cur.index) : props.onCommit(cur.index, text)
@@ -316,7 +318,7 @@ export function PreconditionList(props: {
         return
       }
       if (isNew) {
-        props.onNewClosed?.(false)
+        props.onNewClosed?.()
         // The new line is on the page now: the focus goes to it.
         if (keyboard) back(cur.index)
       }
@@ -339,7 +341,7 @@ export function PreconditionList(props: {
       const index = open?.index ?? 0
       setOpen(null)
       back(index)
-      if (index >= items.length) props.onNewClosed?.(true)
+      if (index >= items.length) props.onNewClosed?.()
     } else if (e.key === 'Enter') {
       // A precondition is one line: Shift+Enter makes no new line either.
       e.preventDefault()
@@ -436,8 +438,9 @@ export function PreconditionList(props: {
 
   return (
     <div className="flex flex-col">
+      {items.length === 0 && pending.length === 0 && !(open && open.index >= items.length) && props.empty}
       {items.length > 0 && (
-        <ul aria-label={props.label} className="flex max-w-[760px] flex-col gap-0.5">
+        <ul aria-label={props.label} className="flex flex-col gap-0.5">
           {items.map((p, i) => (
             <li
               key={lineKeys[i]}
@@ -448,8 +451,14 @@ export function PreconditionList(props: {
                 p.shared_step && open?.index !== i
                   ? // The line has the hover background, and its lines are below it.
                     'flex-col'
-                  : cn('items-start', open?.index === i ? '' : canEdit ? editRow : 'gap-1.5'),
+                  : cn('items-start', open?.index === i ? '' : canEdit ? cn(editRow, 'cursor-text') : 'gap-1.5'),
               )}
+              // A click on the empty part of the row, between the text and the icons, opens the line too. The keyboard has the text button.
+              onClick={
+                canEdit && !p.shared_step && open?.index !== i
+                  ? (e) => e.target === e.currentTarget && !selecting(e.currentTarget) && start(i, p.text)
+                  : undefined
+              }
             >
               {p.shared_step && open?.index !== i ? (
                 <SharedPrecondLine
@@ -460,7 +469,7 @@ export function PreconditionList(props: {
                   before={grip(i, p)}
                   after={
                     canEdit && (
-                      <span className={cn('mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
+                      <span className={cn('mt-0.5 ml-auto flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
                         <ToolButton label={`Delete the precondition “${p.text}”`} title="Delete" busy={isDeleting(p)} onClick={() => del(i)}>
                           <Trash2 />
                         </ToolButton>
@@ -497,7 +506,7 @@ export function PreconditionList(props: {
                     />
                   </button>
                   {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
-                  <span className={cn('mt-0.5 flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
+                  <span className={cn('mt-0.5 ml-auto flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
                     {p.steps.length === 0 && (
                       <ToolButton label={`Add setup steps to “${p.text}”`} title="Add setup steps: how a tester makes this true" onClick={() => props.onSteps(i)}>
                         <ListPlus />
@@ -527,7 +536,7 @@ export function PreconditionList(props: {
       <MoveStatus text={reorder.liveText} />
       {/* New lines that save. They are not in the list yet: their place comes with the save. */}
       {pending.length > 0 && (
-        <div className="flex max-w-[760px] flex-col gap-0.5">
+        <div className="flex flex-col gap-0.5">
           {pending.map((x) => (
             <div key={x.id} className={cn(lineBox, 'text-muted-foreground')}>
               <span className={dot} aria-hidden />
@@ -540,23 +549,9 @@ export function PreconditionList(props: {
           ))}
         </div>
       )}
-      {canEdit &&
-        (open && open.index >= items.length ? (
-          <div className="max-w-[760px]">{field(open)}</div>
-        ) : (
-          !props.hideAdd && (
-            <div className="flex flex-wrap gap-x-5">
-              <AddLink ref={addRef} onClick={() => start(items.length, '')}>
-                Add a precondition
-              </AddLink>
-              <AddLink ref={addSharedRef} onClick={pickShared}>
-                Add a shared step
-              </AddLink>
-            </div>
-          )
-        ))}
+      {canEdit && open && open.index >= items.length && <div>{field(open)}</div>}
       {addError && (
-        <p role="alert" className="flex max-w-[760px] items-start gap-1.5 text-[13px] leading-normal text-red">
+        <p role="alert" className="flex items-start gap-1.5 text-[13px] leading-normal text-red">
           <CircleAlert className="mt-[3px] size-3.5 shrink-0" aria-hidden />
           {addError}
         </p>
@@ -579,15 +574,14 @@ export function PreconditionList(props: {
 }
 
 /**
- * The preconditions that come from the folders, in one closed line: "2 more
- * from the folders Checkout and Payment". Open, each line ends with the name
- * of its folder in gray text, a link to the folder where it changes.
+ * The preconditions that come from the folders, in one closed line above the
+ * own preconditions: "2 from the folders Checkout and Payment", the top folder
+ * first. Open, each line ends with the name of its folder in gray text at the
+ * right edge, a link to the folder where it changes. The lines are read-only.
  */
 export function FolderPreconditionList(props: {
   projectKey: string
   items: FolderPrecondition[]
-  /** The case or the folder has its own preconditions: the line says "N more". */
-  hasOwn: boolean
   onSteps: (index: number) => void
   /** The definitions that a text of the folder can mention: a mention in a line finds them, not the ones of the case. */
   mentionsFor: (folderId: number) => MentionOption[] | null
@@ -596,7 +590,7 @@ export function FolderPreconditionList(props: {
   const { items } = props
   if (items.length === 0) return null
   const folders = [...new Set(items.map((p) => p.folder_name))]
-  const label = `${items.length}${props.hasOwn ? ' more' : ''} from the ${folders.length === 1 ? 'folder' : 'folders'} ${names(folders)}`
+  const label = `${items.length} from the ${folders.length === 1 ? 'folder' : 'folders'} ${names(folders)}`
   return (
     <div className="flex flex-col">
       <button
@@ -609,7 +603,7 @@ export function FolderPreconditionList(props: {
         {label}
       </button>
       {open && (
-        <ul aria-label="Preconditions from the folders" className="flex max-w-[760px] flex-col gap-0.5">
+        <ul aria-label="Preconditions from the folders" className="flex flex-col gap-0.5">
           {items.map((p, i) => (
             <li key={i} className={cn('flex min-w-0', p.shared_step ? 'flex-col' : 'items-start gap-1.5')}>
               {p.shared_step ? (
@@ -642,13 +636,13 @@ export function FolderPreconditionList(props: {
   )
 }
 
-/** The folder of a precondition of a folder: gray text at the end of the line, a link to the folder where it changes. */
+/** The folder of a precondition of a folder: gray text at the right edge of the line, a link to the folder where it changes. */
 function FolderLink(props: { projectKey: string; p: FolderPrecondition }) {
   return (
     <Link
       to={`/p/${props.projectKey}/cases?folder=${props.p.folder_id}`}
       title={`Open the folder ${props.p.folder_name}. Change it there.`}
-      className="mt-[5px] shrink-0 text-xs leading-[21px] whitespace-nowrap text-muted-foreground underline-offset-3 hover:text-foreground hover:underline"
+      className="mt-[5px] ml-auto shrink-0 pl-2 text-xs leading-[21px] whitespace-nowrap text-muted-foreground underline-offset-3 hover:text-foreground hover:underline"
     >
       {props.p.folder_name}
     </Link>

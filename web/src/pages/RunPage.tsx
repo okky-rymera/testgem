@@ -705,8 +705,9 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
 }
 
 /**
- * The preconditions of a run item: the own ones of the case first, then the
- * ones of its folders, each with the folder name in gray text. The tester
+ * The preconditions of a run item: the ones of its folders first (the top
+ * folder first), each with the folder name in gray text, then the own ones of
+ * the case. A run made before 2026-12-15 has the own ones first. The tester
  * marks each one "met" or "not met" for the data row. Setup steps open below
  * a line, with no marks. A precondition that is not met offers "Mark … blocked":
  * testgem does not set the result by itself.
