@@ -215,6 +215,7 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/cases/similar", s.similarCases)
 				r.With(write).Post("/cases", s.createCase)
 				r.With(write).Post("/cases/bulk", s.bulkCases)
+				r.Post("/cases/preview", s.previewCase)
 				r.Get("/cases/{number}", s.getCase)
 				r.With(write).Put("/cases/{number}", s.saveCase)
 				r.With(write).Patch("/cases/{number}", s.moveCase)

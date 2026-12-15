@@ -46,7 +46,7 @@ Mentions:
 Runs:
 
 - When a run adds a case, it reads the links of the case version, its shared steps, the folders of its preconditions and its data set. Each mention gets the name of the run ("Simple product – CHK-F12"), and the definitions go into the copy of the case (`definitions` of the run item). A later change to a definition does not change an open run.
-- The run page shows a mention as a button. A click opens the definition; the pointer on it for 0.3 s opens it too, and it closes when the pointer leaves. Esc closes it. The part "Definitions" above the steps lists each definition of the row, with a short text in full and a long text behind "Show details".
+- The run page shows a mention as a button. A click opens the definition; the pointer on it for 0.3 s opens it too, and it closes when the pointer leaves. Esc closes it. The part "Definitions" above the preconditions and the steps lists each definition of the row (above the preconditions since 2026-12-15, `run-preview.md`), with a short text in full and a long text behind "Show details".
 - A mention that the run cannot find shows in amber.
 
 Rights:

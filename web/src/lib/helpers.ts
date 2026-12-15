@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 
-import type { Folder, KeyCheck, Param, Precondition, RunCounts, SharedPick, Step } from '@/api/types'
+import type { Folder, KeyCheck, Param, Precondition, RunCounts, RunItem, RunResult, SharedPick, Step } from '@/api/types'
 import { placeholderPattern } from '@/lib/textParts'
 
 export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string }
@@ -263,6 +263,20 @@ export function mentionsIn(text: string): string[] {
 
 /** The text with each mention as its name only: for an aria-label, a title or a message. */
 export const withoutBrackets = (text: string) => text.replace(mentionPattern, '$1')
+
+/** The text with the values of one data row in place of the {names}. */
+export const withValues = (text: string, values: Record<string, string>) => text.replace(/\{([a-z][a-z0-9_]*)\}/g, (all, key: string) => values[key] || all)
+
+/** The text with the values of one data row in place of the {names}, as plain text: a mention is its name. */
+export const plain = (text: string, values: Record<string, string>) => withoutBrackets(withValues(text, values))
+
+/** The values of a data row of a run item in one line, with no secret value. */
+export function rowSummary(item: Pick<RunItem, 'params'>, r: Pick<RunResult, 'values'>) {
+  return item.params
+    .filter((p) => p.type !== 'secret' && r.values[p.key])
+    .map((p) => withoutBrackets(r.values[p.key]))
+    .join(' · ')
+}
 
 /**
  * The definition that a mention finds, and the keys of its path into the JSON of the definition: "Order.items.0.price"

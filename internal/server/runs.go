@@ -513,6 +513,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		return
 	}
 	index := map[int64]int{}
+	secretDefaults := map[int64][]string{}
 	out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.RunItem, error) {
 		var it api.RunItem
 		var assignee *int64
@@ -527,11 +528,7 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		if it.Defaults == nil {
 			it.Defaults = map[string]string{}
 		}
-		if hideSecrets(r.Context(), currentUser(r).Role) {
-			for _, k := range content.SecretDefaults {
-				it.Defaults[k] = secretMask
-			}
-		}
+		secretDefaults[it.ID] = content.SecretDefaults
 		it.Results = []api.RunResult{}
 		return it, err
 	})
@@ -578,7 +575,6 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		fail(w, r, err)
 		return
 	}
-	viewer := hideSecrets(r.Context(), currentUser(r).Role)
 	var itemID int64
 	var res api.RunResult
 	var by *int64
@@ -590,13 +586,6 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		if x.Attachments = files[x.ID]; x.Attachments == nil {
 			x.Attachments = []api.Attachment{}
 		}
-		if viewer {
-			for _, prm := range it.Params {
-				if prm.Type == api.ParamSecret && x.Values[prm.Key] != "" {
-					x.Values[prm.Key] = secretMask
-				}
-			}
-		}
 		it.Results = append(it.Results, x)
 		// The scan targets are used again for the next row.
 		res.Values, res.StepMarks, res.PreMarks, res.Tests = nil, nil, nil, nil
@@ -606,7 +595,29 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		fail(w, r, err)
 		return
 	}
+	if hideSecrets(r.Context(), currentUser(r).Role) {
+		for i := range out.Items {
+			maskItemSecrets(&out.Items[i], secretDefaults[out.Items[i].ID])
+		}
+	}
 	writeJSON(w, status, out)
+}
+
+// maskItemSecrets hides the secret values of a run item: the values of the
+// secret parameters in its rows, and the secret defaults of its shared steps.
+func maskItemSecrets(it *api.RunItem, secretDefaults []string) {
+	for _, k := range secretDefaults {
+		if _, ok := it.Defaults[k]; ok {
+			it.Defaults[k] = secretMask
+		}
+	}
+	for _, x := range it.Results {
+		for _, prm := range it.Params {
+			if prm.Type == api.ParamSecret && x.Values[prm.Key] != "" {
+				x.Values[prm.Key] = secretMask
+			}
+		}
+	}
 }
 
 var resultStatuses = []string{"untested", "passed", "failed", "blocked", "skipped"}
@@ -810,18 +821,40 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 	if err != nil {
 		return 0, nil, err
 	}
+	var folderID *int64
+	if err := tx.QueryRow(ctx, `select folder_id from test_cases where id = $1`, caseID).Scan(&folderID); err != nil {
+		return 0, nil, err
+	}
+	snap, rows, err := runCopy(ctx, tx, projectID, folderID, versionID, nil, content, override)
+	if err != nil {
+		return 0, nil, err
+	}
+	var itemID int64
+	err = tx.QueryRow(ctx, `
+		insert into run_items (run_id, case_id, case_version_id, position, title, priority, automation, content, assignee_id, quarantined)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select quarantined_at is not null from test_cases where id = $2)) returning id`,
+		runID, caseID, versionID, pos, content.Title, content.Priority, automation, snap, assignee).Scan(&itemID)
+	return itemID, rows, err
+}
+
+// runCopy gives the copy of a case that a run item holds, and the data rows
+// that the case runs with. The case is in the folder folderID. The mentions of
+// the texts of the case take the stored links of the version versionID, or,
+// with a draft, the links that a save of the draft would make (the preview of
+// the case editor).
+func runCopy(ctx context.Context, q querier, projectID int64, folderID *int64, versionID int64, draft *draftLinks, content api.CaseContent, override *api.DataSet) (runContent, []api.DataRow, error) {
 	if override != nil {
 		content.Params, content.Rows = useDataSet(content.Params, content.Rows, *override)
 	}
-	if err := attachShared(ctx, tx, projectID, content.Steps); err != nil {
-		return 0, nil, err
+	if err := attachShared(ctx, q, projectID, content.Steps); err != nil {
+		return runContent{}, nil, err
 	}
-	if err := attachSharedPreconds(ctx, tx, projectID, content.Preconditions); err != nil {
-		return 0, nil, err
+	if err := attachSharedPreconds(ctx, q, projectID, content.Preconditions); err != nil {
+		return runContent{}, nil, err
 	}
-	folder, err := caseFolderPreconds(ctx, tx, projectID, caseID)
+	folder, err := loadFolderPreconds(ctx, q, projectID, folderID, true)
 	if err != nil {
-		return 0, nil, err
+		return runContent{}, nil, err
 	}
 	snap := runContent{Preconditions: []api.RunPrecondition{}, Params: content.Params, Steps: []api.RunStep{}}
 
@@ -829,11 +862,16 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 	// links of its owner: the case version, a folder, a shared step version or
 	// the data set of the rows.
 	var key string
-	if err := tx.QueryRow(ctx, `select key from projects where id = $1`, projectID).Scan(&key); err != nil {
-		return 0, nil, err
+	if err := q.QueryRow(ctx, `select key from projects where id = $1`, projectID).Scan(&key); err != nil {
+		return runContent{}, nil, err
 	}
 	sharedVersion := map[int]int64{}
-	owners := map[string][]int64{ownerCaseVersion: {versionID}}
+	owners := map[string][]int64{}
+	if draft == nil {
+		owners[ownerCaseVersion] = []int64{versionID}
+	} else {
+		versionID = 0 // the owner of the texts of the draft (addDraft)
+	}
 	addShared := func(steps []api.Step) error {
 		for _, st := range steps {
 			if st.Shared == nil {
@@ -843,7 +881,7 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 				continue
 			}
 			var svid int64
-			if err := tx.QueryRow(ctx, `select current_version_id from shared_steps where project_id = $1 and number = $2`,
+			if err := q.QueryRow(ctx, `select current_version_id from shared_steps where project_id = $1 and number = $2`,
 				projectID, st.Shared.Number).Scan(&svid); err != nil {
 				return err
 			}
@@ -853,17 +891,17 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		return nil
 	}
 	if err := addShared(content.Steps); err != nil {
-		return 0, nil, err
+		return runContent{}, nil, err
 	}
 	for _, p := range content.Preconditions {
 		if err := addShared(p.Steps); err != nil {
-			return 0, nil, err
+			return runContent{}, nil, err
 		}
 	}
 	for _, p := range folder {
 		owners[ownerFolder] = append(owners[ownerFolder], p.FolderID)
 		if err := addShared(p.Steps); err != nil {
-			return 0, nil, err
+			return runContent{}, nil, err
 		}
 	}
 	// The rows come from the case version, from the data set of the case, or
@@ -881,9 +919,14 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		}
 	}
 	rowSources = append(rowSources, rowSource{ownerCaseVersion, versionID})
-	rd, err := newRunDefs(ctx, tx, key, owners)
+	rd, err := newRunDefs(ctx, q, key, owners)
 	if err != nil {
-		return 0, nil, err
+		return runContent{}, nil, err
+	}
+	if draft != nil {
+		if err := rd.addDraft(ctx, q, draft, &content); err != nil {
+			return runContent{}, nil, err
+		}
 	}
 
 	// writeOut gives the steps with the lines of each shared step, and keeps
@@ -944,12 +987,7 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 		}
 	}
 	snap.Definitions = rd.list()
-	var itemID int64
-	err = tx.QueryRow(ctx, `
-		insert into run_items (run_id, case_id, case_version_id, position, title, priority, automation, content, assignee_id, quarantined)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select quarantined_at is not null from test_cases where id = $2)) returning id`,
-		runID, caseID, versionID, pos, content.Title, content.Priority, automation, snap, assignee).Scan(&itemID)
-	return itemID, content.Rows, err
+	return snap, content.Rows, nil
 }
 
 func overrideID(d *api.DataSet) *int64 {
