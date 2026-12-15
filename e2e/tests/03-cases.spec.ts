@@ -531,9 +531,10 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
 test('the folder heading saves each field on its own, a click does not move the page, and a failed save opens the field again', async ({ page }) => {
   await api.project('Folder Heading', 'FHD')
   const folder = await api.call<T.Folder>('POST', '/projects/FHD/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })
-  // With a precondition, "Add a description" is alone in its row. (With none, "Add a precondition"
-  // shares the row and goes to the next line when the field opens: see the test of folder preconditions.)
+  // With a precondition and a definition, "Add a description" is alone in its row. (With none, "Add a definition" and
+  // "Add a precondition" share the row and go to the next line when the field opens: see the test of folder preconditions.)
   await api.call('PATCH', `/projects/FHD/folders/${folder.id}`, { preconditions: [{ text: 'The shop is open.', steps: [] }], preconditions_rev: 0 })
+  await api.call('POST', '/projects/FHD/definitions', { name: 'Shop', text: 'The test shop.', folder_id: folder.id })
   await page.goto(`/p/FHD/cases?folder=${folder.id}`)
   const heading = page.getByRole('heading', { level: 1 })
   // The block above the search row. Its h1 is gone while the name field is open.

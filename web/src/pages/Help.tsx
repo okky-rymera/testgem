@@ -320,17 +320,17 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             </p>
             <ul>
               <li>
-                A definition belongs to the project (the page Definitions), to a folder of cases (below the preconditions of the folder), or to one case (the part
-                Definitions of the case, below its preconditions).
+                A definition belongs to the project (the page Definitions), to a folder of cases (above the preconditions of the folder), or to one case (the part
+                Definitions of the case, above its preconditions). A case or a folder lists only its own definitions there.
               </li>
               <li>
                 Type <Code>[[</Code> in a step, a precondition or a data value: a list shows the definitions that the text can use. The arrow keys move, and Enter or Tab puts
                 in the name. Esc closes the list.
               </li>
               <li>
-                A step field that is not in use shows each mention in colour: blue for a definition that the case can use, amber for a name with no definition. The text
-                stays the same, with its brackets. Rest the pointer on a name to read its definition. A click on a name puts the cursor in it and opens the list: pick
-                another definition to put it in place of the mention.
+                A step, a data value or a precondition that is not in use shows each mention as a tag with a book and the name: blue for a definition that the text can
+                use, amber for a name with no definition. Rest the pointer on a tag to read its definition. When you type, the field shows the name with its brackets. A
+                click on a tag in a step or a data value puts the cursor in the name and opens the list: pick another definition to put it in place of the mention.
               </li>
               <li>
                 Details that are JSON (an object or a list) show as a tree: the keys of the top level, and a toggle for each object and list inside. "Open all" opens all of

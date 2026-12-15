@@ -598,7 +598,7 @@ function EditDataSetForm(props: { projectKey: string; start: DataSet; onSaved: (
   // A data set is for many cases: its rows mention the definitions of the project only.
   const defs = useDefinitions(props.projectKey)
   return (
-    <MentionProvider options={mentionOptions([], defs.data)}>
+    <MentionProvider options={mentionOptions([], defs.data)} ready={defs.data !== undefined}>
       <Dialog open onOpenChange={(open) => !open && props.onClose()}>
         <DialogContent className="sm:max-w-3xl">
           <DialogHeader>

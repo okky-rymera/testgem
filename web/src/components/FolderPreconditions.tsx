@@ -3,9 +3,11 @@ import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import { useSaveFolderPreconditions } from '@/api/hooks'
-import type { Folder, FolderPrecondition, Precondition } from '@/api/types'
+import type { DefinitionEntry, Folder, FolderPrecondition, Precondition } from '@/api/types'
+import { MentionProvider } from '@/components/Mentions'
 import { FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
 import { sharedPrecondOf, showError } from '@/lib/helpers'
+import { folderMentionOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 
 /**
@@ -23,6 +25,8 @@ export function FolderPreconditions(props: {
   projectKey: string
   folder: Folder
   folders: Folder[]
+  /** The definitions that the folder can mention: its own, the ones of the folders above it, then the project. */
+  defs: DefinitionEntry[] | undefined
   canEdit: boolean
   adding: boolean
   onAddingEnd: (focusAdd: boolean) => void
@@ -31,7 +35,10 @@ export function FolderPreconditions(props: {
   const { folder, canEdit } = props
   const save = useSaveFolderPreconditions(props.projectKey, folder.id)
   // The setup steps in the popup: an own precondition, or one of a folder above.
-  const [setupOf, setSetupOf] = useState<{ own: boolean; index: number } | null>(null)
+  const [setupOf, setSetupOf] = useState<{
+    own: boolean
+    index: number
+  } | null>(null)
   // The shared steps that are being added: the section shows with their lines while they save.
   const [addingShared, setAddingShared] = useState(0)
 
@@ -72,8 +79,9 @@ export function FolderPreconditions(props: {
   }
 
   return (
-    <div className={cn('flex flex-col', section ? 'mt-3' : 'mt-0.5')}>
-      {section && <h2 className="mb-0.5 text-sm leading-normal font-semibold text-foreground">Preconditions</h2>}
+    // The title shows also above the line of the folders above: below the definitions, the line needs its part.
+    <div className={cn('flex flex-col', section || above.length > 0 ? 'mt-3' : 'mt-0.5')}>
+      {(section || above.length > 0) && <h2 className="mb-0.5 text-sm leading-normal font-semibold text-foreground">Preconditions</h2>}
       <PreconditionList
         projectKey={props.projectKey}
         items={own}
@@ -105,7 +113,13 @@ export function FolderPreconditions(props: {
         onDelete={remove}
         onSteps={(index) => setSetupOf({ own: true, index })}
       />
-      <FolderPreconditionList projectKey={props.projectKey} items={above} hasOwn={own.length > 0} onSteps={(index) => setSetupOf({ own: false, index })} />
+      <FolderPreconditionList
+        projectKey={props.projectKey}
+        items={above}
+        hasOwn={own.length > 0}
+        onSteps={(index) => setSetupOf({ own: false, index })}
+        mentionsFor={(id) => folderMentionOptions(props.defs, props.folders, id)}
+      />
       {setupOf?.own && own[setupOf.index] && (
         <SetupStepsDialog
           projectKey={props.projectKey}
@@ -125,14 +139,20 @@ export function FolderPreconditions(props: {
         />
       )}
       {setupOf && !setupOf.own && above[setupOf.index] && (
-        <SetupStepsDialog
-          projectKey={props.projectKey}
-          text={above[setupOf.index].text}
-          steps={above[setupOf.index].steps}
-          mode="read"
-          folder={{ id: above[setupOf.index].folder_id, name: above[setupOf.index].folder_name }}
-          onClose={() => setSetupOf(null)}
-        />
+        // A precondition of a folder above mentions the definitions of that folder, not the ones of this folder.
+        <MentionProvider options={folderMentionOptions(props.defs, props.folders, above[setupOf.index].folder_id)}>
+          <SetupStepsDialog
+            projectKey={props.projectKey}
+            text={above[setupOf.index].text}
+            steps={above[setupOf.index].steps}
+            mode="read"
+            folder={{
+              id: above[setupOf.index].folder_id,
+              name: above[setupOf.index].folder_name,
+            }}
+            onClose={() => setSetupOf(null)}
+          />
+        </MentionProvider>
       )}
     </div>
   )

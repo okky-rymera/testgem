@@ -1,4 +1,4 @@
-import { BookText, ChevronRight, TriangleAlert } from 'lucide-react'
+import { BookText, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
@@ -11,7 +11,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { defKey, definitionJson, folderId, jsonPart, looksLikeJson } from '@/lib/helpers'
-import { defFrom } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 
 /** The limits of the server: a name of 120 characters, a text of 10,000. */
@@ -19,7 +18,7 @@ const maxName = 120
 const maxText = 10000
 
 /** A definition as the lists show it. */
-export type DefRow = { name: string; text: string; from?: string }
+export type DefRow = { name: string; text: string }
 
 /** The problem with a name before it goes to the server, or "". */
 function nameProblem(name: string) {
@@ -61,7 +60,11 @@ export function DefinitionDialog(props: {
   ) : (
     'The tester sees this text when a step mentions the name. JSON shows as a tree.'
   )
-  const [errors, setErrors] = useState<{ name?: string; text?: string; form?: string }>({})
+  const [errors, setErrors] = useState<{
+    name?: string
+    text?: string
+    form?: string
+  }>({})
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null)
 
   async function run(kind: 'save' | 'delete', work: () => Promise<unknown> | void | false) {
@@ -252,8 +255,8 @@ export function FromTag({ children }: { children: ReactNode }) {
 }
 
 /**
- * The definitions of one place, one line each: the name only, with its place for one of another place. A click
- * opens the definition with its text (to change it, or to read it). A long name wraps.
+ * The definitions of one place, one line each: the name only. A click opens the definition with its text (to change it,
+ * or to read it). A long name wraps.
  */
 export function DefinitionLines(props: { items: DefRow[]; label: string; onOpen: (index: number) => void; openLabel: (name: string) => string }) {
   return (
@@ -267,58 +270,11 @@ export function DefinitionLines(props: { items: DefRow[]; label: string; onOpen:
             className="-ml-[9px] flex w-fit max-w-[calc(100%+9px)] min-w-0 items-start gap-2 rounded-lg border border-transparent px-2 py-1 text-left hover:bg-accent/60 focus-visible:border-ring focus-visible:bg-accent/60 focus-visible:outline-none"
           >
             <BookText className="mt-[3.5px] size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm leading-normal">
-              <span className="wrap-anywhere">{d.name}</span>
-              {d.from && <FromTag>{d.from}</FromTag>}
-            </span>
+            <span className="min-w-0 text-sm leading-normal wrap-anywhere">{d.name}</span>
           </button>
         </li>
       ))}
     </ul>
-  )
-}
-
-/** "the folders A and B and the project": where the inherited definitions come from. */
-function sources(items: DefinitionEntry[]) {
-  const folders = [...new Set(items.filter((d) => d.level === 'folder').map((d) => d.folder_name))]
-  const parts: string[] = []
-  if (folders.length > 0) parts.push(`the ${folders.length === 1 ? 'folder' : 'folders'} ${folders.join(', ')}`)
-  if (items.some((d) => d.level === 'project')) parts.push('the project')
-  return parts.join(' and ')
-}
-
-/**
- * The definitions that a case or a folder gets from the folders above it and from the project, in one closed line.
- * A definition with the name of an own one is not in the line: the own one takes its place.
- */
-export function InheritedDefinitions(props: { projectKey: string; items: DefinitionEntry[]; own: string[] }) {
-  const [open, setOpen] = useState(false)
-  const [viewing, setViewing] = useState<DefinitionEntry | null>(null)
-  const items: DefinitionEntry[] = []
-  for (const d of props.items) if (!props.own.some((n) => defKey(n) === defKey(d.name)) && !items.some((x) => defKey(x.name) === defKey(d.name))) items.push(d)
-  if (items.length === 0) return null
-  return (
-    <div className="flex flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="mt-0.5 -ml-1.5 flex min-h-7 w-fit items-start gap-1.5 rounded-md px-1.5 py-[3px] text-left text-[13px] leading-[21px] text-muted-foreground hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <ChevronRight className={cn('mt-[3.5px] size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-90')} aria-hidden />
-        {items.length}
-        {props.own.length > 0 ? ' more' : ''} from {sources(items)}
-      </button>
-      {open && (
-        <DefinitionLines
-          items={items.map((d) => ({ name: d.name, text: d.text, from: defFrom(d) }))}
-          label="Definitions from the folders and the project"
-          openLabel={(name) => `Open the definition ${name}`}
-          onOpen={(i) => setViewing(items[i])}
-        />
-      )}
-      {viewing && <DefinitionViewDialog projectKey={props.projectKey} def={viewing} onClose={() => setViewing(null)} />}
-    </div>
   )
 }
 

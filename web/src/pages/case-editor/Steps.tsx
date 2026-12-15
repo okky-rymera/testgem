@@ -1,18 +1,19 @@
 import { ArrowDown, ArrowUp, ChevronRight, Repeat2, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 import { useAIStatus, useStepSuggestionActions, useStepSuggestions } from '@/api/hooks'
 import type { SharedLine, SharedPick, Step } from '@/api/types'
-import { MentionTextarea } from '@/components/Mentions'
+import { MentionProvider, MentionTextarea, TextChips } from '@/components/Mentions'
 import { SharedPickerDialog } from '@/components/SharedPicker'
 import { OpenImageButton, StepImageDialog, StepImageTool, StepNote } from '@/components/StepImages'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { addAtEnd, emptyStep, sharedStepOf, stepImageURL, type ListChange } from '@/lib/helpers'
+import { MentionContext, MentionInfoContext } from '@/lib/mentions'
 import { type useStepImageEditing as UseEditing, useStepImageEditing, type Viewing } from '@/lib/stepImages'
 
 /** A text box that grows with its text. Inside a MentionProvider, "[[" offers the definitions. */
@@ -49,6 +50,9 @@ function SharedRow(props: {
   const title = step.shared?.title ?? 'Shared step'
   const lines = step.shared?.steps ?? []
   const count = `${lines.length} ${lines.length === 1 ? 'step' : 'steps'}`
+  // A shared step is for many cases: its lines mention the definitions of the project only.
+  const options = useContext(MentionContext)
+  const mentions = useContext(MentionInfoContext).project ?? options?.filter((o) => o.level === 'project') ?? null
   return (
     <div className="col-span-1 m-2 flex flex-col gap-1.5 rounded-lg border border-blue-line bg-blue-faint px-3 py-2 sm:col-span-2">
       <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
@@ -77,15 +81,22 @@ function SharedRow(props: {
       </div>
       {/* The list stays in the page while it is closed, so that the toggle always names a list that exists. */}
       {step.shared && (
-        <ol id={linesId} hidden={!open} className="flex list-decimal flex-col gap-1 pl-[42px] text-[13px] text-ink-soft">
-          {lines.map((line, j) => (
-            <li key={j}>
-              {line.action}
-              {line.expected && <span className="text-muted-foreground"> → {line.expected}</span>}
-              {props.lineImage(line, id, j)}
-            </li>
-          ))}
-        </ol>
+        <MentionProvider options={mentions}>
+          <ol id={linesId} hidden={!open} className="flex list-decimal flex-col gap-1 pl-[42px] text-[13px] text-ink-soft">
+            {lines.map((line, j) => (
+              <li key={j}>
+                <TextChips text={line.action} />
+                {line.expected && (
+                  <span className="text-muted-foreground">
+                    {' '}
+                    → <TextChips text={line.expected} />
+                  </span>
+                )}
+                {props.lineImage(line, id, j)}
+              </li>
+            ))}
+          </ol>
+        </MentionProvider>
       )}
     </div>
   )
@@ -104,7 +115,11 @@ export function StepsEditor(props: {
    * shared step, because a dialog does not open a second dialog. picking: the picker shows now. insert: the editor
    * puts its insert here, because only the editor knows which step has a screenshot that uploads.
    */
-  sharedView?: { picking: boolean; open: () => void; insert: RefObject<((x: SharedPick) => void) | null> }
+  sharedView?: {
+    picking: boolean
+    open: () => void
+    insert: RefObject<((x: SharedPick) => void) | null>
+  }
 }) {
   const { steps, onChange, readOnly } = props
   const [picking, setPicking] = useState(false)

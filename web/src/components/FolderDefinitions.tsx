@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import type { DefinitionEntry, Folder } from '@/api/types'
-import { DefinitionDialog, DefinitionLines, DefinitionViewDialog, InheritedDefinitions } from '@/components/Definitions'
+import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
 import { SkeletonLines } from '@/components/Loading'
 import { AddLink } from '@/components/Preconditions'
 import { useDefinitionActions } from '@/api/hooks'
@@ -12,9 +12,9 @@ import { cn } from '@/lib/utils'
 /**
  * The definitions of an open folder of cases, below its preconditions. Each case in the folder and in the folders
  * inside it can mention them. Each one saves at once, in a dialog. The definitions of the folders above and of the
- * project show in one closed line.
+ * project do not show here: the [[ list of a text offers them.
  *
- * With no own definition, "Add a definition" is in the folder heading: it sets adding.
+ * With no own definition, "Add a definition" is in the folder heading: it sets adding. With some, it is below them.
  */
 export function FolderDefinitions(props: {
   projectKey: string
@@ -25,22 +25,19 @@ export function FolderDefinitions(props: {
   error: unknown
   canEdit: boolean
   adding: boolean
-  /** With no own definition: show "Add a definition" here (it is not in the heading). */
-  showAdd: boolean
   onAddingEnd: () => void
 }) {
   const { folder, canEdit } = props
   const actions = useDefinitionActions(props.projectKey)
   const [open, setOpen] = useState<DefinitionEntry | 'new' | null>(null)
   const own = (props.defs ?? []).filter((d) => d.level === 'folder' && d.folder_id === folder.id)
-  const outer = (props.defs ?? []).filter((d) => !(d.level === 'folder' && d.folder_id === folder.id))
   const taken = (except: number) => (name: string) =>
     own.some((d) => d.id !== except && defKey(d.name) === defKey(name)) ? `The folder ${folder.name} has a definition with this name already.` : ''
 
   if (props.loading) return <SkeletonLines lines={1} label="Loading the definitions" className="mt-3 max-w-60" />
   if (props.error) return <p className="mt-3 text-[13px] text-red">{errorText(props.error)}</p>
-  const add = canEdit && (own.length > 0 || props.showAdd)
-  if (own.length === 0 && outer.length === 0 && !props.adding && !add) return null
+  const add = canEdit && own.length > 0
+  if (own.length === 0 && !props.adding && !add) return null
 
   return (
     <div className={cn('flex flex-col', own.length > 0 ? 'mt-3' : 'mt-0.5')}>
@@ -54,7 +51,6 @@ export function FolderDefinitions(props: {
         />
       )}
       {add && <AddLink onClick={() => setOpen('new')}>Add a definition</AddLink>}
-      <InheritedDefinitions projectKey={props.projectKey} items={outer} own={own.map((d) => d.name)} />
 
       {(props.adding || open === 'new') && (
         <DefinitionDialog

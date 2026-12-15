@@ -88,8 +88,28 @@ AI:
 Screens:
 
 - A page "Definitions" in the project menu, below "Shared steps": a list at the left with a search and a tag for the place, and the open definition at the right with its text, "Used in" and "History".
-- A folder of cases shows its ID above its name, its own definitions below its preconditions, and the definitions of the folders above and of the project in one closed line.
+- A folder of cases shows its ID above its name, and its own definitions below its preconditions. (Until 2026-12-15 it also showed the definitions of the folders above and of the project in one closed line. See the owner decision below.)
 - A case has the part "Definitions" below its preconditions, with the same parts. A mention with no definition gives an amber note with "Create definition".
 - Typing `[[` in a step, a precondition or a data value opens a list of the definitions that the text can use, with a tag for the place. It uses the pattern of a combobox (the focus stays in the field, `aria-activedescendant`).
 - The quick search and the search page find a folder by its ID (`CHK-F12` or `F12`).
 - The folders of shared steps show no ID: no text mentions them.
+
+## Owner decision of 2026-12-15
+
+- The part "Definitions" of a case and of a folder lists only its own definitions. The closed line with the definitions of the folders above and of the project is removed. Reason (owner): the `[[` list in a step, a precondition and a data value already offers them.
+- The part "Definitions" is above the part "Preconditions", in a case and in a folder of cases (owner). In the folder heading, "Add a definition" is before "Add a precondition".
+- A mention in a step, a data value, a precondition and a line of a shared step shows as a tag with a book and the name, with no brackets (owner). The pointer on a tag opens the card of its definition everywhere, also in a precondition (owner).
+
+## Build decisions of 2026-12-15 (the owner has not reviewed these)
+
+- A step field and a data value keep the brackets of a mention in the copy over the field, with no colour: the book is in the room of `[[`, and the name moves right (a CSS move that takes no room) into the room of `]]`. So the lines wrap at the same words at rest and while you type, and nothing moves when the field takes the focus. A browser test checks the size of the field.
+- A folder heading has "Add a definition" while the folder has no own definition, also when the folder has preconditions. Before, it was below the preconditions. Now nothing moves when the first precondition opens.
+- A folder with only preconditions of the folders above shows the title "Preconditions" above their closed line: below the part Definitions, the line needs its title.
+- A mention in a precondition of a folder above (in a case, in a folder inside it, and in its setup steps) finds the definitions of that folder and the folders above it, not the ones of the case or of the nearer folder (`folderMentionOptions`).
+- A line of a shared step in a case shows its mentions as tags, with the definitions of the project only: a shared step can mention only those.
+- A member who can only read a case sees the tags and their cards in steps and data values, with no `[[` list.
+- A tag whose name wraps to the next line in a step field or a data value has no book and does not move: the move would push its first line past the text. The brackets keep their room as space around it. (Code review of 2026-12-15.)
+- Until the definitions of a text are there (or when their load fails), a mention at rest is a blue tag with no card, and a step field shows its own text. Before, a name showed in amber as "no definition". (Code review of 2026-12-15.)
+- A click in the card of a mention stays in the card: it does not open the precondition line around the mention for edit. (Code review of 2026-12-15.)
+- A line of a shared step finds the definitions of the project from the whole list (`projectOptions`), not from the options of the case: there a definition of the case with the same name takes the place of the one of the project. (Code review of 2026-12-15.)
+- The shared step page loads the definitions of the project also for a member who can only read it, for the tags and their cards.

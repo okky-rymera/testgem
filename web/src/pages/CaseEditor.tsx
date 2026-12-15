@@ -27,7 +27,7 @@ import type { Case, CaseContent, Definition, DefinitionEntry, Folder, FolderPrec
 import { PageBar } from '@/components/AppShell'
 import { Bar, SaveStatus, SkeletonPage } from '@/components/Loading'
 import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
-import { DefinitionDialog, DefinitionLines, DefinitionViewDialog, InheritedDefinitions } from '@/components/Definitions'
+import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
 import { MentionProvider } from '@/components/Mentions'
 import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
 import { TagInput } from '@/components/TagInput'
@@ -55,7 +55,7 @@ import {
   useLastChangeWins,
   useSaveState,
 } from '@/lib/helpers'
-import { mentionOptions } from '@/lib/mentions'
+import { folderMentionOptions, mentionOptions, projectOptions } from '@/lib/mentions'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
 import { Code } from './case-editor/Code'
@@ -303,7 +303,10 @@ function Editor(props: {
   const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
   const [addParam, setAddParam] = useState<string | null>(null)
   // The setup steps that show in the popup: an own precondition, or one of a folder.
-  const [setupOf, setSetupOf] = useState<{ own: boolean; index: number } | null>(null)
+  const [setupOf, setSetupOf] = useState<{
+    own: boolean
+    index: number
+  } | null>(null)
   const set = (patch: Partial<CaseContent>) => setDraft((d) => ({ ...d, ...patch }))
   const fromFolders = useMemo(() => inherited(folders.data, folderId), [folders.data, folderId])
   const tagsFromFolders = useMemo(() => inheritedTags(folders.data, folderId), [folders.data, folderId])
@@ -312,7 +315,10 @@ function Editor(props: {
   const outerDefs = useDefinitions(key, { folder: folderId })
   const mentionList = useMemo(() => mentionOptions(draft.definitions, outerDefs.data), [draft.definitions, outerDefs.data])
   // The definition that is open: an own one (its place in the list), a new one (-1), or one to read.
-  const [defOpen, setDefOpen] = useState<{ index: number; name?: string } | null>(null)
+  const [defOpen, setDefOpen] = useState<{
+    index: number
+    name?: string
+  } | null>(null)
   const [defView, setDefView] = useState<DefinitionEntry | null>(null)
   const unknownMentions = useMemo(
     () => (outerDefs.data ? mentionsIn(caseTexts(draft).join('\n')).filter((n) => !findMention(n, mentionList)) : []),
@@ -620,57 +626,17 @@ function Editor(props: {
             <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
             {saved && <TabsTrigger value="code">Automation</TabsTrigger>}
             {saved && <TabsTrigger value="map">Code</TabsTrigger>}
-            {saved && <TabsTrigger value="results">Results{results.data && results.data.length > 0 ? ` · ${results.data.length}` : ''}</TabsTrigger>}
+            {saved && (
+              <TabsTrigger value="results">
+                Results
+                {results.data && results.data.length > 0 ? ` · ${results.data.length}` : ''}
+              </TabsTrigger>
+            )}
             {saved && <TabsTrigger value="history">History · {saved.versions}</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="steps" className="flex flex-col gap-7 pt-4">
-            <MentionProvider options={readOnly ? null : mentionList}>
-              <Block title="Preconditions" hint="What must be true before step 1.">
-                <div className="flex flex-col">
-                  <PreconditionList
-                    projectKey={key}
-                    items={draft.preconditions}
-                    canEdit={!readOnly}
-                    label="Preconditions of this case"
-                    addSharedTo="this case"
-                    onAddShared={(x) => setDraft((d) => ({ ...d, preconditions: [...d.preconditions, sharedPrecondOf(x)] }))}
-                    onCommit={(i, text) =>
-                      setDraft((d) => ({
-                        ...d,
-                        preconditions:
-                          i < d.preconditions.length
-                            ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
-                            : [...d.preconditions, { text, steps: [], shared_step: false }],
-                      }))
-                    }
-                    onDelete={(i) => setDraft((d) => ({ ...d, preconditions: d.preconditions.filter((_, j) => j !== i) }))}
-                    onSteps={(index) => setSetupOf({ own: true, index })}
-                  />
-                  <FolderPreconditionList projectKey={key} items={fromFolders} hasOwn={draft.preconditions.length > 0} onSteps={(index) => setSetupOf({ own: false, index })} />
-                </div>
-                {setupOf?.own && draft.preconditions[setupOf.index] && (
-                  <SetupStepsDialog
-                    projectKey={key}
-                    text={draft.preconditions[setupOf.index].text}
-                    steps={draft.preconditions[setupOf.index].steps}
-                    mode={readOnly ? 'read' : 'case'}
-                    onDone={(steps) => setDraft((d) => ({ ...d, preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)) }))}
-                    onClose={() => setSetupOf(null)}
-                  />
-                )}
-                {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
-                  <SetupStepsDialog
-                    projectKey={key}
-                    text={fromFolders[setupOf.index].text}
-                    steps={fromFolders[setupOf.index].steps}
-                    mode="read"
-                    folder={{ id: fromFolders[setupOf.index].folder_id, name: fromFolders[setupOf.index].folder_name }}
-                    onClose={() => setSetupOf(null)}
-                  />
-                )}
-              </Block>
-
+            <MentionProvider options={mentionList} project={projectOptions(outerDefs.data)} ready={outerDefs.data !== undefined}>
               <Block title="Definitions" hint="Objects that a step can mention as [[name]].">
                 <div className="flex flex-col">
                   {draft.definitions.length > 0 && (
@@ -686,7 +652,7 @@ function Editor(props: {
                     />
                   )}
                   {!readOnly && <AddLink onClick={() => setDefOpen({ index: -1 })}>Add a definition</AddLink>}
-                  <InheritedDefinitions projectKey={key} items={outerDefs.data ?? []} own={draft.definitions.map((d) => d.name)} />
+                  {readOnly && draft.definitions.length === 0 && <p className="text-[13px] text-muted-foreground">No definitions.</p>}
                   {!readOnly && unknownMentions.length > 0 && (
                     <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
                       The case mentions {unknownMentions.length === 1 ? 'a name' : 'names'} with no definition:
@@ -728,6 +694,78 @@ function Editor(props: {
                   />
                 )}
                 {defView && <DefinitionViewDialog projectKey={key} def={defView} onClose={() => setDefView(null)} />}
+              </Block>
+
+              <Block title="Preconditions" hint="What must be true before step 1.">
+                <div className="flex flex-col">
+                  <PreconditionList
+                    projectKey={key}
+                    items={draft.preconditions}
+                    canEdit={!readOnly}
+                    label="Preconditions of this case"
+                    addSharedTo="this case"
+                    onAddShared={(x) =>
+                      setDraft((d) => ({
+                        ...d,
+                        preconditions: [...d.preconditions, sharedPrecondOf(x)],
+                      }))
+                    }
+                    onCommit={(i, text) =>
+                      setDraft((d) => ({
+                        ...d,
+                        preconditions:
+                          i < d.preconditions.length
+                            ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
+                            : [...d.preconditions, { text, steps: [], shared_step: false }],
+                      }))
+                    }
+                    onDelete={(i) =>
+                      setDraft((d) => ({
+                        ...d,
+                        preconditions: d.preconditions.filter((_, j) => j !== i),
+                      }))
+                    }
+                    onSteps={(index) => setSetupOf({ own: true, index })}
+                  />
+                  <FolderPreconditionList
+                    projectKey={key}
+                    items={fromFolders}
+                    hasOwn={draft.preconditions.length > 0}
+                    onSteps={(index) => setSetupOf({ own: false, index })}
+                    mentionsFor={(id) => folderMentionOptions(outerDefs.data, folders.data, id)}
+                  />
+                </div>
+                {setupOf?.own && draft.preconditions[setupOf.index] && (
+                  <SetupStepsDialog
+                    projectKey={key}
+                    text={draft.preconditions[setupOf.index].text}
+                    steps={draft.preconditions[setupOf.index].steps}
+                    mode={readOnly ? 'read' : 'case'}
+                    onDone={(steps) =>
+                      setDraft((d) => ({
+                        ...d,
+                        preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)),
+                      }))
+                    }
+                    onClose={() => setSetupOf(null)}
+                  />
+                )}
+                {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
+                  // A precondition of a folder mentions the definitions of that folder, not the ones of the case.
+                  <MentionProvider options={folderMentionOptions(outerDefs.data, folders.data, fromFolders[setupOf.index].folder_id)}>
+                    <SetupStepsDialog
+                      projectKey={key}
+                      text={fromFolders[setupOf.index].text}
+                      steps={fromFolders[setupOf.index].steps}
+                      mode="read"
+                      folder={{
+                        id: fromFolders[setupOf.index].folder_id,
+                        name: fromFolders[setupOf.index].folder_name,
+                      }}
+                      onClose={() => setSetupOf(null)}
+                    />
+                  </MentionProvider>
+                )}
               </Block>
 
               {saved && (

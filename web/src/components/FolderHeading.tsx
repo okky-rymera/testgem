@@ -29,10 +29,10 @@ export function FolderHeading(props: {
   /** A save sends only the field that changed: the server keeps the stored value of the other. */
   onSave: (change: { name?: string; description?: string }) => Promise<unknown>
   /**
-   * The links "Add a precondition" and "Add a shared step" of a folder with no precondition. They share one row
-   * with "Add a description" when the description is empty, else they are in one row below the description.
+   * The links that add the first item of a part of the folder ("Add a definition", "Add a precondition"). They share
+   * one row with "Add a description" when the description is empty, else they are in one row below the description.
    */
-  addPrecondition?: ReactNode
+  addLinks?: ReactNode
 }) {
   const { folder, canEdit } = props
   const [open, setOpen] = useState<Both<Open | null>>({ name: null, description: null })
@@ -264,17 +264,17 @@ export function FolderHeading(props: {
           </button>
         ) : (
           // An empty description is a text link with the height of one line of text, so the
-          // field opens at the same place. With no precondition, "Add a precondition" shares the row.
+          // field opens at the same place. The other add links share the row.
           <div className="flex flex-wrap items-center gap-x-5">
             <AddLink ref={descButton} onClick={() => start('description')}>
               Add a description
               {status('description')}
             </AddLink>
-            {props.addPrecondition}
+            {props.addLinks}
           </div>
         )}
       </div>
-      {props.addPrecondition && (desc || description) && <div className={cn('flex flex-wrap items-center gap-x-5', !desc && 'mt-1')}>{props.addPrecondition}</div>}
+      {props.addLinks && (desc || description) && <div className={cn('flex flex-wrap items-center gap-x-5', !desc && 'mt-1')}>{props.addLinks}</div>}
     </div>
   )
 }

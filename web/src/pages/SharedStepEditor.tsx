@@ -22,8 +22,7 @@ import {
 } from '@/api/hooks'
 import type { Folder, SharedContent, SharedParam, SharedStep, SharedSummary, SharedVersion } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
-import { MentionProvider } from '@/components/Mentions'
-import { TextChips } from '@/components/Preconditions'
+import { MentionProvider, TextChips } from '@/components/Mentions'
 import { Bar, SaveStatus, SkeletonCount, SkeletonLines, SkeletonList, SkeletonPage, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -161,7 +160,7 @@ function SharedForm(props: SharedFormProps) {
   const remove = useDeleteShared(key)
   const [search, setSearch] = useSearchParams()
   const [editing, setEditing] = useState(saved === null)
-  const projectDefs = useDefinitions(key, {}, canEdit)
+  const projectDefs = useDefinitions(key)
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : props.startFolder)
   const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
   const start: SharedContent = saved ? { title: saved.title, owner_id: saved.owner_id, steps: saved.steps, params: saved.params } : blank
@@ -209,7 +208,7 @@ function SharedForm(props: SharedFormProps) {
 
   return (
     // A shared step is for many cases: its lines mention the definitions of the project only.
-    <MentionProvider options={canEdit ? mentionOptions([], projectDefs.data) : null}>
+    <MentionProvider options={mentionOptions([], projectDefs.data)} ready={projectDefs.data !== undefined}>
       <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
         <PageBar
           crumbs={[

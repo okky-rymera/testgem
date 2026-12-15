@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 
-import { Api, type T, test } from './lib'
+import { Api, pageAs, type T, test } from './lib'
 
 // Definitions: named objects that a step mentions as [[name]], at the project, a folder or a case.
 
@@ -39,7 +39,9 @@ test('a definition is made, mentioned with [[, renamed everywhere, and shown in 
   await dialog.getByLabel('Details').fill('A customer with the wholesale role.')
   await dialog.getByRole('button', { name: 'Create definition' }).click()
   await expect(page.getByRole('list', { name: 'Definitions of Shop page' })).toContainText('Wholesale customer')
-  await expect(page.getByRole('button', { name: '1 more from the project' })).toBeVisible()
+  // The folder lists its own definitions only, not the ones of the project.
+  await expect(page.getByRole('button', { name: 'Change the definition Wholesale customer' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /from the project/ })).toBeHidden()
 
   // In a case of the folder, "[[" offers the definitions of the folder and of the project.
   await api.call('POST', '/projects/DEF/cases', {
@@ -57,6 +59,8 @@ test('a definition is made, mentioned with [[, renamed everywhere, and shown in 
   await action.press('Enter')
   await expect(action).toHaveValue('Open the shop. Find [[Simple product]]')
   await expect(list).toBeHidden()
+  // The case lists its own definitions only: the "[[" list offers the ones of its folder and of the project.
+  await expect(page.getByRole('button', { name: /from the folder/ })).toBeHidden()
 
   // A case can have its own definition. A mention with no definition gets a note that makes one.
   await action.pressSequentially(' as a [[Guest]].')
@@ -150,6 +154,15 @@ test('a JSON definition shows as a tree, and a step field shows its mentions in 
   await page.goto('/p/JSD/cases/1')
   const action = page.getByLabel('Step 1 action')
   await expect(action).toHaveCSS('color', 'rgba(0, 0, 0, 0)')
+  // A mention is a tag with a book and the name. Its brackets keep their room with no colour, so the lines do not move.
+  const order = page.getByText('[[Order]]', { exact: true })
+  await expect(order.locator('svg')).toBeVisible()
+  expect(await order.evaluate((el) => [...el.children].map((c) => getComputedStyle(c).color === 'rgba(0, 0, 0, 0)'))).toEqual([true, false, true])
+  const size = async () => {
+    const box = await action.boundingBox()
+    return { width: box?.width, height: box?.height }
+  }
+  const rest = await size()
   // The pointer on a name shows its definition, and the field keeps no focus.
   await page.getByText('[[Order]]', { exact: true }).hover()
   const card = page.getByRole('dialog', { name: 'Definition Order' })
@@ -166,6 +179,7 @@ test('a JSON definition shows as a tree, and a step field shows its mentions in 
   await action.click({ position: { x: 14, y: 12 } })
   await expect(action).toBeFocused()
   await expect(action).not.toHaveCSS('color', 'rgba(0, 0, 0, 0)')
+  expect(await size()).toEqual(rest)
   await expect(list).toBeHidden()
   await action.blur()
 
@@ -176,6 +190,125 @@ test('a JSON definition shows as a tree, and a step field shows its mentions in 
   await list.getByRole('option', { name: /^Invoice/ }).click()
   await expect(action).toHaveValue('Send the [[Invoice]] with [[No such thing]].')
   await expect(list).toBeHidden()
+})
+
+test('Definitions is above Preconditions, a precondition shows the card of a mention, and a viewer sees the mention tags', async ({ page, browser }) => {
+  await api.project('Precondition mentions', 'PMT')
+  const top = await api.call<T.Folder>('POST', '/projects/PMT/folders', { name: 'Top', parent_id: null, kind: 'case' })
+  const inner = await api.call<T.Folder>('POST', '/projects/PMT/folders', { name: 'Inner', parent_id: top.id, kind: 'case' })
+  await api.call('POST', '/projects/PMT/definitions', { name: 'Product', text: 'The product of Top.', folder_id: top.id })
+  await api.call('POST', '/projects/PMT/definitions', { name: 'Product', text: 'The product of Inner.', folder_id: inner.id })
+  await api.call('PATCH', `/projects/PMT/folders/${top.id}`, {
+    preconditions: [{ text: 'The shop sells the [[Product]].', steps: [], shared_step: false }],
+    preconditions_rev: 0,
+  })
+  await api.call('POST', '/projects/PMT/cases', {
+    title: 'The cart has the product',
+    folder_id: inner.id,
+    preconditions: [{ text: 'The cart has the [[Product]] and a [[Ghost]].', steps: [], shared_step: false }],
+    steps: [{ kind: 'inline', action: 'Open the [[Product]].', expected: '' }],
+  })
+
+  // In a case and in a folder, the part Definitions is above the part Preconditions.
+  const headingTop = async (name: string) => (await page.getByRole('heading', { name, exact: true }).boundingBox())!.y
+  await page.goto('/p/PMT/cases/1')
+  expect(await headingTop('Definitions')).toBeLessThan(await headingTop('Preconditions'))
+  await page.goto(`/p/PMT/cases?folder=${top.id}`)
+  await expect(page.getByRole('list', { name: 'Definitions of Top' })).toBeVisible()
+  expect(await headingTop('Definitions')).toBeLessThan(await headingTop('Preconditions'))
+
+  // The pointer on a mention in a precondition opens the card of its definition, as in a step.
+  await page.goto('/p/PMT/cases/1')
+  const own = page.getByRole('list', { name: 'Preconditions of this case' })
+  await own.getByText('Product', { exact: true }).hover()
+  await expect(page.getByRole('dialog', { name: 'Definition Product' })).toContainText('The product of Inner.')
+  await page.keyboard.press('Escape')
+  await own.getByText('Ghost', { exact: true }).hover()
+  await expect(page.getByRole('dialog', { name: 'No definition' })).toContainText('There is no definition named “Ghost” here.')
+  await page.keyboard.press('Escape')
+  await page.mouse.move(0, 0)
+
+  // A precondition of a folder above finds the definition of that folder, not the one of the folder of the case.
+  await page.getByRole('button', { name: '1 more from the folder Top' }).click()
+  await page.getByRole('list', { name: 'Preconditions from the folders' }).getByText('Product', { exact: true }).hover()
+  await expect(page.getByRole('dialog', { name: 'Definition Product' })).toContainText('The product of Top.')
+
+  // A viewer sees the mention tags of a step and their cards, with no list of names.
+  await api.member('Vera Viewer', 'vera@example.test', 'viewer', 'viewer pass 1')
+  const viewer = await pageAs(browser, 'vera@example.test', 'viewer pass 1')
+  await viewer.goto('/p/PMT/cases/1')
+  await expect(viewer.getByLabel('Step 1 action')).toBeDisabled()
+  const tag = viewer.getByText('[[Product]]', { exact: true })
+  await expect(tag.locator('svg')).toBeVisible()
+  await tag.hover()
+  await expect(viewer.getByRole('dialog', { name: 'Definition Product' })).toContainText('The product of Inner.')
+  await tag.click()
+  await expect(viewer.getByRole('listbox', { name: 'Definitions' })).toBeHidden()
+  await viewer.close()
+})
+
+test('a click in a card does not edit the precondition, a shared step line finds the project definition, and a tag waits for the definitions', async ({
+  page,
+}) => {
+  await api.project('Mention cards', 'MCD')
+  await api.call('POST', '/projects/MCD/definitions', { name: 'Basket', text: JSON.stringify({ items: [{ sku: 'A1' }] }, null, 2) })
+  await api.call('POST', '/projects/MCD/definitions', { name: 'Order', text: 'The order of the project.' })
+  await api.call('POST', '/projects/MCD/shared-steps', {
+    title: 'Open the order',
+    owner_id: null,
+    folder_id: null,
+    steps: [{ action: 'Open the [[Order]].', expected: '' }],
+    params: [],
+  })
+  await api.call('POST', '/projects/MCD/cases', {
+    title: 'The basket is shown',
+    preconditions: [{ text: 'The shop has a [[Basket]].', steps: [], shared_step: false }],
+    steps: [
+      { kind: 'shared', shared_number: 1 },
+      { kind: 'inline', action: 'Open [[The very long name of the simple product with a wholesale price that wraps in the field]].', expected: '' },
+    ],
+    definitions: [
+      { name: 'Order', text: 'The order of this case.' },
+      { name: 'The very long name of the simple product with a wholesale price that wraps in the field', text: 'A product.' },
+    ],
+  })
+
+  // A click in the card of a mention in a precondition stays in the card: the precondition does not open for edit.
+  await page.goto('/p/MCD/cases/1')
+  await page.getByRole('list', { name: 'Preconditions of this case' }).getByText('Basket', { exact: true }).hover()
+  const card = page.getByRole('dialog', { name: 'Definition Basket' })
+  await card.getByRole('button', { name: /items/ }).click()
+  await expect(card.getByRole('button', { name: /items/ })).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByLabel('Precondition 1')).toBeHidden()
+  await page.keyboard.press('Escape')
+  await page.mouse.move(0, 0)
+
+  // A line of a shared step finds the definition of the project, also when the case has its own one with that name.
+  await page.getByRole('button', { name: '1 step of MCD-S1' }).click()
+  await page.getByRole('listitem').filter({ hasText: 'Open the' }).getByText('Order', { exact: true }).hover()
+  await expect(page.getByRole('dialog', { name: 'Definition Order' })).toContainText('The order of the project.')
+  await page.keyboard.press('Escape')
+  await page.mouse.move(0, 0)
+
+  // A name that wraps in a step field does not move: its next line starts at the left edge of the text.
+  const long = page.getByText('[[The very long name of the simple product with a wholesale price that wraps in the field]]', { exact: true })
+  const [lines, next, edge] = await long.evaluate((el) => {
+    const rects = el.querySelector('[data-name]')!.getClientRects()
+    const field = el.parentElement!.previousElementSibling!
+    const cs = getComputedStyle(field)
+    return [rects.length, rects[1]?.left ?? 0, field.getBoundingClientRect().left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth)]
+  })
+  expect(lines).toBeGreaterThan(1)
+  expect(Math.abs(next - edge)).toBeLessThan(1)
+
+  // While the definitions do not load, a mention shows no card that says "no definition".
+  await page.route('**/api/projects/MCD/definitions**', (route) => route.abort())
+  await page.reload()
+  const basket = page.getByRole('list', { name: 'Preconditions of this case' }).getByText('Basket', { exact: true })
+  await basket.hover()
+  await page.waitForTimeout(700)
+  await expect(page.getByRole('dialog', { name: 'No definition' })).toBeHidden()
+  await page.unroute('**/api/projects/MCD/definitions**')
 })
 
 test('a mention of a key of a JSON definition lists the keys after a dot, and shows the value in the field and in a run', async ({ page }) => {

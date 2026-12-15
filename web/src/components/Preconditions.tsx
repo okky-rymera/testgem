@@ -1,40 +1,18 @@
-import { BookText, Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, ListPlus, ListTodo, Loader2, Pencil, Plus, Repeat2, Trash2 } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
 import { errorText } from '@/api/client'
 import { useStepImageUploading } from '@/api/hooks'
 import type { FolderPrecondition, Precondition, SharedPick, Step } from '@/api/types'
-import { MentionTextarea } from '@/components/Mentions'
+import type { MentionOption } from '@/lib/mentions'
+import { MentionProvider, MentionTextarea, TextChips } from '@/components/Mentions'
 import { SharedPickerDialog, SharedPickerView } from '@/components/SharedPicker'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { emptyStep, pickerFrame, showError } from '@/lib/helpers'
 import { StepsEditor } from '@/pages/case-editor/Steps'
-
-/** The text with each {name} as a small code chip, and each [[name]] of a definition as its name with a book. */
-function withParams(text: string): ReactNode[] {
-  return text.split(/(\{[a-z][a-z0-9_]*\}|\[\[[^[\]\n]{1,200}\]\])/g).map((part, i) =>
-    /^\{[a-z][a-z0-9_]*\}$/.test(part) ? (
-      <span key={i} className="rounded-[5px] bg-green-soft px-1.5 py-px font-mono text-xs text-green">
-        {part}
-      </span>
-    ) : /^\[\[.*\]\]$/.test(part) ? (
-      <span key={i} title={`The definition ${part.slice(2, -2)}`} className="rounded-[5px] bg-blue-soft px-1.5 py-px text-blue-dark">
-        <BookText className="mr-1 inline size-3 align-[-1px]" aria-hidden />
-        {part.slice(2, -2)}
-      </span>
-    ) : (
-      part
-    ),
-  )
-}
-
-/** A text of a step or a precondition at rest: each {name} and each [[name]] as a small tag. */
-export function TextChips({ text }: { text: string }) {
-  return withParams(text)
-}
 
 const stepWord = (n: number) => `${n} setup ${n === 1 ? 'step' : 'steps'}`
 
@@ -437,7 +415,7 @@ export function PreconditionList(props: {
                   >
                     <span className={dot} aria-hidden />
                     <span className="min-w-0 wrap-anywhere">
-                      {withParams(p.text)}
+                      <TextChips text={p.text} />
                       {status(i)}
                     </span>
                     <Pencil
@@ -461,7 +439,9 @@ export function PreconditionList(props: {
                 <>
                   <span className={lineBox}>
                     <span className={dot} aria-hidden />
-                    <span className="min-w-0 wrap-anywhere">{withParams(p.text)}</span>
+                    <span className="min-w-0 wrap-anywhere">
+                      <TextChips text={p.text} />
+                    </span>
                   </span>
                   {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
                 </>
@@ -534,6 +514,8 @@ export function FolderPreconditionList(props: {
   /** The case or the folder has its own preconditions: the line says "N more". */
   hasOwn: boolean
   onSteps: (index: number) => void
+  /** The definitions that a text of the folder can mention: a mention in a line finds them, not the ones of the case. */
+  mentionsFor: (folderId: number) => MentionOption[] | null
 }) {
   const [open, setOpen] = useState(false)
   const { items } = props
@@ -567,7 +549,11 @@ export function FolderPreconditionList(props: {
                 <>
                   <span className={cn(lineBox, 'text-ink-soft')}>
                     <span className={dot} aria-hidden />
-                    <span className="min-w-0 wrap-anywhere">{withParams(p.text)}</span>
+                    <span className="min-w-0 wrap-anywhere">
+                      <MentionProvider options={props.mentionsFor(p.folder_id)}>
+                        <TextChips text={p.text} />
+                      </MentionProvider>
+                    </span>
                   </span>
                   {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
                   <FolderLink projectKey={props.projectKey} p={p} />
@@ -677,7 +663,9 @@ export function SetupStepsDialog(props: {
               <DialogDescription>How a tester makes this precondition true:</DialogDescription>
               <p className="flex items-start gap-2 text-sm leading-normal font-medium">
                 <span className={dot} aria-hidden />
-                <span className="min-w-0 wrap-anywhere">{withParams(props.text)}</span>
+                <span className="min-w-0 wrap-anywhere">
+                  <TextChips text={props.text} />
+                </span>
               </p>
             </DialogHeader>
           )}
