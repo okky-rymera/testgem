@@ -115,3 +115,10 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 - A selection that the filter hides does not count: "Move here" is disabled while it is hidden.
 - The popup is busy while the move saves (Cancel and Escape do nothing), so only one move runs at a time. `useLastChangeWins` and the "Saved" status of the field are gone from the case editor (the shared step editor still uses them). A failed move keeps the popup open with the message.
 - A new case shows ⋯ with only "Move to folder…": "Move here" sets the folder of the create, with no request and no message. An archived case (read-only) has no "Move to folder…" item.
+
+## Case navigation in the ID row (2026-12-16, task plan)
+
+- "N of M" and the previous and next case arrows of the case editor moved from the page bar to the right end of the row with the case ID (above the title), with `ml-auto`. The header keeps the room for Preview run, Save, ⋯ and the coming folder breadcrumb.
+- The arrows are 32 px (`icon-sm`), so the row with its small badges stays low. The pager stays on one line, and wraps as one piece to its own line in a narrow window. It is hidden in print, as before.
+- The labels, the disabled "none" buttons at the ends and the unsaved-changes confirm did not change. The shared step editor keeps its arrows in the page bar for now.
+- The ID row has `min-h-8` (the height of the arrows), so the title does not move down when the arrows load after the case, or up when there are none (code review, 2026-12-16).

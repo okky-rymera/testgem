@@ -188,7 +188,10 @@ const sections: { title: string; topics: Topic[] }[] = [
                 The Automation tab shows the steps of the automated test of the case (Playwright or Gherkin), and if they follow the steps of the case. The Results tab
                 shows the case in its last 50 runs.
               </li>
-              <li>The arrows at the top go to the previous and the next case of the same folder.</li>
+              <li>
+                The arrows at the right of the row with the case ID, above the title, go to the previous and the next case of the same
+                folder. "5 of 14" says where the case is in its folder.
+              </li>
               <li>
                 To put a step at another place, drag it by its handle (the six dots before its number). A drop line shows where it lands. Or click the handle and choose
                 "Move up", "Move down", "Move to top" or "Move to bottom": this works with the keyboard too. The same handle moves the steps of a shared step, the setup
