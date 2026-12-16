@@ -308,6 +308,12 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               archive them. A change of a field makes a version of each case.
             </p>
             <p>
+              <b>Move a case to another folder.</b> Open ⋯ at the top of the case editor and choose "Move to folder…". The folders start closed, except the folders above the
+              current one, so it shows. Open the others with the arrows, or type part of a name in "Filter folders". Select a folder, or "No folder", and click "Move here" (or double-click the folder). The current folder is marked
+              "Current". A move saves at once and makes no new version; changes that are not saved stay in the editor. In a new case, the same item chooses the folder
+              before "Create case".
+            </p>
+            <p>
               <b>Preview a case as a run.</b> "Preview run" at the top of the case editor shows the case as a tester sees it in a run: the preconditions of its folders and of the case, the steps
               with each shared step written out at its current version, the expected results and screenshots, and the values of the test data in place of the{' '}
               <Code>{'{names}'}</Code>. A mention of a definition opens its details, as in a run.

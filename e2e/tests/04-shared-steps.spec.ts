@@ -202,9 +202,16 @@ test('a change to a shared step does not erase the text that a person types in a
   await page.getByLabel('Title').fill('A title that is not saved yet')
 
   // A move to a folder is saved at once. It loads the case again, and the typed title must stay.
-  await page.getByRole('combobox', { name: 'Folder' }).click()
-  await page.getByRole('option', { name: 'Checkout' }).click()
-  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+  const moveTo = async (name: string) => {
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await page.getByRole('menuitem', { name: 'Move to folder…' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Move to folder' })
+    await (name === 'No folder' ? dialog.getByRole('button', { name }) : dialog.getByRole('treeitem', { name })).click()
+    await dialog.getByRole('button', { name: 'Move here' }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await moveTo('Checkout')
+  await expect(page.getByText('Moved SHT-TC1 to Checkout')).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('A title that is not saved yet')
 
   // Another member changes the shared step. Then the case loads again (a second move).
@@ -216,11 +223,10 @@ test('a change to a shared step does not erase the text that a person types in a
     params: [],
   })
   const moved = page.waitForResponse((r) => r.url().endsWith('/api/projects/SHT/cases/1') && r.request().method() === 'PATCH')
-  await page.getByRole('combobox', { name: 'Folder' }).click()
-  await page.getByRole('option', { name: 'No folder' }).click()
+  await moveTo('No folder')
   // The answer of the move holds the case with the new shared step version.
   expect(JSON.stringify(await (await moved).json())).toContain('Open the new sign-in page.')
-  await expect(page.getByRole('combobox', { name: 'Folder' })).toHaveText('No folder')
+  await expect(page.getByText('Moved SHT-TC1 out of its folder')).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('A title that is not saved yet')
   await expect(page.getByRole('button', { name: 'Save as version 2' })).toBeEnabled()
 

@@ -25,7 +25,8 @@ import {
 } from '@/api/hooks'
 import type { Case, CaseContent, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
-import { Bar, SaveStatus, SkeletonPage } from '@/components/Loading'
+import { Bar, SkeletonPage } from '@/components/Loading'
+import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
 import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
 import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
 import { MentionProvider, ParamProvider } from '@/components/Mentions'
@@ -33,7 +34,7 @@ import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } f
 import { SectionHead } from '@/components/SectionHead'
 import { TagInput } from '@/components/TagInput'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -54,8 +55,6 @@ import {
   sharedPrecondOf,
   showError,
   suggestedValues,
-  useLastChangeWins,
-  useSaveState,
 } from '@/lib/helpers'
 import { folderMentionOptions, mentionOptions, type ParamInfo, projectOptions } from '@/lib/mentions'
 import { moveItem } from '@/lib/reorder'
@@ -301,7 +300,6 @@ function Editor(props: {
   // A move to a folder and the archive are two requests, each with its own state.
   const move = useMoveCase(key, saved?.number ?? 0)
   const archive = useMoveCase(key, saved?.number ?? 0)
-  const moveState = useSaveState(move)
   const duplicate = useDuplicateCase(key, saved?.number ?? 0)
   const quarantine = useQuarantine(key)
   const neighbors = useCaseNeighbors(key, saved?.number ?? null)
@@ -317,7 +315,8 @@ function Editor(props: {
   const start = useMemo(() => (saved ? content(saved) : blank), [saved])
   const [draft, setDraft] = useState<CaseContent>(start)
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : Number(search.get('folder')) || null)
-  const moveInOrder = useLastChangeWins(saved ? saved.folder_id : null)
+  // The popup "Move to folder…" is open.
+  const [moving, setMoving] = useState(false)
   const [addParam, setAddParam] = useState<string | null>(null)
   // A {name} in the preconditions and the steps shows in colour, with a card of its parameter.
   const paramInfo: ParamInfo = {
@@ -362,7 +361,7 @@ function Editor(props: {
   const dirty = fingerprint(draft) !== fingerprint(start)
   const busy = create.isPending || save.isPending
   // A change from the menu "More actions" runs: the menu button shows the spinner.
-  const menuBusy = duplicate.isPending || archive.isPending || quarantine.isPending
+  const menuBusy = duplicate.isPending || archive.isPending || quarantine.isPending || move.isPending
   const uploading = useStepImageUploading()
   const { onDirty } = props
   useEffect(() => onDirty(dirty), [dirty, onDirty])
@@ -524,6 +523,43 @@ function Editor(props: {
             </Button>
           </>
         )}
+        {moving && (
+          <MoveToFolderDialog
+            projectKey={key}
+            caseLabel={saved ? caseId(key, saved.number) : null}
+            currentId={folderId}
+            unsaved={saved !== null && dirty}
+            onMove={(id) => {
+              // A new case takes the folder when it is created.
+              if (!saved) {
+                setFolderId(id)
+                return Promise.resolve()
+              }
+              // A move is not a version of the case: it is saved at once, and the changes that are not saved stay.
+              return move.mutateAsync(id === null ? { no_folder: true } : { folder_id: id }).then((c) => {
+                setFolderId(c.folder_id)
+                toast.success(
+                  c.folder_id === null
+                    ? `Moved ${caseId(key, c.number)} out of its folder`
+                    : `Moved ${caseId(key, c.number)} to ${folderPath(folders.data ?? [], c.folder_id)}`,
+                )
+              })
+            }}
+            onClose={() => setMoving(false)}
+          />
+        )}
+        {!saved && !readOnly && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline" size="icon" aria-label="More actions">
+                <MoreHorizontal aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setMoving(true)}>Move to folder…</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {saved && canWrite(me) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -532,6 +568,14 @@ function Editor(props: {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {!readOnly && (
+                <>
+                  <DropdownMenuItem disabled={menuBusy} onSelect={() => setMoving(true)}>
+                    Move to folder…
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               <DropdownMenuItem
                 disabled={menuBusy}
                 onSelect={() =>
@@ -671,35 +715,6 @@ function Editor(props: {
                     ))}
                 </SelectContent>
               </Select>
-            </Meta>
-            <Meta label="Folder" id="folder" error={move.isError ? errorText(move.error) : undefined}>
-              <div className="flex items-center gap-2">
-              <Select
-                value={folderId === null ? 'none' : String(folderId)}
-                disabled={readOnly}
-                onValueChange={(v) => {
-                  const next = v === 'none' ? null : Number(v)
-                  // The new folder shows at once. A move is not a version of the case: it is saved at once.
-                  setFolderId(next)
-                  if (saved)
-                    // "Saved" shows next to the field. On a failure the folder that the server has comes back, with the message below the field.
-                    moveInOrder(next, move.mutateAsync(next === null ? { no_folder: true } : { folder_id: next }), setFolderId)
-                }}
-              >
-                <SelectTrigger id="folder" size="sm" className="w-52">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">No folder</SelectItem>
-                  {folders.data?.map((f) => (
-                    <SelectItem key={f.id} value={String(f.id)}>
-                      {folderPath(folders.data, f.id)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {saved && !readOnly && <SaveStatus state={moveState} />}
-              </div>
             </Meta>
             <Meta label="Tags" id="tags">
               <TagInput

@@ -61,7 +61,7 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 - Code review fixes (2026-12-10, owner: "fix all"):
   - A confirmation that the person cancels while its change waits ("Close run", the delete or save of a run type) shows the error of that change at the bottom right (`showError`).
   - A shared step folder delete reads the open folder from the address when it ends, as the test cases page does. So a folder that the person opened during the wait stays open.
-  - The Folder field of a case and of a shared step: a failed move puts back the newest folder that the server took, and only when no newer move was sent (`useLastChangeWins` in `helpers.ts`).
+  - The Folder field of a shared step (the one of a case is gone since 2026-12-16, see below): a failed move puts back the newest folder that the server took, and only when no newer move was sent (`useLastChangeWins` in `helpers.ts`).
   - While "Pass all remaining rows" saves its rows, the keys P, F, B and S send nothing, as the result buttons.
   - A folder create, rename or delete loads the list of folders one time, not two times.
   - The thumbnail of a screenshot in a run shows "removing" only for the remove of that file (the request has the key `attachment-remove`). The "Not run" cells of a case wait only for the results of that case.
@@ -106,3 +106,12 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 ## Run case sections (owner, 2026-12-16)
 
 - A case in a run and in "Preview run" has two labelled sections, "Preconditions" (when any) and "Test steps" (always, also with no preconditions or no steps). Both headings use one style (`sectionLabel` in `RunCase.tsx`: small, uppercase, muted), so the steps read as their own part.
+
+## Move to folder in the case editor (2026-12-16, task plan)
+
+- The case editor has no Folder field in its header. ⋯ › "Move to folder…" (first item, then a separator) opens a popup: "Filter folders", a "No folder" row, the folder tree of the case list, "Cancel" and "Move here". A breadcrumb with the folder path is another task.
+- The move uses the route that the field used (`PATCH /cases/{n}`, `CaseMove`). It saves at once and makes no new version. The answer has the same version, so the editor keeps the changes that are not saved; the popup says so when there are any.
+- The popup reuses `FolderTree` with optional props: `heading={false}`, `remember={false}` (nothing kept in the browser; all folders start closed except the folders above `currentId`, so the current folder shows — reviewer, 2026-12-16), `counts={false}`, `filter` (the matches and the folders above them, open, the match in bold; the open folders of the tree come back when it is cleared), `currentId` (marked "Current", `aria-disabled`, cannot be selected) and `onConfirm` (double click, or Enter on the selected row). The defaults keep the case list as it was.
+- A selection that the filter hides does not count: "Move here" is disabled while it is hidden.
+- The popup is busy while the move saves (Cancel and Escape do nothing), so only one move runs at a time. `useLastChangeWins` and the "Saved" status of the field are gone from the case editor (the shared step editor still uses them). A failed move keeps the popup open with the message.
+- A new case shows ⋯ with only "Move to folder…": "Move here" sets the folder of the create, with no request and no message. An archived case (read-only) has no "Move to folder…" item.

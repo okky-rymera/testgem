@@ -260,28 +260,27 @@ test('a folder delete that ends after the person opened another folder keeps tha
   await expect(page).toHaveURL(new RegExp(`/p/LDS/shared\\?folder=${account.id}$`))
 })
 
-test('the Folder field of a case shows the newest move, also when an older move fails later', async ({ page }) => {
+test('"Move here" shows that it waits, and a failed move keeps the popup open with the message', async ({ page }) => {
   await api.project('Loading folders', 'LDF')
   const alpha = await api.call<T.Folder>('POST', '/projects/LDF/folders', { name: 'Alpha', parent_id: null, kind: 'case' })
-  const beta = await api.call<T.Folder>('POST', '/projects/LDF/folders', { name: 'Beta', parent_id: null, kind: 'case' })
   const one = await api.newCase('LDF', 'Pay with a saved card')
   await page.goto(`/p/LDF/cases/${one.number}`)
-  const field = page.getByRole('combobox', { name: 'Folder' })
-  await expect(field).toHaveText('No folder')
 
-  // The move to Alpha waits, and fails after the move to Beta is saved.
   const alphaMove = await refuseLater(page, 'PATCH', new RegExp(`/api/projects/LDF/cases/${one.number}$`), 'The case did not move.', (b) => (b as { folder_id?: number }).folder_id === alpha.id)
-  await field.click()
-  await page.getByRole('option', { name: 'Alpha', exact: true }).click()
-  await field.click()
-  await page.getByRole('option', { name: 'Beta', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Move to folder…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move to folder' })
+  await dialog.getByRole('treeitem', { name: 'Alpha', exact: true }).click()
+  const move = dialog.getByRole('button', { name: 'Move here' })
+  await move.click()
+  await expect(move).toHaveAttribute('aria-busy', 'true')
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled()
   alphaMove.release()
   await alphaMove.done
-  // The screen had time to handle the failure.
-  await page.waitForTimeout(300)
-  await expect(field).toHaveText('Beta')
-  expect((await api.call<T.Case>('GET', `/projects/LDF/cases/${one.number}`)).folder_id).toBe(beta.id)
+  await expect(dialog.getByRole('alert')).toHaveText('The case did not move.')
+  await expect(dialog).toBeVisible()
+  await expect(move).toBeEnabled()
+  expect((await api.call<T.Case>('GET', `/projects/LDF/cases/${one.number}`)).folder_id).toBeNull()
 })
 
 test('a new folder loads the list of folders one time', async ({ page }) => {
