@@ -1,0 +1,80 @@
+import { useEffect, useRef, useState } from 'react'
+import type { MouseEvent } from 'react'
+import { Check, Copy } from 'lucide-react'
+import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { copyText } from '@/lib/helpers'
+
+/** Copies the ID on a click: a check for 1.5 s and a message, or a message that the browser blocked it. */
+function useCopy(id: string) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return {
+    copied,
+    copy: (e: MouseEvent) => {
+      e.stopPropagation()
+      copyText(id).then(
+        () => {
+          setCopied(true)
+          clearTimeout(timer.current)
+          timer.current = setTimeout(() => setCopied(false), 1500)
+          toast.success(`Copied ${id}`)
+        },
+        () => toast.error(`Cannot copy ${id}. The browser blocked the clipboard. Select the ID in this message and copy it.`),
+      )
+    },
+  }
+}
+
+function CopyIcon({ copied, className }: { copied: boolean; className?: string }) {
+  return copied ? <Check className={cn('size-3 text-green print:hidden', className)} aria-hidden /> : <Copy className={cn('size-3 print:hidden', className)} aria-hidden />
+}
+
+/** The gray ID chip of a case or folder, as a button that copies the ID. The copy icon shows on hover and focus. */
+export function CopyId({ id, className }: { id: string; className?: string }) {
+  const { copied, copy } = useCopy(id)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={`Copy ID ${id}`}
+          className={cn(
+            'group inline-flex w-fit cursor-pointer items-center gap-1 rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+            className,
+          )}
+        >
+          {id}
+          <CopyIcon copied={copied} className={copied ? undefined : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'} />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top">Copy ID</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** A small copy icon button for an ID that is a link or sits in a list row. */
+export function CopyIdButton({ id, className }: { id: string; className?: string }) {
+  const { copied, copy } = useCopy(id)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={`Copy ID ${id}`}
+          className={cn(
+            'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring print:hidden',
+            className,
+          )}
+        >
+          <CopyIcon copied={copied} />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top">Copy ID</TooltipContent>
+    </Tooltip>
+  )
+}

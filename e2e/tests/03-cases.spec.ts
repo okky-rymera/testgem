@@ -2035,9 +2035,12 @@ test('a long case title shows on two lines, with the full title in a tooltip onl
 
   // And on keyboard focus of the row. Escape closes it.
   await page.getByRole('link', { name: /^LONG-TC1 / }).focus()
+  await page.keyboard.press('Tab') // the copy button of the ID
+  await expect(page.getByRole('button', { name: 'Copy ID LONG-TC1' })).toBeFocused()
   await page.keyboard.press('Tab') // the checkbox of the next row
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: /^LONG-TC2 / })).toBeFocused()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy ID' })).toHaveCount(0)
   await expect(page.getByRole('tooltip')).toHaveText(long)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('tooltip')).toHaveCount(0)
@@ -2081,4 +2084,63 @@ test('an address of a case that does not exist shows a clear message', async ({ 
   await expect(page.getByText('No such test case.')).toBeVisible()
   await page.getByRole('link', { name: 'Back to the test cases' }).click()
   await expect(page).toHaveURL(/\/p\/MISS\/cases$/)
+})
+
+test('a click on a case ID or a folder ID copies it, and the row link still opens the case', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+  await api.project('Copy IDs', 'CPY')
+  const folder = await api.call<T.Folder>('POST', '/projects/CPY/folders', { name: 'Checkout', parent_id: null, kind: 'case' })
+  const one = await api.newCase('CPY', 'Pay with a card', [['Pay.', 'It works.']])
+  await api.call('PATCH', `/projects/CPY/cases/${one.number}`, { folder_id: folder.id })
+
+  // The case editor: the ID chip is a button.
+  await page.goto('/p/CPY/cases/1')
+  await page.getByRole('button', { name: 'Copy ID CPY-TC1' }).click()
+  await expect(page.getByText('Copied CPY-TC1')).toBeVisible()
+  expect(await clipboard()).toBe('CPY-TC1')
+
+  // A new case has no ID to copy.
+  await page.goto('/p/CPY/cases/new')
+  await expect(page.getByLabel('Title')).toHaveValue('')
+  await expect(page.getByRole('button', { name: /^Copy ID/ })).toHaveCount(0)
+
+  // The folder heading.
+  await page.goto(`/p/CPY/cases?folder=${folder.id}`)
+  await page.getByRole('button', { name: `Copy ID CPY-F${folder.id}` }).click()
+  await expect(page.getByText(`Copied CPY-F${folder.id}`)).toBeVisible()
+  expect(await clipboard()).toBe(`CPY-F${folder.id}`)
+
+  // A row of the case list: the copy button copies and the page stays; the row link still opens the case.
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  await caseRow(page, 'CPY-TC1').hover()
+  await page.getByRole('button', { name: 'Copy ID CPY-TC1' }).click()
+  await expect(page.getByText('Copied CPY-TC1')).toBeVisible()
+  expect(await clipboard()).toBe('CPY-TC1')
+  await expect(page).toHaveURL(/\/p\/CPY\/cases\?folder=/)
+  await caseRow(page, 'CPY-TC1').click()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with a card')
+
+  // The run page: the ID link opens the case, the icon next to it copies.
+  await api.call<T.Run>('POST', '/projects/CPY/runs', { name: 'First round', environment: 'staging', case_numbers: [1] })
+  await page.goto('/p/CPY/runs/1')
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  await page.getByRole('button', { name: 'Copy ID CPY-TC1' }).click()
+  await expect(page.getByText('Copied CPY-TC1')).toBeVisible()
+  expect(await clipboard()).toBe('CPY-TC1')
+  await expect(page).toHaveURL(/\/p\/CPY\/runs\/1/)
+  await page.getByRole('link', { name: 'CPY-TC1', exact: true }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with a card')
+})
+
+test('a copy that the browser blocks shows a message', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true })
+  })
+  await api.project('Copy blocked', 'CPB')
+  await api.newCase('CPB', 'Pay with a card', [['Pay.', 'It works.']])
+  await page.goto('/p/CPB/cases/1')
+  await page.getByRole('button', { name: 'Copy ID CPB-TC1' }).click()
+  await expect(page.getByText('Cannot copy CPB-TC1. The browser blocked the clipboard.', { exact: false })).toBeVisible()
+  await expect(page.getByText('Copied CPB-TC1')).toHaveCount(0)
 })

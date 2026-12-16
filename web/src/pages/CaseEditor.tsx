@@ -26,6 +26,7 @@ import {
 import type { Case, CaseContent, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { Bar, SkeletonPage } from '@/components/Loading'
+import { CopyId } from '@/components/CopyId'
 import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
 import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
 import { FolderPath } from '@/components/FolderPath'
@@ -623,7 +624,7 @@ function Editor(props: {
 
         <div className="flex flex-col gap-3">
           <div className="flex min-h-8 flex-wrap items-center gap-2">
-            <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>
+            {saved ? <CopyId id={id} /> : <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
             {saved && <StatusPill c={saved} />}
             {saved?.archived && <Pill className="bg-accent text-ink-soft">Archived</Pill>}
             {saved?.quarantined && (

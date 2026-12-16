@@ -18,4 +18,13 @@ Decisions about case IDs (KEY-TCn), tags and the key suggestion. Moved word for 
 - The search of the case list takes `KEY-TCn`, `TCn`, `n`, the tag `@KEY-TCn` and the old `KEY-n`, in any letter case, for the key and each old key of the project. The search lists of "New run" and of "Used in" also match the old form.
 - The key suggestion takes the accents off the letters and drops apostrophes ("Bob's Shop" gives `BS`, "Résumé Builder" gives `RB`). A word with no letter A to Z or digit after that (for example "日本") is skipped.
 - Stored texts from before the change (version summaries such as "Copied from CHK-12", the audit log) keep the old form.
-- The ID column of the case list is 112 px (it was 88), so an ID of a 6-character key and a 3-digit number stays on one line. Each ID has `whitespace-nowrap`.
+- The ID column of the case list is 136 px (it was 88, then 112; the copy button sits at its right end), so an ID of a 6-character key and a 3-digit number stays on one line. Each ID has `whitespace-nowrap`.
+
+## Copy an ID (2026-12-16, the owner has not reviewed these)
+
+- A click on an ID copies the plain ID (`CHK-TC12`, `CHK-F3`), the pattern of GitHub (copy a SHA), Linear and Jira. No second control for the tag: the tag is the ID with `@`, and the Code tab shows it.
+- `components/CopyId.tsx`: `CopyId` is the gray chip as a button (case editor ID row, folder heading); `CopyIdButton` is a small copy icon next to an ID (run page head, preview run head, case list rows, search page case rows). Both have the label "Copy ID CHK-TC12" and the tooltip "Copy ID". `copyText` in `helpers.ts` puts the text on the clipboard.
+- After a copy the icon is a green check for 1.5 s and a toast says "Copied CHK-TC12". When the browser has no clipboard (not HTTPS or localhost) or refuses, a red toast says "Cannot copy CHK-TC12. The browser blocked the clipboard. Select the ID in this message and copy it." (normal duration).
+- An ID that is a link stays a link. The copy button is a sibling of the link, never inside it. In the case list it sits over the right end of the ID cell and shows on row hover or focus; in the search page it is after the ID, above the stretched link area (`relative z-10`).
+- The preview run shows the ID as the run page does (text and a copy icon), not as a chip, so it looks like a run. A new case shows "New case" with no copy control.
+- No copy in the quick search (its rows are combobox options), the case list of a run (each row is a button), the run report, Runs › add cases, Automation, Code map, Definitions "used in" and the shared step usage: there the ID is a label inside another control.
