@@ -264,13 +264,20 @@ export function PageBar({ crumbs, children }: { crumbs: ReactNode[]; children?: 
   return (
     <div className="border-b">
       <div className="page-col flex flex-wrap items-center justify-between gap-3 px-6 py-[18px]">
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-          {crumbs.map((c, i) => (
-            <span key={i} className="flex min-w-0 items-center gap-2">
-              {i > 0 && <span aria-hidden>/</span>}
-              <span className={cn('truncate', i === crumbs.length - 1 && 'text-foreground')}>{c}</span>
-            </span>
-          ))}
+        {/* It shrinks before the actions do, down to 12 rem; then the actions go to the next line. The last
+            crumb (the page, a run name) never shortens, unless it is the only one (the folder path of an editor). */}
+        <nav aria-label="Breadcrumb" className="flex min-w-48 flex-1 basis-0 items-center gap-2 text-sm text-muted-foreground">
+          {crumbs.map((c, i) => {
+            const last = i === crumbs.length - 1
+            return (
+              <span key={i} className={cn('flex items-center gap-2', last && crumbs.length > 1 ? 'shrink-0' : 'min-w-0')}>
+                {i > 0 && <span aria-hidden>/</span>}
+                <span className={cn('truncate', last && 'text-foreground')} aria-current={last ? 'page' : undefined}>
+                  {c}
+                </span>
+              </span>
+            )
+          })}
         </nav>
         <div className="flex flex-wrap gap-2 print:hidden">{children}</div>
       </div>
