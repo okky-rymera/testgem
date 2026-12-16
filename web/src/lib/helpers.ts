@@ -640,3 +640,26 @@ export const cleanTag = (text: string) =>
     .toLowerCase()
     .replace(/:*[^a-z0-9._:-]+:*/g, '-')
     .replace(/^[-:]+|[-:]+$/g, '')
+
+/**
+ * A virtual anchor for a card above a part of a text (a Radix Popover.Anchor virtualRef): a 0-width box on the line
+ * of el under the point at, at its x; with no point, at the middle of the first line. It keeps its place in el, so
+ * the box moves with the text when the page scrolls.
+ */
+export function textAnchor(el: Element, at?: { x: number; y: number }) {
+  const lines = el.getClientRects()
+  let index = 0
+  if (at && lines.length > 1) {
+    const dist = (r: DOMRect) => (at.y < r.top ? r.top - at.y : at.y > r.bottom ? at.y - r.bottom : 0)
+    for (let i = 1; i < lines.length; i++) if (dist(lines[i]) < dist(lines[index])) index = i
+  }
+  const first = lines[index] ?? el.getBoundingClientRect()
+  const dx = at ? Math.min(Math.max(at.x - first.left, 0), first.width) : first.width / 2
+  return {
+    contextElement: el,
+    getBoundingClientRect() {
+      const box = el.getClientRects()[index] ?? el.getBoundingClientRect()
+      return new DOMRect(box.left + Math.min(dx, box.width), box.top, 0, box.height)
+    },
+  }
+}
