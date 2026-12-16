@@ -1,11 +1,11 @@
 import { Check, ChevronRight, Loader2, Repeat2, X } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useState } from 'react'
 
-import type { RunItem, RunPrecondition, RunStep, StepImage } from '@/api/types'
+import type { RunPrecondition, RunStep, StepImage } from '@/api/types'
 import { Button } from '@/components/ui/button'
-import { RowDefinitions, WithMentions } from '@/components/RunMentions'
+import { WithMentions } from '@/components/RunMentions'
 import { OpenImageButton, StepImageDialog } from '@/components/StepImages'
-import { plain, stepImageURL, withValues } from '@/lib/helpers'
+import { plain, stepImageURL } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 // The parts of a case as a run shows it. The run page and the "Preview run" of the case editor both use them. The
@@ -34,6 +34,9 @@ export function Filled({ text, values }: { text: string; values: Record<string, 
   return <>{fill(text, values)}</>
 }
 
+/** The small heading of a part of a run case: "Preconditions", "Test steps". */
+const sectionLabel = 'text-[11px] font-semibold tracking-wider text-muted-foreground uppercase'
+
 function Spin({ className }: { className?: string }) {
   return <Loader2 className={cn('size-3.5 animate-spin', className)} aria-hidden />
 }
@@ -47,16 +50,6 @@ export function RunCaseHead({ id, meta, title }: { id: ReactNode; meta: string; 
       </p>
       <h2 className="font-display text-xl font-semibold wrap-anywhere">{title}</h2>
     </div>
-  )
-}
-
-/** The list "Definitions" of one data row: the definitions that its texts mention. */
-export function ItemDefinitions({ item, values, rowName }: { item: Pick<RunItem, 'preconditions' | 'steps'>; values: Record<string, string>; rowName: string }) {
-  return (
-    <RowDefinitions
-      rowName={rowName}
-      texts={[...item.preconditions.map((p) => p.text), ...item.steps.flatMap((st) => [st.action, st.expected])].map((t) => withValues(t, values))}
-    />
   )
 }
 
@@ -102,7 +95,7 @@ export function RunPreconditions(props: {
   return (
     <section aria-labelledby="pre-head" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2.5">
-        <h3 id="pre-head" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+        <h3 id="pre-head" className={sectionLabel}>
           Preconditions
         </h3>
         {marks && (
@@ -235,8 +228,9 @@ export function RunPreconditions(props: {
 }
 
 /**
- * The steps of a case in a run: the number, "Shared step: title" above the first line of a shared step, the action,
- * "Expected: …" and the button of the expected screenshot. The run adds its marks and screenshots through the slots.
+ * The steps of a case in a run, below the heading "Test steps": the number, "Shared step: title" above the first
+ * line of a shared step, the action, "Expected: …" and the button of the expected screenshot. The run adds its marks
+ * and screenshots through the slots.
  */
 export function RunStepList(props: {
   steps: RunStep[]
@@ -252,41 +246,46 @@ export function RunStepList(props: {
 }) {
   const { steps, values } = props
   return (
-    <ol className="flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs">
-      {steps.length === 0 && <li className="px-4 py-5 text-sm text-muted-foreground">This case has no steps.</li>}
-      {steps.map((st, i) => {
-        const n = i + 1
-        const more = props.itemProps?.(i)
-        const expectedIcon = st.image && <OpenImageButton small label={`Open the expected screenshot of step ${n}`} onClick={() => props.onOpenExpected(n)} />
-        return (
-          <li
-            key={i}
-            role="group"
-            aria-label={`Step ${n}`}
-            {...more}
-            className={cn('grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-line-soft px-3 py-3 last:border-b-0', more?.className)}
-          >
-            <span className="pt-0.5 text-[13px] text-muted-foreground">{n}</span>
-            <div className="flex min-w-0 flex-col gap-1 text-sm wrap-anywhere">
-              {st.shared_title && (i === 0 || steps[i - 1].shared_title !== st.shared_title) && (
-                <span className="text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
-              )}
-              <span>
-                {fill(st.action, values)}
-                {!st.expected && expectedIcon}
-              </span>
-              {st.expected && (
-                <span className="text-[13px] text-muted-foreground">
-                  Expected: {fill(st.expected, values)}
-                  {expectedIcon}
+    <section aria-labelledby="steps-head" className="flex flex-col gap-2">
+      <h3 id="steps-head" className={sectionLabel}>
+        Test steps
+      </h3>
+      <ol className="flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs">
+        {steps.length === 0 && <li className="px-4 py-5 text-sm text-muted-foreground">This case has no steps.</li>}
+        {steps.map((st, i) => {
+          const n = i + 1
+          const more = props.itemProps?.(i)
+          const expectedIcon = st.image && <OpenImageButton small label={`Open the expected screenshot of step ${n}`} onClick={() => props.onOpenExpected(n)} />
+          return (
+            <li
+              key={i}
+              role="group"
+              aria-label={`Step ${n}`}
+              {...more}
+              className={cn('grid grid-cols-[36px_1fr_auto] items-start gap-x-2 border-b border-line-soft px-3 py-3 last:border-b-0', more?.className)}
+            >
+              <span className="pt-0.5 text-[13px] text-muted-foreground">{n}</span>
+              <div className="flex min-w-0 flex-col gap-1 text-sm wrap-anywhere">
+                {st.shared_title && (i === 0 || steps[i - 1].shared_title !== st.shared_title) && (
+                  <span className="text-xs font-medium text-blue-dark">Shared step: {st.shared_title}</span>
+                )}
+                <span>
+                  {fill(st.action, values)}
+                  {!st.expected && expectedIcon}
                 </span>
-              )}
-            </div>
-            {props.renderControls?.(i)}
-            {props.renderBelow?.(i)}
-          </li>
-        )
-      })}
-    </ol>
+                {st.expected && (
+                  <span className="text-[13px] text-muted-foreground">
+                    Expected: {fill(st.expected, values)}
+                    {expectedIcon}
+                  </span>
+                )}
+              </div>
+              {props.renderControls?.(i)}
+              {props.renderBelow?.(i)}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
   )
 }

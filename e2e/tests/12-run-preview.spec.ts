@@ -46,9 +46,11 @@ test('Preview run steps through the rows of a draft', async ({ page }) => {
   const step3 = dialog.getByRole('group', { name: 'Step 3' })
   await expect(step3).toContainText('Put Hat in the cart.')
   await expect(dialog.getByText('Row 1 of 3')).toBeVisible()
-  // As in the case editor and a run, the part Definitions is above the part Preconditions.
+  // As in a run: no list of definitions, and the heading "Test steps" between the preconditions and the steps.
   const top = async (scope: Locator, name: string) => (await scope.getByRole('heading', { name, exact: true }).boundingBox())!.y
-  expect(await top(dialog, 'Definitions')).toBeLessThan(await top(dialog, 'Preconditions'))
+  await expect(dialog.getByRole('heading', { name: 'Definitions', exact: true })).toHaveCount(0)
+  expect(await top(dialog, 'Preconditions')).toBeLessThan(await top(dialog, 'Test steps'))
+  expect(await top(dialog, 'Test steps')).toBeLessThan((await dialog.getByRole('group', { name: 'Step 1' }).boundingBox())!.y)
   // Read-only: no marks.
   await expect(dialog.getByRole('button', { name: /Mark step/ })).toHaveCount(0)
 
@@ -75,7 +77,9 @@ test('Preview run steps through the rows of a draft', async ({ page }) => {
   await page.goto(`/p/PRV/runs/${run.number}`)
   const main = page.getByRole('main')
   await expect(main.getByRole('heading', { name: 'Preconditions', exact: true })).toBeVisible()
-  expect(await top(main, 'Definitions')).toBeLessThan(await top(main, 'Preconditions'))
+  await expect(main.getByRole('heading', { name: 'Definitions', exact: true })).toHaveCount(0)
+  expect(await top(main, 'Preconditions')).toBeLessThan(await top(main, 'Test steps'))
+  expect(await top(main, 'Test steps')).toBeLessThan((await main.getByRole('group', { name: 'Step 1' }).boundingBox())!.y)
 })
 
 test('a case with no data rows shows one page', async ({ page }) => {
@@ -85,6 +89,9 @@ test('a case with no data rows shows one page', async ({ page }) => {
   await page.getByRole('button', { name: 'Preview run' }).click()
   const dialog = page.getByRole('dialog', { name: /Preview run/ })
   await expect(dialog.getByRole('group', { name: 'Step 1' })).toContainText('Open the shop for {country}.')
+  // With no preconditions, the heading "Test steps" still shows.
+  await expect(dialog.getByRole('heading', { name: 'Preconditions', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('heading', { name: 'Test steps', exact: true })).toBeVisible()
   await expect(dialog.getByText(/Row 1 of/)).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Next row' })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Close' }).click()

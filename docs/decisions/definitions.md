@@ -15,7 +15,7 @@ The case WWP-TC246 on the live install used short names such as "Variable R" and
 - A folder has an ID, `KEY-Fn` (n is the ID of the folder in the database). The folder screen shows it, as the case editor shows the ID of a case.
 - A mention is linked to the definition, not only to the name. A rename changes each mention.
 - The MCP tools know the definitions.
-- Accepted suggestions of Claude: the name "Definitions", the list "Definitions" of the row at the top of a run, a history of each definition (as the history of a folder), no delete while a text mentions the definition, and a run copies the definitions when it starts.
+- Accepted suggestions of Claude: the name "Definitions", the list "Definitions" of the row at the top of a run (removed on 2026-12-16, see below), a history of each definition (as the history of a folder), no delete while a text mentions the definition, and a run copies the definitions when it starts.
 - Later, not built: an automation can make the objects that a case mentions before the test runs.
 
 ## Build decisions (the owner has not reviewed these)
@@ -46,7 +46,7 @@ Mentions:
 Runs:
 
 - When a run adds a case, it reads the links of the case version, its shared steps, the folders of its preconditions and its data set. Each mention gets the name of the run ("Simple product – CHK-F12"), and the definitions go into the copy of the case (`definitions` of the run item). A later change to a definition does not change an open run.
-- The run page shows a mention as a button. A click opens the definition; the pointer on it for 0.3 s opens it too, and it closes when the pointer leaves. Esc closes it. The part "Definitions" above the preconditions and the steps lists each definition of the row (above the preconditions since 2026-12-15, `run-preview.md`), with a short text in full and a long text behind "Show details".
+- The run page shows a mention as a button. A click opens the definition; the pointer on it for 0.3 s opens it too, and it closes when the pointer leaves. Esc closes it. The part "Definitions" above the preconditions and the steps listed each definition of the row; the owner removed it on 2026-12-16 (see below).
 - A mention that the run cannot find shows in amber.
 
 Rights:
@@ -74,7 +74,7 @@ API and MCP:
   - The keys stay as they are written. JSON keys are case-sensitive, so `[[Order.Total]]` does not find `total`. The name gets the letters of the definition, as before.
   - The link is to the definition. testgem does not check the keys at a save: the details can change later. A key that the details do not have is a display state: amber in the field and in the run, and the card says "“Order” has no key “x”." with the whole definition below it.
   - A rename keeps the keys: `[[Old.total]]` becomes `[[New.total]]`. The rename finds the definition of each mention with the same rule, with the names of the other definitions that the text mentions: when the text also mentions a definition "Old.note", `[[Old.note]]` and `[[Old.note.x]]` stay. The case editor does the same for a definition of the case.
-  - A run copies the mention with the run name and the keys (`[[Order – CHK-F3.total]]`). The run shows "Order – CHK-F3 › total", and its popup shows the value: a text or a number as it is, an object or a list as a tree. The list "Definitions" above the steps shows the whole definition one time.
+  - A run copies the mention with the run name and the keys (`[[Order – CHK-F3.total]]`). The run shows "Order – CHK-F3 › total", and its popup shows the value: a text or a number as it is, an object or a list as a tree. The popup of a key that is there also has a closed "Show the whole definition" (since 2026-12-16; before, the list "Definitions" of the run showed it).
   - The step text of a run shows the name and the key, not the value (owner, 2026-12-14). The value in place of the mention (for a text or a number; the name for an object or a list) was built and then taken out by the owner: "show only the name for now".
   - In a field, a dot after the name of a JSON definition lists the keys at that place, each on one line with its value (`{3 keys}`, `[2 items]` for an object or a list), then the definition names that match. Up to 50 keys; the list scrolls. A pick inserts the whole path. A click on a mention of a key lists the keys with that key first. A dot after a text, a number or details that are not JSON says that it has no keys.
   - The model and the MCP tools are told about the form.
@@ -122,3 +122,10 @@ Screens:
 - In the shared step editor each `{name}` of the steps is a parameter by construction, so it is always green. Its card shows the default, and "Edit in Parameters" focuses its default field.
 - A click on a placeholder puts the caret at that letter and opens no list.
 - The split of a text into text, mentions and placeholders is `web/src/lib/textParts.ts`, a file with no imports. The web app has no unit test runner, so its unit tests are in a browser test file with no page (`e2e/tests/12-placeholders.spec.ts`), which imports it as `e2e/tests/lib.ts` imports the API types. `placeholders()` of `helpers.ts` and `TextChips` use its pattern.
+
+## Owner feedback (2026-12-16): no list of definitions in a run
+
+- The run page and "Preview run" have no part "Definitions" any more. Reason (owner): a tester can point at or click each mention in a precondition or a step to see its details, so the list repeats them.
+- So that no detail is lost: the card of a whole mention shows the whole text (it scrolls); the card of a key that is there shows the value, then a closed "Show the whole definition" (native `<details>`, as the old "Show details") with the whole definition; the card of a key that is not there already shows the whole definition below the note.
+- The server keeps the run copy unchanged: the cards read `definitions` of the run item, and the bug report of a run lists them.
+- A name with no definition in a run stays the amber text `[[Ghost]]`, with its brackets, so the tester sees that it is not a definition yet (reviewer, 2026-12-16: an amber tag with the icon, as in the case editor, was built and then reverted).
