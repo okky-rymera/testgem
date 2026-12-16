@@ -358,24 +358,41 @@ test('an open run keeps the case as it was when the run started', async ({ page 
   await expect(page.getByText(/RCP-TC1 · version 2 ·/)).toBeVisible()
 })
 
-test('a run shows a value of a data row with its new lines', async ({ page }) => {
+test('a run shows a value of a data row as plain step text with its new lines', async ({ page }) => {
   await api.project('Run Lines', 'RLN')
-  await api.newCase('RLN', 'Ship to an address', [['Enter {address}.', 'The address shows.']], {
-    params: [{ key: 'address', type: 'text', options: [] }],
+  await api.call('POST', '/projects/RLN/definitions', { name: 'Home', text: 'The home of the tester.' })
+  await api.newCase('RLN', 'Ship to an address', [['Enter {address} for {zone}.', 'The address shows.']], {
+    params: [
+      { key: 'address', type: 'text', options: [] },
+      { key: 'zone', type: 'text', options: [] },
+    ],
     rows: [
-      { row_key: '', values: { address: 'Line one\nLine two' } },
-      { row_key: '', values: { address: 'Other' } },
+      { row_key: '', values: { address: 'Line one\nLine two [[Home]]', zone: '' } },
+      { row_key: '', values: { address: 'Other', zone: 'North' } },
     ],
   })
   await startRun('RLN', [1])
 
   await page.goto('/p/RLN/runs/1')
   await expect(openCase(page)).toHaveText('Ship to an address')
-  const value = page.locator('b', { hasText: 'Line one' }).first()
-  await expect(value).toHaveJSProperty('innerText', 'Line one\nLine two')
+  const step = page.getByRole('group', { name: 'Step 1' })
+  const value = step.getByText('Line one').first()
+  await expect(value).toHaveJSProperty('innerText', 'Line one\nLine two Home')
+  // A value is plain text like the rest of the step, so that it is not taken for a definition.
+  const style = await value.evaluate((el) => {
+    const own = getComputedStyle(el)
+    const around = getComputedStyle(el.parentElement!)
+    return { weight: own.fontWeight, background: own.backgroundColor, color: own.color, aroundColor: around.color }
+  })
+  expect(style.weight).toBe('400')
+  expect(style.background).toBe('rgba(0, 0, 0, 0)')
+  expect(style.color).toBe(style.aroundColor)
+  // A [[name]] in a value is still a link to its definition, and a {name} with no value keeps its warning.
+  await expect(value.getByRole('button', { name: 'Home: open the definition' })).toBeVisible()
+  await expect(step.getByTitle('This row has no value for this name.')).toHaveText('{zone}')
   // The row tab keeps the lines of its summary.
   const tab = page.getByRole('tablist', { name: 'Data rows' }).getByRole('tab', { name: /Row 1/ })
-  await expect(tab.getByText('Line one')).toHaveJSProperty('innerText', 'Line one\nLine two')
+  await expect(tab.getByText('Line one')).toHaveJSProperty('innerText', 'Line one\nLine two Home')
 })
 
 test('a run with cases picked by hand is split between two testers', async ({ page }) => {
