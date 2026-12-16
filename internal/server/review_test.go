@@ -313,12 +313,12 @@ func TestFailureLabelGoesWithTheFailure(t *testing.T) {
 	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed"}, nil)
 	a.must(200, "PUT", base+"/label", api.LabelRequest{Label: "environment"}, nil)
 	// A new note on the failure keeps the label.
-	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: "The mail server was down."}, &run)
+	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: new("The mail server was down.")}, &run)
 	if l := run.Items[0].Results[0].FailureLabel; l == nil || *l != "environment" {
 		t.Fatalf("a note on the failure removed its label: %v", l)
 	}
 	a.must(200, "PUT", base, api.ResultUpdate{Status: "passed"}, nil)
-	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: "The total is wrong."}, &run)
+	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: new("The total is wrong.")}, &run)
 	if l := run.Items[0].Results[0].FailureLabel; l != nil {
 		t.Fatalf("the new failure has the old label %q", *l)
 	}

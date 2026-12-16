@@ -1265,7 +1265,7 @@ func TestScreenshotsForTriage(t *testing.T) {
 		for i, status := range []string{"failed", "failed", "passed"} {
 			id := run.Items[i].Results[0].ID
 			ids = append(ids, id)
-			a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, id), api.ResultUpdate{Status: status, Actual: "The page stayed empty."}, nil)
+			a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, id), api.ResultUpdate{Status: status, Actual: new("The page stayed empty.")}, nil)
 		}
 		a.upload(t, "CHK", run.Number, ids[0], "one.png", pngBytes)
 		a.upload(t, "CHK", run.Number, ids[0], "two.png", pngBytes)
@@ -1351,7 +1351,7 @@ func TestProjectBackup(t *testing.T) {
 	var run api.Run
 	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Round", Environment: "staging"}, &run)
 	res := run.Items[0].Results[0].ID
-	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", res), api.ResultUpdate{Status: "failed", Actual: "The page stayed empty."}, nil)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", res), api.ResultUpdate{Status: "failed", Actual: new("The page stayed empty.")}, nil)
 	a.upload(t, "CHK", 1, res, "shot.png", pngBytes)
 	a.must(200, "POST", "/api/projects/CHK/run-types", api.RunTypeInput{Name: "PR checks", ScopeKind: "tags", ScopeTags: []string{"checkout"},
 		PassRule: "all_pass", StartedBy: "ci_pr", Branch: "main", AlwaysTags: []string{"smoke"}}, nil)
@@ -2282,7 +2282,7 @@ func TestWeekSummary(t *testing.T) {
 	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Weekly regression"}, &run)
 	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", run.Items[0].Results[0].ID), api.ResultUpdate{Status: "passed"}, nil)
 	failed := run.Items[1].Results[0].ID
-	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", failed), api.ResultUpdate{Status: "failed", Actual: "A note of the tester that the summary must not get."}, nil)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", failed), api.ResultUpdate{Status: "failed", Actual: new("A note of the tester that the summary must not get.")}, nil)
 	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/1/results/%d/label", failed), api.LabelRequest{Label: "product_bug"}, nil)
 	a.must(200, "POST", "/api/projects/CHK/runs/1/close", nil, nil)
 	a.srv.WorkAll(t.Context())

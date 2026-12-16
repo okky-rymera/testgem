@@ -585,14 +585,6 @@ export function cutText(s: string, max: number) {
   return chars.length <= max ? s : chars.slice(0, max).join('')
 }
 
-/** Gives the marks with the mark of place i set to value, or taken away when it has that value already. */
-export function toggleMark(marks: Record<string, string> | null | undefined, i: number, value: string) {
-  const next = { ...marks }
-  if (next[i] === value) delete next[i]
-  else next[i] = value
-  return next
-}
-
 /**
  * How long a page, a list or a part waits for data before it shows gray bars or the moving line
  * (owner, 2026-12-10). A faster answer shows no flash; each longer wait shows a sign.

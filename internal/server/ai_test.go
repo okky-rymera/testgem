@@ -755,7 +755,7 @@ func TestGitHub(t *testing.T) {
 	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Check", CaseNumbers: []int{c.Number}}, &run)
 	res := run.Items[0].Results[0]
 	base := fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, res.ID)
-	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: "The page shows an error."}, nil)
+	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: new("The page shows an error.")}, nil)
 	var draft api.BugDraft
 	a.must(200, "POST", base+"/bug-draft", nil, &draft)
 	if !draft.ByAI || draft.Title != "Order page shows the wrong currency" {
@@ -1046,7 +1046,7 @@ func TestSecretsNeverReachTheModel(t *testing.T) {
 	var run api.Run
 	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Check", CaseNumbers: []int{1}}, &run)
 	base := fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", run.Items[0].Results[0].ID)
-	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: "I typed hunter2-secret and tok_live_9f8e7d. The page shows an error."}, nil)
+	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: new("I typed hunter2-secret and tok_live_9f8e7d. The page shows an error.")}, nil)
 
 	a.must(200, "POST", "/api/projects/CHK/runs/1/close", nil, nil) // starts the failure labels job
 	a.srv.WorkAll(ctx)

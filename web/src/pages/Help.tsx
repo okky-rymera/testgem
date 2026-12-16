@@ -577,13 +577,29 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               </li>
               <li>
                 A result, a step mark and a precondition mark show at once, and the run goes to the next row when the server saved the result. When a save fails, the old
-                value comes back with a red message under the buttons. The note in "Actual result" saves when you leave the field. While "Pass all remaining rows" saves its
+                value comes back with a red message under the buttons. The note in "Actual result" saves when you leave the field. When two
+                testers work on the same case, a save changes only what you changed, and the field shows the note of the other tester until you type in it. While "Pass all remaining rows" saves its
                 rows, the result buttons and the keys P, F, B and S do nothing.
               </li>
               <li>The environment comes from the list of the project (project settings), or you type another name.</li>
               <li>
                 "Test data for this run" takes a data set for this run only. A case whose parameters are all in the data set runs with the rows of the data set. The cases do not
                 change.
+              </li>
+            </ul>
+            <H>The list of cases in a run</H>
+            <ul>
+              <li>
+                The cases are in their folders, in the same order as in "Test cases". A folder shows how many of its cases are done, for example "12 of 40". Only the
+                folder of the open case is open. Click a folder to open or close it. When you go to a case in another folder, that folder opens and the others close. A search opens
+                each folder with a match. The button next to "Only my cases" closes or opens all folders. A case that moved to another folder shows in its new folder, also in an old run.
+              </li>
+              <li>"To do" shows the cases with a data row that has no result yet. "Failed" shows the failed and the blocked cases.</li>
+              <li>"Only my cases" shows the cases that are assigned to you. An open run with cases for you starts with it on.</li>
+              <li>The search finds words in a title, or a case ID such as CHK-TC12, TC12 or 12.</li>
+              <li>
+                The arrows at the right of the row with the case ID go to the previous and the next case. They follow the list: its order, its tab and its search. A saved result
+                goes to the next case in the same way.
               </li>
             </ul>
             <H>Keys on the run page</H>

@@ -141,3 +141,31 @@ The task asked for it; these choices of the build were not reviewed.
 - Loading: a gray bar (`Bar`) in the place of the folders until the case and the folders come; never "All test cases" for a case that is in a folder. A shared step that fails to load shows "All shared steps" as the path, a link back to the list, with its message (no gray bar forever).
 - The shared step editor uses the same component; its folders are one level today, so its "…" does not show in practice.
 - The `ui-design` skill was not on the machine; the build follows the UI rules of CLAUDE.md and the usual pattern above.
+
+## The list of the cases of a run (owner, 2026-12-16)
+
+A run with 1,556 cases was slow: the page had 11,216 elements, and it downloaded the full run (2.5 MB, all steps) every 10 seconds and after each save. The owner approved this plan in words, after research of other test tools.
+
+- **Folders.** The cases are in the folder tree of the case list. Each folder shows "done of all" for the cases in it and below it. The count does not follow the tab or the search. "No folder" is last. A run with no folder shows no headings.
+- The folder is the current folder of the case. The run does not copy it, so no stored data changed. A moved case shows in its new folder, also in an old run.
+- **Tabs:** To do, Failed, All. "To do" is a case with a data row that has no result. The switch "Only my cases" took the place of the tab "Mine". It is on at the start of an open run with cases for the member.
+- **Search:** a part of the title, or the exact case ID. The numbers of the tabs follow the search and the switch.
+- **Previous and next buttons** at the right end of the case ID row, as in the case editor. J and K do the same. Both, and the move after a saved result, follow the order of the list, not the case number.
+- The list has its own scroll beside the case. On a narrow window it takes at most 60 % of the height.
+
+Decisions made in the build (the owner has not reviewed these):
+
+- The list draws only the rows on the screen (`@tanstack/react-virtual`, `RunList.tsx`). So the find of the browser (Ctrl+F) does not find a case that is out of view; the search of the list does.
+- `GET /runs/{n}/items` gives the list with no steps, and `GET /runs/{n}/items/{item}` gives one case in full. `GET /runs/{n}` did not change, for the API and the MCP tools.
+- The screens send `?answer=short` with a change of a run. The answer then has the numbers of the run and the one case that changed (`RunChange`). With no `answer`, a change still gives the full run.
+- The list has a tag of its content (`ETag`). The refresh each 10 seconds sends the tag, and the server answers 304 with no content when nothing changed. The page keeps the last answer (`apiKept`); the browser stores nothing (`no-store`).
+- The page loads the next and the previous case before the person asks for them. In an open run they refresh every 10 seconds, as the open case does.
+- **Two testers on one case (code review, 2026-12-17).** A save of a result names only what the person changed (`ResultUpdate`: no value keeps the stored field; `set_step_marks` and `set_pre_marks` change single marks). Before, each save also sent the note and the marks of the copy on the screen, so an old copy could erase the note of another tester. The full maps `step_marks` and `pre_marks` still replace all marks, for the API.
+- The "Actual result" box shows the stored note, also when another tester changes it, until the person types. Then it keeps the typed text, and the last save wins. A box that nobody typed in saves nothing.
+- The open case stays open when a search or another tester takes it out of the list; the position then shows "–". A click on a tab or the switch opens the first case of the new list when the open one is not in it.
+- On "To do", a case that gets its result stays in the list until the person leaves it.
+- Only the folder of the open case is open, with the folders above it (owner, 2026-12-16). A case that opens in another folder, by the buttons, J and K, a saved result or a click, opens its folder and closes the others. The person can open other folders by hand; they stay open until then.
+- A search opens all folders, so that no match hides, also when a case opens. When it is cleared, only the folder of the open case is open again, with the ones opened by hand if the case did not change folder.
+- A clicked case stays under the mouse when the folders above it close, as far as the list can scroll.
+- The heading of the folder at the top of the list stays there while its cases scroll.
+- The table "All cases" of the printed report is in the page only during a print (`usePrinting`, `RunPage.tsx`). Before, each closed run drew it on each load, hidden.

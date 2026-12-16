@@ -474,7 +474,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	s.writeRun(w, r, http.StatusCreated, p, number)
+	s.answerRun(w, r, http.StatusCreated, p, number, 0)
 }
 
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
@@ -482,39 +482,91 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	s.writeRun(w, r, http.StatusOK, currentProject(r), int(n))
 }
 
+// answerRun answers a change of a run. With ?answer=short, the answer is a
+// RunChange: a screen that has the run needs only the case that changed. Else
+// it is the full run. itemID is the case that changed, 0 for the whole run.
+func (s *Server) answerRun(w http.ResponseWriter, r *http.Request, status int, p api.Project, number int, itemID int64) {
+	if r.URL.Query().Get("answer") != "short" {
+		s.writeRun(w, r, status, p, number)
+		return
+	}
+	id, run, err := s.runHead(r.Context(), p, number)
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	out := api.RunChange{Run: run.RunSummary}
+	if itemID != 0 {
+		items, err := s.runItems(r.Context(), id, itemID, currentUser(r).Role)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		if len(items) > 0 {
+			out.Item = &items[0]
+		}
+	}
+	writeJSON(w, status, out)
+}
+
+// answerResult is answerRun for a change of one result.
+func (s *Server) answerResult(w http.ResponseWriter, r *http.Request, p api.Project, number int, resultID int64) {
+	var itemID int64
+	if err := s.pool.QueryRow(r.Context(), `select run_item_id from run_results where id = $1`, resultID).Scan(&itemID); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.answerRun(w, r, http.StatusOK, p, number, itemID)
+}
+
 func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p api.Project, number int) {
-	ctx := r.Context()
+	id, out, err := s.runHead(r.Context(), p, number)
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	if out.Items, err = s.runItems(r.Context(), id, 0, currentUser(r).Role); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, status, out)
+}
+
+// runHead gives a run with no cases, and its ID in the database.
+func (s *Server) runHead(ctx context.Context, p api.Project, number int) (int64, api.Run, error) {
 	id, sum, err := scanRun(s.pool.QueryRow(ctx, runSelect+` where r.project_id = $1 and r.number = $2`+runGroup, p.ID, number))
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "No such run.")
-		return
+		return 0, api.Run{}, errStatus(http.StatusNotFound, "No such run.")
 	}
 	if err != nil {
-		fail(w, r, err)
-		return
+		return 0, api.Run{}, err
 	}
 	out := api.Run{RunSummary: sum, ProjectKey: p.Key, Items: []api.RunItem{}}
-	if err := s.pool.QueryRow(ctx, `select ai_summary from runs where id = $1`, id).Scan(&out.AISummary); err != nil {
-		fail(w, r, err)
-		return
+	err = s.pool.QueryRow(ctx, `select ai_summary from runs where id = $1`, id).Scan(&out.AISummary)
+	return id, out, err
+}
+
+// runItems gives the cases of a run in full, or only the one with itemID when
+// it is not 0. It hides the secret values from a role that cannot see them.
+func (s *Server) runItems(ctx context.Context, runID, itemID int64, role api.Role) ([]api.RunItem, error) {
+	where, args := `i.run_id = $1`, []any{runID}
+	if itemID != 0 {
+		where, args = where+` and i.id = $2`, append(args, itemID)
 	}
 	_, names, err := s.userNames(ctx)
 	if err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
-
 	rows, err := s.pool.Query(ctx, `
 		select i.id, c.number, v.version, i.title, i.priority, i.automation, i.assignee_id, i.content, `+itemStatus+`, i.quarantined, i.pick_reason
 		from run_items i join test_cases c on c.id = i.case_id join case_versions v on v.id = i.case_version_id
-		where i.run_id = $1 order by i.position`, id)
+		where `+where+` order by i.position`, args...)
 	if err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
 	index := map[int64]int{}
 	secretDefaults := map[int64][]string{}
-	out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.RunItem, error) {
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.RunItem, error) {
 		var it api.RunItem
 		var assignee *int64
 		var content runContent
@@ -533,10 +585,9 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		return it, err
 	})
 	if err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
-	for i, it := range out.Items {
+	for i, it := range items {
 		index[it.ID] = i
 	}
 
@@ -544,20 +595,18 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		select rr.run_item_id, rr.id, rr.row_position, rr.row_key::text, rr.row_values, rr.status, rr.actual, rr.step_marks,
 		       rr.pre_marks, rr.source, rr.failure_label, rr.flaky, rr.tests, rr.issue_url, rr.executed_by, rr.executed_at
 		from run_results rr join run_items i on i.id = rr.run_item_id
-		where i.run_id = $1 order by rr.run_item_id, rr.row_position`, id)
+		where `+where+` order by rr.run_item_id, rr.row_position`, args...)
 	if err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
 	files := map[int64][]api.Attachment{}
 	arows, err := s.pool.Query(ctx, `
 		select a.result_id, a.id::text, a.name, a.content_type, a.size, a.step, a.created_at, u.id, u.name
 		from run_attachments a join run_results rr on rr.id = a.result_id join run_items i on i.id = rr.run_item_id
 		left join users u on u.id = a.created_by
-		where i.run_id = $1 order by a.created_at, a.id`, id)
+		where `+where+` order by a.created_at, a.id`, args...)
 	if err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
 	var fileOf int64
 	var att api.Attachment
@@ -572,15 +621,14 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		att.Step = nil // the next row scans into a new pointer
 		return nil
 	}); err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
-	var itemID int64
+	var ofItem int64
 	var res api.RunResult
 	var by *int64
-	_, err = pgx.ForEachRow(rows, []any{&itemID, &res.ID, &res.RowPosition, &res.RowKey, &res.Values, &res.Status, &res.Actual,
+	_, err = pgx.ForEachRow(rows, []any{&ofItem, &res.ID, &res.RowPosition, &res.RowKey, &res.Values, &res.Status, &res.Actual,
 		&res.StepMarks, &res.PreMarks, &res.Source, &res.FailureLabel, &res.Flaky, &res.Tests, &res.IssueURL, &by, &res.ExecutedAt}, func() error {
-		it := &out.Items[index[itemID]]
+		it := &items[index[ofItem]]
 		x := res
 		x.ExecutedBy = userRef(names, by)
 		if x.Attachments = files[x.ID]; x.Attachments == nil {
@@ -592,15 +640,14 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, status int, p 
 		return nil
 	})
 	if err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
-	if hideSecrets(r.Context(), currentUser(r).Role) {
-		for i := range out.Items {
-			maskItemSecrets(&out.Items[i], secretDefaults[out.Items[i].ID])
+	if hideSecrets(ctx, role) {
+		for i := range items {
+			maskItemSecrets(&items[i], secretDefaults[items[i].ID])
 		}
 	}
-	writeJSON(w, status, out)
+	return items, nil
 }
 
 // maskItemSecrets hides the secret values of a run item: the values of the
@@ -622,7 +669,37 @@ func maskItemSecrets(it *api.RunItem, secretDefaults []string) {
 
 var resultStatuses = []string{"untested", "passed", "failed", "blocked", "skipped"}
 
-// putResult stores the result of one data row of one case in an open run.
+// newMarks gives the marks of a result after a save: all replaces the stored
+// marks (nil keeps them), then set changes single marks ("" removes one). A
+// mark with another value than the two allowed ones does not count.
+func newMarks(stored, all, set map[string]string, allowed ...string) map[string]string {
+	if all != nil {
+		stored = all
+	}
+	out := map[string]string{}
+	for k, v := range stored {
+		if slices.Contains(allowed, v) {
+			out[k] = v
+		}
+	}
+	for k, v := range set {
+		if slices.Contains(allowed, v) {
+			out[k] = v
+		} else if v == "" {
+			delete(out, k)
+		}
+	}
+	return out
+}
+
+// isPlace is true for a key that is a place in a list: 0, 1, 2 …
+func isPlace(k string) bool {
+	n, err := strconv.Atoi(k)
+	return err == nil && n >= 0 && strconv.Itoa(n) == k
+}
+
+// putResult changes the result of one data row of one case in an open run. It
+// keeps each field that the request does not have.
 func (s *Server) putResult(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	number, _ := pathInt(r, "number")
@@ -631,56 +708,67 @@ func (s *Server) putResult(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if !slices.Contains(resultStatuses, in.Status) {
+	nothing := in.Actual == nil && in.StepMarks == nil && in.PreMarks == nil && in.SetStepMarks == nil && in.SetPreMarks == nil
+	if in.Status == "" && nothing || in.Status != "" && !slices.Contains(resultStatuses, in.Status) {
 		writeFieldError(w, "status", "Choose a result.")
 		return
 	}
-	marks := map[string]string{}
-	for k, v := range in.StepMarks {
-		if v == "passed" || v == "failed" {
-			marks[k] = v
-		}
-	}
-	// No pre_marks keeps the stored marks: a client that does not know them
-	// does not remove them.
-	var preMarks any // nil is SQL null
-	if in.PreMarks != nil {
-		kept := map[string]string{}
-		preMarks = kept
-		for k, v := range in.PreMarks {
-			if n, err := strconv.Atoi(k); err != nil || n < 0 || strconv.Itoa(n) != k {
-				writeFieldError(w, "pre_marks", "Use the place of a precondition (0, 1, 2 …) as the key.")
+	for field, marks := range map[string]map[string]string{"pre_marks": in.PreMarks, "set_pre_marks": in.SetPreMarks} {
+		for k := range marks {
+			if !isPlace(k) {
+				writeFieldError(w, field, "Use the place of a precondition (0, 1, 2 …) as the key.")
 				return
 			}
-			if v == "met" || v == "not_met" {
-				kept[k] = v
-			}
 		}
 	}
-	var by *int64
-	var at *time.Time
-	if in.Status != "untested" {
-		now := time.Now()
-		by, at = &currentUser(r).ID, &now
+	for k := range in.SetStepMarks {
+		if !isPlace(k) {
+			writeFieldError(w, "set_step_marks", "Use the place of a step (0, 1, 2 …) as the key.")
+			return
+		}
 	}
-	tag, err := s.pool.Exec(r.Context(), `
-		update run_results rr set status = $4, actual = $5, step_marks = $6, executed_by = $7, executed_at = $8, source = 'manual',
-			pre_marks = coalesce($9::jsonb, rr.pre_marks),
-			-- A failure label and a linked issue belong to one failure.
-			failure_label = case when $4 = 'failed' then rr.failure_label end,
-			issue_url = case when $4 = 'failed' then rr.issue_url else '' end
-		from run_items i join runs x on x.id = i.run_id
-		where rr.id = $3 and rr.run_item_id = i.id and x.project_id = $1 and x.number = $2 and x.status = 'open'`,
-		p.ID, number, resultID, in.Status, strings.TrimSpace(in.Actual), marks, by, at, preMarks)
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		var status, actual string
+		var stepMarks, preMarks map[string]string
+		// The lock makes two saves of one result go one after the other, so each one starts from the save before it.
+		err := tx.QueryRow(r.Context(), `
+			select rr.status, rr.actual, rr.step_marks, rr.pre_marks
+			from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
+			where rr.id = $3 and x.project_id = $1 and x.number = $2 and x.status = 'open' for update of rr`,
+			p.ID, number, resultID).Scan(&status, &actual, &stepMarks, &preMarks)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errStatus(http.StatusConflict, "This run is closed, or the result does not exist. Reload the page.")
+		}
+		if err != nil {
+			return err
+		}
+		if in.Status != "" {
+			status = in.Status
+		}
+		if in.Actual != nil {
+			actual = strings.TrimSpace(*in.Actual)
+		}
+		var by *int64
+		var at *time.Time
+		if status != "untested" {
+			now := time.Now()
+			by, at = &currentUser(r).ID, &now
+		}
+		_, err = tx.Exec(r.Context(), `
+			update run_results set status = $2, actual = $3, step_marks = $4, pre_marks = $5, executed_by = $6, executed_at = $7, source = 'manual',
+				-- A failure label and a linked issue belong to one failure.
+				failure_label = case when $2 = 'failed' then failure_label end,
+				issue_url = case when $2 = 'failed' then issue_url else '' end
+			where id = $1`,
+			resultID, status, actual, newMarks(stepMarks, in.StepMarks, in.SetStepMarks, "passed", "failed"),
+			newMarks(preMarks, in.PreMarks, in.SetPreMarks, "met", "not_met"), by, at)
+		return err
+	})
 	if err != nil {
-		fail(w, r, err)
+		respondErr(w, r, err)
 		return
 	}
-	if tag.RowsAffected() == 0 {
-		writeError(w, http.StatusConflict, "This run is closed, or the result does not exist. Reload the page.")
-		return
-	}
-	s.writeRun(w, r, http.StatusOK, p, int(number))
+	s.answerResult(w, r, p, int(number), resultID)
 }
 
 func (s *Server) assignItem(w http.ResponseWriter, r *http.Request) {
@@ -711,7 +799,7 @@ func (s *Server) assignItem(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	s.writeRun(w, r, http.StatusOK, p, int(number))
+	s.answerRun(w, r, http.StatusOK, p, int(number), itemID)
 }
 
 // ruleMet judges a run by its own copy of the pass rule.
@@ -796,7 +884,7 @@ func (s *Server) closeRun(w http.ResponseWriter, r *http.Request) {
 	}
 	logActivity(r.Context(), s.pool, &p.ID, &currentUser(r).ID, fmt.Sprintf("Closed RUN-%d", number))
 	s.afterRunClosed(r.Context(), p.ID, int(number))
-	s.writeRun(w, r, http.StatusOK, p, int(number))
+	s.answerRun(w, r, http.StatusOK, p, int(number), 0)
 }
 
 func (s *Server) reopenRun(w http.ResponseWriter, r *http.Request) {
@@ -809,7 +897,7 @@ func (s *Server) reopenRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logActivity(r.Context(), s.pool, &p.ID, &currentUser(r).ID, fmt.Sprintf("Opened RUN-%d again", number))
-	s.writeRun(w, r, http.StatusOK, p, int(number))
+	s.answerRun(w, r, http.StatusOK, p, int(number), 0)
 }
 
 // addRunItem copies one case into a run: the content of the version, with the

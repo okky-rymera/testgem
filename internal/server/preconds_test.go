@@ -204,7 +204,7 @@ func TestRunPreconditions(t *testing.T) {
 		t.Fatalf("the marks: %v", m)
 	}
 	// No marks keep the marks (a client that does not know them).
-	a.must(200, "PUT", resultPath, api.ResultUpdate{Status: "failed", Actual: "No bank page."}, &run)
+	a.must(200, "PUT", resultPath, api.ResultUpdate{Status: "failed", Actual: new("No bank page.")}, &run)
 	if m := run.Items[0].Results[0].PreMarks; m["1"] != "not_met" {
 		t.Errorf("a save with no marks removed them: %v", m)
 	}

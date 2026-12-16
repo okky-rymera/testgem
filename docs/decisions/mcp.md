@@ -27,3 +27,8 @@ Decisions about the MCP server, secret values over MCP, and step screenshots ove
 ## Folder description as Markdown (2026-12-15, build decisions, the owner has not reviewed these)
 
 - A folder description is Markdown. The tool texts of `create_folder`, `update_folder`, `list_folders` and `search_project`, and the instructions (a "Folders:" part), say so, so an outside AI tool writes formatted text on purpose. `list_folders` and the folder tools take and give the raw Markdown; `search_project` gives the text without the marks. No new tool or route. The secret rules are the same: they work on the raw text, and the search hides the secret values before it strips the marks, so a secret with a Markdown character (`P*ss_w0rd!`) stays "[secret]", and its stripped form finds nothing.
+
+## The cases of a run (2026-12-16, build decisions, the owner has not reviewed these)
+
+- `list_run_items` gives the cases of a run with no steps, and `get_run_item` gives one of them in full. For a large run they cost an AI tool much less than `get_run`, which did not change.
+- `save_result` takes only the fields to change and keeps the others (2026-12-17). Before, each call replaced the note and the step marks.

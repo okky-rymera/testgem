@@ -236,7 +236,7 @@ func (s *Server) createSample(w http.ResponseWriter, r *http.Request) {
 						actual = note
 					}
 					path := fmt.Sprintf("%s/runs/%d/results/%d", base, x.Number, res.ID)
-					if err := call("PUT", path, api.ResultUpdate{Status: st, Actual: actual}, nil); err != nil {
+					if err := call("PUT", path, api.ResultUpdate{Status: st, Actual: new(actual)}, nil); err != nil {
 						return err
 					}
 					if st == "failed" {

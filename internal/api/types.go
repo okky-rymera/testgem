@@ -1175,12 +1175,76 @@ type Run struct {
 	Items     []RunItem `json:"items"`
 }
 
+// RunList is a run with a short line for each case, for the list of a run
+// page: no steps and no test data. GET .../items/{item} gives a case in full.
+type RunList struct {
+	RunSummary `tstype:",extends"`
+	ProjectKey string `json:"project_key"`
+	AISummary  string `json:"ai_summary"`
+	// Folders are the folders that have a case of the run now, in themselves
+	// or in a folder inside them, in the order of the folder tree.
+	Folders []RunFolder `json:"folders"`
+	// Items are in the order of the folder tree: the own cases of a folder,
+	// then the ones of the folders inside it. The cases with no folder are last.
+	Items []RunListItem `json:"items"`
+}
+
+// RunFolder is a folder of the case list, in the list of a run.
+type RunFolder struct {
+	ID       int64  `json:"id"`
+	ParentID *int64 `json:"parent_id"`
+	Name     string `json:"name"`
+}
+
+type RunListItem struct {
+	ID         int64  `json:"id"`
+	CaseNumber int    `json:"case_number"`
+	Title      string `json:"title"`
+	// FolderID is the folder where the case is now, not when the run started.
+	FolderID    *int64          `json:"folder_id"`
+	Assignee    *UserRef        `json:"assignee"`
+	Status      string          `json:"status"` // the worst row
+	Quarantined bool            `json:"quarantined"`
+	Results     []RunListResult `json:"results"`
+}
+
+// RunListResult is the result of one data row, without its values and marks.
+type RunListResult struct {
+	ID           int64   `json:"id"`
+	RowPosition  int     `json:"row_position"`
+	Status       string  `json:"status"`
+	Source       string  `json:"source"`
+	Flaky        bool    `json:"flaky"`
+	FailureLabel *string `json:"failure_label"`
+	IssueURL     string  `json:"issue_url"`
+	// Actual and Tests are for the report of a closed run. An open run leaves
+	// them out. The tests have no error text.
+	Actual string           `json:"actual,omitempty"`
+	Tests  []PlaywrightTest `json:"tests,omitempty"`
+}
+
+// RunChange is the answer of a change of a run with ?answer=short, in place
+// of the full Run: the numbers of the run, and the case that changed (null
+// for a change of the whole run).
+type RunChange struct {
+	Run  RunSummary `json:"run"`
+	Item *RunItem   `json:"item"`
+}
+
+// ResultUpdate changes one result of a run. A field with no value keeps what is
+// stored: two testers can work on one case, and a save must not put back an old
+// value that its sender did not change.
 type ResultUpdate struct {
-	Status    string            `json:"status"`
-	Actual    string            `json:"actual"`
-	StepMarks map[string]string `json:"step_marks"`
-	// PreMarks: index of a precondition to met or not_met. No value keeps the marks.
+	Status string `json:"status,omitempty"`
+	// Actual: the note of the tester. "" removes it.
+	Actual *string `json:"actual,omitempty"`
+	// StepMarks: place of a step (from 0) to passed or failed. It replaces all marks.
+	StepMarks map[string]string `json:"step_marks,omitempty"`
+	// PreMarks: place of a precondition (from 0) to met or not_met. It replaces all marks.
 	PreMarks map[string]string `json:"pre_marks,omitempty"`
+	// SetStepMarks and SetPreMarks change the marks that they name and keep the others. "" removes a mark.
+	SetStepMarks map[string]string `json:"set_step_marks,omitempty"`
+	SetPreMarks  map[string]string `json:"set_pre_marks,omitempty"`
 }
 
 type AssignRequest struct {

@@ -44,13 +44,24 @@ function Spin({ className }: { className?: string }) {
   return <Loader2 className={cn('size-3.5 animate-spin', className)} aria-hidden />
 }
 
-/** The head of a case in a run: a gray line (the case ID, then meta), then the title. */
-export function RunCaseHead({ id, meta, title }: { id: ReactNode; meta: string; title: ReactNode }) {
+/** The head of a case in a run: a gray line (the case ID, then meta, and the pager of a run at its right end), then the title. */
+export function RunCaseHead({ id, meta, title, pager }: { id: ReactNode; meta: string; title: ReactNode; pager?: ReactNode }) {
+  const line = (
+    <p className="text-xs text-muted-foreground">
+      {id}
+      {meta && ` · ${meta}`}
+    </p>
+  )
   return (
     <div className="flex flex-col gap-1.5">
-      <p className="text-xs text-muted-foreground">
-        {id} · {meta}
-      </p>
+      {pager ? (
+        <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
+          {line}
+          {pager}
+        </div>
+      ) : (
+        line
+      )}
       <h2 className="font-display text-xl font-semibold wrap-anywhere">{title}</h2>
     </div>
   )

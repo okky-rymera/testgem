@@ -65,7 +65,7 @@ func secretProject(t *testing.T) (a *app, run api.Run, result int64) {
 	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number), nil, &run)
 	result = run.Items[0].Results[0].ID
 	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, result),
-		api.ResultUpdate{Status: "failed", Actual: "The password " + canary + " was refused."}, nil)
+		api.ResultUpdate{Status: "failed", Actual: new("The password " + canary + " was refused.")}, nil)
 	// An AI task that failed with the secret value in its reason.
 	if _, err := a.pool.Exec(context.Background(), `
 		insert into ai_jobs (kind, project_id, status, error, finished_at)
@@ -329,7 +329,7 @@ func TestTokenHidesSecretOnEachReadRoute(t *testing.T) {
 		"/api/auth/github/start":                  404, // the sign-in with GitHub is off
 		"/api/auth/github/callback":               403, // a page for the browser, not JSON: refused for a token
 	}
-	fill := strings.NewReplacer("{key}", "CHK", "{number}", "1", "{id}", "1", "{result}", fmt.Sprint(result), "{version}", "1")
+	fill := strings.NewReplacer("{key}", "CHK", "{number}", "1", "{id}", "1", "{result}", fmt.Sprint(result), "{item}", fmt.Sprint(run.Items[0].ID), "{version}", "1")
 	routes := a.srv.Handler().(chi.Routes)
 	count, withSecretWord := 0, 0
 	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {

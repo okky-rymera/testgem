@@ -834,7 +834,7 @@ func (s *Server) putLabel(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	s.writeRun(w, r, http.StatusOK, p, int(number))
+	s.answerResult(w, r, p, int(number), resultID)
 }
 
 // failureText gives the facts of a failed result, for a bug report. It never
@@ -1050,7 +1050,7 @@ func (s *Server) postBug(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	s.writeRun(w, r, http.StatusOK, p, int(number))
+	s.answerResult(w, r, p, int(number), resultID)
 }
 
 func urlParam(r *http.Request, name string) string { return chi.URLParam(r, name) }
@@ -1094,5 +1094,5 @@ func (s *Server) putResultIssue(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	s.writeRun(w, r, http.StatusOK, p, int(number))
+	s.answerResult(w, r, p, int(number), resultID)
 }

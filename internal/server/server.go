@@ -244,6 +244,8 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/runs", s.listRuns)
 				r.With(write).Post("/runs", s.createRun)
 				r.Get("/runs/{number}", s.getRun)
+				r.Get("/runs/{number}/items", s.getRunList)
+				r.Get("/runs/{number}/items/{item}", s.getRunItem)
 				r.With(write).Put("/runs/{number}/results/{result}", s.putResult)
 				r.With(write).Put("/runs/{number}/items/{item}/assignee", s.assignItem)
 				r.With(write).Post("/runs/{number}/close", s.closeRun)

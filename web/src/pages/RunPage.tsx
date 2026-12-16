@@ -1,10 +1,11 @@
 import { Loader2, Sparkles } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useUsers, useRunTrend } from '@/api/hooks'
-import type { Attachment, Run, RunItem, RunResult, StepImage } from '@/api/types'
+import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useRunItem, useRunItemsAhead, useUsers, useRunTrend } from '@/api/hooks'
+import type { Attachment, RunItem, RunList, RunListItem, RunResult, StepImage } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { BugDialog } from '@/components/BugDialog'
 import { Pill } from '@/components/case-bits'
@@ -22,12 +23,13 @@ import { Button } from '@/components/ui/button'
 import { Bar, SaveStatus, SkeletonBlock, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, toggleMark, rowSummary, useSaveState } from '@/lib/helpers'
+import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, rowSummary, useSaveState } from '@/lib/helpers'
 import { AddShotsButton, RunShotDialog, RunStepShots } from '@/components/StepImages'
-import { ClampedTitle } from '@/components/ClampedTitle'
 import { Filled, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
 import { CopyIdButton } from '@/components/CopyId'
+import { RunListPane, RunPager } from '@/components/RunList'
 import { RunDefsContext } from '@/lib/mentions'
+import { inTab, isToDo, matchesSearch, type RunTab } from '@/lib/runList'
 
 export function RunPage() {
   const { key = '', number: n } = useParams()
@@ -37,7 +39,7 @@ export function RunPage() {
 
   if (run.isError) return <p className="page-col p-6 text-sm text-red">{errorText(run.error)}</p>
   if (!run.data) return <RunSkeleton projectKey={key} projectName={project.data?.name ?? key} number={number} />
-  return <RunView projectKey={key} projectName={project.data?.name ?? key} run={run.data} />
+  return <RunView key={`${key}-${number}`} projectKey={key} projectName={project.data?.name ?? key} run={run.data} />
 }
 
 /** The run page while the run loads: the page bar at once, then gray bars in the shape of the header, the list of cases and the case. */
@@ -103,17 +105,25 @@ function Spin({ className }: { className?: string }) {
   return <Loader2 aria-hidden className={cn('size-3.5 shrink-0 animate-spin motion-reduce:animate-none', className)} />
 }
 
-function RunView({ projectKey: key, projectName, run }: { projectKey: string; projectName: string; run: Run }) {
+function RunView({ projectKey: key, projectName, run }: { projectKey: string; projectName: string; run: RunList }) {
   const me = useMe()
   const navigate = useNavigate()
   const actions = useRunActions(key, run.number)
   const again = useCreateRun(key)
   const open = run.status === 'open'
+  const printing = usePrinting()
   const mayWrite = canWrite(me)
 
-  const mine = run.items.filter((i) => i.assignee?.id === me.id)
-  const [tab, setTab] = useState<'mine' | 'failed' | 'all'>(mine.length > 0 && open ? 'mine' : open ? 'all' : 'failed')
-  const [itemId, setItemId] = useState<number | null>(null)
+  // Which cases the list shows: the ones of the member or of all testers, of one tab, that match the search. A member
+  // with cases in an open run starts with them, at the first case that has no result yet.
+  const isMine = (i: RunListItem) => i.assignee?.id === me.id
+  const [onlyMine, setOnlyMine] = useState(() => open && run.items.some(isMine))
+  const [tab, setTab] = useState<RunTab>(open ? 'all' : 'failed')
+  const [search, setSearch] = useState('')
+  const [itemId, setItemId] = useState<number | undefined>(() => firstOf(run.items.filter((i) => (!onlyMine || isMine(i)) && inTab(i, tab)), open)?.id ?? run.items[0]?.id)
+  // "To do" keeps the case that opened there when it gets its result, until the person leaves it: it does not go away
+  // under the mouse.
+  const [keptId, setKeptId] = useState<number | undefined>(undefined)
   // null: no row chosen yet. Then the screen opens the row that needs a look.
   const [rowPos, setRowPos] = useState<number | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
@@ -136,10 +146,27 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
       if (top < 0 || top > window.innerHeight - 160) el.scrollIntoView({ block: 'start' })
     })
 
-  const lists = { mine, failed: run.items.filter((i) => i.status === 'failed' || i.status === 'blocked'), all: run.items }
-  const list = lists[tab]
-  // The open case must be in the list of the open tab.
-  const item = list.find((i) => i.id === itemId) ?? list[0] ?? run.items[0]
+  const { scope, counts, list } = useMemo(() => {
+    const scope = onlyMine ? run.items.filter((i) => i.assignee?.id === me.id) : run.items
+    const found = scope.filter((i) => matchesSearch(key, i, search))
+    const count = (t: RunTab) => found.filter((i) => inTab(i, t)).length
+    const list = found.filter((i) => inTab(i, tab) || (tab === 'todo' && i.id === keptId))
+    return { scope, counts: { todo: count('todo'), failed: count('failed'), all: found.length }, list }
+  }, [run.items, onlyMine, me.id, key, search, tab, keptId])
+  // The open case stays open when a search or another tester takes it out of the list. Then the next case is
+  // the first one of the list after its place in the run.
+  const listed = run.items.find((i) => i.id === itemId) ?? run.items[0]
+  const at = list.findIndex((i) => i.id === listed?.id)
+  const { prev, next } = useMemo(() => {
+    if (at >= 0) return { prev: list[at - 1], next: list[at + 1] }
+    const place = new Map(run.items.map((i, n) => [i.id, n]))
+    const here = place.get(itemId ?? 0) ?? 0
+    return { prev: list.findLast((i) => place.get(i.id)! < here), next: list.find((i) => place.get(i.id)! > here) }
+  }, [at, list, run.items, itemId])
+
+  const loaded = useRunItem(key, run.number, listed?.id, open)
+  useRunItemsAhead(key, run.number, loaded.data ? [next?.id, prev?.id] : [], open)
+  const item = loaded.data
   const result =
     item?.results.find((r) => r.row_position === rowPos) ??
     item?.results.find((r) => r.status === (open ? 'untested' : 'failed')) ??
@@ -147,21 +174,49 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
   const c = run.counts
   const failedCount = c.failed + c.blocked
 
-  function pick(next: RunItem | undefined) {
-    if (!next) return
-    setItemId(next.id)
+  function openItem(to: RunListItem | undefined) {
+    if (!to) return
+    setItemId(to.id)
+    setKeptId(to.id)
     // Go to the first row that still needs a result.
-    setRowPos((next.results.find((r) => r.status === 'untested') ?? next.results[0]).row_position)
+    setRowPos((to.results.find((r) => r.status === 'untested') ?? to.results[0]).row_position)
+  }
+  function pick(to: RunListItem | undefined) {
+    if (!to) return
+    openItem(to)
     showDetail()
   }
-  function step(by: number) {
-    const at = list.findIndex((i) => i.id === item?.id)
-    pick(list[Math.min(list.length - 1, Math.max(0, at + by))])
+  /** Another tab, or the switch: the open case stays open when it is in the new list, else the first case of the list opens. */
+  function show(nextTab: RunTab, mine: boolean, words = search) {
+    setTab(nextTab)
+    setOnlyMine(mine)
+    setSearch(words)
+    const to = run.items.filter((i) => (!mine || isMine(i)) && inTab(i, nextTab) && matchesSearch(key, i, words))
+    if (to.some((i) => i.id === listed?.id)) setKeptId(listed?.id)
+    else {
+      setKeptId(undefined)
+      openItem(firstOf(to, open))
+    }
   }
+  // The button of the pager that opened the case: the pager of the new case gives the focus back to it.
+  const pagerUsedRef = useRef<'prev' | 'next' | null>(null)
+  const pager = (waiting: boolean) => (
+    <RunPager
+      projectKey={key}
+      position={`${at >= 0 ? at + 1 : '–'} of ${list.length}`}
+      prev={prev}
+      next={next}
+      onPick={pick}
+      usedRef={pagerUsedRef}
+      waiting={waiting}
+    />
+  )
 
-  // The text in the "Actual result" box that is not saved yet. A result
-  // button must save it together with the result.
-  const [typed, setTyped] = useState<{ id: number; text: string } | null>(null)
+  // The text that the person types in the "Actual result" box, until it is saved. With no draft, the box shows the
+  // stored note, also when another tester changes it. from: the stored note at the first key. null: a save took the
+  // draft, so what the server has is not sure until the save ends.
+  const [draft, setDraft] = useState<{ id: number; text: string; from: string | null } | null>(null)
+  const draftOf = (id: number) => (draft?.id === id ? draft : null)
 
   // The saves of results that wait for the server. The screen shows their new value at once, with a
   // turning circle in the control. A save that fails shows its message next to its control, and the old
@@ -169,17 +224,23 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
   const [flight, setFlight] = useState<Flight[]>([])
   const [failed, setFailed] = useState<Failed | null>(null)
   const seq = useRef(0)
-  /** Saves a result. `after` runs when the save is done, before the screen drops the waiting value. */
+  /** Saves a result, together with the note that the person typed and that is not saved yet. `after` runs when the save is done, before the screen drops the waiting value. */
   function save(it: Intent, patch: Omit<ResultSave, 'id'>, after?: () => void) {
     const mine = { ...it, seq: ++seq.current }
+    const typed = draftOf(it.id)
+    const note = typed && typed.text.trim() !== typed.from ? typed.text : undefined
+    if (note !== undefined) setDraft((d) => (d?.id === it.id ? { ...d, from: null } : d))
     setFlight((f) => [...f, mine])
     // A new save of the same control takes its old message away. Other messages stay, so the page does not move under the mouse.
     setFailed((f) => (f?.id === it.id && (f.kind === it.kind || (f.kind === 'block' && it.kind === 'status')) && f.index === it.index ? null : f))
     return actions.setResult
-      .mutateAsync({ id: it.id, ...patch })
+      .mutateAsync({ id: it.id, ...patch, ...(note !== undefined && { actual: note }) })
       .then(() => {
-        // A save that took the note with it also saved the note that failed before.
-        if (patch.actual !== undefined) setFailed((f) => (f?.id === it.id && f.kind === 'actual' ? null : f))
+        if (note !== undefined) {
+          // A save that took the note with it also saved the note that failed before.
+          setFailed((f) => (f?.id === it.id && f.kind === 'actual' ? null : f))
+          setDraft((d) => (d?.id === it.id && d.text === note ? null : d))
+        }
         after?.()
       })
       .catch((err) => {
@@ -195,23 +256,20 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
     if (!item || !result || !open || !mayWrite || passingAll) return
     // A second press of the same result for the same row sends nothing more.
     if (flight.some((f) => f.id === result.id && f.kind === 'status' && f.value === status)) return
-    // The other fields come from the newest result when the save starts.
-    save({ id: result.id, kind: 'status', value: status }, { status, ...(typed?.id === result.id && { actual: typed.text }) }, () => {
+    save({ id: result.id, kind: 'status', value: status }, { status }, () => {
       // Saves this row and moves to the next row, then to the next case.
       const nextRow = item.results.find((r) => r.row_position > result.row_position)
       if (nextRow) setRowPos(nextRow.row_position)
-      else if (status !== 'untested') {
-        const at = list.findIndex((i) => i.id === item.id)
-        if (at >= 0 && at < list.length - 1) pick(list[at + 1])
-      }
+      else if (status !== 'untested') pick(next)
     }).catch(() => {})
   }
 
   /** Sets the mark of step i to `on`, or takes it away when the step has that mark (on the screen). */
-  function markStep(r: RunResult, i: number, on: string, actual?: string) {
+  function markStep(r: RunResult, i: number, on: string) {
     const shown = waiting(flight, r.id, ['step'], i)
     const now = shown ? shown.value : r.step_marks[i]
-    save({ id: r.id, kind: 'step', index: i, value: now === on ? null : on, on }, { change: (x) => ({ step_marks: toggleMark(x.step_marks, i, on) }), ...(actual !== undefined && { actual }) }).catch(() => {})
+    const value = now === on ? null : on
+    save({ id: r.id, kind: 'step', index: i, value, on }, { set_step_marks: { [i]: value ?? '' } }).catch(() => {})
   }
 
   // Keyboard: P F B S for the result, J K for the case, [ ] for the data row, 1 to 9 for a step.
@@ -222,15 +280,15 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
       const k = e.key.toLowerCase()
       const status = { p: 'passed', f: 'failed', b: 'blocked', s: 'skipped' }[k]
       if (status) record(status)
-      else if (k === 'j') step(1)
-      else if (k === 'k') step(-1)
+      else if (k === 'j') pick(next)
+      else if (k === 'k') pick(prev)
       else if (k === ']' && item) setRowPos(Math.min(item.results.length - 1, (result?.row_position ?? 0) + 1))
       else if (k === '[') setRowPos(Math.max(0, (result?.row_position ?? 0) - 1))
       else if (/^[1-9]$/.test(k)) {
         // 1 to 9: the step with that number passes, or has no mark again.
         const i = Number(k) - 1
         if (!item || !result || !open || !mayWrite || i >= item.steps.length) return
-        markStep(result, i, 'passed', typed?.id === result.id ? typed.text : undefined)
+        markStep(result, i, 'passed')
       } else return
       e.preventDefault()
     }
@@ -339,6 +397,8 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
                     projectKey={key}
                     onPick={(id) => {
                       setTab('all')
+                      setOnlyMine(false)
+                      setSearch('')
                       setItemId(id)
                       setRowPos(null)
                       showDetail()
@@ -350,58 +410,40 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
           </>
         }
         pane={
-          <aside aria-label="Cases in this run" className="flex flex-col lg:w-[340px]">
-            <div role="tablist" className="flex gap-4 border-b px-4 text-[13px]">
-              {(['mine', 'failed', 'all'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === t}
-                  onClick={() => setTab(t)}
-                  className="-mb-px border-b-2 border-transparent py-2.5 text-muted-foreground aria-selected:border-foreground aria-selected:font-semibold aria-selected:text-foreground"
-                >
-                  {{ mine: 'Mine', failed: 'Failed', all: 'All' }[t]} · {lists[t].length}
-                </button>
-              ))}
-            </div>
-            {list.length === 0 && (
-              <p className="p-4 text-[13px] text-muted-foreground">
-                {tab === 'mine' ? 'No case in this run is assigned to you.' : tab === 'failed' ? 'No failed or blocked cases.' : 'No cases.'}
-              </p>
-            )}
-            <ul className="flex flex-col">
-              {list.map((i) => (
-                <li key={i.id}>
-                  <button
-                    type="button"
-                    aria-current={i.id === item?.id}
-                    onClick={() => pick(i)}
-                    className={cn('flex w-full items-start gap-2.5 border-b border-line-soft px-4 py-2.5 text-left hover:bg-surface-soft', i.id === item?.id && 'bg-sidebar-accent hover:bg-sidebar-accent')}
-                  >
-                    <span className={cn('mt-1.5 size-2.5 shrink-0 rounded-sm', resultColor[i.status])} title={resultName[i.status]} />
-                    <span className="flex min-w-0 flex-col">
-                      <ClampedTitle text={i.title} className="text-sm font-medium" />
-                      <span className="truncate text-xs text-muted-foreground">
-                        <span className="font-mono">
-                          {caseId(key, i.case_number)}
-                        </span>
-                        {i.results.length > 1 && ` · ${i.results.length} rows`}
-                        {i.results.some((r) => r.source === 'playwright') && ' · Playwright'}
-                        {i.results.some((r) => r.flaky) && ' · flaky'}
-                        {i.quarantined && ' · quarantined'}
-                        {i.assignee && ` · ${i.assignee.name}`}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </aside>
+          <RunListPane
+            projectKey={key}
+            folders={run.folders}
+            scope={scope}
+            shown={list}
+            counts={counts}
+            active={listed}
+            tab={tab}
+            onTab={(t) => show(t, onlyMine)}
+            onlyMine={onlyMine}
+            onOnlyMine={(on) => show(tab, on)}
+            search={search}
+            onSearch={setSearch}
+            onPick={pick}
+          />
         }
       >
-        {!open && <PrintedCases run={run} projectKey={key} />}
+        {!open && printing && <PrintedCases run={run} projectKey={key} />}
         <div ref={detail} className="page-col flex scroll-mt-2 flex-wrap print:hidden">
+          {listed && !item && (
+            <div className="flex min-w-0 flex-1 flex-col gap-5 px-6 py-5">
+              <RunCaseHead id={<CaseLink projectKey={key} number={listed.case_number} />} meta="" title={listed.title} pager={pager(true)} />
+              {loaded.isError ? (
+                <div role="alert" className="flex flex-col items-start gap-2.5 text-sm">
+                  <p className="text-red">The case did not load. {errorText(loaded.error)}</p>
+                  <Button type="button" variant="outline" size="sm" loading={loaded.isFetching} onClick={() => void loaded.refetch()}>
+                    Try again
+                  </Button>
+                </div>
+              ) : (
+                <SkeletonLines lines={5} label="Loading the case" />
+              )}
+            </div>
+          )}
           {item && result && (
             <ItemPane
               key={`${item.id}-${result.id}`}
@@ -411,11 +453,23 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
               item={item}
               result={result}
               canEdit={open && mayWrite}
-              position={`${list.findIndex((i) => i.id === item.id) + 1} of ${list.length}`}
+              pager={pager(false)}
               onRow={setRowPos}
               onRecord={record}
-              onMark={(i, on) => markStep(result, i, on, typed?.id === result.id ? typed.text : undefined)}
-              onType={(text) => setTyped({ id: result.id, text })}
+              onMark={(i, on) => markStep(result, i, on)}
+              note={draftOf(result.id)?.text ?? result.actual}
+              onType={(text) => setDraft((d) => (d?.id === result.id ? { ...d, text } : { id: result.id, text, from: result.actual }))}
+              onNoteLeft={async () => {
+                const typed = draftOf(result.id)
+                if (!typed) return false
+                if (typed.text.trim() === typed.from) {
+                  // Nothing changed in the end: the box follows the stored note again.
+                  setDraft(null)
+                  return false
+                }
+                await save({ id: result.id, kind: 'actual' }, {})
+                return true
+              }}
               passing={passingAll}
               onPassRest={async () => {
                 // Each row that has no result yet gets "passed". A failure shows under the result buttons of this row.
@@ -468,7 +522,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
                   .mutateAsync()
                   .then(() => {
                     setConfirmClose(false)
-                    setTab('failed')
+                    show('failed', false, '')
                   })
                   .catch((err) => {
                     // The open dialog shows the error itself. After a Cancel, the error shows as a message.
@@ -495,7 +549,7 @@ const causePill: Record<string, string> = {
 
 /** The report of a closed run: what the AI says, the failures by cause, the pass rate by browser, the slowest tests. */
 /** The list of all cases with their results. It shows only on paper and in the PDF. */
-function PrintedCases({ run, projectKey }: { run: Run; projectKey: string }) {
+function PrintedCases({ run, projectKey }: { run: RunList; projectKey: string }) {
   return (
     <section aria-label="All cases of the run" className="page-col hidden px-6 py-4 print:block">
       <h2 className="mb-2 text-sm font-semibold">All cases · {run.items.length}</h2>
@@ -533,8 +587,31 @@ function PrintedCases({ run, projectKey }: { run: Run; projectKey: string }) {
   )
 }
 
+/**
+ * True while the page prints. The print has a row for each case, and a run can have more than 1000, so the page
+ * makes these rows only for a print. flushSync: the rows must be in the page before the browser takes it.
+ */
+function usePrinting() {
+  const [printing, setPrinting] = useState(() => window.matchMedia('print').matches)
+  useEffect(() => {
+    const print = window.matchMedia('print')
+    const start = () => flushSync(() => setPrinting(true))
+    const end = () => setPrinting(false)
+    const change = () => flushSync(() => setPrinting(print.matches))
+    window.addEventListener('beforeprint', start)
+    window.addEventListener('afterprint', end)
+    print.addEventListener('change', change)
+    return () => {
+      window.removeEventListener('beforeprint', start)
+      window.removeEventListener('afterprint', end)
+      print.removeEventListener('change', change)
+    }
+  }, [])
+  return printing
+}
+
 /** The pass rate of the last closed runs of the same type, next to the report. */
-function Trend({ run, projectKey }: { run: Run; projectKey: string }) {
+function Trend({ run, projectKey }: { run: RunList; projectKey: string }) {
   const trend = useRunTrend(projectKey, run.number, run.status === 'closed')
   // While the points load: one gray block of the height of the chart.
   if (trend.isLoading) return <SkeletonBlock className="h-[188px]" label="Loading the pass rate of the last runs" />
@@ -562,14 +639,14 @@ function Trend({ run, projectKey }: { run: Run; projectKey: string }) {
   )
 }
 
-function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onPick: (itemId: number) => void }) {
+function Report({ run, projectKey, onPick }: { run: RunList; projectKey: string; onPick: (itemId: number) => void }) {
   // One line for each failed result (a case, or one data row of a case).
   const failures = run.items.flatMap((item) =>
     item.results.filter((r) => r.status === 'failed').map((r) => ({ item, r, cause: r.failure_label ?? 'none' })),
   )
   const causes = (['product_bug', 'test_issue', 'environment', 'none'] as const).map((c) => ({ c, list: failures.filter((f) => f.cause === c) })).filter((g) => g.list.length > 0)
 
-  const tests = run.items.flatMap((item) => item.results.flatMap((r) => r.tests.map((t) => ({ ...t, item }))))
+  const tests = run.items.flatMap((item) => item.results.flatMap((r) => (r.tests ?? []).map((t) => ({ ...t, item }))))
   const browsers = [...new Set(tests.map((t) => t.browser).filter(Boolean))].map((b) => {
     const mine = tests.filter((t) => t.browser === b && t.status !== 'skipped')
     return { b, total: mine.length, passed: mine.filter((t) => t.status !== 'failed').length }
@@ -677,6 +754,22 @@ function Report({ run, projectKey, onPick }: { run: Run; projectKey: string; onP
 /** The expected screenshot of a step of a run, for the full size view. */
 const expectedOf = (projectKey: string, image: StepImage | null | undefined) => (image ? { image, src: stepImageURL(projectKey, image.id) } : null)
 
+/** The case that opens first in a list: in an open run, the first one with no result yet. */
+const firstOf = (list: RunListItem[], open: boolean) => (open ? list.find(isToDo) : undefined) ?? list[0]
+
+/** The ID of a case as a link to the case, with its copy button. */
+function CaseLink({ projectKey, number }: { projectKey: string; number: number }) {
+  const id = caseId(projectKey, number)
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      <Link to={`/p/${projectKey}/cases/${number}`} className="font-mono hover:underline">
+        {id}
+      </Link>
+      <CopyIdButton id={id} className="-my-1 size-5" />
+    </span>
+  )
+}
+
 function ItemPane(props: {
   projectKey: string
   runNumber: number
@@ -685,7 +778,8 @@ function ItemPane(props: {
   item: RunItem
   result: RunResult
   canEdit: boolean
-  position: string
+  /** The position in the list, and the buttons to the previous and the next case. */
+  pager: ReactNode
   /** A result button of the run waits for the server. */
   recording: boolean
   /** The saves of this row that wait for the server, and the last one that failed. */
@@ -695,7 +789,11 @@ function ItemPane(props: {
   onRecord: (status: string) => void
   /** Sets the mark of step i to `on`, or takes it away. */
   onMark: (i: number, on: string) => void
+  /** The text of the "Actual result" box: what the person types, or the stored note. */
+  note: string
   onType: (text: string) => void
+  /** Saves the typed note. It gives false when there is nothing to save. */
+  onNoteLeft: () => Promise<boolean>
   /** "Pass all remaining rows" saves its rows. */
   passing: boolean
   onPassRest: () => Promise<void>
@@ -703,7 +801,6 @@ function ItemPane(props: {
 }) {
   const { item, result, canEdit, flight, failed } = props
   const users = useUsers()
-  const [actual, setActual] = useState(result.actual)
   const [filing, setFiling] = useState(false)
   const failure = useFailureActions(props.projectKey, props.runNumber)
   const files = useAttachmentActions(props.projectKey, props.runNumber)
@@ -740,9 +837,8 @@ function ItemPane(props: {
     return () => clearTimeout(t)
   }, [noteSaved])
   function saveNote() {
-    if (actual === result.actual) return
-    props.onSave({ kind: 'actual' }, { actual }).then(
-      () => setNoteSaved(Date.now()),
+    props.onNoteLeft().then(
+      (saved) => saved && setNoteSaved(Date.now()),
       () => {},
     )
   }
@@ -819,16 +915,10 @@ function ItemPane(props: {
       <section aria-label={item.title} className="flex min-w-0 flex-[1_1_520px] flex-wrap content-start">
         <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-5 px-6 py-5">
           <RunCaseHead
-            id={
-              <span className="inline-flex items-center gap-0.5">
-                <Link to={`/p/${props.projectKey}/cases/${item.case_number}`} className="font-mono hover:underline">
-                  {caseId(props.projectKey, item.case_number)}
-                </Link>
-                <CopyIdButton id={caseId(props.projectKey, item.case_number)} className="-my-1 size-5" />
-              </span>
-            }
-            meta={`version ${item.case_version} · ${priorityName[item.priority]} priority · ${props.position}`}
+            id={<CaseLink projectKey={props.projectKey} number={item.case_number} />}
+            meta={`version ${item.case_version} · ${priorityName[item.priority]} priority`}
             title={item.title}
+            pager={props.pager}
           />
 
           {item.pick_reason && (
@@ -848,12 +938,11 @@ function ItemPane(props: {
               blocking={!!waiting(flight, result.id, ['block'])}
               blocked={result.status === 'blocked'}
               failed={failed}
-              onToggle={(i, v) =>
-                props
-                  .onSave({ kind: 'pre', index: i, value: preMarks[i] === v ? null : v, on: v }, { change: (r) => ({ pre_marks: toggleMark(r.pre_marks, i, v) }), actual })
-                  .catch(() => {})
-              }
-              onBlock={() => props.onSave({ kind: 'block', value: 'blocked' }, { status: 'blocked', actual }).catch(() => {})}
+              onToggle={(i, v) => {
+                const value = preMarks[i] === v ? null : v
+                props.onSave({ kind: 'pre', index: i, value, on: v }, { set_pre_marks: { [i]: value ?? '' } }).catch(() => {})
+              }}
+              onBlock={() => props.onSave({ kind: 'block', value: 'blocked' }, { status: 'blocked' }).catch(() => {})}
             />
           )}
 
@@ -1112,11 +1201,8 @@ function ItemPane(props: {
               id="actual"
               rows={3}
               disabled={!canEdit}
-              value={actual}
-              onChange={(e) => {
-                setActual(e.target.value)
-                props.onType(e.target.value)
-              }}
+              value={props.note}
+              onChange={(e) => props.onType(e.target.value)}
               onBlur={saveNote}
               placeholder="What happened? Leave empty if it matched."
               className="rounded-lg border border-input px-3 py-2 text-sm placeholder:text-muted-foreground/70 focus:outline-2 focus:outline-ring/40 disabled:bg-muted"

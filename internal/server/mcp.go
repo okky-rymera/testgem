@@ -392,7 +392,7 @@ var plainFields = map[string]bool{
 // namedByUser are the fields that hold a map with keys that a person chose:
 // the values of a data row and the defaults of shared step parameters (by
 // parameter name), and the step and precondition marks of a result (by place).
-var namedByUser = map[string]bool{"values": true, "defaults": true, "step_marks": true, "pre_marks": true}
+var namedByUser = map[string]bool{"values": true, "defaults": true, "step_marks": true, "pre_marks": true, "set_step_marks": true, "set_pre_marks": true}
 
 func plainField(field string) bool {
 	return plainFields[field] || strings.HasSuffix(field, "_id") || strings.HasSuffix(field, "_at")
@@ -667,9 +667,9 @@ func pathParams(path string) []pathParam {
 		case "version":
 			p.desc = "The version number."
 		case "result":
-			p.desc = "The ID of a result in the run (each data row of each case has one). get_run gives them."
+			p.desc = "The ID of a result in the run (each data row of each case has one). get_run and list_run_items give them."
 		case "item":
-			p.desc = "The ID of a case in the run (an item). get_run gives them."
+			p.desc = "The ID of a case in the run (an item). get_run and list_run_items give them."
 		case "issue":
 			p.desc = "The number of the GitHub issue."
 		case "action":

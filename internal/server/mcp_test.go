@@ -311,7 +311,7 @@ func TestMCPHidesSecretValues(t *testing.T) {
 	runPath := fmt.Sprintf("/api/projects/CHK/runs/%d", run.Number)
 	a.must(200, "GET", runPath, nil, &run)
 	result := run.Items[0].Results[0].ID
-	a.must(200, "PUT", fmt.Sprintf("%s/results/%d", runPath, result), api.ResultUpdate{Status: "failed", Actual: "PIN 9731 was refused."}, nil)
+	a.must(200, "PUT", fmt.Sprintf("%s/results/%d", runPath, result), api.ResultUpdate{Status: "failed", Actual: new("PIN 9731 was refused.")}, nil)
 
 	tester, _ := a.member(t, "Tess", api.RoleTester)
 	// In the app, a tester sees the real value.

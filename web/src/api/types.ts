@@ -1336,14 +1336,96 @@ export interface Run extends RunSummary {
   ai_summary: string;
   items: RunItem[];
 }
-export interface ResultUpdate {
-  status: string;
-  actual: string;
-  step_marks: { [key: string]: string};
+/**
+ * RunList is a run with a short line for each case, for the list of a run
+ * page: no steps and no test data. GET .../items/{item} gives a case in full.
+ */
+export interface RunList extends RunSummary {
+  project_key: string;
+  ai_summary: string;
   /**
-   * PreMarks: index of a precondition to met or not_met. No value keeps the marks.
+   * Folders are the folders that have a case of the run now, in themselves
+   * or in a folder inside them, in the order of the folder tree.
+   */
+  folders: RunFolder[];
+  /**
+   * Items are in the order of the folder tree: the own cases of a folder,
+   * then the ones of the folders inside it. The cases with no folder are last.
+   */
+  items: RunListItem[];
+}
+/**
+ * RunFolder is a folder of the case list, in the list of a run.
+ */
+export interface RunFolder {
+  id: number /* int64 */;
+  parent_id: number /* int64 */ | null;
+  name: string;
+}
+export interface RunListItem {
+  id: number /* int64 */;
+  case_number: number /* int */;
+  title: string;
+  /**
+   * FolderID is the folder where the case is now, not when the run started.
+   */
+  folder_id: number /* int64 */ | null;
+  assignee: UserRef | null;
+  status: string; // the worst row
+  quarantined: boolean;
+  results: RunListResult[];
+}
+/**
+ * RunListResult is the result of one data row, without its values and marks.
+ */
+export interface RunListResult {
+  id: number /* int64 */;
+  row_position: number /* int */;
+  status: string;
+  source: string;
+  flaky: boolean;
+  failure_label: string | null;
+  issue_url: string;
+  /**
+   * Actual and Tests are for the report of a closed run. An open run leaves
+   * them out. The tests have no error text.
+   */
+  actual: string | null;
+  tests: PlaywrightTest[] | null;
+}
+/**
+ * RunChange is the answer of a change of a run with ?answer=short, in place
+ * of the full Run: the numbers of the run, and the case that changed (null
+ * for a change of the whole run).
+ */
+export interface RunChange {
+  run: RunSummary;
+  item: RunItem | null;
+}
+/**
+ * ResultUpdate changes one result of a run. A field with no value keeps what is
+ * stored: two testers can work on one case, and a save must not put back an old
+ * value that its sender did not change.
+ */
+export interface ResultUpdate {
+  status: string | null;
+  /**
+   * Actual: the note of the tester. "" removes it.
+   */
+  actual: string | null;
+  /**
+   * StepMarks: place of a step (from 0) to passed or failed. It replaces all marks.
+   */
+  step_marks: { [key: string]: string} | null;
+  /**
+   * PreMarks: place of a precondition (from 0) to met or not_met. It replaces all marks.
    */
   pre_marks: { [key: string]: string} | null;
+  /**
+   * SetStepMarks and SetPreMarks change the marks that they name and keep the others. "" removes a mark.
+   */
+  set_step_marks: { [key: string]: string} | null;
+  set_pre_marks: { [key: string]: string} | null;
 }
 export interface AssignRequest {
   assignee_id: number /* int64 */ | null;

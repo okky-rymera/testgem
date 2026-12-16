@@ -61,7 +61,7 @@ func TestShortSecretsNeverReachTheModel(t *testing.T) {
 	var run api.Run
 	a.must(201, "POST", "/api/projects/CHK/runs", api.RunCreate{Name: "Check", CaseNumbers: []int{1}}, &run)
 	base := fmt.Sprintf("/api/projects/CHK/runs/1/results/%d", run.Items[0].Results[0].ID)
-	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: "Login refused with PIN 042. Order 10420 stays open."}, nil)
+	a.must(200, "PUT", base, api.ResultUpdate{Status: "failed", Actual: new("Login refused with PIN 042. Order 10420 stays open.")}, nil)
 	a.must(200, "POST", "/api/projects/CHK/runs/1/close", nil, nil) // starts the failure labels job
 	a.srv.WorkAll(ctx)
 	if len(a.ai.sent) == 0 {
@@ -99,7 +99,7 @@ func TestBugNeedsAFailedResult(t *testing.T) {
 		t.Fatalf("a passed result got a bug: %+v", got)
 	}
 
-	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, res.ID), api.ResultUpdate{Status: "failed", Actual: "USD."}, nil)
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d", run.Number, res.ID), api.ResultUpdate{Status: "failed", Actual: new("USD.")}, nil)
 	a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/runs/%d/results/%d/bug", run.Number, res.ID), bug, &run)
 	if got := run.Items[0].Results[0]; got.IssueURL == "" || got.FailureLabel == nil || *got.FailureLabel != "product_bug" {
 		t.Fatalf("a failed result must get the bug: %+v", got)

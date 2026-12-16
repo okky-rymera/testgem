@@ -141,13 +141,15 @@ test('a tester runs a Smoke run, closes it, reads the report, and reruns the fai
   await expect(page.getByText('In progress')).toBeVisible()
   await expect(page.getByText(/staging\.acme\.dev · release\/4\.12 · started .* by Maya Admin/)).toBeVisible()
   await expect(page.getByText('4 to do')).toBeVisible()
-  // The cases are assigned to this member, so the run opens on "Mine".
-  await expect(page.getByRole('tab', { name: 'Mine · 4' })).toHaveAttribute('aria-selected', 'true')
+  // The cases are assigned to this member, so the run opens on the cases of this member.
+  await expect(runList(page).getByRole('switch', { name: 'Only my cases' })).toBeChecked()
+  await expect(page.getByRole('tab', { name: 'All · 4' })).toHaveAttribute('aria-selected', 'true')
   await expect(runList(page).getByRole('button', { name: /Not a smoke case/ })).toBeHidden()
 
   // ---- Case 1: pass, with a mark on a step ----
   await expect(openCase(page)).toHaveText('Pay with a saved card')
-  await expect(page.getByText('RUN-TC1 · version 1 · High priority · 1 of 4')).toBeVisible()
+  await expect(page.getByText('RUN-TC1 · version 1 · High priority')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Cases of this run' })).toContainText('1 of 4')
   // The tester marks each precondition. One that is not met offers "Mark … blocked".
   const pre = page.getByRole('region', { name: 'Preconditions' })
   await expect(pre.getByText('0 of 1 met')).toBeVisible()
@@ -419,11 +421,13 @@ test('a run with cases picked by hand is split between two testers', async ({ pa
   await dialog.getByRole('button', { name: 'Start run' }).click()
 
   await expect(page).toHaveURL(/\/p\/PICK\/runs\/1$/)
-  await expect(page.getByRole('tab', { name: 'All · 3' })).toBeVisible()
-  // Each tester got a part of the cases.
-  const mine = Number((await page.getByRole('tab', { name: /^Mine · / }).innerText()).split('· ')[1])
+  // Each tester got a part of the cases. The run opens on the ones of this member.
+  const onlyMine = runList(page).getByRole('switch', { name: 'Only my cases' })
+  await expect(onlyMine).toBeChecked()
+  const mine = Number((await page.getByRole('tab', { name: /^All · / }).innerText()).split('· ')[1])
   expect([1, 2]).toContain(mine)
-  await page.getByRole('tab', { name: 'All · 3' }).click()
+  await onlyMine.click()
+  await expect(page.getByRole('tab', { name: 'All · 3' })).toBeVisible()
   await expect(runList(page).getByRole('button', { name: /Tom Tester/ })).toHaveCount(3 - mine)
   await expect(runList(page).getByRole('button', { name: /Delta case/ })).toBeHidden()
 
@@ -431,8 +435,10 @@ test('a run with cases picked by hand is split between two testers', async ({ pa
   await runList(page).getByRole('button', { name: /Maya Admin/ }).first().click()
   await page.getByLabel('Tester').click()
   await page.getByRole('option', { name: 'Tom Tester' }).click()
-  await expect(page.getByRole('tab', { name: `Mine · ${mine - 1}` })).toBeVisible()
+  await expect(runList(page).getByRole('button', { name: /Tom Tester/ })).toHaveCount(3 - mine + 1)
   await expect(page.getByRole('combobox', { name: 'Tester' })).toHaveText('Tom Tester')
+  await onlyMine.click()
+  await expect(page.getByRole('tab', { name: `All · ${mine - 1}` })).toBeVisible()
 })
 
 test('a previous run can be repeated with all its cases, and the runs list can be searched', async ({ page }) => {
@@ -829,6 +835,14 @@ test('a closed run shows the trend of its run type, and prints as a report', asy
   const pdf = await page.pdf()
   expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')
   expect(pdf.length).toBeGreaterThan(5000)
+
+  // On the screen the table is not in the page: a run can have more than 1000 cases. A print from the browser menu makes it too.
+  const inPage = page.getByRole('region', { name: 'All cases of the run', includeHidden: true })
+  await page.emulateMedia({ media: 'screen' })
+  await expect(inPage).toHaveCount(0)
+  expect(await page.evaluate(() => (window.dispatchEvent(new Event('beforeprint')), document.body.textContent!.includes('All cases · 2')))).toBe(true)
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  await expect(inPage).toHaveCount(0)
 })
 
 test('a run type says how it starts, takes the reports of its branch, and always includes the cases with a tag', async ({ page }) => {

@@ -1,10 +1,10 @@
-import { useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useIsMutating, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useMatch } from 'react-router'
 
 import { setTimeZone, type CaseListContext } from '@/lib/helpers'
 
-import { api, ApiError } from './client'
+import { api, ApiError, apiKept } from './client'
 import type {
   AISettings,
   AISettingsUpdate,
@@ -67,10 +67,10 @@ import type {
   Role,
   RowHistory,
   RowSuggestions,
-  Run,
-  RunItem,
+  RunChange,
   RunCreate,
-  RunResult,
+  RunItem,
+  RunList,
   RunSummary,
   RunType,
   RunTypeInput,
@@ -766,72 +766,109 @@ export const useRuns = (key: string, status: string) =>
 export const useRunTrend = (key: string, number: number, enabled: boolean) =>
   useQuery({ queryKey: ['run-trend', key, number], queryFn: () => api<TrendPoint[]>('GET', `/projects/${key}/runs/${number}/trend`), enabled })
 
+/** A run with a short line for each case. The steps of one case come from useRunItem. */
 export const useRun = (key: string, number: number) =>
   useQuery({
     queryKey: ['run', key, number],
-    queryFn: () => api<Run>('GET', `/projects/${key}/runs/${number}`),
+    queryFn: () => apiKept<RunList>(`/projects/${key}/runs/${number}/items`),
     refetchInterval: (q) => (q.state.data?.status === 'open' ? 10_000 : false),
   })
+
+const runItemQuery = (key: string, number: number, item: number) => ({
+  queryKey: ['run', key, number, 'item', item],
+  queryFn: () => api<RunItem>('GET', `/projects/${key}/runs/${number}/items/${item}`),
+})
+
+/** One case of a run in full: its steps, and the result of each data row. Other testers work in the same run, so an open run stays fresh. */
+export const useRunItem = (key: string, number: number, item: number | undefined, open: boolean) =>
+  useQuery({ ...runItemQuery(key, number, item ?? 0), enabled: item !== undefined, refetchInterval: open ? 10_000 : false })
+
+/**
+ * Loads the cases that the person probably opens next, so that they show with no wait. In an open run they stay as fresh
+ * as the open case: another tester can give them a result.
+ */
+export function useRunItemsAhead(key: string, number: number, items: (number | undefined)[], open: boolean) {
+  useQueries({
+    queries: items
+      .filter((i) => i !== undefined)
+      .map((i) => ({
+        ...runItemQuery(key, number, i),
+        refetchInterval: open ? 10_000 : (false as const),
+        // Nothing on the screen shows them yet: no new drawing of the page for them.
+        notifyOnChangeProps: [],
+      })),
+  })
+}
+
+/** Puts the answer of a change of a run on the screen: the numbers of the run, and the case that changed. */
+function useRunChanged(key: string, number: number) {
+  const qc = useQueryClient()
+  return async ({ run, item }: RunChange) => {
+    const list = ['run', key, number]
+    // A refresh that started before the change can come after it with the old state: drop it.
+    await qc.cancelQueries({ queryKey: list, exact: true })
+    if (item) {
+      const one = runItemQuery(key, number, item.id).queryKey
+      await qc.cancelQueries({ queryKey: one, exact: true })
+      qc.setQueryData(one, item)
+    }
+    qc.setQueryData<RunList>(
+      list,
+      (old) =>
+        old && {
+          ...old,
+          ...run,
+          items: item ? old.items.map((i) => (i.id === item.id ? { ...i, status: item.status, assignee: item.assignee, results: item.results } : i)) : old.items,
+        },
+    )
+  }
+}
 
 export function useCreateRun(key: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (in_: RunCreate) => api<Run>('POST', `/projects/${key}/runs`, in_),
+    mutationFn: (in_: RunCreate) => api<RunChange>('POST', `/projects/${key}/runs?answer=short`, in_).then((r) => r.run),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['runs', key] }),
   })
 }
 
 /**
- * A save of one result. A field that it does not name keeps its newest value.
- * change gives fields from the newest result when the save starts (a mark that
- * toggles).
+ * A save of one result. It names only the fields that the person changed, and the server keeps the others: the copy on
+ * the screen can be older than the result of another tester.
  */
-export type ResultSave = Partial<ResultUpdate> & { id: number; change?: (r: RunResult) => Partial<ResultUpdate> }
+export type ResultSave = Partial<ResultUpdate> & { id: number }
 
-/** The actions on one run. Each gives the whole run back, and the screen shows it at once. */
+/** The actions on one run. Each gives the new numbers of the run and the case that changed, and the screen shows them at once. */
 export function useRunActions(key: string, number: number) {
   const qc = useQueryClient()
-  const done = (run: Run) => {
-    qc.setQueryData(['run', key, number], run)
-    qc.invalidateQueries({ queryKey: ['runs', key] })
+  const changed = useRunChanged(key, number)
+  const done = async (change: RunChange) => {
+    await changed(change)
+    void qc.invalidateQueries({ queryKey: ['runs', key] })
+  }
+  // A closed run has the notes and the tests of its report in its list, and an open run does not.
+  const turned = async (change: RunChange) => {
+    await qc.invalidateQueries({ queryKey: ['run', key, number] })
+    await done(change)
   }
   const base = `/projects/${key}/runs/${number}`
   return {
     setResult: useMutation({
-      // The save starts from the newest result that the screen has, not from
-      // the result at the click: a quick second click (a mark of a
-      // precondition just after "Passed") must not undo the first one. The
-      // answer of the save before is in the cache when this save starts.
-      // No pre_marks keeps the marks of the preconditions.
-      mutationFn: ({ id, change, ...fields }: ResultSave) => {
-        const cur = qc
-          .getQueryData<Run>(['run', key, number])
-          ?.items.flatMap((i) => i.results)
-          .find((r) => r.id === id)
-        const body: ResultUpdate = {
-          status: cur?.status ?? 'untested',
-          actual: cur?.actual ?? '',
-          step_marks: cur?.step_marks ?? {},
-          pre_marks: null,
-          ...fields,
-          ...(cur && change ? change(cur) : {}),
-        }
-        return api<Run>('PUT', `${base}/results/${id}`, body)
-      },
+      mutationFn: ({ id, ...fields }: ResultSave) => api<RunChange>('PUT', `${base}/results/${id}?answer=short`, fields),
       onSuccess: done,
       // Two saves of one run go one after the other. Each answer holds the full
-      // run: with two saves at the same time, the answer of the first save can
+      // case: with two saves at the same time, the answer of the first save can
       // come last and show the old state (a note that is saved on blur, then a
       // click on a result button).
       scope: { id: `run-results-${key}-${number}` },
     }),
     assign: useMutation({
       mutationFn: ({ item, assignee_id }: { item: number; assignee_id: number | null }) =>
-        api<Run>('PUT', `${base}/items/${item}/assignee`, { assignee_id }),
+        api<RunChange>('PUT', `${base}/items/${item}/assignee?answer=short`, { assignee_id }),
       onSuccess: done,
     }),
-    close: useMutation({ mutationFn: () => api<Run>('POST', `${base}/close`), onSuccess: done }),
-    reopen: useMutation({ mutationFn: () => api<Run>('POST', `${base}/reopen`), onSuccess: done }),
+    close: useMutation({ mutationFn: () => api<RunChange>('POST', `${base}/close?answer=short`), onSuccess: turned }),
+    reopen: useMutation({ mutationFn: () => api<RunChange>('POST', `${base}/reopen?answer=short`), onSuccess: turned }),
   }
 }
 
@@ -1116,17 +1153,16 @@ export function useCaseIssueActions(key: string, number: number) {
 
 /** The label and the bug of one failed result of a run. */
 export function useFailureActions(key: string, run: number) {
-  const qc = useQueryClient()
-  const done = (r: Run) => qc.setQueryData(['run', key, run], r)
+  const done = useRunChanged(key, run)
   const base = `/projects/${key}/runs/${run}/results`
   return {
     label: useMutation({
-      mutationFn: ({ id, label }: { id: number; label: string }) => api<Run>('PUT', `${base}/${id}/label`, { label }),
+      mutationFn: ({ id, label }: { id: number; label: string }) => api<RunChange>('PUT', `${base}/${id}/label?answer=short`, { label }),
       onSuccess: done,
     }),
     draftBug: useMutation({ mutationFn: (id: number) => api<BugDraft>('POST', `${base}/${id}/bug-draft`) }),
     fileBug: useMutation({
-      mutationFn: ({ id, ...in_ }: BugDraft & { id: number }) => api<Run>('POST', `${base}/${id}/bug`, in_),
+      mutationFn: ({ id, ...in_ }: BugDraft & { id: number }) => api<RunChange>('POST', `${base}/${id}/bug?answer=short`, in_),
       onSuccess: done,
     }),
   }
@@ -1250,10 +1286,10 @@ export function useUpdateProfile() {
 }
 
 export function useResultIssue(key: string, run: number) {
-  const qc = useQueryClient()
+  const done = useRunChanged(key, run)
   return useMutation({
-    mutationFn: ({ id, issue }: { id: number; issue: string }) => api<Run>('PUT', `/projects/${key}/runs/${run}/results/${id}/issue`, { issue }),
-    onSuccess: (r) => qc.setQueryData(['run', key, run], r),
+    mutationFn: ({ id, issue }: { id: number; issue: string }) => api<RunChange>('PUT', `/projects/${key}/runs/${run}/results/${id}/issue?answer=short`, { issue }),
+    onSuccess: done,
   })
 }
 
