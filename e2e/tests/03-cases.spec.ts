@@ -708,12 +708,31 @@ test('the path above a case names its folders, folds a deep tree, and follows a 
   const payments = await api.call<T.Folder>('POST', '/projects/FPTH/folders', { name: 'Payments', parent_id: null, kind: 'case' })
   await api.newCase('FPTH', 'Deep case', [], { folder_id: chain.at(-1)!.id })
   await api.newCase('FPTH', 'Case with no folder')
+  // A name longer than the old caps (12 rem for a parent, 16 rem for the folder of the page) and shorter than the free
+  // room of the bar: it shows whole, as a parent and as the folder of the page.
+  const wide = 'Disable coupons for whole cart when a gift card is in it'
+  const coupons = await api.call<T.Folder>('POST', '/projects/FPTH/folders', { name: 'Coupons', parent_id: null, kind: 'case' })
+  const disable = await api.call<T.Folder>('POST', '/projects/FPTH/folders', { name: wide, parent_id: coupons.id, kind: 'case' })
+  const cart = await api.call<T.Folder>('POST', '/projects/FPTH/folders', { name: 'Cart', parent_id: disable.id, kind: 'case' })
+  await api.newCase('FPTH', 'Case in Cart', [], { folder_id: cart.id })
+  await api.newCase('FPTH', 'Case in the long folder', [], { folder_id: disable.id })
 
   // 8 folders: the bar shows the last folders that fit, the folder of the case first, and "…" at the start for the
   // folders above them. The path is the current page; the case ID is not in the bar (it is above the title).
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.goto('/p/FPTH/cases/1')
   const nav = page.getByRole('navigation', { name: 'Breadcrumb' })
+  for (const [n, path, last] of [
+    [3, ['Coupons', wide, 'Cart'], 192],
+    [4, ['Coupons', wide], 256],
+  ] as const) {
+    await page.goto(`/p/FPTH/cases/${n}`)
+    await expect(nav.getByRole('link')).toHaveText([...path])
+    const link = nav.getByRole('link', { name: wide, exact: true })
+    await expect.poll(() => link.evaluate((a) => a.scrollWidth <= a.clientWidth), { message: `the long name of case ${n} is whole` }).toBe(true)
+    expect((await link.boundingBox())!.width).toBeGreaterThan(last)
+    for (const name of path) expect(await nav.getByRole('link', { name, exact: true }).evaluate((a) => a.scrollWidth <= a.clientWidth), name).toBe(true)
+  }
+  await page.goto('/p/FPTH/cases/1')
   await expect(nav.getByRole('link').last()).toHaveText('Line totals')
   await expect(nav.locator('[aria-current="page"]')).toContainText('Line totals')
   await expect(nav).not.toContainText('FPTH-TC1')
