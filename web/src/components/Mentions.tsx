@@ -17,7 +17,7 @@ import {
 
 import { DefinitionPart, FromTag } from '@/components/Definitions'
 import { Button } from '@/components/ui/button'
-import { defKey, definitionPreview, findMention, jsonPart, jsonPreview, mentionTitle } from '@/lib/helpers'
+import { defKey, definitionPreview, findMention, jsonPart, jsonPreview, mentionTitle, textAnchor } from '@/lib/helpers'
 import { MentionContext, MentionInfoContext, type MentionOption, ParamContext, type ParamInfo } from '@/lib/mentions'
 import { hasColorParts, mentionPattern, textParts } from '@/lib/textParts'
 import { cn } from '@/lib/utils'
@@ -135,33 +135,51 @@ function lookUp(name: string, options: MentionOption[]) {
 }
 
 /**
- * A part of a text with a card. The pointer on it for 0.3 s opens the card below it; the card stays while the pointer
- * is on the part or the card, and closes with Esc. The card does not take the focus: it is a preview. card gets a
- * function that closes it, for an action in the card.
+ * A part of a text with a card. The pointer on it for 0.3 s opens the card above the pointer, centered on it (below it
+ * near the top of the window); the card stays while the pointer is on the part or the card, and closes with Esc. The
+ * card does not take the focus: it is a preview. card gets a function that closes it, for an action in the card.
  */
 function HoverCard({ label, card, ...span }: { label: string; card: (close: () => void) => ReactNode } & ComponentProps<'span'>) {
   const [open, setOpen] = useState(false)
   const timer = useRef<number | undefined>(undefined)
+  const part = useRef<HTMLSpanElement>(null)
+  // The pointer at the end of the wait: the card opens there, and does not follow it.
+  const pointer = useRef<{ x: number; y: number } | undefined>(undefined)
+  const anchor = useRef<ReturnType<typeof textAnchor> | null>(null)
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const later = (fn: () => void, ms: number) => {
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(fn, ms)
   }
   const leave = (e: PointerEvent) => e.pointerType === 'mouse' && later(() => setOpen(false), 200)
+  const track = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') pointer.current = { x: e.clientX, y: e.clientY }
+  }
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Anchor asChild>
-        <span
-          {...span}
-          onPointerEnter={(e) => e.pointerType === 'mouse' && later(() => setOpen(true), open ? 0 : 300)}
-          onPointerLeave={leave}
-          onPointerDown={() => window.clearTimeout(timer.current)}
-        />
-      </Popover.Anchor>
+      <Popover.Anchor virtualRef={anchor} />
+      <span
+        {...span}
+        ref={part}
+        onPointerEnter={(e) => {
+          track(e)
+          if (e.pointerType !== 'mouse') return
+          later(
+            () => {
+              if (!open && part.current) anchor.current = textAnchor(part.current, pointer.current)
+              setOpen(true)
+            },
+            open ? 0 : 300,
+          )
+        }}
+        onPointerMove={track}
+        onPointerLeave={leave}
+        onPointerDown={() => window.clearTimeout(timer.current)}
+      />
       <Popover.Portal>
         <Popover.Content
-          side="bottom"
-          align="start"
+          side="top"
+          align="center"
           sideOffset={6}
           collisionPadding={8}
           onOpenAutoFocus={(e) => e.preventDefault()}
@@ -172,7 +190,7 @@ function HoverCard({ label, card, ...span }: { label: string; card: (close: () =
           // of the tree must not start the edit of the precondition line around the mention.
           onClick={(e) => e.stopPropagation()}
           aria-label={label}
-          className="z-50 flex max-h-[min(420px,70vh,var(--radix-popover-content-available-height))] w-[min(420px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-lg border bg-popover p-3.5 text-popover-foreground shadow-md outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+          className="z-50 flex max-h-[min(420px,70vh,var(--radix-popover-content-available-height))] w-[min(420px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-lg border border-hover-card-border bg-hover-card p-3.5 text-popover-foreground shadow-xl outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
         >
           {card(() => setOpen(false))}
         </Popover.Content>
