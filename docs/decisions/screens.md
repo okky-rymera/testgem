@@ -102,3 +102,7 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 - The popup edits the case draft, with the same props as the page. A close keeps the edits; the case saves as usual. No save in the popup. Its description says "Read only." for a viewer, and that the changes stay in the case when the case has changes.
 - The table scrolls both ways in its box. In the page the box is at most 70vh high; in the popup it takes up to the free height (at least 160 px). The header row and the "#" column are sticky; the line below the header is an inset shadow, because the border of a row does not move with a sticky cell. The drop line of a row move is in the last cell, because a sticky cell would hold it.
 - "Edit data set" is already a dialog: its "Expand" grows that dialog to 95vw × 90vh ("Shrink" makes it small again), in place of a second popup on top of it.
+
+## Run case sections (owner, 2026-12-16)
+
+- A case in a run and in "Preview run" has two labelled sections, "Preconditions" (when any) and "Test steps" (always, also with no preconditions or no steps). Both headings use one style (`sectionLabel` in `RunCase.tsx`: small, uppercase, muted), so the steps read as their own part.

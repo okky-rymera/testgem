@@ -110,10 +110,11 @@ test('a definition is made, mentioned with [[, renamed everywhere, and shown in 
   await page.keyboard.press('Escape')
   await expect(popup).toBeHidden()
   // A definition of a case has the case ID after its name.
-  await expect(page.getByRole('button', { name: 'Guest – DEF-TC1: open the definition' })).toBeVisible()
-  const defs = page.getByRole('region', { name: 'Definitions' })
-  await expect(defs).toContainText('Blue mug')
-  await expect(defs).toContainText('Not signed in.')
+  // The run has no list of definitions: the card of each mention has the details.
+  await expect(page.getByRole('region', { name: 'Definitions' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Guest – DEF-TC1: open the definition' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Not signed in.')
+  await page.keyboard.press('Escape')
 })
 
 test('a JSON definition shows as a tree, and a step field shows its mentions in colour when it is not in use', async ({ page }) => {
@@ -359,7 +360,7 @@ test('a mention of a key of a JSON definition lists the keys after a dot, and sh
   await page.getByRole('button', { name: 'Save as version 2' }).click()
   await expect(page.getByText('Saved as version 2')).toBeVisible()
 
-  // A run shows "name › key", and its popup shows the value. The list above the steps has the definition one time.
+  // A run shows "name › key", and its popup shows the value, then "Show the whole definition" opens the whole of it.
   const run = await api.call<T.Run>('POST', '/projects/JKY/runs', {
     name: 'Pay',
     run_type_id: null,
@@ -376,11 +377,15 @@ test('a mention of a key of a JSON definition lists the keys after a dot, and sh
   const popup = page.getByRole('dialog')
   await expect(popup).toContainText('Order › items › 0 › price')
   await expect(popup).toContainText('4.5')
+  await expect(popup.getByText('total')).toBeHidden()
+  await popup.getByText('Show the whole definition').click()
+  await expect(popup.getByText('total')).toBeVisible()
+  await expect(popup.getByText('Hide the whole definition')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Order › nope: open the definition' }).click()
   await expect(page.getByRole('dialog').filter({ hasText: 'Order › nope' })).toContainText('“Order” has no key “nope”.')
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('region', { name: 'Definitions' }).getByRole('listitem')).toHaveCount(1)
+  await expect(page.getByRole('region', { name: 'Definitions' })).toHaveCount(0)
 
   // A new name of a definition of the case keeps the keys of its mentions. "Buyer.note" is another definition: its mentions stay.
   await api.call('POST', '/projects/JKY/cases', {

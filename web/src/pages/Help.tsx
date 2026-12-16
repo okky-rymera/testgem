@@ -308,9 +308,9 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               archive them. A change of a field makes a version of each case.
             </p>
             <p>
-              <b>Preview a case as a run.</b> "Preview run" at the top of the case editor shows the case as a tester sees it in a run: the definitions, the preconditions of its folders and of the case, the steps
+              <b>Preview a case as a run.</b> "Preview run" at the top of the case editor shows the case as a tester sees it in a run: the preconditions of its folders and of the case, the steps
               with each shared step written out at its current version, the expected results and screenshots, and the values of the test data in place of the{' '}
-              <Code>{'{names}'}</Code>.
+              <Code>{'{names}'}</Code>. A mention of a definition opens its details, as in a run.
             </p>
             <ul>
               <li>It shows what is in the editor now, also the changes that are not saved yet ("Unsaved changes"). It saves nothing, and it has no marks and no results.</li>
@@ -428,8 +428,8 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             </ul>
             <H>In a run</H>
             <p>
-              A run copies the definitions that its cases mention when it starts. A mention in a step is a link: point at it or choose it to see the details. The part
-              Definitions, above the preconditions and the steps, lists each definition of the row. A definition of a folder or a case has its place after its name, for example "Simple product –
+              A run copies the definitions that its cases mention when it starts. A mention in a precondition or a step is a link: point at it or choose it to see the details.
+              A mention of a key shows the value of the key, and "Show the whole definition" opens the rest. A definition of a folder or a case has its place after its name, for example "Simple product –
               CHK-F12" or "Simple product – CHK-TC7", so two definitions with the same name stay apart. A mention that has no definition shows in amber.
             </p>
             <p>

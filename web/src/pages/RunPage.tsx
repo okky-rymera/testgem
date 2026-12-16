@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils'
 import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, toggleMark, rowSummary, useSaveState } from '@/lib/helpers'
 import { AddShotsButton, RunShotDialog, RunStepShots } from '@/components/StepImages'
 import { ClampedTitle } from '@/components/ClampedTitle'
-import { Filled, ItemDefinitions, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
+import { Filled, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
 import { RunDefsContext } from '@/lib/mentions'
 
 export function RunPage() {
@@ -832,7 +832,6 @@ function ItemPane(props: {
               <b className="font-semibold">Why in this run:</b> {item.pick_reason}
             </p>
           )}
-          <ItemDefinitions item={item} values={values} rowName={many ? `row ${result.row_position + 1}` : 'this case'} />
           {item.preconditions.length > 0 && (
             <RunPreconditions
               projectKey={props.projectKey}

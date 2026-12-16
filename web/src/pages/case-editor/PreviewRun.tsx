@@ -6,7 +6,7 @@ import { useCasePreview } from '@/api/hooks'
 import type { CaseContent } from '@/api/types'
 import { Pill } from '@/components/case-bits'
 import { SkeletonBlock, SkeletonLines } from '@/components/Loading'
-import { Filled, ItemDefinitions, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
+import { Filled, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
 import { RunShotDialog } from '@/components/StepImages'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -101,7 +101,6 @@ export function PreviewRunDialog(props: {
                 meta={`${props.unsaved ? 'Unsaved changes' : `version ${props.savedVersion}`} · ${priorityName[item.priority]} priority`}
                 title={item.title || <span className="text-muted-foreground">Untitled case</span>}
               />
-              <ItemDefinitions item={item} values={values} rowName={rowName} />
               {item.preconditions.length > 0 && (
                 <RunPreconditions key={row} projectKey={key} preconditions={item.preconditions} values={values} rowName={rowName} />
               )}
