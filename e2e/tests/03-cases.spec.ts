@@ -1538,6 +1538,25 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await page.goto('/p/TABS/cases/2')
   const nav = page.getByRole('navigation', { name: 'Cases of this folder' })
   await expect(nav).toContainText('2 of 3')
+  // The arrows are in the row with the case ID: below the header, above the title.
+  const navBox = (await nav.boundingBox())!
+  const crumbsBox = (await page.getByRole('navigation', { name: 'Breadcrumb' }).boundingBox())!
+  const titleBox = (await page.getByLabel('Title').boundingBox())!
+  expect(navBox.y).toBeGreaterThanOrEqual(crumbsBox.y + crumbsBox.height)
+  expect(navBox.y + navBox.height).toBeLessThanOrEqual(titleBox.y)
+  // With a change that is not saved, the arrows ask first.
+  await page.getByLabel('Title').fill('Pay with {card} now')
+  let ask = page.waitForEvent('dialog')
+  await nav.getByRole('link', { name: 'Next case: TABS-TC3' }).click()
+  await (await ask).dismiss()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with {card} now')
+  ask = page.waitForEvent('dialog')
+  await nav.getByRole('link', { name: 'Next case: TABS-TC3' }).click()
+  await (await ask).accept()
+  await expect(page.getByLabel('Title')).toHaveValue('Third case')
+  await expect(nav).toContainText('3 of 3')
+  await nav.getByRole('link', { name: 'Previous case: TABS-TC2' }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with {card}')
   await nav.getByRole('link', { name: 'Previous case: TABS-TC1' }).click()
   await expect(page.getByLabel('Title')).toHaveValue('First case')
   await expect(nav).toContainText('1 of 3')
@@ -1547,6 +1566,14 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await nav.getByRole('link', { name: 'Next case: TABS-TC3' }).click()
   await expect(page.getByLabel('Title')).toHaveValue('Third case')
   await expect(nav.getByRole('button', { name: 'Next case: none' })).toBeDisabled()
+  // A new case is in no list yet.
+  await page.goto('/p/TABS/cases/new')
+  await expect(page.getByLabel('Title')).toBeVisible()
+  await expect(nav).toHaveCount(0)
+  // The row with the case ID has the height of the arrows also with no arrows, so the title does not move when they load.
+  expect((await page.getByLabel('Title').boundingBox())!.y).toBeCloseTo(titleBox.y, 0)
+  await page.goto('/p/TABS/cases/3')
+  await expect(page.getByLabel('Title')).toHaveValue('Third case')
 
   // A manual case: the Automation tab says how a test gets linked.
   await page.getByRole('tab', { name: 'Automation' }).click()

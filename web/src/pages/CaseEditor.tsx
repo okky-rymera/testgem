@@ -476,19 +476,6 @@ function Editor(props: {
           <b key="c4" className="font-semibold">{id}</b>,
         ]}
       >
-        {saved && neighbors.data && neighbors.data.position > 0 && (
-          <nav aria-label="Cases of this folder" className="flex items-center gap-1 text-[13px] text-muted-foreground">
-            <span className="mr-1 whitespace-nowrap">
-              {neighbors.data.position} of {neighbors.data.total}
-            </span>
-            <Neighbor projectKey={key} number={neighbors.data.prev} label="Previous case">
-              <ChevronLeft aria-hidden />
-            </Neighbor>
-            <Neighbor projectKey={key} number={neighbors.data.next} label="Next case">
-              <ChevronRight aria-hidden />
-            </Neighbor>
-          </nav>
-        )}
         <Button
           type="button"
           variant="outline"
@@ -643,7 +630,7 @@ function Editor(props: {
         )}
 
         <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-h-8 flex-wrap items-center gap-2">
             <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>
             {saved && <StatusPill c={saved} />}
             {saved?.archived && <Pill className="bg-accent text-ink-soft">Archived</Pill>}
@@ -668,6 +655,19 @@ function Editor(props: {
                 {saved.code_file}
                 {saved.code_line !== null && `:${saved.code_line}`}
               </span>
+            )}
+            {saved && neighbors.data && neighbors.data.position > 0 && (
+              <nav aria-label="Cases of this folder" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">
+                <span className="mr-1 whitespace-nowrap">
+                  {neighbors.data.position} of {neighbors.data.total}
+                </span>
+                <Neighbor projectKey={key} number={neighbors.data.prev} label="Previous case">
+                  <ChevronLeft aria-hidden />
+                </Neighbor>
+                <Neighbor projectKey={key} number={neighbors.data.next} label="Next case">
+                  <ChevronRight aria-hidden />
+                </Neighbor>
+              </nav>
             )}
           </div>
           <input
@@ -1014,13 +1014,13 @@ function Editor(props: {
 function Neighbor(props: { projectKey: string; number: number | null; label: string; children: React.ReactNode }) {
   if (props.number === null)
     return (
-      <Button type="button" variant="outline" size="icon" disabled aria-label={`${props.label}: none`}>
+      <Button type="button" variant="outline" size="icon-sm" disabled aria-label={`${props.label}: none`}>
         {props.children}
       </Button>
     )
   const id = caseId(props.projectKey, props.number)
   return (
-    <Button asChild variant="outline" size="icon">
+    <Button asChild variant="outline" size="icon-sm">
       <Link to={`/p/${props.projectKey}/cases/${props.number}`} aria-label={`${props.label}: ${id}`} title={`${props.label}: ${id}`}>
         {props.children}
       </Link>
