@@ -45,6 +45,8 @@ import {
   ago,
   applyChange,
   caseId,
+  caseListOf,
+  caseListQuery,
   defKey,
   emptyStep,
   findMention,
@@ -297,7 +299,9 @@ function Editor(props: {
   const archive = useMoveCase(key, saved?.number ?? 0)
   const duplicate = useDuplicateCase(key, saved?.number ?? 0)
   const quarantine = useQuarantine(key)
-  const neighbors = useCaseNeighbors(key, saved?.number ?? null)
+  // The list that the case was opened from, in the address: previous and next follow its folder and its sort.
+  const caseList = caseListOf(search)
+  const neighbors = useCaseNeighbors(key, saved?.number ?? null, caseList)
   const results = useCaseResults(key, saved?.number ?? null)
   // The newest result of each data row. The results come newest first.
   const lastRun = useMemo(() => {
@@ -650,14 +654,14 @@ function Editor(props: {
               </span>
             )}
             {saved && neighbors.data && neighbors.data.position > 0 && (
-              <nav aria-label="Cases of this folder" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">
+              <nav aria-label="Cases of this list" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">
                 <span className="mr-1 whitespace-nowrap">
                   {neighbors.data.position} of {neighbors.data.total}
                 </span>
-                <Neighbor projectKey={key} number={neighbors.data.prev} label="Previous case">
+                <Neighbor projectKey={key} number={neighbors.data.prev} list={caseListQuery(caseList)} label="Previous case">
                   <ChevronLeft aria-hidden />
                 </Neighbor>
-                <Neighbor projectKey={key} number={neighbors.data.next} label="Next case">
+                <Neighbor projectKey={key} number={neighbors.data.next} list={caseListQuery(caseList)} label="Next case">
                   <ChevronRight aria-hidden />
                 </Neighbor>
               </nav>
@@ -1003,8 +1007,11 @@ function Editor(props: {
   )
 }
 
-/** A link to the previous or the next case of the folder. With no such case it is a button that is off. */
-function Neighbor(props: { projectKey: string; number: number | null; label: string; children: React.ReactNode }) {
+/**
+ * A link to the previous or the next case of the list, with the list in its address (list). With no such case it is a
+ * button that is off.
+ */
+function Neighbor(props: { projectKey: string; number: number | null; list: string; label: string; children: React.ReactNode }) {
   if (props.number === null)
     return (
       <Button type="button" variant="outline" size="icon-sm" disabled aria-label={`${props.label}: none`}>
@@ -1014,7 +1021,7 @@ function Neighbor(props: { projectKey: string; number: number | null; label: str
   const id = caseId(props.projectKey, props.number)
   return (
     <Button asChild variant="outline" size="icon-sm">
-      <Link to={`/p/${props.projectKey}/cases/${props.number}`} aria-label={`${props.label}: ${id}`} title={`${props.label}: ${id}`}>
+      <Link to={`/p/${props.projectKey}/cases/${props.number}${props.list}`} aria-label={`${props.label}: ${id}`} title={`${props.label}: ${id}`}>
         {props.children}
       </Link>
     </Button>

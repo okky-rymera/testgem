@@ -2,7 +2,7 @@ import { useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient 
 import { useEffect, useRef } from 'react'
 import { useMatch } from 'react-router'
 
-import { setTimeZone } from '@/lib/helpers'
+import { setTimeZone, type CaseListContext } from '@/lib/helpers'
 
 import { api, ApiError } from './client'
 import type {
@@ -536,11 +536,17 @@ export function useDataSetActions(key: string) {
   }
 }
 
-/** Where the case is in its folder, with the previous and the next case. */
-export const useCaseNeighbors = (key: string, number: number | null) =>
+/** The place of a case in the case list that it was opened from (its folder and sort). */
+export const useCaseNeighbors = (key: string, number: number | null, list: CaseListContext) =>
   useQuery({
-    queryKey: ['case-neighbors', key, number],
-    queryFn: () => api<CaseNeighbors>('GET', `/projects/${key}/cases/${number}/neighbors`),
+    queryKey: ['case-neighbors', key, number, list],
+    queryFn: () => {
+      const params: Record<string, string> = { sort: list.sort }
+      if (list.desc) params.dir = 'desc'
+      if (list.folder) params.folder = list.folder
+      if (list.sub) params.subfolders = '1'
+      return api<CaseNeighbors>('GET', `/projects/${key}/cases/${number}/neighbors?${new URLSearchParams(params)}`)
+    },
     enabled: number !== null,
   })
 

@@ -357,6 +357,144 @@ func TestCaseNeighbors(t *testing.T) {
 	a.must(404, "GET", "/api/projects/CHK/cases/99/neighbors", nil, nil)
 }
 
+// "2 of 5" and the previous and next case follow the case list: its sort
+// (with the number as the tie-break) and its folder.
+//
+//	1 "beta"  high   Zoe  in Payment
+//	2 "Alpha" low    ann  in Payment
+//	3 "gamma" medium -    in Payment
+//	4 "alpha" high   Zoe  in Payment
+//	5 "Delta" low    -    in Payment
+//	6 "Zeta"  high   -    in Payment › Cards
+//	7 "Eta"   low    -    no folder
+func TestCaseNeighborsFollowTheList(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	_, zoe := a.member(t, "Zoe", api.RoleTester)
+	_, ann := a.member(t, "ann", api.RoleTester)
+	var payment, cards api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase}, &payment)
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Cards", Kind: api.FolderCase, ParentID: &payment.ID}, &cards)
+	for _, c := range []struct {
+		title, priority string
+		owner           *int64
+		folder          *int64
+	}{
+		{"beta", "high", &zoe, &payment.ID}, {"Alpha", "low", &ann, &payment.ID}, {"gamma", "medium", nil, &payment.ID},
+		{"alpha", "high", &zoe, &payment.ID}, {"Delta", "low", nil, &payment.ID}, {"Zeta", "high", nil, &cards.ID},
+		{"Eta", "low", nil, nil},
+	} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: c.folder, CaseContent: api.CaseContent{
+			Title: c.title, Priority: c.priority, OwnerID: c.owner,
+			Steps: []api.Step{{Kind: api.StepInline, Action: "Do it.", Expected: "It works."}}}}, nil)
+	}
+	get := func(number int, query string) api.CaseNeighbors {
+		t.Helper()
+		var n api.CaseNeighbors
+		a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases/%d/neighbors?%s", number, query), nil, &n)
+		return n
+	}
+	// walk goes from the first case of the list to the last with next, and back
+	// with prev, and checks the position and the total of each case.
+	walk := func(first int, query string) []int {
+		t.Helper()
+		out := []int{}
+		var total int
+		for at := &first; at != nil; {
+			n := get(*at, query)
+			if n.Position != len(out)+1 {
+				t.Fatalf("%q: case %d at %d, want %d", query, *at, n.Position, len(out)+1)
+			}
+			total = n.Total
+			out = append(out, *at)
+			at = n.Next
+			if len(out) > 10 {
+				t.Fatalf("%q: no end: %v", query, out)
+			}
+		}
+		if total != len(out) {
+			t.Errorf("%q: total %d for %v", query, total, out)
+		}
+		back := []int{}
+		for at := &out[len(out)-1]; at != nil; at = get(*at, query).Prev {
+			back = append([]int{*at}, back...)
+		}
+		if !reflect.DeepEqual(back, out) {
+			t.Errorf("%q: back %v, forth %v", query, back, out)
+		}
+		return out
+	}
+	list := func(query string) []int {
+		t.Helper()
+		var l api.CaseList
+		a.must(200, "GET", "/api/projects/CHK/cases?"+query, nil, &l)
+		out := []int{}
+		for _, c := range l.Cases {
+			out = append(out, c.Number)
+		}
+		return out
+	}
+	p := fmt.Sprintf("folder=%d", payment.ID)
+	for _, c := range []struct {
+		query string
+		want  []int
+	}{
+		// Letter case does not count; the same title goes by number in both directions.
+		{p + "&sort=title", []int{2, 4, 1, 5, 3}},
+		{p + "&sort=title&dir=desc", []int{3, 5, 1, 2, 4}},
+		{p + "&sort=priority", []int{1, 4, 3, 2, 5}},
+		{p + "&sort=owner", []int{2, 1, 4, 3, 5}},
+		{p + "&sort=owner&dir=desc", []int{1, 4, 2, 3, 5}},
+		{p + "&sort=id&dir=desc", []int{5, 4, 3, 2, 1}},
+		{p + "&sort=status", nil},
+		// The folders inside it too; with no sort, the own cases first.
+		{p + "&subfolders=1&sort=title", []int{2, 4, 1, 5, 3, 6}},
+		{p + "&subfolders=1", []int{1, 2, 3, 4, 5, 6}},
+		{"folder=all&sort=title", []int{2, 4, 1, 5, 7, 3, 6}},
+		{"folder=none&sort=title", []int{7}},
+	} {
+		want := list(c.query)
+		if c.want != nil && !reflect.DeepEqual(want, c.want) {
+			t.Fatalf("%q: the list is %v, want %v", c.query, want, c.want)
+		}
+		if got := walk(want[0], c.query); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: got %v, want the order of the list %v", c.query, got, want)
+		}
+	}
+	// With no folder, the folder of the case; with no sort, by number.
+	if got := walk(2, "sort=title"); !reflect.DeepEqual(got, []int{2, 4, 1, 5, 3}) {
+		t.Errorf("the own folder by title: %v", got)
+	}
+	if got := walk(1, ""); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5}) {
+		t.Errorf("the own folder by number: %v", got)
+	}
+	// A folder that does not hold the case: its own folder, in the same order.
+	if n := get(7, p+"&sort=title"); n.Position != 1 || n.Total != 1 || n.Prev != nil || n.Next != nil {
+		t.Errorf("case 7 in a list of another folder: %+v", n)
+	}
+	if n := get(6, p+"&sort=title&dir=desc"); n.Position != 1 || n.Total != 1 {
+		t.Errorf("case 6 in Payment without subfolders: %+v", n)
+	}
+	// An archived case is in no list.
+	yes := true
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{Archived: &yes}, nil)
+	if n := get(3, p+"&sort=title"); n.Position != 0 || n.Total != 4 {
+		t.Errorf("an archived case: %+v", n)
+	}
+	for query, msg := range map[string]string{
+		"sort=size":         `Send sort "id", "title", "status", "priority" or "owner".`,
+		"sort=title&dir=up": `Send dir "asc" or "desc".`,
+		"folder=abc":        `Send folder as a folder ID, "none" or "all".`,
+	} {
+		var e api.Error
+		a.must(400, "GET", "/api/projects/CHK/cases/1/neighbors?"+query, nil, &e)
+		if e.Error != msg {
+			t.Errorf("%q: message %q", query, e.Error)
+		}
+	}
+}
+
 // The Code tab shows the test code that the sync read.
 func TestCaseCode(t *testing.T) {
 	a, _ := driftApp(t)

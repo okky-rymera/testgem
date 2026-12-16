@@ -6,6 +6,7 @@ package server
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/testgem/testgem/internal/api"
 )
@@ -79,6 +80,11 @@ var caseListQuery = []mcpQuery{
 	{name: "dir", desc: "asc (default) or desc.", enum: []string{"asc", "desc"}},
 	{name: "limit", desc: "How many cases (1 to 200, default 50)."},
 	{name: "offset", desc: "How many cases to skip, for the next page."},
+}
+
+// caseListQueryOf gives the query value of the case list with this name.
+func caseListQueryOf(name string) mcpQuery {
+	return caseListQuery[slices.IndexFunc(caseListQuery, func(q mcpQuery) bool { return q.name == name })]
 }
 
 const (
@@ -212,8 +218,10 @@ var mcpTools = []mcpTool{
 		desc: "Add a new version of a case with the content of an old version. Tester, lead or admin."},
 	{name: "undo_ai_version", method: mPost, path: "/projects/{key}/cases/{number}/versions/{version}/undo",
 		desc: "Undo a change that the AI of testgem made to a case (in 7 days, while it is the newest version). Lead or admin."},
-	{name: "get_case_neighbors", method: mGet, path: "/projects/{key}/cases/{number}/neighbors",
-		desc: "Get the previous and next case in the folder of a case."},
+	{name: "get_case_neighbors", method: mGet, path: "/projects/{key}/cases/{number}/neighbors", query: []mcpQuery{
+		{name: "folder", desc: `The list: a folder ID, "none" for cases with no folder, or "all" for all cases. Default: the folder of the case. A case that is not in it uses its own folder.`},
+		caseListQueryOf("subfolders"), caseListQueryOf("sort"), caseListQueryOf("dir"),
+	}, desc: "Get the place of a case in the case list (position of total) and the previous and next case, in the order of sort and dir (by number by default)."},
 	{name: "get_case_code", method: mGet, path: "/projects/{key}/cases/{number}/code",
 		desc: "Get the test code of an automated case (Playwright or a Gherkin scenario), as the last sync stored it, with a link to the file on GitHub. steps are the steps of the code; background is the lines of the Background of a Gherkin scenario. compare says if the code follows the case (same, differs, off, no_steps, gone). pre_diffs and step_diffs are only the rows that differ: the preconditions of the case (with the ones of its folders, in any order) next to the lines of the Background, and the steps of the case next to the steps of the code. same_rows counts the rows that are the same."},
 	{name: "get_case_code_map", method: mGet, path: "/projects/{key}/cases/{number}/code-map",
