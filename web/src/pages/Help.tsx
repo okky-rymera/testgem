@@ -189,6 +189,10 @@ const sections: { title: string; topics: Topic[] }[] = [
                 shows the case in its last 50 runs.
               </li>
               <li>
+                The path at the top of a case names its folders, the top folder first, or "All test cases" for a case in no folder. Click a folder to open it in the
+                list. When the path does not fit, the top folders go behind "…" at its start; click "…" to see the whole path.
+              </li>
+              <li>
                 The arrows at the right of the row with the case ID, above the title, go to the previous and the next case of the same
                 folder. "5 of 14" says where the case is in its folder.
               </li>
@@ -313,7 +317,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <p>
               <b>Move a case to another folder.</b> Open ⋯ at the top of the case editor and choose "Move to folder…". The folders start closed, except the folders above the
               current one, so it shows. Open the others with the arrows, or type part of a name in "Filter folders". Select a folder, or "No folder", and click "Move here" (or double-click the folder). The current folder is marked
-              "Current". A move saves at once and makes no new version; changes that are not saved stay in the editor. In a new case, the same item chooses the folder
+              "Current". A move saves at once and makes no new version; changes that are not saved stay in the editor, and the path at the top shows the new folder. In a new case, the same item chooses the folder
               before "Create case".
             </p>
             <p>
@@ -484,6 +488,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
                 When another member saves a newer version while you edit, your changes stay on the screen, but testgem refuses to save them on top of it. "Load version N" shows the
                 newer version, and your changes that are not saved are lost.
               </li>
+              <li>The path at the top names the folder of the shared step, or "All shared steps". Click it to open that list.</li>
               <li>The arrows at the top go to the previous and the next shared step of the same folder.</li>
               <li>"Compare" shows an old version next to the current one. "Restore" makes the old version the current one again.</li>
               <li>"Duplicate" makes a copy that no case uses.</li>

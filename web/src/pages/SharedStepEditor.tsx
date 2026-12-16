@@ -23,6 +23,7 @@ import {
 import type { Folder, SharedContent, SharedParam, SharedStep, SharedSummary, SharedVersion } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
+import { FolderPath } from '@/components/FolderPath'
 import { MentionProvider, ParamProvider, TextChips } from '@/components/Mentions'
 import { Bar, SaveStatus, SkeletonCount, SkeletonLines, SkeletonList, SkeletonPage, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
@@ -58,7 +59,18 @@ export function SharedStepEditor() {
   if (!isNew && !current.data) {
     return (
       <>
-        <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, name, <Link key="c3" to={`/p/${key}/shared`}>Shared steps</Link>, `${key}-S${param}`]}>
+        <PageBar
+          // A failed load has no folder to show: the path leads back to the list.
+          crumbs={[
+            current.isError ? (
+              <Link key="c1" to={`/p/${key}/shared`} className="truncate hover:text-foreground">
+                All shared steps
+              </Link>
+            ) : (
+              <Bar key="c1" className="w-32" />
+            ),
+          ]}
+        >
           {/* In the place of the buttons, so the bar keeps its height when the shared step comes. */}
           {!current.isError && <Bar className="h-9 w-24 rounded-md" />}
         </PageBar>
@@ -225,11 +237,7 @@ function SharedForm(props: SharedFormProps) {
       <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
         <PageBar
           crumbs={[
-            <Link key="c1" to="/">Projects</Link>,
-            <span key="c2">{props.projectName}</span>,
-            <Link key="c3" to={`/p/${key}/shared`}>Shared steps</Link>,
-            ...(folder ? [<Link key="c4" to={`/p/${key}/shared?folder=${folder.id}`}>{folder.name}</Link>] : []),
-            <b key="c5" className="font-semibold">{id}</b>,
+            <FolderPath key="c1" projectKey={key} folders={props.foldersReady ? folders : undefined} folderId={folderId} kind="shared" />,
           ]}
         >
           {at >= 0 && (

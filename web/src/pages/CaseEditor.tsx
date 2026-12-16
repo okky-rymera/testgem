@@ -28,6 +28,7 @@ import { PageBar } from '@/components/AppShell'
 import { Bar, SkeletonPage } from '@/components/Loading'
 import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
 import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
+import { FolderPath } from '@/components/FolderPath'
 import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
 import { MentionProvider, ParamProvider } from '@/components/Mentions'
 import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
@@ -46,6 +47,7 @@ import {
   defKey,
   emptyStep,
   findMention,
+  folderChain,
   folderPath,
   mentionsIn,
   placeholders,
@@ -114,17 +116,13 @@ function sharedVersions(c: Case | null) {
  * new case and a move to another folder show them at once.
  */
 function inherited(folders: Folder[] | undefined, id: number | null): FolderPrecondition[] {
-  const path: Folder[] = []
-  for (let f = folders?.find((x) => x.id === id); f && path.length < 50; f = folders?.find((x) => x.id === f?.parent_id)) path.unshift(f)
-  return path.flatMap((f) => f.preconditions.map((p) => ({ ...p, folder_id: f.id, folder_name: f.name })))
+  return folderChain(folders, id).flatMap((f) => f.preconditions.map((p) => ({ ...p, folder_id: f.id, folder_name: f.name })))
 }
 
 /** The tags that a case in the folder gets from it and the folders above it, the top folder first, each one time. */
 function inheritedTags(folders: Folder[] | undefined, id: number | null): FolderTag[] {
-  const path: Folder[] = []
-  for (let f = folders?.find((x) => x.id === id); f && path.length < 50; f = folders?.find((x) => x.id === f?.parent_id)) path.unshift(f)
   const out: FolderTag[] = []
-  for (const f of path) for (const tag of f.tags) if (!out.some((x) => x.tag === tag)) out.push({ tag, folder_id: f.id, folder_name: f.name })
+  for (const f of folderChain(folders, id)) for (const tag of f.tags) if (!out.some((x) => x.tag === tag)) out.push({ tag, folder_id: f.id, folder_name: f.name })
   return out
 }
 
@@ -174,6 +172,8 @@ export function CaseEditor() {
   const me = useMe()
   const project = useProject(key)
   const existing = useCase(key, number)
+  // The path of the top bar: the folders load with the case, not after it.
+  useFolders(key, 'case')
 
   // An old project key in the address still works. Show the current key.
   const navigate = useNavigate()
@@ -186,12 +186,8 @@ export function CaseEditor() {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <PageBar
-          crumbs={[
-            <Link key="c1" to="/">Projects</Link>,
-            <Link key="c2" to={`/p/${key}/cases`}>{project.data?.name ?? key}</Link>,
-            <Link key="c3" to={`/p/${key}/cases`}>Test cases</Link>,
-            <b key="c4" className="font-semibold">{caseId(key, number)}</b>,
-          ]}
+          // The folder of the case is not known yet. The ID is not in the bar: it is above the title.
+          crumbs={[<Bar key="c1" className="w-40" />]}
         >
           {/* In the place of the buttons, so the bar keeps its height when the case comes. */}
           <Bar className="h-9 w-40 rounded-md" />
@@ -209,7 +205,7 @@ export function CaseEditor() {
       </div>
     )
 
-  return <Loaded projectKey={key} projectName={project.data?.name ?? key} incoming={existing.data ?? null} readOnly={!canWrite(me)} />
+  return <Loaded projectKey={key} incoming={existing.data ?? null} readOnly={!canWrite(me)} />
 }
 
 /**
@@ -217,7 +213,7 @@ export function CaseEditor() {
  * server (another member saved) must not wipe what the person typed. So the
  * editor moves to the newer version only when it has no changes.
  */
-function Loaded(props: { projectKey: string; projectName: string; incoming: Case | null; readOnly: boolean }) {
+function Loaded(props: { projectKey: string; incoming: Case | null; readOnly: boolean }) {
   const { incoming } = props
   const [base, setBase] = useState(incoming)
   const [dirty, setDirty] = useState(false)
@@ -243,7 +239,6 @@ function Loaded(props: { projectKey: string; projectName: string; incoming: Case
       // A new editor for each case and each version that it works from.
       key={base === null ? 'new' : `${base.number}-${base.version}-${sharedRev}`}
       projectKey={props.projectKey}
-      projectName={props.projectName}
       saved={base}
       readOnly={props.readOnly || Boolean(base?.archived)}
       onDirty={setDirty}
@@ -281,7 +276,6 @@ function Loaded(props: { projectKey: string; projectName: string; incoming: Case
 
 function Editor(props: {
   projectKey: string
-  projectName: string
   saved: Case | null
   readOnly: boolean
   onDirty: (dirty: boolean) => void
@@ -470,10 +464,8 @@ function Editor(props: {
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
       <PageBar
         crumbs={[
-          <Link key="c1" to="/">Projects</Link>,
-          <Link key="c2" to={`/p/${key}/cases`}>{props.projectName}</Link>,
-          <Link key="c3" to={`/p/${key}/cases`}>Test cases</Link>,
-          <b key="c4" className="font-semibold">{id}</b>,
+          // folderId follows "Move to folder…": a move shows the new path at once, a failed one keeps the old path.
+          <FolderPath key="c1" projectKey={key} folders={folders.data} folderId={folderId} kind="case" />,
         ]}
       >
         <Button

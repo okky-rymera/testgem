@@ -80,8 +80,11 @@ test('a shared step is written one time, used in a case, and a change reaches th
   await page.getByRole('tab', { name: 'Used in · 1' }).click()
   const used = page.getByRole('table', { name: 'Cases that use this shared step' })
   await expect(used.getByRole('row', { name: /SHR-TC1 Pay with a saved card/ })).toContainText('Not run')
+  // A shared step that is not there: its message, and the path leads back to the list (no gray bar).
+  await page.goto('/p/SHR/shared/99')
+  await expect(page.getByText('No such shared step.')).toBeVisible()
   // The list page has a row for each shared step.
-  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Shared steps' }).click()
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'All shared steps' }).click()
   const row = page.getByRole('link', { name: /^SHR-S1\b/ })
   await expect(row).toContainText('Sign in')
   await expect(row).toContainText('2 steps')

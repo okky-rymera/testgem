@@ -698,6 +698,131 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
 })
 
+test('the path above a case names its folders, folds a deep tree, and follows a move', async ({ page }) => {
+  await api.project('Folder Path', 'FPTH')
+  const long = 'Coupons that apply to the whole cart, to each line, to the shipping, and to the gift wrap of the order in one go'
+  const names = ['Checkout', 'Cart', 'Items', 'Prices', 'Taxes', 'Rounding', long, 'Line totals']
+  const chain: T.Folder[] = []
+  for (const name of names)
+    chain.push(await api.call<T.Folder>('POST', '/projects/FPTH/folders', { name, parent_id: chain.at(-1)?.id ?? null, kind: 'case' }))
+  const payments = await api.call<T.Folder>('POST', '/projects/FPTH/folders', { name: 'Payments', parent_id: null, kind: 'case' })
+  await api.newCase('FPTH', 'Deep case', [], { folder_id: chain.at(-1)!.id })
+  await api.newCase('FPTH', 'Case with no folder')
+
+  // 8 folders: the bar shows the last folders that fit, the folder of the case first, and "…" at the start for the
+  // folders above them. The path is the current page; the case ID is not in the bar (it is above the title).
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/p/FPTH/cases/1')
+  const nav = page.getByRole('navigation', { name: 'Breadcrumb' })
+  await expect(nav.getByRole('link').last()).toHaveText('Line totals')
+  await expect(nav.locator('[aria-current="page"]')).toContainText('Line totals')
+  await expect(nav).not.toContainText('FPTH-TC1')
+  // The form of the bar: "…" (with the number of folders it holds) and the names, in the order of the page; and
+  // whether each name shows whole or keeps 8 rem (128 px), with no overflow of the path. It folds after the bar
+  // has its new width (a frame later), so the checks wait.
+  const form = () =>
+    nav.evaluate((el) => {
+      // The path is the current crumb; before the folders come it holds a gray bar.
+      const path = el.querySelector('[aria-current="page"]')
+      if (!path?.querySelector('a')) return { parts: [] as (string | null)[], fit: 'loading' }
+      const parts = [...path.querySelectorAll('a, button')].map((x) => (x.tagName === 'A' ? x.textContent : `…${/\d+/.exec(x.getAttribute('aria-label') ?? '')?.[0]}`))
+      const short = [...path.querySelectorAll('a')].filter((a) => a.clientWidth < Math.min(a.scrollWidth, 127)).map((a) => a.textContent)
+      const fit = path.scrollWidth > path.clientWidth ? 'the path overflows' : short.length > 0 ? `cut short: ${short.join(', ')}` : 'ok'
+      return { parts, fit }
+    })
+  const suffix = (n: number) => (n === names.length ? names : [`…${names.length - n}`, ...names.slice(names.length - n)])
+  const shown: number[] = []
+  for (const width of [1280, 1150, 1050, 1000, 900]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect.poll(async () => (await form()).fit, { message: `the names at ${width} px` }).toBe('ok')
+    // The names are the end of the path, never its first folder alone; "…" is first and holds the others.
+    const { parts } = await form()
+    const n = parts.filter((x) => !x!.startsWith('…') || names.includes(x!)).length
+    expect(parts, `the bar at ${width} px`).toEqual(suffix(n))
+    shown.push(n)
+  }
+  // A long name is cut, with the full name in its title. A shorter bar shows fewer folders, down to the last one.
+  expect(shown[0]).toBeGreaterThanOrEqual(3)
+  expect(shown).toEqual([...shown].sort((x, y) => y - x))
+  expect(shown.at(-1)).toBe(1)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect.poll(async () => (await form()).parts.at(-shown[0] - 1)).toBe(`…${names.length - shown[0]}`)
+  const cut = nav.getByRole('link', { name: long })
+  await expect(cut).toHaveAttribute('title', long)
+  expect(await cut.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+  // The path stays on one line, next to the buttons.
+  const bar = (await nav.boundingBox())!
+  const save = (await page.getByRole('button', { name: 'Save as version 2' }).boundingBox())!
+  expect(bar.height).toBeLessThan(40)
+  expect(Math.abs(bar.y + bar.height / 2 - (save.y + save.height / 2))).toBeLessThan(4)
+
+  // "…" opens the whole path as one breadcrumb in running text: the long name goes on in the line of the folders
+  // before it and wraps between its words (not on lines of its own).
+  await nav.getByRole('button', { name: /^Show \d+ more folders?$/ }).click()
+  const whole = page.getByRole('dialog', { name: 'Folder path' })
+  await expect(whole.getByRole('link')).toHaveText(names)
+  const lines = (name: string) => whole.getByRole('link', { name, exact: true }).evaluate((a) => [...a.getClientRects()].map((r) => Math.round(r.top)))
+  const longLines = await lines(long)
+  expect(longLines.length, 'the lines of the long name').toBeGreaterThan(1)
+  expect(longLines[0], 'the first line of the long name').toBe((await lines(names[0]))[0])
+  // Each folder opens the case list at it.
+  await whole.getByRole('link', { name: 'Prices' }).click()
+  await expect(page).toHaveURL(new RegExp(`/p/FPTH/cases\\?folder=${chain[3].id}$`))
+  await expect(whole).toBeHidden()
+
+  // A narrow window: the same rule; Escape closes the whole path.
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.goto('/p/FPTH/cases/1')
+  await expect.poll(async () => (await form()).fit).toBe('ok')
+  const narrow = (await form()).parts
+  expect(narrow).toEqual(suffix(narrow.length - 1))
+  expect(narrow.length).toBeGreaterThan(1)
+  await nav.getByRole('button', { name: /^Show \d+ more folders?$/ }).click()
+  await expect(whole.getByRole('link')).toHaveText(names)
+  await page.keyboard.press('Escape')
+  await expect(whole).toBeHidden()
+  // At any width of the popover, no line of the path starts with a chevron: it stays after the name before it.
+  for (let width = 320; width <= 480; width += 8) {
+    await page.setViewportSize({ width, height: 800 })
+    await nav.getByRole('button', { name: /^Show \d+ more folders?$/ }).click()
+    const starts = await whole.locator('p').evaluate((p) => {
+      const left = p.getBoundingClientRect().left
+      return [...p.querySelectorAll('[aria-hidden="true"]')].filter((c) => c.getBoundingClientRect().left - left < 6).length
+    })
+    expect(starts, `the chevrons at the start of a line, at ${width} px`).toBe(0)
+    await page.keyboard.press('Escape')
+    await expect(whole).toBeHidden()
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+
+  // No folder: the path is "All test cases", a link to the whole list.
+  await page.goto('/p/FPTH/cases/2')
+  await expect(nav.getByRole('link')).toHaveText(['All test cases'])
+  await expect(nav.getByRole('link', { name: 'All test cases' })).toHaveAttribute('href', '/p/FPTH/cases')
+  // A move with ⋯ › "Move to folder…" shows the new path at once; a failed move keeps the old path.
+  const moveTo = async (name: string) => {
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await page.getByRole('menuitem', { name: 'Move to folder…' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Move to folder' })
+    await dialog.getByRole('treeitem', { name, exact: true }).click()
+    await dialog.getByRole('button', { name: 'Move here' }).click()
+    return dialog
+  }
+  await expect(await moveTo('Payments')).toHaveCount(0)
+  await expect(nav.getByRole('link')).toHaveText(['Payments'])
+  await page.route('**/api/projects/FPTH/cases/2', (route) => (route.request().method() === 'PATCH' ? route.abort() : route.continue()))
+  const failed = await moveTo('Checkout')
+  await expect(failed.getByText('The server does not answer. Check your connection.')).toBeVisible()
+  // The popup stays open with the message (it hides the page from the accessibility tree); the path is the old one.
+  await failed.getByRole('button', { name: 'Cancel' }).click()
+  await expect(nav.getByRole('link')).toHaveText(['Payments'])
+
+  // A new case from a folder shows the path of that folder.
+  await page.goto(`/p/FPTH/cases/new?folder=${payments.id}`)
+  await expect(nav.getByRole('link')).toHaveText(['Payments'])
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('Payments')
+})
+
 test('the folder heading saves each field on its own, a click does not move the page, and a failed save opens the field again', async ({ page }) => {
   await api.project('Folder Heading', 'FHD')
   const folder = await api.call<T.Folder>('POST', '/projects/FHD/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })

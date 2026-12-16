@@ -143,6 +143,16 @@ export function folderPath(folders: Folder[], id: number): string {
   return f.parent_id === null ? f.name : `${folderPath(folders, f.parent_id)} › ${f.name}`
 }
 
+/**
+ * The folder and the folders above it, the top folder first. At most 50 steps, so a loop in the list
+ * (a move that is not saved yet) cannot hang the screen. Empty for no folder or an unknown one.
+ */
+export function folderChain(folders: Folder[] | undefined, id: number | null): Folder[] {
+  const path: Folder[] = []
+  for (let f = folders?.find((x) => x.id === id); f && path.length < 50; f = folders?.find((x) => x.id === f?.parent_id)) path.unshift(f)
+  return path
+}
+
 /** "⌘" on a Mac, "Ctrl" elsewhere: the key that goes with K and Enter. */
 export const modKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
 
