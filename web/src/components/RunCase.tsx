@@ -11,16 +11,19 @@ import { cn } from '@/lib/utils'
 // The parts of a case as a run shows it. The run page and the "Preview run" of the case editor both use them. The
 // parts that a tester works with (marks, screenshots) come in through optional props: with none, a part is read-only.
 
-/** The step text with the values of one data row in place of the {names}. A [[name]] opens its definition. */
+/**
+ * The step text with the values of one data row in place of the {names}. A value is plain text, like the rest of the
+ * step, so that it is not taken for a definition. A [[name]] in the text or in a value opens its definition.
+ */
 function fill(text: string, values: Record<string, string>): ReactNode[] {
   return text.split(/(\{[a-z][a-z0-9_]*\})/g).map((part, i) => {
     const key = /^\{([a-z][a-z0-9_]*)\}$/.exec(part)?.[1]
     if (!key) return <WithMentions key={i} text={part} />
     const v = values[key]
     return v ? (
-      <b key={i} className="rounded bg-blue-soft px-1 font-semibold whitespace-pre-wrap text-blue-dark">
+      <span key={i} className="whitespace-pre-wrap">
         <WithMentions text={v} />
-      </b>
+      </span>
     ) : (
       <span key={i} className="rounded bg-amber-soft px-1 font-mono text-[13px] text-amber" title="This row has no value for this name.">
         {part}
@@ -29,7 +32,7 @@ function fill(text: string, values: Record<string, string>): ReactNode[] {
   })
 }
 
-/** A text of a run with the values of one data row: a value in blue, a {name} with no value in amber, a [[name]] as a link. */
+/** A text of a run with the values of one data row: a value as plain text, a {name} with no value in amber, a [[name]] as a link. */
 export function Filled({ text, values }: { text: string; values: Record<string, string> }) {
   return <>{fill(text, values)}</>
 }

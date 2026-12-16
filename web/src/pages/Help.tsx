@@ -549,6 +549,10 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
                 this way before a run.
               </li>
               <li>
+                In a step, each {'{name}'} shows the value of the data row as plain text. A {'{name}'} with no value in the row shows in amber. A [[name]] shows as a blue
+                link to its definition.
+              </li>
+              <li>
                 The tester marks each precondition "met" or "not met" for each data row. When one is not met, testgem offers "Mark row … blocked". It does not set the result by
                 itself. A bug report that you file from the result names the preconditions that were not met.
               </li>
