@@ -486,6 +486,44 @@ test('the test data opens in a large view, and an edit there stays in the case',
   await viewer.context().close()
 })
 
+test('a move keeps the changes that are not saved, and the current folder shows open and cannot be chosen', async ({ page }) => {
+  await api.project('Folder moves', 'FMOV')
+  const top = await api.call<T.Folder>('POST', '/projects/FMOV/folders', { name: 'Checkout', parent_id: null, kind: 'case' })
+  const inner = await api.call<T.Folder>('POST', '/projects/FMOV/folders', { name: 'Cards', parent_id: top.id, kind: 'case' })
+  const account = await api.call<T.Folder>('POST', '/projects/FMOV/folders', { name: 'Account', parent_id: null, kind: 'case' })
+  await api.call('POST', '/projects/FMOV/folders', { name: 'Billing', parent_id: account.id, kind: 'case' })
+  const one = await api.newCase('FMOV', 'Pay with a saved card')
+  await api.call('PATCH', `/projects/FMOV/cases/${one.number}`, { folder_id: inner.id })
+
+  await page.goto(`/p/FMOV/cases/${one.number}`)
+  await page.getByLabel('Title').fill('Pay with a saved card, edited')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Move to folder…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move to folder' })
+  const move = dialog.getByRole('button', { name: 'Move here' })
+  await expect(dialog.getByText('Your unsaved changes stay in the editor.')).toBeVisible()
+  // The folders above the current folder start open, so it shows. The other folders start closed.
+  const checkout = dialog.getByRole('treeitem', { name: 'Checkout', exact: true })
+  await expect(checkout).toHaveAttribute('aria-expanded', 'true')
+  await expect(dialog.getByRole('treeitem', { name: 'Account', exact: true })).toHaveAttribute('aria-expanded', 'false')
+  await expect(dialog.getByRole('treeitem', { name: 'Billing', exact: true })).toHaveCount(0)
+  // The current folder is marked, and a click on it selects nothing.
+  const current = dialog.getByRole('treeitem', { name: 'Cards', exact: true })
+  await expect(current).toContainText('Current')
+  await expect(current).toHaveAttribute('aria-disabled', 'true')
+  await current.click({ force: true })
+  await current.press('Enter')
+  await expect(current).toHaveAttribute('aria-selected', 'false')
+  await expect(move).toBeDisabled()
+
+  await checkout.click()
+  await move.click()
+  await expect(page.getByText(`Moved FMOV-TC${one.number} to Checkout`)).toBeVisible()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with a saved card, edited')
+  await expect(page.getByRole('button', { name: 'Save as version 2' })).toBeEnabled()
+  expect((await api.call<T.Case>('GET', `/projects/FMOV/cases/${one.number}`)).folder_id).toBe(top.id)
+})
+
 test('folders hold cases, and a deleted folder does not delete its cases', async ({ page }) => {
   await api.project('Folders', 'FOLD')
   await api.newCase('FOLD', 'Case with no folder')
@@ -513,17 +551,52 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await folders.getByRole('treeitem', { name: 'Cards', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'New case' }).click()
-  await expect(page.getByRole('combobox', { name: 'Folder' })).toHaveText('Checkout › Cards')
   await page.getByLabel('Title').fill('Pay with a saved card')
   await page.getByRole('button', { name: 'Create case' }).click()
   await expect(page.getByText('Created FOLD-TC2')).toBeVisible()
+  const all = await api.call<T.Folder[]>('GET', '/projects/FOLD/folders?kind=case')
+  const checkout = all.find((f) => f.name === 'Checkout')!
+  const cards = all.find((f) => f.name === 'Cards')!
+  expect((await api.call<T.Case>('GET', '/projects/FOLD/cases/2')).folder_id).toBe(cards.id)
 
-  // Move the other case to the top folder. A move is saved at once, with no new version.
+  // Move the other case to the top folder with ⋯ › "Move to folder…". The popup starts with all folders closed.
   await page.goto('/p/FOLD/cases/1')
-  await page.getByRole('combobox', { name: 'Folder' }).click()
-  await page.getByRole('option', { name: 'Checkout', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Move to folder…' }).click()
+  dialog = page.getByRole('dialog', { name: 'Move to folder' })
+  const move = dialog.getByRole('button', { name: 'Move here' })
+  await expect(dialog.getByRole('treeitem', { name: 'Checkout', exact: true })).toHaveAttribute('aria-expanded', 'false')
+  await expect(dialog.getByRole('treeitem', { name: 'Cards', exact: true })).toHaveCount(0)
+  await expect(move).toBeDisabled()
+  // The filter shows the folders with the text, under their open folders.
+  await dialog.getByLabel('Filter folders').fill('car')
+  await expect(dialog.getByRole('treeitem', { name: 'Cards', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('treeitem', { name: 'Checkout', exact: true })).toHaveAttribute('aria-expanded', 'true')
+  await dialog.getByLabel('Filter folders').fill('zzz')
+  await expect(dialog.getByText('No folders match “zzz”.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Clear filter' }).click()
+  await dialog.getByRole('treeitem', { name: 'Checkout', exact: true }).click()
+  // A move is saved at once, with no new version.
+  await move.click()
+  await expect(page.getByText('Moved FOLD-TC1 to Checkout')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
   await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
+  expect((await api.call<T.Case>('GET', '/projects/FOLD/cases/1')).folder_id).toBe(checkout.id)
+
+  // A new case can take another folder before it is created: the popup sends nothing.
+  await page.goto('/p/FOLD/cases/new')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Move to folder…' }).click()
+  await expect(dialog.getByRole('button', { name: 'No folder' })).toContainText('Current')
+  await dialog.getByRole('treeitem', { name: 'Checkout', exact: true }).click()
+  await move.click()
+  await expect(dialog).toHaveCount(0)
+  await page.getByLabel('Title').fill('Pay with a gift card')
+  await page.getByRole('button', { name: 'Create case' }).click()
+  await expect(page.getByText('Created FOLD-TC3')).toBeVisible()
+  expect((await api.call<T.Case>('GET', '/projects/FOLD/cases/3')).folder_id).toBe(checkout.id)
+  // The rest of the test counts the cases 1 and 2.
+  await api.call('PATCH', '/projects/FOLD/cases/3', { archived: true })
 
   await page.goto('/p/FOLD/cases')
   // A folder shows its own cases, and the folder inside it as a row, not the cases of that folder.

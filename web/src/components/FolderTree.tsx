@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Folder } from '@/api/types'
 import { cn } from '@/lib/utils'
-import { folderAncestors, folderTotals } from '@/lib/helpers'
+import { folderAncestors, folderTotals, matchParts } from '@/lib/helpers'
 
 /**
  * The folder tree of a side list (W3C tree pattern, GitHub Primer TreeView). Each folder has a folder icon; a
@@ -15,6 +15,10 @@ import { folderAncestors, folderTotals } from '@/lib/helpers'
  * Keys: Up and Down move, Right opens or goes to the first folder inside, Left closes or goes to the folder above,
  * Enter or Space selects, Home and End go to the first and the last row, a letter goes to the next folder that
  * starts with it. Tab goes from the row to its "…" menu.
+ *
+ * In a popup ("Move to folder…"): no heading, no counts, nothing kept in the browser (all folders start closed), a
+ * filter that shows the folders with the text and the folders above them (open), and the current folder marked
+ * "Current", which cannot be selected. The folders above the current one start open, so it shows.
  */
 export function FolderTree(props: {
   projectKey: string
@@ -26,10 +30,25 @@ export function FolderTree(props: {
   menu?: (f: Folder, tabIndex: number) => ReactNode
   /** More buttons of the heading, after "Collapse all" (for example "New folder"). */
   actions?: ReactNode
+  /** The heading "FOLDERS" with "Expand all". By default true. */
+  heading?: boolean
+  /** Keep the open folders in this browser. By default true; false starts with all folders closed, except the ones above currentId. */
+  remember?: boolean
+  /** The case count of each folder. By default true. */
+  counts?: boolean
+  /** Show only the folders whose name has this text (any letter case), and the folders above them, open. */
+  filter?: string
+  /** A folder that cannot be selected, marked "Current" (the folder of the case to move). */
+  currentId?: number | null
+  /** A double click on a row, or Enter on the selected row. */
+  onConfirm?: (id: number) => void
 }) {
   const { folders, active } = props
+  const remember = props.remember ?? true
   const storage = `testgem:open-folders:${props.projectKey}`
-  const [open, setOpen] = useState<Set<number>>(() => readOpen(storage))
+  // With nothing kept, only the folders above the current one start open, so the current folder shows.
+  const start = () => (remember ? readOpen(storage) : new Set(props.currentId ? folderAncestors(folders, props.currentId) : []))
+  const [open, setOpen] = useState<Set<number>>(start)
   const [focusId, setFocusId] = useState<number | null>(null)
   const rowRefs = useRef(new Map<number, HTMLDivElement>())
   const typed = useRef({ text: '', at: 0 })
@@ -38,8 +57,26 @@ export function FolderTree(props: {
   const [shownFor, setShownFor] = useState(storage)
   if (shownFor !== storage) {
     setShownFor(storage)
-    setOpen(readOpen(storage))
+    setOpen(start())
   }
+
+  // A filter shows the folders with the text and the folders above them, open. Its own open folders start again
+  // with each new text, and the open folders of the tree come back when the filter is cleared.
+  const filter = (props.filter ?? '').trim().toLowerCase()
+  const shown = useMemo(() => {
+    if (!filter) return null
+    const out = new Set<number>()
+    for (const f of folders) if (f.name.toLowerCase().includes(filter)) for (const id of [f.id, ...folderAncestors(folders, f.id)]) out.add(id)
+    return out
+  }, [folders, filter])
+  const [filterOpen, setFilterOpen] = useState<Set<number>>(new Set())
+  const [openFor, setOpenFor] = useState('')
+  if (!shown && openFor) setOpenFor('')
+  if (shown && openFor !== filter) {
+    setOpenFor(filter)
+    setFilterOpen(new Set(folders.filter((f) => f.parent_id !== null && shown.has(f.id)).map((f) => f.parent_id as number)))
+  }
+  const openNow = shown ? filterOpen : open
 
   // A selected folder opens the folders above it (a link to a folder, a search result).
   const activeId = Number(active)
@@ -51,12 +88,13 @@ export function FolderTree(props: {
   }
 
   useEffect(() => {
+    if (!remember) return
     try {
       localStorage.setItem(storage, JSON.stringify([...open]))
     } catch {
       // A browser that keeps no data still shows the tree; it forgets the open folders.
     }
-  }, [open, storage])
+  }, [open, storage, remember])
 
   const totals = useMemo(() => folderTotals(folders), [folders])
   const hasChildren = (id: number) => folders.some((f) => f.parent_id === id)
@@ -64,14 +102,14 @@ export function FolderTree(props: {
   const rows = useMemo(() => {
     const out: { f: Folder; depth: number }[] = []
     const walk = (parent: number | null, depth: number) => {
-      for (const f of folders.filter((x) => x.parent_id === parent)) {
+      for (const f of folders.filter((x) => x.parent_id === parent && (!shown || shown.has(x.id)))) {
         out.push({ f, depth })
-        if (open.has(f.id)) walk(f.id, depth + 1)
+        if (openNow.has(f.id)) walk(f.id, depth + 1)
       }
     }
     walk(null, 0)
     return out
-  }, [folders, open])
+  }, [folders, openNow, shown])
 
   // The row that Tab reaches: the focused one, else the selected one, else the first.
   const tabId = rows.some((r) => r.f.id === focusId)
@@ -81,7 +119,7 @@ export function FolderTree(props: {
       : (rows[0]?.f.id ?? null)
 
   const toggle = (id: number, to?: boolean) =>
-    setOpen((prev) => {
+    (shown ? setFilterOpen : setOpen)((prev) => {
       const next = new Set(prev)
       if (to ?? !next.has(id)) next.add(id)
       else next.delete(id)
@@ -121,16 +159,18 @@ export function FolderTree(props: {
         if (rows.length) focus(rows[rows.length - 1].f.id)
         break
       case 'ArrowRight':
-        if (parent && !open.has(id)) toggle(id, true)
+        if (parent && !openNow.has(id)) toggle(id, true)
         else if (parent && rows[index + 1]) focus(rows[index + 1].f.id)
         break
       case 'ArrowLeft':
-        if (parent && open.has(id)) toggle(id, false)
+        if (parent && openNow.has(id)) toggle(id, false)
         else if (f.parent_id !== null) focus(f.parent_id)
         break
       case 'Enter':
       case ' ':
-        props.onPick(id)
+        if (id === props.currentId) break
+        if (e.key === 'Enter' && props.onConfirm && String(id) === active) props.onConfirm(id)
+        else props.onPick(id)
         break
       default: {
         if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return
@@ -148,29 +188,32 @@ export function FolderTree(props: {
 
   return (
     <>
-      <div className="mt-4 flex items-center justify-between pr-1 pb-2 pl-2 text-[11px] font-semibold tracking-wider text-muted-foreground">
-        FOLDERS
-        <span className="flex gap-0.5">
-          {parents.length > 0 && (
-            <button
-              type="button"
-              aria-label={anyOpen ? 'Collapse all folders' : 'Expand all folders'}
-              title={anyOpen ? 'Collapse all folders' : 'Expand all folders'}
-              className="flex size-6 items-center justify-center rounded hover:bg-accent hover:text-foreground"
-              onClick={toggleAll}
-            >
-              {anyOpen ? <ChevronsDownUp className="size-3.5" aria-hidden /> : <ChevronsUpDown className="size-3.5" aria-hidden />}
-            </button>
-          )}
-          {props.actions}
-        </span>
-      </div>
+      {(props.heading ?? true) && (
+        <div className="mt-4 flex items-center justify-between pr-1 pb-2 pl-2 text-[11px] font-semibold tracking-wider text-muted-foreground">
+          FOLDERS
+          <span className="flex gap-0.5">
+            {parents.length > 0 && (
+              <button
+                type="button"
+                aria-label={anyOpen ? 'Collapse all folders' : 'Expand all folders'}
+                title={anyOpen ? 'Collapse all folders' : 'Expand all folders'}
+                className="flex size-6 items-center justify-center rounded hover:bg-accent hover:text-foreground"
+                onClick={toggleAll}
+              >
+                {anyOpen ? <ChevronsDownUp className="size-3.5" aria-hidden /> : <ChevronsUpDown className="size-3.5" aria-hidden />}
+              </button>
+            )}
+            {props.actions}
+          </span>
+        </div>
+      )}
       {rows.length > 0 && (
         <div role="tree" aria-label="Folders" className="flex flex-col gap-0.5">
           {rows.map(({ f, depth }, index) => {
             const parent = hasChildren(f.id)
-            const isOpen = open.has(f.id)
+            const isOpen = openNow.has(f.id)
             const selected = String(f.id) === active
+            const current = f.id === props.currentId
             const tab = f.id === tabId ? 0 : -1
             return (
               <div
@@ -183,16 +226,19 @@ export function FolderTree(props: {
                 aria-level={depth + 1}
                 aria-expanded={parent ? isOpen : undefined}
                 aria-selected={selected}
+                aria-disabled={current || undefined}
                 aria-label={f.name}
                 tabIndex={tab}
                 onFocus={(e) => {
                   if (e.target === e.currentTarget) setFocusId(f.id)
                 }}
                 onKeyDown={(e) => onKey(e, f, index)}
-                onClick={() => props.onPick(f.id)}
+                onClick={() => !current && props.onPick(f.id)}
+                onDoubleClick={() => !current && props.onConfirm?.(f.id)}
                 className={cn(
-                  'group flex h-[30px] cursor-pointer items-center rounded-[7px] pr-1 outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  selected ? 'bg-sidebar-accent font-semibold text-foreground' : 'text-ink-soft hover:bg-accent/60',
+                  'group flex h-[30px] items-center rounded-[7px] pr-1 outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  current ? 'cursor-default text-muted-foreground' : 'cursor-pointer',
+                  selected ? 'bg-sidebar-accent font-semibold text-foreground' : !current && 'text-ink-soft hover:bg-accent/60',
                 )}
                 style={{ paddingLeft: 4 + depth * 18 }}
               >
@@ -213,7 +259,17 @@ export function FolderTree(props: {
                 )}
                 <FolderIcon className="mr-[7px] ml-[3px] size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="flex-1 truncate" title={f.name}>
-                  {f.name}
+                  {shown
+                    ? matchParts(f.name, filter).map((p, i) =>
+                        p.hit ? (
+                          <strong key={i} className="font-semibold text-foreground">
+                            {p.text}
+                          </strong>
+                        ) : (
+                          p.text
+                        ),
+                      )
+                    : f.name}
                 </span>
                 {props.menu && (
                   // A click or a key in the menu is not a click on the row (React passes events of a menu up the tree).
@@ -221,7 +277,13 @@ export function FolderTree(props: {
                     {props.menu(f, tab)}
                   </span>
                 )}
-                <span className="min-w-6 text-right text-xs font-normal text-muted-foreground tabular-nums">{totals.get(f.id)}</span>
+                {current ? (
+                  <span className="text-xs font-normal text-muted-foreground">Current</span>
+                ) : (
+                  (props.counts ?? true) && (
+                    <span className="min-w-6 text-right text-xs font-normal text-muted-foreground tabular-nums">{totals.get(f.id)}</span>
+                  )
+                )}
               </div>
             )
           })}
