@@ -197,8 +197,9 @@ const sections: { title: string; topics: Topic[] }[] = [
                 list. When the path does not fit, the top folders go behind "…" at its start; click "…" to see the whole path.
               </li>
               <li>
-                The arrows at the right of the row with the case ID, above the title, go to the previous and the next case of the same
-                folder. "5 of 14" says where the case is in its folder.
+                The arrows at the right of the row with the case ID, above the title, go to the previous and the next case of the list
+                you opened the case from, in its order: its folder (with its subfolders when "Include subfolders" is on) and its sort.
+                "5 of 14" says where the case is in that list. A case opened from a link uses its folder, sorted by title.
               </li>
               <li>
                 To put a step at another place, drag it by its handle (the six dots before its number). A drop line shows where it lands. Or click the handle and choose

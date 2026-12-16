@@ -1661,7 +1661,7 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await api.call('PUT', `/projects/TABS/runs/1/results/${results[1].id}`, { status: 'failed', actual: '', step_marks: {} })
 
   await page.goto('/p/TABS/cases/2')
-  const nav = page.getByRole('navigation', { name: 'Cases of this folder' })
+  const nav = page.getByRole('navigation', { name: 'Cases of this list' })
   await expect(nav).toContainText('2 of 3')
   // The arrows are in the row with the case ID: below the header, above the title.
   const navBox = (await nav.boundingBox())!
@@ -1961,7 +1961,7 @@ test('the case list sorts by a column heading, and the address keeps the sort', 
 
   await page.goto('/p/SORT/cases')
   // The numbers of the rows, from top to bottom.
-  const order = () => page.getByRole('link', { name: /^SORT-TC/ }).evaluateAll((links) => links.map((l) => l.getAttribute('href')!.split('/').pop()))
+  const order = () => page.getByRole('link', { name: /^SORT-TC/ }).evaluateAll((links) => links.map((l) => l.getAttribute('href')!.split('?')[0].split('/').pop()))
   const heading = (name: string) => page.getByRole('columnheader', { name })
   // The default: by title, A to Z, in any letter case.
   await expect(heading('Title')).toHaveAttribute('aria-sort', 'ascending')
@@ -2007,6 +2007,37 @@ test('the case list sorts by a column heading, and the address keeps the sort', 
   await expect(heading('Title')).toHaveAttribute('aria-sort', 'ascending')
   await expect(page).not.toHaveURL(/sort=/)
   await expect.poll(order).toEqual(['2', '1', '3'])
+
+  // A case opened from the list: "1 of 3" and the arrows follow the order of the list, by title.
+  const nav = page.getByRole('navigation', { name: 'Cases of this list' })
+  await caseRow(page, 'SORT-TC2').click()
+  await expect(page.getByLabel('Title')).toHaveValue('Alpha')
+  await expect(nav).toContainText('1 of 3')
+  await expect(nav.getByRole('button', { name: 'Previous case: none' })).toBeDisabled()
+  await nav.getByRole('link', { name: 'Next case: SORT-TC1' }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('beta')
+  await expect(nav).toContainText('2 of 3')
+  // A sort of the list goes with the case, and the arrows keep it.
+  await page.goBack()
+  await page.goBack()
+  await heading('ID').getByRole('button').click()
+  await heading('ID').getByRole('button').click()
+  await expect.poll(order).toEqual(['3', '2', '1'])
+  await caseRow(page, 'SORT-TC3').click()
+  await expect(page.getByLabel('Title')).toHaveValue('gamma')
+  await expect(nav).toContainText('1 of 3')
+  await nav.getByRole('link', { name: 'Next case: SORT-TC2' }).click()
+  await expect(nav).toContainText('2 of 3')
+  await nav.getByRole('link', { name: 'Next case: SORT-TC1' }).click()
+  await expect(page.getByLabel('Title')).toHaveValue('beta')
+  await expect(nav).toContainText('3 of 3')
+  await expect(page).toHaveURL(/sort=id&dir=desc/)
+  await page.reload()
+  await expect(nav).toContainText('3 of 3')
+  // A case opened from a link with no list: its folder, by title.
+  await page.goto('/p/SORT/cases/3')
+  await expect(nav).toContainText('3 of 3')
+  await expect(nav.getByRole('link', { name: 'Previous case: SORT-TC1' })).toBeVisible()
 })
 
 test('a long case title shows on two lines, with the full title in a tooltip only when it is cut', async ({ page }) => {

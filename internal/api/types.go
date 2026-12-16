@@ -663,8 +663,9 @@ type CaseBulkResult struct {
 	Versions int `json:"versions"`
 }
 
-// CaseNeighbors says where a case is in its folder, for "2 of 24" and the
-// previous and next links. The cases are in the order of their numbers.
+// CaseNeighbors says where a case is in the case list, for "2 of 24" and the
+// previous and next links: the list of the folder and sort of the request (the
+// folder of the case, by number, by default).
 type CaseNeighbors struct {
 	Position int  `json:"position"` // 1 for the first case; 0 for an archived case
 	Total    int  `json:"total"`

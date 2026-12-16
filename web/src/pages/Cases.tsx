@@ -26,7 +26,7 @@ import { Switch } from '@/components/ui/switch'
 import { mentionOptions, projectOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 import { ClampedTitle } from '@/components/ClampedTitle'
-import { caseId, caseSortOf, folderPath, folderTotals, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
+import { caseId, caseListQuery, caseSortOf, folderPath, folderTotals, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
 
 
 const PAGE = 50
@@ -87,6 +87,8 @@ export function Cases() {
   const shownSort = caseSortOf(search) ?? { sort: 'title' as const, desc: false }
   params.sort = shownSort.sort
   if (shownSort.desc) params.dir = 'desc'
+  // A case opened from the list goes on in its order: previous and next follow the folder and the sort of the list.
+  const caseList = caseListQuery({ folder: folder || 'all', sub, ...shownSort })
   // A click on the sorted column turns the direction; another column sorts ascending. A new sort goes to page 1.
   const sortOn = (col: CaseSort) => {
     const desc = shownSort.sort === col ? !shownSort.desc : false
@@ -402,7 +404,7 @@ export function Cases() {
                     </span>
                   )}
                   <Link
-                    to={`/p/${key}/cases/${c.number}`}
+                    to={`/p/${key}/cases/${c.number}${caseList}`}
                     className={cn(cols, 'min-h-[52px] flex-1 items-center text-[13px] [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}
                   >
                     <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">

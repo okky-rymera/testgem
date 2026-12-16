@@ -702,25 +702,16 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	} else {
 		where = append(where, "c.archived_at is null")
 	}
-	if f := q.Get("folder"); f == "none" {
-		where = append(where, "c.folder_id is null")
-	} else if id, err := strconv.ParseInt(f, 10, 64); err == nil {
-		if q.Get("subfolders") == "1" {
-			// The cases of the folder and of the folders inside it.
-			folders, err := s.loadCaseFolders(r.Context(), p.ID)
-			if err != nil {
-				fail(w, r, err)
-				return
-			}
-			where = append(where, "c.folder_id = any("+arg(folders.inside(id))+")")
-			// The cases directly in the folder come first (with no sort of a column). The ID is
-			// a parsed number, not a value of the request: the count query below uses the same
-			// values and has no order.
-			order = "case when c.folder_id = " + strconv.FormatInt(id, 10) + " then 0 else 1 end, c.number"
-		} else {
-			// The cases directly in this folder.
-			where = append(where, "c.folder_id = "+arg(id))
-		}
+	scope, scopeOrder, err := s.caseScope(r.Context(), p.ID, q.Get("folder"), q.Get("subfolders") == "1", arg)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if scope != "" {
+		where = append(where, scope)
+	}
+	if scopeOrder != "" {
+		order = scopeOrder
 	}
 	for _, f := range []struct{ name, col string }{
 		{"priority", "v.priority"}, {"automation", "c.automation"},
@@ -880,6 +871,34 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// caseScope gives the condition for the folder of the case list: a folder ID
+// (with subfolders, also the folders inside it), "none" for the cases with no
+// folder, or no condition for any other value ("all", empty). order is the
+// order with no sort of a column, or empty for the order by number.
+func (s *Server) caseScope(ctx context.Context, projectID int64, folder string, subfolders bool, arg func(any) string) (cond, order string, err error) {
+	if folder == "none" {
+		return "c.folder_id is null", "", nil
+	}
+	id, perr := strconv.ParseInt(folder, 10, 64)
+	if perr != nil {
+		return "", "", nil
+	}
+	if !subfolders {
+		// The cases directly in this folder.
+		return "c.folder_id = " + arg(id), "", nil
+	}
+	// The cases of the folder and of the folders inside it.
+	folders, err := s.loadCaseFolders(ctx, projectID)
+	if err != nil {
+		return "", "", err
+	}
+	// The cases directly in the folder come first (with no sort of a column). The ID is
+	// a parsed number, not a value of the request: the count query of the list uses the
+	// same values and has no order.
+	return "c.folder_id = any(" + arg(folders.inside(id)) + ")",
+		"case when c.folder_id = " + strconv.FormatInt(id, 10) + " then 0 else 1 end, c.number", nil
 }
 
 // caseListOrder gives the order of the case list for a column (sort) and a
