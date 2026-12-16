@@ -81,6 +81,10 @@ const sections: { title: string; topics: Topic[] }[] = [
               issue with the same key, such as <Code>CHK-12</Code> in Jira.
             </p>
             <p>
+              Click an ID (the gray label above the title of a case or the name of a folder) to copy it. In the case list and the search page, point at a row and click the copy
+              icon next to its ID. On a run page, the copy icon is next to the ID of the case.
+            </p>
+            <p>
               testgem suggests a key from the name: the first letter of each word ("WooCommerce Wholesale Prices" gives <Code>WWP</Code>), or for one word its first letters
               without the vowels ("Checkout" gives <Code>CHK</Code>). When the key is in use, it adds a number (<Code>WWP2</Code>).
             </p>
@@ -436,7 +440,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>A bug report from a run has the names with no brackets, and the definitions of the row below the steps.</li>
               <li>The definitions of a case are part of the case: "Save case" saves them, and makes a version.</li>
               <li>
-                A folder has an ID, for example <Code>CHK-F12</Code>. It shows above the name of the folder.
+                A folder has an ID, for example <Code>CHK-F12</Code>. It shows above the name of the folder. Click it to copy it.
               </li>
             </ul>
             <H>In a run</H>

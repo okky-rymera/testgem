@@ -258,6 +258,12 @@ export function folderId(key: string, id: number) {
   return `${key}-F${id}`
 }
 
+/** Puts a text on the clipboard. It fails when the page has no clipboard (not HTTPS or localhost) or the browser refuses. */
+export function copyText(text: string): Promise<void> {
+  if (!navigator.clipboard?.writeText) return Promise.reject(new Error('no clipboard'))
+  return navigator.clipboard.writeText(text)
+}
+
 /** A mention of a definition in a text: [[name]]. The server finds the definition by the name. */
 export const mentionPattern = /\[\[([^[\]\n]{1,200})\]\]/g
 

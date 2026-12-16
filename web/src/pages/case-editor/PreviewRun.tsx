@@ -11,6 +11,7 @@ import { RunShotDialog } from '@/components/StepImages'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { caseId, priorityName, rowSummary, stepImageURL } from '@/lib/helpers'
+import { CopyIdButton } from '@/components/CopyId'
 import { RunDefsContext } from '@/lib/mentions'
 
 /**
@@ -97,7 +98,12 @@ export function PreviewRunDialog(props: {
           {item && result && (
             <RunDefsContext value={item.definitions ?? []}>
               <RunCaseHead
-                id={<span className="font-mono">{idText}</span>}
+                id={
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="font-mono">{idText}</span>
+                    {props.number !== null && <CopyIdButton id={idText} className="-my-1 size-5" />}
+                  </span>
+                }
                 meta={`${props.unsaved ? 'Unsaved changes' : `version ${props.savedVersion}`} · ${priorityName[item.priority]} priority`}
                 title={item.title || <span className="text-muted-foreground">Untitled case</span>}
               />

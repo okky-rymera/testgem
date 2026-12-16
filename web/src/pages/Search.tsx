@@ -7,6 +7,7 @@ import { canWrite, useFolders, useMe, useProject, useSearch, useTags, useUsers }
 import type { Folder, SearchFacet, SearchItem } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { BulkBar } from '@/components/BulkBar'
+import { CopyIdButton } from '@/components/CopyId'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { Highlight } from '@/components/Highlight'
 import { Bar, Late, Reloading } from '@/components/Loading'
@@ -470,7 +471,13 @@ function Result(props: {
       <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
         <span className="min-h-[17px] text-xs leading-snug text-muted-foreground">{where && <Highlight text={where} words={words} />}</span>
         <span className="flex items-baseline gap-2.5 text-[15px] leading-snug">
-          {c && <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{caseId(key, c.number)}</span>}
+          {c && (
+            <span className="inline-flex items-center gap-0.5">
+              <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{caseId(key, c.number)}</span>
+              {/* Above the stretched link area, like the checkbox. */}
+              <CopyIdButton id={caseId(key, c.number)} className="relative z-10 -my-1 size-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />
+            </span>
+          )}
           {/* The title is the link; the stretched area makes the whole row open it. */}
           <Link to={to} className="font-medium text-foreground after:absolute after:inset-0 group-hover:underline focus-visible:underline">
             <Highlight text={f ? f.name : c!.title} words={words} />

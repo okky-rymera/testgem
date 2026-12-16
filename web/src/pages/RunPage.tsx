@@ -26,6 +26,7 @@ import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, picturePro
 import { AddShotsButton, RunShotDialog, RunStepShots } from '@/components/StepImages'
 import { ClampedTitle } from '@/components/ClampedTitle'
 import { Filled, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
+import { CopyIdButton } from '@/components/CopyId'
 import { RunDefsContext } from '@/lib/mentions'
 
 export function RunPage() {
@@ -819,9 +820,12 @@ function ItemPane(props: {
         <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-5 px-6 py-5">
           <RunCaseHead
             id={
-              <Link to={`/p/${props.projectKey}/cases/${item.case_number}`} className="font-mono hover:underline">
-                {caseId(props.projectKey, item.case_number)}
-              </Link>
+              <span className="inline-flex items-center gap-0.5">
+                <Link to={`/p/${props.projectKey}/cases/${item.case_number}`} className="font-mono hover:underline">
+                  {caseId(props.projectKey, item.case_number)}
+                </Link>
+                <CopyIdButton id={caseId(props.projectKey, item.case_number)} className="-my-1 size-5" />
+              </span>
             }
             meta={`version ${item.case_version} · ${priorityName[item.priority]} priority · ${props.position}`}
             title={item.title}

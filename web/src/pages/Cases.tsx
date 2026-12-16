@@ -5,6 +5,7 @@ import { Link, Navigate, useParams } from 'react-router'
 import { errorText } from '@/api/client'
 import { canWrite, useCases, useDefinitions, useFolderActions, useFolders, useMe, useProject } from '@/api/hooks'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
+import { CopyIdButton } from '@/components/CopyId'
 import { Bar, Late, Reloading, SkeletonCount, SkeletonList } from '@/components/Loading'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { BulkBar } from '@/components/BulkBar'
@@ -29,7 +30,7 @@ import { caseId, caseSortOf, folderPath, folderTotals, priorityName, resultColor
 
 
 const PAGE = 50
-const cols = 'grid grid-cols-[112px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
+const cols = 'grid grid-cols-[136px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
 
 type FolderDialog = { mode: 'new'; parent: number | null } | null
 
@@ -390,7 +391,7 @@ export function Cases() {
                   // With "Include subfolders", a case of a folder inside names that folder under its title.
                   const other = sub && c.folder_id !== null && c.folder_id !== current?.id ? list.find((f) => f.id === c.folder_id) : undefined
                   return (
-                  <div key={c.number} className={cn('relative flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
+                  <div key={c.number} className={cn('group relative flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
                       <Checkbox
@@ -445,6 +446,11 @@ export function Cases() {
                       )}
                     </span>
                   </Link>
+                  {/* The copy button sits over the right end of the ID cell, outside the link (no button inside a link). */}
+                  <CopyIdButton
+                    id={caseId(key, c.number)}
+                    className={cn('absolute opacity-0 group-hover:opacity-100 focus-visible:opacity-100', editable ? 'left-[152px]' : 'left-[108px]')}
+                  />
                   {other && (
                     // The folder line is a button of its own, over the link of the row (no link inside a link). A grid
                     // with the columns of the row puts it under the title, in the width of the title column.

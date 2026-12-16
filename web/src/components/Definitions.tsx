@@ -3,6 +3,7 @@ import { type FormEvent, type ReactNode, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError, errorText } from '@/api/client'
+import { CopyId } from '@/components/CopyId'
 import type { DefinitionEntry } from '@/api/types'
 import { Field } from '@/components/Field'
 import { JsonTree } from '@/components/JsonTree'
@@ -280,5 +281,5 @@ export function DefinitionLines(props: { items: DefRow[]; label: string; onOpen:
 
 /** The ID of a folder, as a case shows its ID: CHK-F12. */
 export function FolderIdTag({ projectKey, id }: { projectKey: string; id: number }) {
-  return <span className="w-fit rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{folderId(projectKey, id)}</span>
+  return <CopyId id={folderId(projectKey, id)} />
 }
