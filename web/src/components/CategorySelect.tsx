@@ -90,7 +90,7 @@ export function CategorySelect(props: { id: string; value: string; categories: s
       onMouseDown={(e) => e.preventDefault()}
       onMouseMove={() => setActive(keyOf(o))}
       onClick={() => pick(o)}
-      className={cn('flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm', i === current && 'bg-accent text-accent-foreground')}
+      className={cn('flex min-h-8 items-center gap-2 rounded-sm px-2 py-1.5 text-sm', i === current && 'bg-accent text-accent-foreground')}
     >
       {o.kind === 'add' && <Plus className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
       <span className={cn('min-w-0 flex-1 wrap-anywhere', o.kind === 'pick' && !o.value && 'text-muted-foreground')}>{o.label}</span>

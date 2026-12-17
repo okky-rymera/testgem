@@ -417,7 +417,7 @@ function FilterColumn(props: {
               options.length === 0 && <span className="px-1 text-muted-foreground">None</span>
             )}
             {shownOptions.map((o) => (
-              <label key={o.value} className="flex min-h-7 cursor-pointer items-center gap-2 px-1">
+              <label key={o.value} className="flex min-h-7 items-center gap-2 px-1">
                 <Checkbox checked={chosen.includes(o.value)} onCheckedChange={(on) => props.onToggle(name, o.value, on === true)} />
                 <span className="min-w-0 flex-1 truncate" title={o.label}>
                   {o.label}

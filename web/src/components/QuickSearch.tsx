@@ -93,7 +93,7 @@ function Body(props: { projectKey: string; projectName: string; onOpenChange: (o
             aria-selected={i === current}
             onMouseMove={() => setActive(i)}
             onClick={() => go(o.to)}
-            className={cn('flex min-h-9 cursor-pointer items-center gap-2.5 rounded-[7px] px-2', i === current && 'bg-accent')}
+            className={cn('flex min-h-9 items-center gap-2.5 rounded-[7px] px-2', i === current && 'bg-accent')}
           >
             {o.kind === 'folder' ? (
               <FolderIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />

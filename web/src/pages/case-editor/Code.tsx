@@ -67,7 +67,7 @@ function CompareFlag({ c, count, onOpen }: { c: CaseCode; count: number; onOpen:
           onClick={onOpen}
           className={cn(
             pillBase,
-            'cursor-pointer border border-amber/30 bg-amber-soft text-amber transition-colors hover:bg-amber-soft/70 hover:border-amber/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+            'border border-amber/30 bg-amber-soft text-amber transition-colors hover:bg-amber-soft/70 hover:border-amber/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
           )}
         >
           <AlertCircle className="size-3.5" aria-hidden />
