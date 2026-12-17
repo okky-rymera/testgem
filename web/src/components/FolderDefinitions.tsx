@@ -7,7 +7,7 @@ import { AddLink } from '@/components/Preconditions'
 import { SectionHead } from '@/components/SectionHead'
 import { useDefinitionActions } from '@/api/hooks'
 import { errorText } from '@/api/client'
-import { defKey } from '@/lib/helpers'
+import { sameDef } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 /**
@@ -33,8 +33,8 @@ export function FolderDefinitions(props: {
   const actions = useDefinitionActions(props.projectKey)
   const [open, setOpen] = useState<DefinitionEntry | 'new' | null>(null)
   const own = (props.defs ?? []).filter((d) => d.level === 'folder' && d.folder_id === folder.id)
-  const taken = (except: number) => (name: string) =>
-    own.some((d) => d.id !== except && defKey(d.name) === defKey(name)) ? `The folder ${folder.name} has a definition with this name already.` : ''
+  const taken = (except: number) => (def: { name: string; category: string }) =>
+    own.some((d) => d.id !== except && sameDef(d, def)) ? `The folder ${folder.name} has a definition with this name already.` : ''
 
   if (props.loading) return <SkeletonLines lines={1} label="Loading the definitions" className="mt-3 max-w-60" />
   if (props.error) return <p className="mt-3 text-[13px] text-red">{errorText(props.error)}</p>
@@ -55,6 +55,7 @@ export function FolderDefinitions(props: {
 
       {(props.adding || open === 'new') && (
         <DefinitionDialog
+          projectKey={props.projectKey}
           title="New definition"
           where={`A definition of the folder ${folder.name}. Each case in the folder and in its folders can mention it.`}
           action="Create definition"
@@ -70,8 +71,9 @@ export function FolderDefinitions(props: {
         open !== 'new' &&
         (canEdit ? (
           <DefinitionDialog
+            projectKey={props.projectKey}
             title="Change definition"
-            where={`A definition of the folder ${folder.name}. A new name changes each mention of it.`}
+            where={`A definition of the folder ${folder.name}. A new name or category changes each mention of it.`}
             action="Save definition"
             initial={open}
             taken={taken(open.id)}

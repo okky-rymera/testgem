@@ -670,7 +670,8 @@ func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
 // RecheckCompareRule compares each case again one time at start.
 // 2 (2026-12-09): a shared step counts as one step, its title.
 // 3 (2026-12-14): the brackets of a mention of a definition do not count.
-const compareRule = 3
+// 4 (2026-12-17): a colon before a space does not count (the category of a mention).
+const compareRule = 4
 
 type compareRuleSetting struct {
 	Version int `json:"version"`

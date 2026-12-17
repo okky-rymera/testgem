@@ -43,7 +43,7 @@ export function ParamProvider(props: { value: ParamInfo | null; children: ReactN
 }
 
 /** The text before the caret that starts a mention: "[[" and what follows it on the line. */
-const openMention = /\[\[([^[\]\n]{0,200})$/
+const openMention = /\[\[([^[\]\n]{0,300})$/
 
 function setRef<T>(ref: Ref<T> | undefined, value: T) {
   if (typeof ref === 'function') ref(value)
@@ -489,7 +489,8 @@ function choices(text: string, whole: boolean, options: MentionOption[]): { item
   const named = (o: MentionOption): Choice => ({ label: o.name, insert: o.name, side: o.from, preview: o.text ? definitionPreview(o.text) : '', key: false })
   const k = defKey(text)
   // The names that have the text: the ones that start with it first; else the order of the list (the nearest first).
-  const byName = options.filter((o) => defKey(o.name).includes(k)).sort((a, b) => Number(defKey(b.name).startsWith(k)) - Number(defKey(a.name).startsWith(k)))
+  const starts = (o: MentionOption) => Number(defKey(o.name).startsWith(k) || defKey(o.alias ?? '').startsWith(k))
+  const byName = options.filter((o) => defKey(o.name).includes(k)).sort((a, b) => starts(b) - starts(a))
   const exact = findMention(text, options)
   if (exact && exact.keys.length === 0) {
     // A whole mention of a definition: that definition first, then all the others, to change it to another one.
@@ -755,8 +756,9 @@ export function MentionTextarea({ ref, onKeyDown, onChange, onSelect, onClick, o
                   ) : (
                     <>
                       <span className="flex items-baseline gap-2 text-[13px]">
-                        <span className="min-w-0 truncate font-medium">{o.label}</span>
-                        <span className="ml-auto shrink-0 text-xs text-muted-foreground">{o.side}</span>
+                        {/* The whole name shows, on two lines when it is long; the place gives way. */}
+                        <span className="max-w-[75%] shrink-0 font-medium wrap-anywhere">{o.label}</span>
+                        <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">{o.side}</span>
                       </span>
                       {o.preview && <span className="truncate text-xs text-muted-foreground">{o.preview}</span>}
                     </>

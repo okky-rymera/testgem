@@ -291,10 +291,34 @@ export function copyText(text: string): Promise<void> {
 }
 
 /** A mention of a definition in a text: [[name]]. The server finds the definition by the name. */
-export const mentionPattern = /\[\[([^[\]\n]{1,200})\]\]/g
+export const mentionPattern = /\[\[([^[\]\n]{1,300})\]\]/g
 
 /** The form of a name that two names are compared in: any letter case, each run of spaces as one space. */
 export const defKey = (name: string) => name.trim().split(/\s+/).join(' ').toLowerCase()
+
+/** The name of a definition in a text: "Category: name", or the name alone when it has no category (defLabel of the server). */
+export const defLabel = (d: { name: string; category: string }) => (d.category ? `${d.category}: ${d.name}` : d.name)
+
+/** Two definitions of one place cannot have both: the same name, or the same label ("A: B" is also "B" in the category "A"). */
+export const sameDef = (a: { name: string; category: string }, b: { name: string; category: string }) =>
+  defKey(a.name) === defKey(b.name) || defKey(defLabel(a)) === defKey(defLabel(b))
+
+/** The text with one space between its words, and none at its ends. */
+export const oneSpace = (s: string) => s.trim().split(/\s+/).join(' ')
+
+/** The problem with a category before it goes to the server, or "". A colon ends the category in a step. */
+export function categoryProblem(category: string) {
+  if (/[[\]:]/.test(category)) return 'Use a category with no [, ] or colon.'
+  if ([...oneSpace(category)].length > 40) return 'Use 40 characters or less.'
+  return ''
+}
+
+/** The categories of the definitions, each one time in any letter case, in the order of the alphabet. */
+export function categoriesOf(defs: readonly { category: string }[]): string[] {
+  const out = new Map<string, string>()
+  for (const d of defs) if (d.category && !out.has(defKey(d.category))) out.set(defKey(d.category), d.category)
+  return [...out.values()].sort((a, b) => a.localeCompare(b))
+}
 
 /** The names that a text mentions, in their order, each one time. */
 export function mentionsIn(text: string): string[] {
@@ -325,14 +349,23 @@ export function rowSummary(item: Pick<RunItem, 'params'>, r: Pick<RunResult, 'va
  * is the definition "Order" and the keys items, 0, price. The whole text as a name comes first, so a name with a dot
  * ("v2.0 plan") finds its definition. Else the longest name before a dot. The keys stay as they are written: JSON
  * keys are case-sensitive. The server splits a mention in the same way (splitMention).
+ *
+ * name is the label of a definition (defLabel). alias is its name with no category: it finds the definition too, when
+ * no label does. The save then writes the label.
  */
-export function findMention<T extends { name: string }>(text: string, defs: readonly T[]): { def: T; keys: string[] } | undefined {
-  const find = (n: string) => defs.find((d) => defKey(d.name) === defKey(n))
-  const whole = find(text)
-  if (whole) return { def: whole, keys: [] }
-  for (let i = text.lastIndexOf('.'); i > 0; i = text.lastIndexOf('.', i - 1)) {
-    const def = find(text.slice(0, i))
-    if (def) return { def, keys: text.slice(i + 1).split('.') }
+export function findMention<T extends { name: string; alias?: string }>(text: string, defs: readonly T[]): { def: T; keys: string[] } | undefined {
+  for (const nameOf of [(d: T) => d.name, (d: T) => d.alias]) {
+    const find = (n: string) =>
+      defs.find((d) => {
+        const own = nameOf(d)
+        return own !== undefined && defKey(own) === defKey(n)
+      })
+    const whole = find(text)
+    if (whole) return { def: whole, keys: [] }
+    for (let i = text.lastIndexOf('.'); i > 0; i = text.lastIndexOf('.', i - 1)) {
+      const def = find(text.slice(0, i))
+      if (def) return { def, keys: text.slice(i + 1).split('.') }
+    }
   }
   return undefined
 }
@@ -366,12 +399,12 @@ export function jsonPreview(v: unknown) {
 }
 
 /**
- * The text with a new name in each mention of the old name. A mention of a key keeps its path: [[Old.price]] becomes
+ * The text with a new name in each mention of the old name. The names are labels (defLabel). A mention of a key keeps its path: [[Old.price]] becomes
  * [[New.price]]. others are the names of the other definitions that the text can mention: a mention finds its
  * definition with them too, so [[Old.note]] and [[Old.note.x]] stay when there is a definition "Old.note".
  */
-export const renameMentions = (text: string, from: string, to: string, others: readonly string[] = []) => {
-  const defs = [{ name: from }, ...others.map((name) => ({ name }))]
+export const renameMentions = (text: string, from: { name: string; alias?: string }, to: string, others: readonly string[] = []) => {
+  const defs = [from, ...others.map((name) => ({ name }))]
   return text.replace(mentionPattern, (all, name: string) => {
     const m = findMention(name, defs)
     return m?.def === defs[0] ? `[[${[to, ...m.keys].join('.')}]]` : all

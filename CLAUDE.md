@@ -32,6 +32,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 24. Preview run (2026-12-15): "Preview run" in the case editor shows the draft as a tester sees it in a run, one page for each data row, read-only. It uses the components of the run page and the run copy of the server (`POST /cases/preview`). It is built.
 25. Folder path (2026-12-16): the top bar of a case and of a shared step shows the path of its folders as a breadcrumb with chevrons (the last folders that fit, "…" at the start for the others, which opens the whole path; a name shows whole while the bar has room, and keeps 8 rem when it has none), or "All test cases", with no ID; each folder links to the list at it. It is built.
 26. The list of the cases of a run (2026-12-16): the cases are in their folders, with the tabs To do, Failed and All, "Only my cases", a search, and previous and next buttons. The list draws only the rows on the screen, and the page loads the steps of the open case only. The owner approved the plan in words (no canvas), and it is built.
+27. Categories of definitions (2026-12-17): an optional word of the team ("Product", "Coupon") that shows before the name in each mention, `[[Product: name]]`, and groups the Definitions page. A change of it changes each text, as a rename does. The owner approved the plan in words (no canvas), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
@@ -216,7 +217,7 @@ The detailed decisions of each build are in `docs/decisions/`, word for word as 
 - `code-map.md`: the code map (code to case), its save and check, the Overview parts and the Code tab.
 - `search.md`: the folder tree of the case list, "Include subfolders", the quick search, the search page and its filters, the folder tags.
 - `security.md`: the sign-in limit, API tokens, the token guard, the security headers, the time limits, private files, the two code reviews of that work.
-- `definitions.md`: the definitions, the `[[name]]` mentions and their links, the run copy, the folder ID.
+- `definitions.md`: the definitions, the `[[name]]` mentions and their links, the categories, the run copy, the folder ID.
 - `run-preview.md`: "Preview run" in the case editor, the route `cases/preview`, the run components that the run page and the preview share.
 
 Write a new decision in the file of its area, or in a new file of `docs/decisions/` with a line here. Do not write decision logs in this file: Claude Code warns when its instruction files are more than 150,000 characters together.

@@ -10,9 +10,20 @@ import { DefinitionBody, DefinitionDialog, FromTag } from '@/components/Definiti
 import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { caseId, defKey, formatDate } from '@/lib/helpers'
+import { caseId, categoriesOf, defKey, defLabel, formatDate, sameDef } from '@/lib/helpers'
 import { defFrom } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
+
+/**
+ * The definitions in groups, one for each category, with "No category" last. No category in use: one group with no title.
+ */
+function byCategory(defs: DefinitionEntry[]): { title: string; items: DefinitionEntry[] }[] {
+  const categories = categoriesOf(defs)
+  if (categories.length === 0) return defs.length > 0 ? [{ title: '', items: defs }] : []
+  return [...categories, '']
+    .map((c) => ({ title: c || 'No category', items: defs.filter((d) => defKey(d.category) === defKey(c)) }))
+    .filter((g) => g.items.length > 0)
+}
 
 /**
  * The definitions of a project and of its folders: a list at the left, the open definition at the right with the
@@ -29,9 +40,9 @@ export function DefinitionsPage() {
   const [dialog, setDialog] = useState<'new' | 'edit' | null>(null)
 
   const all = list.data ?? []
-  const shown = all.filter((d) => text === '' || `${d.name} ${d.text} ${d.folder_name}`.toLowerCase().includes(text.toLowerCase()))
+  const shown = all.filter((d) => text === '' || `${defLabel(d)} ${d.text} ${d.folder_name}`.toLowerCase().includes(text.toLowerCase()))
   // The open definition: the one of the address, else the first of the list.
-  const id = Number(search.get('id')) || all[0]?.id || 0
+  const id = Number(search.get('id')) || byCategory(all)[0]?.items[0].id || 0
   const open = (n: number) => setSearch(n ? { id: String(n) } : {}, { replace: true })
   const detail = useDefinition(key, id)
   const current = all.find((d) => d.id === id)
@@ -67,21 +78,33 @@ export function DefinitionsPage() {
             {list.isPending && <SkeletonList rows={5} label="Loading the definitions" row="py-2.5" />}
             {list.data && all.length === 0 && <p className="px-2 py-1 text-muted-foreground">No definitions yet.</p>}
             {list.data && all.length > 0 && shown.length === 0 && <p className="px-2 py-1 text-muted-foreground">No definitions match the search.</p>}
-            <nav aria-label="Definitions" className="flex flex-col gap-0.5">
-              {shown.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  aria-current={d.id === id ? 'true' : undefined}
-                  onClick={() => open(d.id)}
-                  className={cn(
-                    'flex min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                    d.id === id && 'bg-accent font-medium text-foreground',
+            <nav aria-label="Definitions" className="flex flex-col gap-4">
+              {byCategory(shown).map((g) => (
+                <div key={g.title} role={g.title ? 'group' : undefined} aria-label={g.title || undefined} className="flex flex-col gap-0.5">
+                  {g.title && (
+                    // The section label of the main menu and of the help topics, so a title does not look like a definition.
+                    <h2 className="flex items-baseline justify-between gap-2 px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                      <span className="min-w-0 wrap-anywhere">{g.title}</span>
+                      <span className="font-normal tabular-nums">{g.items.length}</span>
+                    </h2>
                   )}
-                >
-                  <span className="min-w-0 flex-1 wrap-anywhere">{d.name}</span>
-                  <FromTag>{defFrom(d)}</FromTag>
-                </button>
+                  {g.items.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      aria-current={d.id === id ? 'true' : undefined}
+                      onClick={() => open(d.id)}
+                      className={cn(
+                        'flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                        d.id === id && 'bg-accent font-medium text-foreground',
+                      )}
+                    >
+                      {/* A tag that leaves the name less than 60 % of the row goes below it. */}
+                      <span className="min-w-[60%] flex-1 wrap-anywhere">{d.name}</span>
+                      <FromTag>{defFrom(d)}</FromTag>
+                    </button>
+                  ))}
+                </div>
               ))}
             </nav>
           </aside>
@@ -125,11 +148,12 @@ export function DefinitionsPage() {
 
       {dialog === 'new' && (
         <DefinitionDialog
+          projectKey={key}
           title="New definition"
           where="A definition of the project. Each case, shared step and data set can mention it."
           action="Create definition"
-          taken={(name) =>
-            all.some((d) => d.level === 'project' && defKey(d.name) === defKey(name)) ? 'The project has a definition with this name already.' : ''
+          taken={(def) =>
+            all.some((d) => d.level === 'project' && sameDef(d, def)) ? 'The project has a definition with this name already.' : ''
           }
           onSubmit={(v) => actions.create.mutateAsync({ ...v, folder_id: null }).then((d) => open(d.id))}
           onClose={() => setDialog(null)}
@@ -162,12 +186,13 @@ function EditDialog(props: {
   const where = d.level === 'folder' ? `A definition of the folder ${d.folder_name}.` : 'A definition of the project.'
   return (
     <DefinitionDialog
+      projectKey={props.projectKey}
       title="Change definition"
-      where={`${where} A new name changes each mention of it.`}
+      where={`${where} A new name or category changes each mention of it.`}
       action="Save definition"
       initial={d}
-      taken={(name) =>
-        props.all.some((x) => x.id !== d.id && x.level === d.level && x.folder_id === d.folder_id && defKey(x.name) === defKey(name))
+      taken={(def) =>
+        props.all.some((x) => x.id !== d.id && x.level === d.level && x.folder_id === d.folder_id && sameDef(x, def))
           ? `The ${d.level === 'folder' ? 'folder' : 'project'} has a definition with this name already.`
           : ''
       }
@@ -233,7 +258,7 @@ function Detail(props: { projectKey: string; def: DefinitionDetail; canEdit: boo
             ) : (
               'A definition of the project'
             )}{' '}
-            · a step mentions it as [[{d.name}]]
+            · a step mentions it as [[{defLabel(d)}]]
           </p>
         </div>
         {props.canEdit && (

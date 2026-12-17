@@ -31,11 +31,12 @@ Folders:
 - A folder description is Markdown (headings, bold, italic, lists, links, inline code, code blocks). The screens show it formatted; HTML and pictures are not shown. Write it short: it shows above the list of the folder.
 
 Definitions:
-- A definition is a named description of an object that the tests need, for example "Variable – all wholesale" with its variations and prices. A step, a precondition, a setup step or a data row value mentions it with [[name]], for example: Find "[[Variable – all wholesale]]".
+- A definition is a named description of an object that the tests need, for example "Variable – all wholesale" with its variations and prices. A step, a precondition, a setup step or a data row value mentions it with [[name]], for example: Open [[Guest checkout page]].
+- Give a definition a "category" when its name alone does not say what the object is: a word such as "Product", "Coupon" or "Page". Use a category that the project has (list_definitions with "all") before you make a new one. A mention shows it before the name: [[Product: Variable – all wholesale]]. The category is part of the sentence, so do not write it again: Add the [[Product: Variable – all wholesale]] to the cart. The name alone finds the definition too, and the save adds the category.
 - A definition belongs to the project, to a folder of cases (create_definition with folder_id), or to one case (the "definitions" of the case in get_case and save_case). list_definitions with "case" gives all that a case can mention.
 - When the text of a definition is a JSON object or list, a mention can point to one value in it: [[name.key]], with a dot before each key, and the number of a list item (from 0) as a key: [[Order.items.0.price]]. The run shows the value. A name with a dot that is a whole name of a definition finds that definition.
 - A mention finds the definition with that name: the case first, then its folders (the nearest first), then the project. A definition of a case can have the name of one of the project: in that case it takes its place.
-- Keep the "id" of each definition of a case that you send back: the mentions stay linked to it. A rename (save_definition) changes the name in each text that mentions it.
+- Keep the "id" of each definition of a case that you send back: the mentions stay linked to it. A rename or a new category (save_definition) changes each text that mentions it. A definition of a case that you send with no "category" loses its category.
 - Use a definition when a step needs an object with many details: the step stays short, and the tester sees the details in the run.
 
 Secret values:
@@ -335,7 +336,7 @@ var mcpTools = []mcpTool{
 	{name: "create_definition", method: mPost, path: "/projects/{key}/definitions", body: api.DefinitionInput{},
 		desc: "Make a definition of the project, or of a folder of cases with folder_id (for each case in that folder and in the folders inside it). A definition of one case is part of the case: send it in the definitions of save_case. Tester, lead or admin."},
 	{name: "save_definition", method: mPut, unscrubs: true, path: "/projects/{key}/definitions/{id}", body: api.DefinitionInput{},
-		desc: "Change the name or the text of a definition of the project or of a folder. A new name changes each mention of it in the cases, shared steps, folders and data sets. Tester, lead or admin."},
+		desc: "Change the name, the category or the text of a definition of the project or of a folder. A new name or category changes each mention of it in the cases, shared steps, folders and data sets. With no category, the definition keeps the one it has; \"\" removes it. Tester, lead or admin."},
 	{name: "delete_definition", method: mDelete, path: "/projects/{key}/definitions/{id}",
 		desc: "Delete a definition that no text mentions (testgem refuses it while a text mentions it). A definition of the project needs a lead or an admin; one of a folder, a tester."},
 

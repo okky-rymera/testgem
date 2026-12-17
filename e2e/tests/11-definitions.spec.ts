@@ -445,3 +445,153 @@ test('test data that mentions a definition of the case cannot become a data set'
   const saved = await api.call<T.Case>('GET', '/projects/DRU/cases/1')
   expect(saved.data_set_name).toBe('Users')
 })
+
+test('a category groups the definitions, shows in each step that mentions one, and each step follows a change of it', async ({ page }) => {
+  await api.project('Definition categories', 'DCT')
+  const create = (name: string, text: string, category?: string) => api.call<T.DefinitionDetail>('POST', '/projects/DCT/definitions', { name, text, category })
+  await create('Simple – wholesale', 'A simple product.')
+  await create('save10', 'A coupon of 10%.', 'Coupon')
+  await api.call('POST', '/projects/DCT/cases', {
+    title: 'A customer buys a product',
+    steps: [{ kind: 'inline', action: 'Add the [[Simple – wholesale]] to the cart.', expected: '' }],
+  })
+
+  // With no category, the step stays as it is. The page has a group for each category, "No category" last.
+  await page.goto('/p/DCT/definitions')
+  const nav = page.getByRole('navigation', { name: 'Definitions' })
+  await expect(nav.getByRole('heading')).toHaveText([/^Coupon/, /^No category/])
+  await expect(nav.getByRole('group', { name: 'No category' }).getByRole('button')).toHaveText([/Simple – wholesale/])
+
+  // A new category of the team. The step changes with it.
+  await nav.getByRole('button', { name: /Simple – wholesale/ }).click()
+  await page.getByRole('button', { name: 'Change definition' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Change definition' })
+  const category = dialog.getByLabel('Category (optional)')
+  await expect(category).toHaveText('No category')
+  // A click opens the categories of the project. "Add a new category" asks for the name, and a colon is refused at once.
+  await category.click()
+  const options = page.getByRole('listbox', { name: 'Categories' }).getByRole('option')
+  await expect(options).toHaveText(['No category', 'Coupon', 'Add a new category'])
+  await options.last().click()
+  const field = page.getByRole('combobox', { name: 'Name of the new category' })
+  await expect(field).toBeFocused()
+  await field.fill('Pro:duct')
+  await expect(page.getByRole('alert')).toHaveText('Use a category with no [, ] or colon.')
+  await expect(options).toHaveCount(0)
+  await field.fill('Product')
+  await expect(options).toHaveText(['Add “Product”'])
+  await field.press('Enter')
+  await expect(category).toHaveText('Product')
+  await expect(category).toBeFocused()
+  // Esc closes the list only: the dialog and the category stay.
+  await category.press('ArrowDown')
+  await expect(options).toHaveText(['No category', 'Coupon', 'Product', 'Add a new category'])
+  await page.keyboard.press('Escape')
+  await expect(options).toHaveCount(0)
+  await expect(category).toHaveText('Product')
+  await expect(dialog.getByText('A step mentions it as [[Product: Simple – wholesale]].')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Save definition' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(nav.getByRole('heading')).toHaveText([/^Coupon/, /^Product/])
+  await expect(page.getByText('Added the category “Product”')).toBeVisible()
+
+  // The case shows the category in the step. "[[" finds a definition by its name alone, and a pick puts in the category.
+  await page.goto('/p/DCT/cases/1')
+  const action = page.getByLabel('Step 1 action')
+  await expect(action).toHaveValue('Add the [[Product: Simple – wholesale]] to the cart.')
+  // The middle of the field is the tag of the mention, which takes a click itself.
+  await action.focus()
+  await action.press('End')
+  await action.pressSequentially(' Apply the [[save')
+  await expect(page.getByRole('listbox', { name: 'Definitions' }).getByRole('option')).toHaveText([/Coupon: save10\s*Project/])
+  await action.press('Enter')
+  await expect(action).toHaveValue('Add the [[Product: Simple – wholesale]] to the cart. Apply the [[Coupon: save10]]')
+
+  // A definition of the case: a word in other letters is the category that the project has. Its mentions follow in the draft.
+  await action.pressSequentially(' and the [[Mug]]')
+  await page.getByRole('button', { name: '[[Mug]] · Create definition' }).click()
+  const add = page.getByRole('dialog', { name: 'New definition' })
+  // A letter on the closed box opens it and filters. "product" is the category that is there, so there is nothing to add.
+  await add.getByLabel('Category (optional)').press('p')
+  const filter = page.getByRole('combobox', { name: 'Filter categories' })
+  await expect(filter).toHaveValue('p')
+  await expect(options).toHaveText(['Product', 'Coupon', 'Add “p”'])
+  await filter.fill('product')
+  await expect(options).toHaveText(['Product'])
+  await filter.press('Enter')
+  await add.getByRole('button', { name: 'Add definition' }).click()
+  await page.getByRole('button', { name: 'Change the definition Product: Mug' }).click()
+  const change = page.getByRole('dialog', { name: 'Change definition' })
+  await change.getByLabel('Category (optional)').click()
+  await filter.fill('Gift')
+  await options.getByText('Add “Gift”').click()
+  await change.getByRole('button', { name: 'Change definition' }).click()
+  await expect(action).toHaveValue(/and the \[\[Gift: Mug\]\]$/)
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+
+  // "[[" alone lists the nearest definitions first, also before one of the project with no category.
+  await create('A plain one', '')
+  await page.reload()
+  await action.focus()
+  await action.press('Control+End')
+  await action.pressSequentially(' [[')
+  await expect(page.getByRole('listbox', { name: 'Definitions' }).getByRole('option')).toHaveText([/^Gift: Mug/, /^A plain one/, /^Coupon: save10/, /^Product: Simple/])
+  await page.keyboard.press('Escape')
+
+  // The run shows the category in the step too.
+  const run = await api.call<T.Run>('POST', '/projects/DCT/runs', {
+    name: 'Check',
+    run_type_id: null,
+    environment: '',
+    build: '',
+    case_numbers: [1],
+    repeat_run: null,
+    data_set_id: null,
+    pick_id: null,
+    repeat_only_failed: false,
+  })
+  await page.goto(`/p/DCT/runs/${run.number}`)
+  await page.getByRole('button', { name: 'Coupon: save10: open the definition' }).click()
+  await expect(page.getByRole('dialog')).toContainText('A coupon of 10%.')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Gift: Mug – DCT-TC1: open the definition' })).toBeVisible()
+})
+
+test('a new category is the typed word, and a list that loads late keeps the marked category', async ({ page }) => {
+  await api.project('Category select', 'CSL')
+  const create = (name: string, category: string) => api.call<T.DefinitionDetail>('POST', '/projects/CSL/definitions', { name, text: '', category })
+  await create('Start', 'Homepage')
+  await create('save10', 'Coupon')
+  await api.call('POST', '/projects/CSL/cases', {
+    title: 'The shop opens',
+    definitions: [{ id: 0, name: 'Mug', category: 'Product', text: '' }],
+    steps: [{ kind: 'inline', action: 'Find [[Mug]].', expected: '' }],
+  })
+
+  // The categories of the project wait until the list is open: Enter then still picks the category that is set.
+  let go = () => {}
+  const wait = new Promise<void>((done) => (go = done))
+  await page.route('**/definitions?all=true', async (route) => {
+    await wait
+    await route.continue()
+  })
+  await page.goto('/p/CSL/cases/1')
+  await page.getByRole('button', { name: 'Change the definition Product: Mug' }).click()
+  const category = page.getByLabel('Category (optional)')
+  await category.click()
+  const options = page.getByRole('listbox', { name: 'Categories' }).getByRole('option')
+  await expect(options).toHaveText(['No category', 'Product', 'Add a new category'])
+  go()
+  await expect(options).toHaveText(['No category', 'Coupon', 'Homepage', 'Product', 'Add a new category'])
+  await page.keyboard.press('Enter')
+  await expect(category).toHaveText('Product')
+
+  // "Page" is in "Homepage". After "Add a new category", Enter adds "Page".
+  await category.click()
+  await options.getByText('Add a new category').click()
+  await page.keyboard.type('Page')
+  await expect(options).toHaveText(['Add “Page”'])
+  await page.keyboard.press('Enter')
+  await expect(category).toHaveText('Page')
+})

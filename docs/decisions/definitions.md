@@ -138,3 +138,36 @@ Screens:
 - Near the top of the window the card flips below the line; near a side it shifts to stay 8 px inside (the default collision handling of Radix).
 - In a run, a click or a key opens the popup centered above the mention (no pointer place). A click on a popup that the pointer opened keeps it where it is.
 - The card has its own colour names `hover-card` and `hover-card-border` (`index.css`), and a large shadow (`shadow-xl`), so it stands out from a white page (reviewer, 2026-12-16). In light, a warm tint (#F7F6F2) and a firm edge (#BDBCB5); in dark, the background of a popover (#202127) and the edge of an input (#40434C; before, the edge was --border #30323A).
+
+## Categories (2026-12-17)
+
+The problem (owner): a name such as "Simple – wholesale" or "save10" does not say what the object is. In the steps, the sentence says it ("the product [[Simple – wholesale]]"), but the lists do not.
+
+Owner decisions of 2026-12-17:
+
+- A definition has an optional category. A person types any word. testgem has no predefined categories.
+- A mention shows the category in the step: `Add the [[Product: Simple – wholesale]]`. When the category changes, the text changes too.
+- The update changes no data: the definitions that exist have no category, and their steps stay as they are. The owner sets the categories later.
+- The category is better than the type in the title (compared on request): a title rule is not followed (3 of the 13 live definitions had the type in the name), and it gives no groups.
+
+Build decisions (the owner has not reviewed these):
+
+- Migration 0038: the column `category` in `definitions`, `case_version_defs` and `definition_changes`. "" is no category.
+- The label of a definition is "Category: name", or the name alone (`defLabel`, server and screens). A stored mention that is linked always has the label. So a new, changed or removed category is a rename of the label: it uses `renameMentions`, with no new version of a case. It also changes the old versions, as a rename does.
+- The label is in the text, not only on the screen. Reason: a field at rest and in use must have the same letters (owner rule: no jump), and the API, the AI and the bug report show it too.
+- What a mention finds: first a label (the nearest place first), then a name alone (for a definition with a category), then a former label or name. The save writes the label. The label comes first in all places, so the next save of a linked text never moves its link to a nearer definition that has the name alone.
+- "The deeper place takes the place of the higher one" compares the labels: a folder definition "Gift: Mug" does not take the place of "Product: Mug" of the project.
+- A name is still used one time in each place, also with another category: the name alone finds it. A label is used one time too ("A: B" is also "B" in the category "A").
+- A category has 40 characters at most and no `[`, `]` or `:`. A mention can have 300 characters (before: 200), so that a category does not break a long path.
+- One word is one category in any letter case: "product" becomes "Product" when another definition of the project or its folders has that one. Over the API, the letters of the category can change on the definition itself.
+- `category` in `save_definition` and `PUT /definitions/{id}`: no value keeps the category, "" removes it. An older client does not remove it by accident. In the definitions of a case (`save_case`), no value is no category, as for each other field of the content.
+- The compare of test code with the steps does not count a colon before a space (`compareRule` 4): `[[Product: Blue mug]]` is "product Blue mug" in the test. A new category can make a step with "the product [[…]]" differ from its test, as a rename can.
+- The Definitions page has one group for each category in the order of the alphabet, and "No category" last. With no category in use, the list has no groups. The place tag stays; a long one goes below the name (before, it squeezed the name).
+- The category field is a select box with a filter (`CategorySelect`). A click opens the categories at the width of the box, with a filter field at the top, "No category" first and "Add a new category" last; with a text, the last line adds that text. Reason (owner, 2026-12-17): the native list of suggestions of the browser (`datalist`, built first) had its own look and width and no line to add one. It offers the categories of the project, its folders and the open case, not the ones of other cases.
+- The title of a group on the Definitions page has the small gray section label of the main menu and the help topics, with the count at the right. Reason (owner, 2026-12-17): the first titles looked like definitions.
+- "Create definition" for `[[Product: Mug]]` fills in the category when a definition has that category.
+- A name alone does not find a definition whose label a nearer definition has: the next save would move the link. (Code review, 2026-12-17.)
+- A save that gives an own definition of a case a new name or category keeps its mentions in each text that comes back as it was (`keepOwnMentions`, in the save and in the preview). Without it, an API client that changed "Mug" to the category "Product" moved `[[Mug]]` to a definition "Mug" of the project. A text that changed is the choice of the person. (Code review, 2026-12-17.)
+- The history of a case has its own line for the category. So "Product: Mug" to "Mug" in the category "Product" is a change, and the save makes a version. (Code review, 2026-12-17.)
+- After "Add a new category", the list shows only the same word, so Enter adds the typed word. The marked line of the list is kept by its value, not by its place, because the categories can load while the list is open. (Code review, 2026-12-17.)
+- Not built: rename a category in all its definitions at once. Each definition changes on its own.

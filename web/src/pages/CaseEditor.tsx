@@ -48,6 +48,7 @@ import {
   caseListOf,
   caseListQuery,
   defKey,
+  defLabel,
   emptyStep,
   findMention,
   folderChain,
@@ -56,6 +57,7 @@ import {
   placeholders,
   priorityName,
   renameMentions,
+  sameDef,
   renamePlaceholder,
   sharedPrecondOf,
   showError,
@@ -103,7 +105,7 @@ function fingerprint(c: CaseContent) {
     data_set_name: '',
     preconditions: c.preconditions.map((p) => ({ t: p.text, s: stepPrint(p.steps) })),
     steps: stepPrint(c.steps),
-    definitions: c.definitions.map((d) => ({ i: d.id, n: d.name, t: d.text })),
+    definitions: c.definitions.map((d) => ({ i: d.id, n: d.name, c: d.category, t: d.text })),
   })
 }
 
@@ -142,10 +144,10 @@ function caseTexts(c: CaseContent): string[] {
 }
 
 /**
- * The content with [[to]] in place of each mention of [[from]]: the case renamed one of its definitions. others are the
+ * The content with [[to]] in place of each mention of from: one of its definitions has a new name or category. others are the
  * names of the other definitions that the case can mention: a mention with one of them stays.
  */
-function renameInCase(c: CaseContent, from: string, to: string, others: string[]): CaseContent {
+function renameInCase(c: CaseContent, from: { name: string; alias?: string }, to: string, others: string[]): CaseContent {
   const r = (t: string) => renameMentions(t, from, to, others)
   const steps = (list: Step[]) => list.map((s) => (s.kind === 'shared' ? s : { ...s, action: r(s.action), expected: r(s.expected) }))
   return {
@@ -154,6 +156,16 @@ function renameInCase(c: CaseContent, from: string, to: string, others: string[]
     steps: steps(c.steps),
     rows: c.data_set_id === null ? c.rows.map((row) => ({ ...row, values: Object.fromEntries(Object.entries(row.values).map(([k, v]) => [k, r(v)])) })) : c.rows,
   }
+}
+
+/**
+ * The start of a new definition for a mention with no definition: "Product: Mug" is the name Mug in the category
+ * Product when a definition has that category. Else the whole text is the name.
+ */
+function fromMention(text: string, defs: { category: string }[]) {
+  const at = text.indexOf(':')
+  const category = at > 0 ? defs.find((d) => d.category && defKey(d.category) === defKey(text.slice(0, at)))?.category : undefined
+  return category ? { name: text.slice(at + 1).trim(), category, text: '' } : { name: text, category: '', text: '' }
 }
 
 /**
@@ -784,22 +796,25 @@ function Editor(props: {
                 </div>
                 {defOpen && (
                   <DefinitionDialog
+                    projectKey={key}
+                    ownCategories={draft.definitions.map((d) => d.category)}
                     title={defOpen.index < 0 ? 'New definition' : 'Change definition'}
-                    where={`A definition of ${saved ? caseId(key, saved.number) : 'this case'}. It takes the place of a definition with the same name of a folder or of the project. It saves with the case.`}
+                    where={`A definition of ${saved ? caseId(key, saved.number) : 'this case'}. It takes the place of a definition with the same name and category of a folder or of the project. It saves with the case.`}
                     action={defOpen.index < 0 ? 'Add definition' : 'Change definition'}
-                    initial={defOpen.index >= 0 ? draft.definitions[defOpen.index] : defOpen.name ? { name: defOpen.name, text: '' } : undefined}
-                    taken={(name) =>
-                      draft.definitions.some((d, i) => i !== defOpen.index && defKey(d.name) === defKey(name)) ? 'This case has a definition with this name already.' : ''
+                    initial={defOpen.index >= 0 ? draft.definitions[defOpen.index] : defOpen.name ? fromMention(defOpen.name, [...draft.definitions, ...(outerDefs.data ?? [])]) : undefined}
+                    taken={(def) =>
+                      draft.definitions.some((d, i) => i !== defOpen.index && sameDef(d, def)) ? 'This case has a definition with this name already.' : ''
                     }
-                    onSubmit={({ name, text }) => {
+                    onSubmit={(v) => {
                       const i = defOpen.index
                       setDraft((d) => {
-                        if (i < 0) return { ...d, definitions: [...d.definitions, { id: 0, name, text } satisfies Definition] }
+                        if (i < 0) return { ...d, definitions: [...d.definitions, { id: 0, ...v } satisfies Definition] }
                         const old = d.definitions[i]
-                        const next = { ...d, definitions: d.definitions.map((x, j) => (j === i ? { ...x, name, text } : x)) }
-                        // A new name also changes the mentions of the case.
-                        const others = mentionList.map((o) => o.name).filter((n) => defKey(n) !== defKey(old?.name ?? ''))
-                        return old && old.name !== name ? renameInCase(next, old.name, name, others) : next
+                        const next = { ...d, definitions: d.definitions.map((x, j) => (j === i ? { ...x, ...v } : x)) }
+                        // A new name or category also changes the mentions of the case.
+                        if (!old || defLabel(old) === defLabel(v)) return next
+                        const others = mentionList.map((o) => o.name).filter((n) => defKey(n) !== defKey(defLabel(old)))
+                        return renameInCase(next, { name: defLabel(old), alias: old.category ? old.name : undefined }, defLabel(v), others)
                       })
                     }}
                     onDelete={defOpen.index >= 0 ? () => setDraft((d) => ({ ...d, definitions: d.definitions.filter((_, j) => j !== defOpen.index) })) : undefined}

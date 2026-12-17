@@ -55,14 +55,13 @@ func (s *Server) previewCase(w http.ResponseWriter, r *http.Request) {
 	c := in.CaseContent
 	// The stored preconditions of the case, as a save keeps them: a text that
 	// was saved before a limit came in passes its checks.
-	var kept []api.Precondition
+	var old api.CaseContent
 	if versionID != 0 {
-		old, err := loadContent(ctx, s.pool, versionID)
-		if err != nil {
+		var err error
+		if old, err = loadContent(ctx, s.pool, versionID); err != nil {
 			fail(w, r, err)
 			return
 		}
-		kept = old.Preconditions
 	}
 	if c.Definitions == nil && caseID != 0 {
 		// No list: the definitions of the case, as a save keeps them.
@@ -77,7 +76,7 @@ func (s *Server) previewCase(w http.ResponseWriter, r *http.Request) {
 	if untitled {
 		c.Title = "-" // a draft with no title yet: the screen says "Untitled case"
 	}
-	if _, err := cleanContent(ctx, s.pool, p.ID, &c, kept); err != nil {
+	if _, err := cleanContent(ctx, s.pool, p.ID, &c, old.Preconditions); err != nil {
 		respondErr(w, r, err)
 		return
 	}
@@ -86,6 +85,12 @@ func (s *Server) previewCase(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.Definitions == nil {
 		c.Definitions = []api.Definition{}
+	}
+	if caseID != 0 {
+		if err := keepOwnMentions(ctx, s.pool, caseID, old, &c); err != nil {
+			fail(w, r, err)
+			return
+		}
 	}
 	dl, err := draftScope(ctx, s.pool, p.ID, caseID, in.FolderID, c.Definitions, place)
 	if err != nil {

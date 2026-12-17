@@ -398,6 +398,12 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
                 Definitions.
               </li>
               <li>
+                A category is optional. It is a word of your team for what the object is, such as "Product" or "Coupon". The select box lists the ones that
+                the project and its folders use: type to filter them, or choose "Add a new category". A step then shows it before the name, for example <Code>[[Product: Blue mug]]</Code>, so write "Add the", not "Add the
+                product". When you set, change or remove the category, each text that mentions the definition changes too. The page Definitions has one group for each
+                category.
+              </li>
+              <li>
                 Type <Code>[[</Code> in a step, a precondition or a data value: a list shows the definitions that the text can use. The arrow keys move, and Enter or Tab puts
                 in the name. Esc closes the list.
               </li>
@@ -417,17 +423,18 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               </li>
               <li>
                 A mention finds the definition with that name: first in the case, then in its folder and the folders above it (the nearest first), then in the project. So a
-                case or a folder can give its own details for a name of the project.
+                case or a folder can give its own details for a name of the project. Give it the same category too: with another category, it is another object.
               </li>
               <li>
                 A shared step and a data set are for many cases: they can mention the definitions of the project only. So "Make reusable" refuses test data that
                 mentions a definition of the case or of its folder.
               </li>
               <li>
-                Each name is used one time in each place: one time in the project, one time in each folder, and one time in each case. Any letter case is the same name.
+                Each name is used one time in each place, also with another category: one time in the project, one time in each folder, and one time in each case. Any
+                letter case is the same name.
               </li>
               <li>
-                A new name changes each text that mentions the definition, also the old versions, with no new version. testgem refuses a new name when a text that
+                A new name or category changes each text that mentions the definition, also the old versions, with no new version. testgem refuses it when a text that
                 mentions the definition has a nearer definition with that name: the mention would find the other one.
               </li>
               <li>
@@ -783,7 +790,8 @@ J  K           next and previous case
               </li>
               <li>
                 These differences do not count: upper and lower case, spaces, the kind of quote, the punctuation at the end, and <Code>{'<name>'}</Code> or{' '}
-                <Code>{'${name}'}</Code> in place of <Code>{'{name}'}</Code>.
+                <Code>{'${name}'}</Code> in place of <Code>{'{name}'}</Code>. The brackets of a mention and a colon before a space do not count either:{' '}
+                <Code>[[Product: Blue mug]]</Code> in the case is "product Blue mug" in the test.
               </li>
               <li>
                 A shared step counts as one step: its title must have the words of the step name. Its steps are not compared, because a test usually does them in one

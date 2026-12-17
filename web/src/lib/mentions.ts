@@ -1,11 +1,15 @@
 import { createContext } from 'react'
 
 import type { DataRow, DefinitionEntry, Folder, Param, RunDefinition, SharedParam } from '@/api/types'
-import { defKey } from '@/lib/helpers'
+import { defKey, defLabel } from '@/lib/helpers'
 
-/** A definition that a text field can mention: its name, where it comes from, and its text. */
+/**
+ * A definition that a text field can mention: its name in a text ("Category: name"), where it comes from, and its text.
+ * alias: its name with no category, which finds it too.
+ */
 export type MentionOption = {
   name: string
+  alias?: string
   from: string
   text: string
   level: DefinitionEntry['level']
@@ -23,13 +27,14 @@ export function defFrom(e: Pick<DefinitionEntry, 'level' | 'folder_name'>) {
  * The options of the mention list: the own definitions of a case first (own), then the others in their order (the
  * nearest first). A name shows one time: the first one, which is the one that a mention finds.
  */
-export function mentionOptions(own: { name: string; text: string }[], others: DefinitionEntry[] | undefined): MentionOption[] {
+export function mentionOptions(own: { name: string; category: string; text: string }[], others: DefinitionEntry[] | undefined): MentionOption[] {
   const out: MentionOption[] = []
   const add = (o: MentionOption) => {
     if (o.name.trim() !== '' && !out.some((x) => defKey(x.name) === defKey(o.name))) out.push(o)
   }
-  for (const d of own) add({ name: d.name, from: 'This case', text: d.text, level: 'case' })
-  for (const d of others ?? []) add({ name: d.name, from: defFrom(d), text: d.text, level: d.level })
+  const names = (d: { name: string; category: string }) => ({ name: defLabel(d), alias: d.category ? d.name : undefined })
+  for (const d of own) add({ ...names(d), from: 'This case', text: d.text, level: 'case' })
+  for (const d of others ?? []) add({ ...names(d), from: defFrom(d), text: d.text, level: d.level })
   return out
 }
 

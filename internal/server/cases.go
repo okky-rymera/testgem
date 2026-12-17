@@ -1308,6 +1308,10 @@ func (s *Server) saveCase(w http.ResponseWriter, r *http.Request) {
 		if len(changes) == 0 {
 			return nil // nothing changed: do not make an empty version
 		}
+		// After the changes: the history names what the person changed.
+		if err := keepOwnMentions(ctx, tx, id, old, &in.CaseContent); err != nil {
+			return err
+		}
 		if err := insertVersion(ctx, tx, id, version+1, in.CaseContent, sharedIDs, userEdit(currentUser(r).ID, summarize(changes))); err != nil {
 			return err
 		}

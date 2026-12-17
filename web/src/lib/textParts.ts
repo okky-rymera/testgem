@@ -4,7 +4,7 @@
 export const placeholderPattern = /\{[a-z][a-z0-9_]*\}/
 
 /** A [[name]] mention of a definition. */
-export const mentionPattern = /\[\[[^[\]\n]{1,200}\]\]/
+export const mentionPattern = /\[\[[^[\]\n]{1,300}\]\]/
 
 // A mention starts before a {x} inside it, so the {x} stays part of the mention.
 const partSplit = new RegExp(`${mentionPattern.source}|${placeholderPattern.source}`, 'g')

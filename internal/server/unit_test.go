@@ -1065,6 +1065,8 @@ func TestNormCodeStep(t *testing.T) {
 		"Type {email} in the field":       "type {email} in the field",
 		"  Click   Save!  ":               "click save",
 		"Find [[Simple product]].":        "find simple product",
+		// The category of a mention reads as a word before the name.
+		"Find the [[Product: Blue mug]].": "find the product blue mug",
 	} {
 		if got := normCodeStep(a); got != b {
 			t.Errorf("normCodeStep(%q) = %q, want %q", a, got, b)
@@ -1840,10 +1842,10 @@ func TestSplitMention(t *testing.T) {
 
 func TestMentionScope(t *testing.T) {
 	m := newScope()
-	m.add(3, "Simple product") // a case definition: the nearest
-	m.add(1, "Simple product") // the project
-	m.add(2, "Other")
-	m.addOld(2, "Former")
+	m.add(3, "", "Simple product") // a case definition: the nearest
+	m.add(1, "", "Simple product") // the project
+	m.add(2, "", "Other")
+	m.addOld(2, "", "Former")
 	ids := map[int64]bool{}
 	text := "[[simple product]], [[Former]], [[Unknown]]"
 	m.link(&text, ids)
@@ -1851,13 +1853,59 @@ func TestMentionScope(t *testing.T) {
 		t.Errorf("link: %q %v", text, ids)
 	}
 	// A current name with a key comes before a former name: "Other.x" was the name of definition 4.
-	m.add(4, "Renamed")
-	m.addOld(4, "Other.x")
+	m.add(4, "", "Renamed")
+	m.addOld(4, "", "Other.x")
 	ids = map[int64]bool{}
 	text = "[[other.x]] [[Former.y]]"
 	m.link(&text, ids)
 	if text != "[[Other.x]] [[Other.y]]" || !ids[2] || ids[4] {
 		t.Errorf("link with keys: %q %v", text, ids)
+	}
+}
+
+// A name alone does not find a definition whose label is the one of a nearer
+// definition: the next save would move the link to that one.
+func TestMentionScopeHiddenLabel(t *testing.T) {
+	m := newScope()
+	m.add(1, "", "Product: Mug")
+	m.add(2, "Product", "Mug")
+	m.add(3, "Gift", "Mug")
+	ids, text := map[int64]bool{}, "[[Mug]] [[Product: Mug]]"
+	m.link(&text, ids)
+	if text != "[[Gift: Mug]] [[Product: Mug]]" || !ids[3] || !ids[1] || ids[2] {
+		t.Errorf("link: %q %v", text, ids)
+	}
+}
+
+// A definition with a category has the label "Category: name" in a text. The
+// name alone finds it too, after all labels.
+func TestMentionScopeWithCategories(t *testing.T) {
+	for in, want := range map[string]struct {
+		text string
+		id   int64
+	}{
+		"[[product:  SIMPLE]]":  {"[[Product: Simple]]", 2},
+		"[[save10]]":            {"[[Coupon: save10]]", 3},
+		"[[save10.code]]":       {"[[Coupon: save10.code]]", 3},
+		"[[Simple]]":            {"[[Simple]]", 1}, // the label of the nearer one
+		"[[Mug]]":               {"[[Mug]]", 5},    // a label wins over a nearer name with a category
+		"[[Item: Simple]]":      {"[[Product: Simple]]", 2},
+		"[[Voucher: save10.x]]": {"[[Coupon: save10.x]]", 3},
+		"[[Page: save10]]":      {"[[Page: save10]]", 0},
+	} {
+		m := newScope()
+		m.add(1, "", "Simple")
+		m.add(4, "Gift", "Mug")
+		m.add(2, "Product", "Simple")
+		m.add(3, "Coupon", "save10")
+		m.add(5, "", "Mug")
+		m.addOld(2, "Item", "Simple")
+		m.addOld(3, "Voucher", "save10")
+		ids, text := map[int64]bool{}, in
+		m.link(&text, ids)
+		if text != want.text || (want.id == 0) != (len(ids) == 0) || (want.id != 0 && !ids[want.id]) {
+			t.Errorf("link %q: %q %v, want %q %d", in, text, ids, want.text, want.id)
+		}
 	}
 }
 

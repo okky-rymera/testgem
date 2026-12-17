@@ -36,16 +36,25 @@ import (
 // So a definition of a case with the name of a definition of the project
 // takes its place in that case. A former name of a definition still finds it,
 // and the save writes the current name.
+//
+// A definition can have a category. Its name in a text (its label) is then
+// "Category: name": [[Product: Simple product]]. A stored mention that is
+// linked always has the label, so a change of the category is a rename of the
+// label. The name alone finds the definition too, and the save writes the
+// label. Two definitions with one name and other categories have other labels,
+// so the nearer one does not take the place of the farther one.
 
 const (
 	maxDefName     = 120
+	maxDefCategory = 40
 	maxDefText     = 10000
 	maxCaseDefs    = 50
 	defNameProblem = "Use 120 characters or less, with no [ or ] and no line break."
+	defCatProblem  = "Use 40 characters or less, with no [, ] or : and no line break."
 )
 
 // mentionRe finds the mentions in a text: [[name]].
-var mentionRe = regexp.MustCompile(`\[\[([^\[\]\n]{1,200})\]\]`)
+var mentionRe = regexp.MustCompile(`\[\[([^\[\]\n]{1,300})\]\]`)
 
 // splitMention splits the text of a mention into the name of a definition and
 // a path into the JSON of its text: "Order.items.0.price" is the definition
@@ -84,6 +93,25 @@ func cleanDefName(name string) (string, error) {
 	return name, nil
 }
 
+// cleanDefCategory trims a category and checks it. A colon ends the category in
+// a label, so a category has none.
+func cleanDefCategory(category string) (string, error) {
+	category = strings.Join(strings.Fields(category), " ")
+	if len([]rune(category)) > maxDefCategory || strings.ContainsAny(category, "[]:") {
+		return "", errField("category", defCatProblem)
+	}
+	return category, nil
+}
+
+// defLabel is the name of a definition in a text: "Category: name", or the
+// name alone when it has no category.
+func defLabel(category, name string) string {
+	if category == "" {
+		return name
+	}
+	return category + ": " + name
+}
+
 // cleanDefText trims the text of a definition and checks it. The text keeps
 // its line breaks and the spaces at the start of each line.
 func cleanDefText(text string) (string, error) {
@@ -105,46 +133,67 @@ func folderKey(key string, id int64) string {
 
 // ---- The names that a text can mention ---------------------------------------
 
+// defRef is a definition and its label.
 type defRef struct {
-	id   int64
-	name string
+	id    int64
+	label string
 }
 
 // mentionScope holds the definitions that a text can mention: the nearest
-// first. A name finds the first definition with that name; an old name finds
-// a definition only when no definition has it now.
+// first. A text finds the first definition with that label; else the first one
+// with that name alone (byName holds the ones with a category); else, for a
+// former label or name (old), the definition that had it.
+//
+// The label comes first in all places: a linked text has the label, so its next
+// save finds the same definition, also when a nearer one has the name alone.
 type mentionScope struct {
-	byKey map[string]defRef
-	old   map[string]defRef
-	ids   []int64
+	byKey  map[string]defRef
+	byName map[string]defRef
+	old    map[string]defRef
+	ids    []int64
+	// only: link changes only these texts. nil: each text.
+	only map[string]bool
 }
 
 func newScope() *mentionScope {
-	return &mentionScope{byKey: map[string]defRef{}, old: map[string]defRef{}}
+	return &mentionScope{byKey: map[string]defRef{}, byName: map[string]defRef{}, old: map[string]defRef{}}
 }
 
-func (m *mentionScope) add(id int64, name string) {
-	k := defKey(name)
-	if _, ok := m.byKey[k]; !ok {
-		m.byKey[k] = defRef{id, name}
+func addFirst(to map[string]defRef, key string, d defRef) {
+	if _, ok := to[defKey(key)]; !ok {
+		to[defKey(key)] = d
+	}
+}
+
+func (m *mentionScope) add(id int64, category, name string) {
+	d := defRef{id, defLabel(category, name)}
+	addFirst(m.byKey, d.label, d)
+	// A nearer definition can have this label: then the name alone must not find this one, because the next save of
+	// the label would find the nearer one.
+	if category != "" && m.byKey[defKey(d.label)].id == id {
+		addFirst(m.byName, name, d)
 	}
 	m.ids = append(m.ids, id)
 }
 
-func (m *mentionScope) addOld(id int64, name string) {
-	k := defKey(name)
-	if _, ok := m.old[k]; !ok {
-		m.old[k] = defRef{id, name}
+func (m *mentionScope) addOld(id int64, category, name string) {
+	d := defRef{id, defLabel(category, name)}
+	addFirst(m.old, d.label, d)
+	if category != "" {
+		addFirst(m.old, name, d)
 	}
 }
 
-func (m *mentionScope) find(name string) (defRef, bool) {
-	k := defKey(name)
+func (m *mentionScope) find(text string) (defRef, bool) {
+	k := defKey(text)
 	if d, ok := m.byKey[k]; ok {
 		return d, true
 	}
+	if d, ok := m.byName[k]; ok {
+		return d, true
+	}
 	if d, ok := m.old[k]; ok {
-		// The current name of that definition, from the list of names.
+		// The current label of that definition. A nearer definition can have that label: then the old one is not found.
 		for _, cur := range m.byKey {
 			if cur.id == d.id {
 				return cur, true
@@ -154,26 +203,27 @@ func (m *mentionScope) find(name string) (defRef, bool) {
 	return defRef{}, false
 }
 
-// link writes the current name in each mention of *text that the scope knows,
+// link writes the current label in each mention of *text that the scope knows,
 // and adds the ID of each one to ids. A mention that it does not know stays.
 func (m *mentionScope) link(text *string, ids map[int64]bool) {
-	if !strings.Contains(*text, "[[") {
+	if !strings.Contains(*text, "[[") || (m.only != nil && !m.only[*text]) {
 		return
 	}
-	// The current names first: a former name finds a definition only when no current name (with a path) does.
-	now := func(n string) bool { _, ok := m.byKey[defKey(n)]; return ok }
-	has := func(n string) bool { _, ok := m.find(n); return ok }
+	// The labels first, then the names alone, then the former ones: each with a path too.
+	tiers := []func(string) bool{
+		func(n string) bool { _, ok := m.byKey[defKey(n)]; return ok },
+		func(n string) bool { _, ok := m.byName[defKey(n)]; return ok },
+		func(n string) bool { _, ok := m.find(n); return ok },
+	}
 	*text = mentionRe.ReplaceAllStringFunc(*text, func(s string) string {
-		name, path, ok := splitMention(s[2:len(s)-2], now)
-		if !ok {
-			name, path, ok = splitMention(s[2:len(s)-2], has)
+		for _, has := range tiers {
+			if name, path, ok := splitMention(s[2:len(s)-2], has); ok {
+				d, _ := m.find(name)
+				ids[d.id] = true
+				return "[[" + d.label + path + "]]"
+			}
 		}
-		if !ok {
-			return s
-		}
-		d, _ := m.find(name)
-		ids[d.id] = true
-		return "[[" + d.name + path + "]]"
+		return s
 	})
 }
 
@@ -222,7 +272,7 @@ func (m *mentionScope) linkDefaults(params []api.SharedParam, ids map[int64]bool
 
 // addProject adds the definitions of the project.
 func (m *mentionScope) addProject(ctx context.Context, q querier, projectID int64) error {
-	return m.addRows(ctx, q, `select id, name from definitions where project_id = $1 and folder_id is null and case_id is null order by id`, projectID)
+	return m.addRows(ctx, q, `select id, category, name from definitions where project_id = $1 and folder_id is null and case_id is null order by id`, projectID)
 }
 
 // addFolders adds the definitions of the folder and of the folders above it,
@@ -233,7 +283,7 @@ func (m *mentionScope) addFolders(ctx context.Context, q querier, folderID *int6
 		return err
 	}
 	for i := len(path) - 1; i >= 0; i-- {
-		if err := m.addRows(ctx, q, `select id, name from definitions where folder_id = $1 order by id`, path[i].ID); err != nil {
+		if err := m.addRows(ctx, q, `select id, category, name from definitions where folder_id = $1 order by id`, path[i].ID); err != nil {
 			return err
 		}
 	}
@@ -246,28 +296,28 @@ func (m *mentionScope) addRows(ctx context.Context, q querier, sql string, arg a
 		return err
 	}
 	var id int64
-	var name string
-	_, err = pgx.ForEachRow(rows, []any{&id, &name}, func() error {
-		m.add(id, name)
+	var category, name string
+	_, err = pgx.ForEachRow(rows, []any{&id, &category, &name}, func() error {
+		m.add(id, category, name)
 		return nil
 	})
 	return err
 }
 
-// addOldNames adds the former names of the definitions of the scope, from
+// addOldNames adds the former names and categories of the definitions of the scope, from
 // their changes and from the earlier versions of the case (caseID, 0 for none).
 func (m *mentionScope) addOldNames(ctx context.Context, q querier, caseID int64) error {
 	if len(m.ids) == 0 {
 		return nil
 	}
-	rows, err := q.Query(ctx, `select definition_id, name from definition_changes where definition_id = any($1) order by id desc`, m.ids)
+	rows, err := q.Query(ctx, `select definition_id, category, name from definition_changes where definition_id = any($1) order by id desc`, m.ids)
 	if err != nil {
 		return err
 	}
 	var id int64
-	var name string
-	if _, err := pgx.ForEachRow(rows, []any{&id, &name}, func() error {
-		m.addOld(id, name)
+	var category, name string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &category, &name}, func() error {
+		m.addOld(id, category, name)
 		return nil
 	}); err != nil {
 		return err
@@ -275,13 +325,13 @@ func (m *mentionScope) addOldNames(ctx context.Context, q querier, caseID int64)
 	if caseID == 0 {
 		return nil
 	}
-	rows, err = q.Query(ctx, `select d.definition_id, d.name from case_version_defs d join case_versions v on v.id = d.version_id
+	rows, err = q.Query(ctx, `select d.definition_id, d.category, d.name from case_version_defs d join case_versions v on v.id = d.version_id
 		where v.case_id = $1 order by v.version desc`, caseID)
 	if err != nil {
 		return err
 	}
-	_, err = pgx.ForEachRow(rows, []any{&id, &name}, func() error {
-		m.addOld(id, name)
+	_, err = pgx.ForEachRow(rows, []any{&id, &category, &name}, func() error {
+		m.addOld(id, category, name)
 		return nil
 	})
 	return err
@@ -319,7 +369,7 @@ func caseScope(ctx context.Context, q querier, caseID int64, defs []api.Definiti
 	}
 	m := newScope()
 	for _, d := range defs {
-		m.add(d.ID, d.Name)
+		m.add(d.ID, d.Category, d.Name)
 	}
 	if err := m.addFolders(ctx, q, folderID); err != nil {
 		return nil, err
@@ -377,10 +427,15 @@ func cleanCaseDefs(in []api.Definition) ([]api.Definition, error) {
 			}
 			return nil, err
 		}
-		if seen[defKey(name)] {
+		category, err := cleanDefCategory(d.Category)
+		if err != nil {
+			return nil, errField("definitions", fmt.Sprintf("Definition %q, category: %s", name, defCatProblem))
+		}
+		// One name once, and one label once: "A: B" is also the label of "B" in the category "A".
+		if seen[defKey(name)] || seen[defKey(defLabel(category, name))] {
 			return nil, errField("definitions", fmt.Sprintf("The case has two definitions with the name %q. Give each one its own name.", name))
 		}
-		seen[defKey(name)] = true
+		seen[defKey(name)], seen[defKey(defLabel(category, name))] = true, true
 		text, err := cleanDefText(d.Text)
 		if err != nil {
 			return nil, errField("definitions", fmt.Sprintf("Definition %q: use %d characters or less.", name, maxDefText))
@@ -389,7 +444,7 @@ func cleanCaseDefs(in []api.Definition) ([]api.Definition, error) {
 			d.ID = 0
 		}
 		seenID[d.ID] = true
-		out = append(out, api.Definition{ID: d.ID, Name: name, Text: text})
+		out = append(out, api.Definition{ID: d.ID, Name: name, Category: category, Text: text})
 	}
 	if len(out) > maxCaseDefs {
 		return nil, errField("definitions", fmt.Sprintf("Use %d definitions or less in a case.", maxCaseDefs))
@@ -414,16 +469,16 @@ func saveCaseDefs(ctx context.Context, tx pgx.Tx, caseID, versionID int64, defs 
 			}
 		}
 		if mine {
-			if _, err := tx.Exec(ctx, `update definitions set name = $2, body = $3, updated_at = now()
-				where id = $1 and (name <> $2 or body <> $3)`, d.ID, d.Name, d.Text); err != nil {
+			if _, err := tx.Exec(ctx, `update definitions set name = $2, body = $3, category = $4, updated_at = now()
+				where id = $1 and (name <> $2 or body <> $3 or category <> $4)`, d.ID, d.Name, d.Text, d.Category); err != nil {
 				return nil, err
 			}
-		} else if err := tx.QueryRow(ctx, `insert into definitions (project_id, case_id, name, body) values ($1, $2, $3, $4) returning id`,
-			projectID, caseID, d.Name, d.Text).Scan(&d.ID); err != nil {
+		} else if err := tx.QueryRow(ctx, `insert into definitions (project_id, case_id, name, body, category) values ($1, $2, $3, $4, $5) returning id`,
+			projectID, caseID, d.Name, d.Text, d.Category).Scan(&d.ID); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(ctx, `insert into case_version_defs (version_id, position, definition_id, name, body) values ($1, $2, $3, $4, $5)`,
-			versionID, i, d.ID, d.Name, d.Text); err != nil {
+		if _, err := tx.Exec(ctx, `insert into case_version_defs (version_id, position, definition_id, name, body, category) values ($1, $2, $3, $4, $5, $6)`,
+			versionID, i, d.ID, d.Name, d.Text, d.Category); err != nil {
 			return nil, err
 		}
 		out[i] = d
@@ -433,7 +488,7 @@ func saveCaseDefs(ctx context.Context, tx pgx.Tx, caseID, versionID int64, defs 
 
 // loadCaseDefs reads the definitions of a case version.
 func loadCaseDefs(ctx context.Context, q querier, versionID int64) ([]api.Definition, error) {
-	rows, err := q.Query(ctx, `select definition_id, name, body from case_version_defs where version_id = $1 order by position`, versionID)
+	rows, err := q.Query(ctx, `select definition_id, name, category, body from case_version_defs where version_id = $1 order by position`, versionID)
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +507,68 @@ func currentCaseDefs(ctx context.Context, q querier, caseID int64) ([]api.Defini
 	return loadCaseDefs(ctx, q, *vid)
 }
 
+// linkTexts links each text of a case.
+func (m *mentionScope) linkTexts(c *api.CaseContent, ids map[int64]bool) {
+	m.linkSteps(c.Steps, ids)
+	m.linkPreconds(c.Preconditions, ids)
+	if c.DataSetID == nil {
+		m.linkRows(c.Rows, ids)
+	}
+}
+
+// keepOwnMentions keeps the mentions of the own definitions of a case that
+// get a new name or category in the save in. A text that the save sends back as
+// it was has the old label, and that label can be the one of a definition of
+// the project now: with no change here, the text would link to it. A text that
+// changed is the choice of the person (the case editor writes the new labels).
+func keepOwnMentions(ctx context.Context, q querier, caseID int64, old api.CaseContent, in *api.CaseContent) error {
+	labels := map[int64]string{}
+	for _, o := range old.Definitions {
+		for _, d := range in.Definitions {
+			if d.ID == o.ID && defLabel(d.Category, d.Name) != defLabel(o.Category, o.Name) {
+				labels[o.ID] = defLabel(d.Category, d.Name)
+			}
+		}
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	// What each text meant before the save, with the new labels.
+	m, err := caseScope(ctx, q, caseID, old.Definitions)
+	if err != nil {
+		return err
+	}
+	for k, d := range m.byKey {
+		if to, ok := labels[d.id]; ok {
+			m.byKey[k] = defRef{d.id, to}
+		}
+	}
+	m.byName, m.old = map[string]defRef{}, map[string]defRef{} // a stored mention has the label
+	m.only = map[string]bool{}
+	note := func(texts ...string) {
+		for _, t := range texts {
+			m.only[t] = true
+		}
+	}
+	steps := func(list []api.Step) {
+		for _, s := range list {
+			note(s.Action, s.Expected)
+		}
+	}
+	steps(old.Steps)
+	for _, p := range old.Preconditions {
+		note(p.Text)
+		steps(p.Steps)
+	}
+	for _, r := range old.Rows {
+		for _, v := range r.Values {
+			note(v)
+		}
+	}
+	m.linkTexts(in, map[int64]bool{})
+	return nil
+}
+
 // linkCaseVersion stores the definitions of a new case version and links its
 // texts: it writes the current name in each mention that it finds. c is the
 // content that the version stores; its texts change in place.
@@ -466,18 +583,14 @@ func linkCaseVersion(ctx context.Context, tx pgx.Tx, caseID, versionID int64, c 
 		return err
 	}
 	ids := map[int64]bool{}
-	m.linkSteps(c.Steps, ids)
-	m.linkPreconds(c.Preconditions, ids)
-	if c.DataSetID == nil {
-		m.linkRows(c.Rows, ids)
-	}
+	m.linkTexts(c, ids)
 	return saveMentions(ctx, tx, ownerCaseVersion, versionID, ids)
 }
 
 // ---- The routes ---------------------------------------------------------------
 
 const defSelect = `
-	select d.id, d.name, d.body, d.folder_id, coalesce(f.name, ''), c.number, d.updated_at, u.id, u.name
+	select d.id, d.name, d.category, d.body, d.folder_id, coalesce(f.name, ''), c.number, d.updated_at, u.id, u.name
 	from definitions d left join folders f on f.id = d.folder_id left join test_cases c on c.id = d.case_id
 	left join users u on u.id = d.updated_by`
 
@@ -485,7 +598,7 @@ func scanDef(row pgx.CollectableRow) (api.DefinitionEntry, error) {
 	var e api.DefinitionEntry
 	var uid *int64
 	var uname *string
-	err := row.Scan(&e.ID, &e.Name, &e.Text, &e.FolderID, &e.FolderName, &e.CaseNumber, &e.UpdatedAt, &uid, &uname)
+	err := row.Scan(&e.ID, &e.Name, &e.Category, &e.Text, &e.FolderID, &e.FolderName, &e.CaseNumber, &e.UpdatedAt, &uid, &uname)
 	switch {
 	case e.CaseNumber != nil:
 		e.Level = api.DefinitionCase
@@ -666,7 +779,7 @@ func defUses(ctx context.Context, q querier, id int64) ([]api.DefinitionUse, err
 
 // defHistory gives the changes of a definition, newest first.
 func defHistory(ctx context.Context, q querier, id int64) ([]api.DefinitionChange, error) {
-	rows, err := q.Query(ctx, `select c.at, u.id, u.name, c.name, c.body from definition_changes c left join users u on u.id = c.user_id
+	rows, err := q.Query(ctx, `select c.at, u.id, u.name, c.name, c.category, c.body from definition_changes c left join users u on u.id = c.user_id
 		where c.definition_id = $1 order by c.id`, id)
 	if err != nil {
 		return nil, err
@@ -675,10 +788,10 @@ func defHistory(ctx context.Context, q querier, id int64) ([]api.DefinitionChang
 	var at time.Time
 	var uid *int64
 	var uname *string
-	var name, body string
+	var name, category, body string
 	prev := -1
-	var pname, pbody string
-	_, err = pgx.ForEachRow(rows, []any{&at, &uid, &uname, &name, &body}, func() error {
+	var pname, pcategory, pbody string
+	_, err = pgx.ForEachRow(rows, []any{&at, &uid, &uname, &name, &category, &body}, func() error {
 		ch := api.DefinitionChange{At: at}
 		if uid != nil && uname != nil {
 			ch.By = &api.UserRef{ID: *uid, Name: *uname}
@@ -690,6 +803,15 @@ func defHistory(ctx context.Context, q querier, id int64) ([]api.DefinitionChang
 			if name != pname {
 				parts = append(parts, fmt.Sprintf("Renamed from “%s”", pname))
 			}
+			switch {
+			case category == pcategory:
+			case category == "":
+				parts = append(parts, fmt.Sprintf("Removed the category “%s”", pcategory))
+			case pcategory == "":
+				parts = append(parts, fmt.Sprintf("Added the category “%s”", category))
+			default:
+				parts = append(parts, fmt.Sprintf("Changed the category from “%s” to “%s”", pcategory, category))
+			}
 			if body != pbody {
 				parts = append(parts, "Changed the text")
 			}
@@ -699,7 +821,7 @@ func defHistory(ctx context.Context, q querier, id int64) ([]api.DefinitionChang
 			out = append(out, ch)
 		}
 		prev++
-		pname, pbody = name, body
+		pname, pcategory, pbody = name, category, body
 		return nil
 	})
 	slices.Reverse(out)
@@ -742,28 +864,55 @@ func defNameTaken(err error, folder bool) error {
 // the same folder) has, compared as a mention compares names. The unique
 // index compares lower(name), and SQLite makes only the letters A to Z small:
 // so "Über" and "über" would both go in, and a mention would find one of them.
-// id is the definition that changes, or 0 for a new one.
-func defNameUsed(ctx context.Context, tx pgx.Tx, projectID int64, folderID *int64, id int64, name string) error {
-	q := `select name from definitions where project_id = $1 and case_id is null and folder_id is null and id <> $2`
+// Two definitions of one place cannot have one label either: "A: B" is also
+// the label of "B" in the category "A". id is the definition that changes, or 0
+// for a new one.
+func defNameUsed(ctx context.Context, tx pgx.Tx, projectID int64, folderID *int64, id int64, category, name string) error {
+	q := `select category, name from definitions where project_id = $1 and case_id is null and folder_id is null and id <> $2`
 	args := []any{projectID, id}
 	if folderID != nil {
-		q = `select name from definitions where project_id = $1 and folder_id = $3 and id <> $2`
+		q = `select category, name from definitions where project_id = $1 and folder_id = $3 and id <> $2`
 		args = append(args, *folderID)
 	}
 	rows, err := tx.Query(ctx, q, args...)
 	if err != nil {
 		return err
 	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
+	var c, n string
+	used := false
+	if _, err := pgx.ForEachRow(rows, []any{&c, &n}, func() error {
+		used = used || defKey(n) == defKey(name) || defKey(defLabel(c, n)) == defKey(defLabel(category, name))
+		return nil
+	}); err != nil {
 		return err
 	}
-	for _, n := range names {
-		if defKey(n) == defKey(name) {
-			return defNameTaken(errNameUsed, folderID != nil)
-		}
+	if used {
+		return defNameTaken(errNameUsed, folderID != nil)
 	}
 	return nil
+}
+
+// sameCategory gives the category as another definition of the project or of
+// its folders has it: "product" is "Product" when the project has that one. So
+// one word makes one group. id is the definition that changes, or 0.
+func sameCategory(ctx context.Context, tx pgx.Tx, projectID, id int64, category string) (string, error) {
+	if category == "" {
+		return "", nil
+	}
+	rows, err := tx.Query(ctx, `select category from definitions where project_id = $1 and case_id is null and id <> $2 and category <> '' order by id`, projectID, id)
+	if err != nil {
+		return "", err
+	}
+	used, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	for _, c := range used {
+		if defKey(c) == defKey(category) {
+			return c, nil
+		}
+	}
+	return category, nil
 }
 
 // errNameUsed is the error of defNameUsed before defNameTaken gives it a message.
@@ -786,6 +935,13 @@ func (s *Server) createDefinition(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
+	category := ""
+	if in.Category != nil {
+		if category, err = cleanDefCategory(*in.Category); err != nil {
+			respondErr(w, r, err)
+			return
+		}
+	}
 	if in.FolderID != nil {
 		if err := s.caseFolderOf(ctx, p.ID, *in.FolderID); err != nil {
 			respondErr(w, r, err)
@@ -795,19 +951,23 @@ func (s *Server) createDefinition(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r).ID
 	var id int64
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
-		if err := defNameUsed(ctx, tx, p.ID, in.FolderID, 0, name); err != nil {
+		var err error
+		if category, err = sameCategory(ctx, tx, p.ID, 0, category); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `insert into definitions (project_id, folder_id, name, body, created_by, updated_by) values ($1, $2, $3, $4, $5, $5) returning id`,
-			p.ID, in.FolderID, name, text, user).Scan(&id)
+		if err := defNameUsed(ctx, tx, p.ID, in.FolderID, 0, category, name); err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `insert into definitions (project_id, folder_id, name, body, created_by, updated_by, category) values ($1, $2, $3, $4, $5, $5, $6) returning id`,
+			p.ID, in.FolderID, name, text, user, category).Scan(&id)
 		if err != nil {
 			return defNameTaken(err, in.FolderID != nil)
 		}
-		if _, err := tx.Exec(ctx, `insert into definition_changes (definition_id, user_id, name, body) values ($1, $2, $3, $4)`, id, user, name, text); err != nil {
+		if _, err := tx.Exec(ctx, `insert into definition_changes (definition_id, user_id, name, body, category) values ($1, $2, $3, $4, $5)`, id, user, name, text, category); err != nil {
 			return err
 		}
 		logActivity(ctx, tx, &p.ID, &user, fmt.Sprintf("Made the definition %q", name))
-		return takeOverMentions(ctx, tx, p.ID, id, in.FolderID, name)
+		return takeOverMentions(ctx, tx, p.ID, id, in.FolderID, defLabel(category, name))
 	})
 	if err != nil {
 		respondErr(w, r, err)
@@ -822,17 +982,17 @@ func (s *Server) createDefinition(w http.ResponseWriter, r *http.Request) {
 }
 
 // lockDef reads a definition of the project or of a folder for a change.
-func lockDef(ctx context.Context, tx pgx.Tx, projectID, id int64) (name, body string, folderID *int64, err error) {
+func lockDef(ctx context.Context, tx pgx.Tx, projectID, id int64) (d api.DefinitionEntry, err error) {
 	var caseID *int64
-	err = tx.QueryRow(ctx, `select name, body, folder_id, case_id from definitions where project_id = $1 and id = $2 for update`,
-		projectID, id).Scan(&name, &body, &folderID, &caseID)
+	err = tx.QueryRow(ctx, `select name, category, body, folder_id, case_id from definitions where project_id = $1 and id = $2 for update`,
+		projectID, id).Scan(&d.Name, &d.Category, &d.Text, &d.FolderID, &caseID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", nil, errStatus(http.StatusNotFound, "No such definition.")
+		return d, errStatus(http.StatusNotFound, "No such definition.")
 	}
 	if err == nil && caseID != nil {
 		err = errStatus(http.StatusConflict, "This definition belongs to a case. Change it in the case.")
 	}
-	return name, body, folderID, err
+	return d, err
 }
 
 func (s *Server) saveDefinition(w http.ResponseWriter, r *http.Request) {
@@ -852,14 +1012,33 @@ func (s *Server) saveDefinition(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
+	var category *string // nil: the definition keeps its category
+	if in.Category != nil {
+		c, err := cleanDefCategory(*in.Category)
+		if err != nil {
+			respondErr(w, r, err)
+			return
+		}
+		category = &c
+	}
 	user := currentUser(r).ID
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
-		oldName, oldBody, folderID, err := lockDef(ctx, tx, p.ID, id)
+		old, err := lockDef(ctx, tx, p.ID, id)
 		if err != nil {
 			return err
 		}
+		cat := old.Category
+		if category != nil {
+			cat = *category
+			// A person can change the letters of the category of this definition ("product" to "Product").
+			if defKey(cat) != defKey(old.Category) {
+				if cat, err = sameCategory(ctx, tx, p.ID, id, cat); err != nil {
+					return err
+				}
+			}
+		}
 		if err := s.mcpUnscrub(ctx, p.ID, &in, func(secrets []string) {
-			in.Text = unscrub(in.Text, oldBody, secrets)
+			in.Text = unscrub(in.Text, old.Text, secrets)
 		}); err != nil {
 			return err
 		}
@@ -867,27 +1046,28 @@ func (s *Server) saveDefinition(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if name == oldName && text == oldBody {
+		if name == old.Name && text == old.Text && cat == old.Category {
 			return nil
 		}
-		if err := defNameUsed(ctx, tx, p.ID, folderID, id, name); err != nil {
+		if err := defNameUsed(ctx, tx, p.ID, old.FolderID, id, cat, name); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `update definitions set name = $2, body = $3, updated_by = $4, updated_at = now() where id = $1`,
-			id, name, text, user); err != nil {
-			return defNameTaken(err, folderID != nil)
+		if _, err := tx.Exec(ctx, `update definitions set name = $2, body = $3, updated_by = $4, category = $5, updated_at = now() where id = $1`,
+			id, name, text, user, cat); err != nil {
+			return defNameTaken(err, old.FolderID != nil)
 		}
-		if _, err := tx.Exec(ctx, `insert into definition_changes (definition_id, user_id, name, body) values ($1, $2, $3, $4)`, id, user, name, text); err != nil {
+		if _, err := tx.Exec(ctx, `insert into definition_changes (definition_id, user_id, name, body, category) values ($1, $2, $3, $4, $5)`, id, user, name, text, cat); err != nil {
 			return err
 		}
-		if name != oldName {
-			if err := renameCollision(ctx, tx, p, id, name); err != nil {
+		// A new category is a new name for the texts too.
+		if from, to := defLabel(old.Category, old.Name), defLabel(cat, name); from != to {
+			if err := renameCollision(ctx, tx, p, id, to, name != old.Name); err != nil {
 				return err
 			}
-			if err := renameMentions(ctx, tx, id, oldName, name); err != nil {
+			if err := renameMentions(ctx, tx, id, from, to); err != nil {
 				return err
 			}
-			if err := takeOverMentions(ctx, tx, p.ID, id, folderID, name); err != nil {
+			if err := takeOverMentions(ctx, tx, p.ID, id, old.FolderID, to); err != nil {
 				return err
 			}
 		}
@@ -907,12 +1087,12 @@ func (s *Server) deleteDefinition(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathInt(r, "id")
 	user := currentUser(r).ID
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		name, _, folderID, err := lockDef(ctx, tx, p.ID, id)
+		d, err := lockDef(ctx, tx, p.ID, id)
 		if err != nil {
 			return err
 		}
 		// A definition of the project needs a lead or an admin, as a shared step.
-		if role := currentUser(r).Role; folderID == nil && role != api.RoleAdmin && role != api.RoleLead {
+		if role := currentUser(r).Role; d.FolderID == nil && role != api.RoleAdmin && role != api.RoleLead {
 			return errStatus(http.StatusForbidden, "Only a lead or an admin can delete a definition of the project.")
 		}
 		uses, err := defUses(ctx, tx, id)
@@ -925,7 +1105,7 @@ func (s *Server) deleteDefinition(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `delete from definitions where id = $1`, id); err != nil {
 			return err
 		}
-		logActivity(ctx, tx, &p.ID, &user, fmt.Sprintf("Deleted the definition %q", name))
+		logActivity(ctx, tx, &p.ID, &user, fmt.Sprintf("Deleted the definition %q", d.Name))
 		return nil
 	})
 	if err != nil {
@@ -958,6 +1138,8 @@ func useNames(key string, uses []api.DefinitionUse) string {
 
 // ---- Rename -------------------------------------------------------------------
 
+// The names here are labels (defLabel): a change of the category is a rename too.
+
 // renameMention writes newName in each mention of oldName in the text, and
 // keeps the path of a mention of a part of its JSON: [[Old.price]] becomes
 // [[New.price]]. others are the keys of the names of the other definitions
@@ -986,18 +1168,18 @@ func renameMention(text, oldName, newName string, others map[string]bool) string
 func renameMentions(ctx context.Context, tx pgx.Tx, defID int64, oldName, newName string) error {
 	// rnFor gives the rename of the texts of one owner.
 	rnFor := func(col string, owner int64) (func(string) string, error) {
-		rows, err := tx.Query(ctx, `select d.name from definition_mentions m join definitions d on d.id = m.definition_id
+		rows, err := tx.Query(ctx, `select d.category, d.name from definition_mentions m join definitions d on d.id = m.definition_id
 			where m.`+col+` = $1 and d.id <> $2`, owner, defID)
 		if err != nil {
 			return nil, err
 		}
-		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return nil, err
-		}
 		others := map[string]bool{}
-		for _, n := range names {
-			others[defKey(n)] = true
+		var category, name string
+		if _, err := pgx.ForEachRow(rows, []any{&category, &name}, func() error {
+			others[defKey(defLabel(category, name))] = true
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 		return func(s string) string { return renameMention(s, oldName, newName, others) }, nil
 	}
@@ -1258,7 +1440,7 @@ func newRunDefs(ctx context.Context, q querier, key string, owners map[string][]
 			continue
 		}
 		rows, err := q.Query(ctx, `
-			select m.`+col+`, d.id, d.name, d.body, d.folder_id, coalesce(f.name, ''), c.number
+			select m.`+col+`, d.id, d.category, d.name, d.body, d.folder_id, coalesce(f.name, ''), c.number
 			from definition_mentions m join definitions d on d.id = m.definition_id
 			left join folders f on f.id = d.folder_id left join test_cases c on c.id = d.case_id
 			where m.`+col+` = any($1) order by d.id`, ids)
@@ -1266,10 +1448,11 @@ func newRunDefs(ctx context.Context, q querier, key string, owners map[string][]
 			return nil, err
 		}
 		var owner, id int64
-		var name, body, folderName string
+		var category, name, body, folderName string
 		var folderID *int64
 		var caseNumber *int
-		if _, err := pgx.ForEachRow(rows, []any{&owner, &id, &name, &body, &folderID, &folderName, &caseNumber}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&owner, &id, &category, &name, &body, &folderID, &folderName, &caseNumber}, func() error {
+			name = defLabel(category, name) // a linked text has the label
 			ok := fmt.Sprintf("%s:%d", col, owner)
 			if rd.byOwner[ok] == nil {
 				rd.byOwner[ok] = map[string]int64{}
@@ -1352,7 +1535,7 @@ func draftScope(ctx context.Context, q querier, projectID, caseID int64, folderI
 			d.ID = next
 		}
 		dl.own[d.ID] = d
-		dl.scope.add(d.ID, d.Name)
+		dl.scope.add(d.ID, d.Category, d.Name)
 	}
 	if err := dl.scope.addFolders(ctx, q, folderID); err != nil {
 		return nil, err
@@ -1367,11 +1550,7 @@ func draftScope(ctx context.Context, q querier, projectID, caseID int64, folderI
 // these links as the ones of the owner (case_version_id, 0).
 func (rd *runDefs) addDraft(ctx context.Context, q querier, dl *draftLinks, c *api.CaseContent) error {
 	ids := map[int64]bool{}
-	dl.scope.linkSteps(c.Steps, ids)
-	dl.scope.linkPreconds(c.Preconditions, ids)
-	if c.DataSetID == nil {
-		dl.scope.linkRows(c.Rows, ids)
-	}
+	dl.scope.linkTexts(c, ids)
 	links := map[string]int64{}
 	stored := []int64{}
 	for id := range ids {
@@ -1380,21 +1559,23 @@ func (rd *runDefs) addDraft(ctx context.Context, q querier, dl *draftLinks, c *a
 			stored = append(stored, id)
 			continue
 		}
-		links[defKey(d.Name)] = id
-		rd.defs[id] = api.RunDefinition{Name: d.Name + " – " + dl.place, Text: d.Text, Level: api.DefinitionCase, From: dl.place}
+		label := defLabel(d.Category, d.Name)
+		links[defKey(label)] = id
+		rd.defs[id] = api.RunDefinition{Name: label + " – " + dl.place, Text: d.Text, Level: api.DefinitionCase, From: dl.place}
 	}
 	if len(stored) > 0 {
 		rows, err := q.Query(ctx, `
-			select d.id, d.name, d.body, d.folder_id, coalesce(f.name, '')
+			select d.id, d.category, d.name, d.body, d.folder_id, coalesce(f.name, '')
 			from definitions d left join folders f on f.id = d.folder_id
 			where d.id = any($1)`, stored)
 		if err != nil {
 			return err
 		}
 		var id int64
-		var name, body, folderName string
+		var category, name, body, folderName string
 		var folderID *int64
-		if _, err := pgx.ForEachRow(rows, []any{&id, &name, &body, &folderID, &folderName}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&id, &category, &name, &body, &folderID, &folderName}, func() error {
+			name = defLabel(category, name)
 			links[defKey(name)] = id
 			d := api.RunDefinition{Name: name, Text: body, Level: api.DefinitionProject}
 			if folderID != nil {
@@ -1435,12 +1616,15 @@ func currentCaseDefsBefore(ctx context.Context, q querier, caseID, vid int64) ([
 
 // diffDefs lists the changes of the definitions of a case, matched by their ID.
 func diffDefs(old, cur []api.Definition, add func(field, o, n string)) {
-	text := func(d api.Definition) string {
-		if d.Text == "" {
-			return d.Name
+	with := func(name, text string) string {
+		if text == "" {
+			return name
 		}
-		return d.Name + ": " + d.Text
+		return name + ": " + text
 	}
+	text := func(d api.Definition) string { return with(defLabel(d.Category, d.Name), d.Text) }
+	// The category has its own line: "Product: Mug" can be a name, or the name "Mug" in the category "Product".
+	plain := func(d api.Definition) string { return with(d.Name, d.Text) }
 	byID := map[int64]api.Definition{}
 	for _, d := range old {
 		byID[d.ID] = d
@@ -1449,7 +1633,8 @@ func diffDefs(old, cur []api.Definition, add func(field, o, n string)) {
 	for _, d := range cur {
 		if o, ok := byID[d.ID]; ok && d.ID != 0 {
 			kept[d.ID] = true
-			add(fmt.Sprintf("Definition “%s”", o.Name), text(o), text(d))
+			add(fmt.Sprintf("Definition “%s”", o.Name), plain(o), plain(d))
+			add(fmt.Sprintf("Category of the definition “%s”", o.Name), o.Category, d.Category)
 			continue
 		}
 		add("New definition", "", text(d))
@@ -1484,13 +1669,17 @@ func defsForModel(ctx context.Context, q querier, projectID int64, folderID *int
 	type line struct{ name, text string }
 	list := []line{}
 	seen := map[string]bool{}
+	add := func(category, name, text string) {
+		label := defLabel(category, name)
+		if !seen[defKey(label)] {
+			list, seen[defKey(label)] = append(list, line{label, text}), true
+		}
+	}
 	for _, d := range own {
-		list, seen[defKey(d.Name)] = append(list, line{d.Name, d.Text}), true
+		add(d.Category, d.Name, d.Text)
 	}
 	for _, d := range others {
-		if !seen[defKey(d.Name)] {
-			list, seen[defKey(d.Name)] = append(list, line{d.Name, d.Text}), true
-		}
+		add(d.Category, d.Name, d.Text)
 	}
 	if len(list) == 0 {
 		return "", nil
@@ -1575,12 +1764,17 @@ func runDefsIn(defs []api.RunDefinition, text string) []api.RunDefinition {
 	return out
 }
 
-// renameCollision refuses a new name when a current text that mentions the
+// renameCollision refuses a new label when a current text that mentions the
 // definition would find another definition with that name first: an own
 // definition of the case, or one of a nearer folder. The next save of that
 // text would link it to the other definition. It runs after the update of the
-// name, in the same transaction.
-func renameCollision(ctx context.Context, tx pgx.Tx, p api.Project, defID int64, newName string) error {
+// name, in the same transaction. renamed: the name changed, so the message is
+// about the name; else it is about the category.
+func renameCollision(ctx context.Context, tx pgx.Tx, p api.Project, defID int64, newName string, renamed bool) error {
+	field, what := "name", "name"
+	if !renamed {
+		field, what = "category", "category"
+	}
 	rows, err := tx.Query(ctx, `
 		select c.id, c.number from definition_mentions m join test_cases c on c.current_version_id = m.case_version_id
 		where m.definition_id = $1 order by c.number`, defID)
@@ -1605,7 +1799,7 @@ func renameCollision(ctx context.Context, tx pgx.Tx, p api.Project, defID int64,
 			return err
 		}
 		if d, ok := scope.find(newName); ok && d.id != defID {
-			return errField("name", fmt.Sprintf("%s has a nearer definition named “%s”. Its mentions would find that one. Choose another name.", caseKey(p.Key, c.Number), newName))
+			return errField(field, fmt.Sprintf("%s has a nearer definition named “%s”. Its mentions would find that one. Choose another %s.", caseKey(p.Key, c.Number), newName, what))
 		}
 	}
 	rows, err = tx.Query(ctx, `
@@ -1628,14 +1822,14 @@ func renameCollision(ctx context.Context, tx pgx.Tx, p api.Project, defID int64,
 			return err
 		}
 		if d, ok := scope.find(newName); ok && d.id != defID {
-			return errField("name", fmt.Sprintf("The folder %s has a nearer definition named “%s”. Its mentions would find that one. Choose another name.", f.Name, newName))
+			return errField(field, fmt.Sprintf("The folder %s has a nearer definition named “%s”. Its mentions would find that one. Choose another %s.", f.Name, newName, what))
 		}
 	}
 	return nil
 }
 
 // takeOverMentions makes a definition of a folder take the place of a farther
-// one with its name at once: the mentions of that name in the current texts
+// one with its label (name) at once: the mentions of that label in the current texts
 // of the folder and the folders inside it (the current versions of their
 // cases, and the folders) link to it now, not at their next save. A deeper
 // definition takes the place of a higher one (owner rule). The texts do not
@@ -1650,7 +1844,7 @@ func takeOverMentions(ctx context.Context, tx pgx.Tx, projectID, defID int64, fo
 		with recursive tree as (
 			select id from folders where id = $1
 			union all select f.id from folders f join tree on f.parent_id = tree.id)
-		select m.id, d.name, c.id, m.folder_id from definition_mentions m join definitions d on d.id = m.definition_id
+		select m.id, d.category, d.name, c.id, m.folder_id from definition_mentions m join definitions d on d.id = m.definition_id
 		left join test_cases c on c.current_version_id = m.case_version_id
 		where m.definition_id <> $2
 		  and (c.folder_id in (select id from tree) or m.folder_id in (select id from tree))
@@ -1660,6 +1854,7 @@ func takeOverMentions(ctx context.Context, tx pgx.Tx, projectID, defID int64, fo
 	}
 	type link struct {
 		ID       int64
+		Category string
 		Name     string
 		CaseID   *int64
 		FolderID *int64
@@ -1669,7 +1864,7 @@ func takeOverMentions(ctx context.Context, tx pgx.Tx, projectID, defID int64, fo
 		return err
 	}
 	for _, l := range links {
-		if defKey(l.Name) != key {
+		if defKey(defLabel(l.Category, l.Name)) != key {
 			continue
 		}
 		// The owner finds this definition first now: an own definition of a case can still be nearer.

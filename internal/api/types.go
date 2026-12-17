@@ -920,7 +920,9 @@ type SharedUsage struct {
 type Definition struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
-	Text string `json:"text"`
+	// Category: see DefinitionEntry. Empty: none.
+	Category string `json:"category"`
+	Text     string `json:"text"`
 }
 
 type DefinitionLevel string
@@ -934,10 +936,14 @@ const (
 // DefinitionEntry is a definition of the project, of a folder of cases or of
 // a case: an object that a text can mention with [[name]].
 type DefinitionEntry struct {
-	ID    int64           `json:"id"`
-	Name  string          `json:"name"`
-	Text  string          `json:"text"`
-	Level DefinitionLevel `json:"level"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	// Category is a word of the team for the kind of object, for example
+	// "Product". Empty: none. A text mentions a definition with a category as
+	// [[Category: name]]; a save writes it in front of the name when it is not there.
+	Category string          `json:"category"`
+	Text     string          `json:"text"`
+	Level    DefinitionLevel `json:"level"`
 	// FolderID and FolderName: the folder of a folder definition.
 	FolderID   *int64 `json:"folder_id"`
 	FolderName string `json:"folder_name"`
@@ -952,9 +958,12 @@ type DefinitionEntry struct {
 // folder. FolderID is for a new definition only: no value makes a definition
 // of the project. A definition of a case is part of the content of the case.
 type DefinitionInput struct {
-	Name     string `json:"name"`
-	Text     string `json:"text"`
-	FolderID *int64 `json:"folder_id,omitempty"`
+	Name string `json:"name"`
+	// Category: no value keeps the category of a definition that exists; ""
+	// removes it.
+	Category *string `json:"category,omitempty"`
+	Text     string  `json:"text"`
+	FolderID *int64  `json:"folder_id,omitempty"`
 }
 
 // DefinitionDetail is one definition with the places that mention it and its changes.
@@ -978,7 +987,7 @@ type DefinitionUse struct {
 type DefinitionChange struct {
 	At time.Time `json:"at"`
 	By *UserRef  `json:"by"`
-	// Summary: "Created", "Renamed from “Old”", "Changed the text", or both.
+	// Summary: "Created", or each change: "Renamed from “Old”", "Category “Product”", "Changed the text".
 	Summary string `json:"summary"`
 }
 
@@ -1155,9 +1164,10 @@ type RunItem struct {
 	Results     []RunResult     `json:"results"`
 }
 
-// RunDefinition is a definition as a run shows it. Name is the name with the
-// place of a folder or case definition ("Simple product – CHK-TC12"), so that
-// two definitions with one name stay apart in a run.
+// RunDefinition is a definition as a run shows it. Name is the name with its
+// category ("Product: Simple product"), and with the place of a folder or case
+// definition ("Simple product – CHK-TC12"), so that two definitions with one
+// name stay apart in a run.
 type RunDefinition struct {
 	Name  string          `json:"name"`
 	Text  string          `json:"text"`

@@ -1033,6 +1033,10 @@ export interface SharedUsage {
 export interface Definition {
   id: number /* int64 */;
   name: string;
+  /**
+   * Category: see DefinitionEntry. Empty: none.
+   */
+  category: string;
   text: string;
 }
 export type DefinitionLevel = string;
@@ -1046,6 +1050,12 @@ export const DefinitionCase: DefinitionLevel = "case";
 export interface DefinitionEntry {
   id: number /* int64 */;
   name: string;
+  /**
+   * Category is a word of the team for the kind of object, for example
+   * "Product". Empty: none. A text mentions a definition with a category as
+   * [[Category: name]]; a save writes it in front of the name when it is not there.
+   */
+  category: string;
   text: string;
   level: DefinitionLevel;
   /**
@@ -1070,6 +1080,11 @@ export interface DefinitionEntry {
  */
 export interface DefinitionInput {
   name: string;
+  /**
+   * Category: no value keeps the category of a definition that exists; ""
+   * removes it.
+   */
+  category: string | null;
   text: string;
   folder_id: number /* int64 */ | null;
 }
@@ -1100,7 +1115,7 @@ export interface DefinitionChange {
   at: string;
   by: UserRef | null;
   /**
-   * Summary: "Created", "Renamed from “Old”", "Changed the text", or both.
+   * Summary: "Created", or each change: "Renamed from “Old”", "Category “Product”", "Changed the text".
    */
   summary: string;
 }
@@ -1314,9 +1329,10 @@ export interface RunItem {
   results: RunResult[];
 }
 /**
- * RunDefinition is a definition as a run shows it. Name is the name with the
- * place of a folder or case definition ("Simple product – CHK-TC12"), so that
- * two definitions with one name stay apart in a run.
+ * RunDefinition is a definition as a run shows it. Name is the name with its
+ * category ("Product: Simple product"), and with the place of a folder or case
+ * definition ("Simple product – CHK-TC12"), so that two definitions with one
+ * name stay apart in a run.
  */
 export interface RunDefinition {
   name: string;

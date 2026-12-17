@@ -598,3 +598,199 @@ func TestASharedStepDefaultMentionsADefinition(t *testing.T) {
 		t.Errorf("the default after the rename: %q", sh.Params[0].Default)
 	}
 }
+
+// putDef changes a definition. category nil: the request has none.
+func (a *app) putDef(t *testing.T, status int, d api.DefinitionDetail, name string, category *string) (out api.DefinitionDetail, e api.Error) {
+	t.Helper()
+	in := api.DefinitionInput{Name: name, Text: d.Text, Category: category}
+	path := fmt.Sprintf("/api/projects/CHK/definitions/%d", d.ID)
+	if status == 200 {
+		a.must(status, "PUT", path, in, &out)
+	} else {
+		a.must(status, "PUT", path, in, &e)
+	}
+	return out, e
+}
+
+// A category is optional. It shows before the name in each text that mentions
+// the definition, and each text follows a change of it, with no new version.
+func TestCategoryOfADefinition(t *testing.T) {
+	a, folder := defProject(t)
+	d := a.newDef(t, "Blue mug", `{"price": 10}`, nil)
+	if d.Category != "" {
+		t.Fatalf("a new definition has no category: %q", d.Category)
+	}
+	var coupon api.DefinitionDetail
+	a.must(201, "POST", "/api/projects/CHK/definitions", api.DefinitionInput{Name: "save10", Category: ptr("  Coupon   code ")}, &coupon)
+	if coupon.Category != "Coupon code" {
+		t.Fatalf("the category is trimmed: %q", coupon.Category)
+	}
+	for _, bad := range []string{"A: B", "A [b]", strings.Repeat("x", 41)} {
+		if _, e := a.putDef(t, 422, d, d.Name, &bad); e.Field != "category" {
+			t.Errorf("category %q: %+v", bad, e)
+		}
+	}
+
+	// The name alone finds a definition with a category, and the save writes the category.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: &folder.ID, CaseContent: api.CaseContent{Title: "Shop",
+		Preconditions: []api.Precondition{{Text: "[[save10]] is active.", Steps: []api.Step{}}},
+		Steps:         []api.Step{{Kind: api.StepInline, Action: "Add the [[Blue mug]].", Expected: "It costs [[Blue mug.price]]."}},
+		Params:        []api.Param{{Key: "code", Type: api.ParamText}},
+		Rows:          []api.DataRow{{Values: map[string]string{"code": "[[save10]]"}}}}}, nil)
+	a.must(201, "POST", "/api/projects/CHK/shared-steps", api.SharedCreate{SharedContent: api.SharedContent{Title: "Open",
+		Steps: []api.SharedLine{{Action: "Open the [[Blue mug]]."}}}}, nil)
+	check := func(when, mug, code string) {
+		t.Helper()
+		c := a.getCase(t, 1)
+		var sh api.SharedStep
+		a.must(200, "GET", "/api/projects/CHK/shared-steps/1", nil, &sh)
+		for got, want := range map[string]string{
+			c.Preconditions[0].Text:  "[[" + code + "]] is active.",
+			c.Steps[0].Action:        "Add the [[" + mug + "]].",
+			c.Steps[0].Expected:      "It costs [[" + mug + ".price]].",
+			c.Rows[0].Values["code"]: "[[" + code + "]]",
+			sh.Steps[0].Action:       "Open the [[" + mug + "]].",
+			fmt.Sprint(c.Version):    "1",
+		} {
+			if got != want {
+				t.Errorf("%s: %q, want %q", when, got, want)
+			}
+		}
+	}
+	check("no category", "Blue mug", "Coupon code: save10")
+
+	d, _ = a.putDef(t, 200, d, "Blue mug", ptr("Product"))
+	check("a new category", "Product: Blue mug", "Coupon code: save10")
+	if len(d.UsedIn) != 2 || d.History[0].Summary != "Added the category “Product”" {
+		t.Errorf("after the category: %+v %+v", d.UsedIn, d.History)
+	}
+	// A request with no category keeps it, as an older client sends it.
+	d, _ = a.putDef(t, 200, d, "Red mug", nil)
+	if d.Category != "Product" {
+		t.Errorf("no category must keep it: %q", d.Category)
+	}
+	check("a new name", "Product: Red mug", "Coupon code: save10")
+	d, _ = a.putDef(t, 200, d, "Red mug", ptr("Item"))
+	check("another category", "Item: Red mug", "Coupon code: save10")
+
+	// A run and a save both work on the texts with the category. An old form still finds its definition.
+	run := a.runOf(t, 1)
+	it := run.Items[0]
+	if it.Steps[0].Action != "Add the [[Item: Red mug]]." || len(it.Definitions) != 2 || it.Definitions[1].Name != "Item: Red mug" {
+		t.Errorf("the run: %+v %+v", it.Steps, it.Definitions)
+	}
+	x := a.getCase(t, 1).CaseContent
+	x.Title = "Shop page"
+	x.Steps[0].Action = "Add the [[Product: Blue mug]]."
+	var c api.Case
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 1, CaseContent: x}, &c)
+	if c.Steps[0].Action != "Add the [[Item: Red mug]]." {
+		t.Errorf("an old form must find its definition: %q", c.Steps[0].Action)
+	}
+
+	d, _ = a.putDef(t, 200, d, "Red mug", ptr(""))
+	if c = a.getCase(t, 1); c.Steps[0].Action != "Add the [[Red mug]]." || d.History[0].Summary != "Removed the category “Item”" {
+		t.Errorf("with the category removed: %q %+v", c.Steps[0].Action, d.History[0])
+	}
+}
+
+// One word is one category, in any letter case; its own definition can change the letters.
+// A label is used one time in a place: "A: B" is also "B" in the category "A".
+func TestCategoryNames(t *testing.T) {
+	a, folder := defProject(t)
+	mug, cup := a.newDef(t, "Mug", "", nil), a.newDef(t, "Cup", "", nil)
+	mug, _ = a.putDef(t, 200, mug, "Mug", ptr("product"))
+	mug, _ = a.putDef(t, 200, mug, "Mug", ptr("Product"))
+	cup, _ = a.putDef(t, 200, cup, "Cup", ptr("PRODUCT"))
+	if mug.Category != "Product" || cup.Category != "Product" {
+		t.Errorf("the letters of the category: %q %q", mug.Category, cup.Category)
+	}
+	if _, e := a.putDef(t, 422, cup, "Product: Mug", ptr("")); e.Field != "name" {
+		t.Errorf("a name that is the label of another one: %+v", e)
+	}
+	a.must(422, "POST", "/api/projects/CHK/definitions", api.DefinitionInput{Name: "mug", Category: ptr("Coupon")}, nil)
+
+	// A folder definition takes the place of the one of the project with the same category and name. With another
+	// category it is another object, and the linked mentions stay where they are.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{FolderID: &folder.ID, CaseContent: api.CaseContent{Title: "Shop",
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Find [[Mug]] and [[Cup]]."}}}}, nil)
+	var gift, near api.DefinitionDetail
+	a.must(201, "POST", "/api/projects/CHK/definitions", api.DefinitionInput{Name: "Mug", Category: ptr("Gift"), Text: "A gift", FolderID: &folder.ID}, &gift)
+	a.must(201, "POST", "/api/projects/CHK/definitions", api.DefinitionInput{Name: "Cup", Category: ptr("Product"), Text: "Near", FolderID: &folder.ID}, &near)
+	it := a.runOf(t, 1).Items[0]
+	if want := fmt.Sprintf("Find [[Product: Mug]] and [[Product: Cup – CHK-F%d]].", folder.ID); it.Steps[0].Action != want {
+		t.Errorf("the run: %q, want %q", it.Steps[0].Action, want)
+	}
+	// A category that would move the mentions of the project definition to the one of the folder is refused at its field.
+	if _, e := a.putDef(t, 422, mug, "Mug", ptr("Gift")); e.Field != "category" || !strings.Contains(e.Error, "CHK-TC1 has a nearer definition") {
+		t.Errorf("a category that a mention would lose: %+v", e)
+	}
+}
+
+// The category of a case definition is part of the case: a save stores it in
+// the version, and the history and a restore have it.
+func TestCategoryOfACaseDefinition(t *testing.T) {
+	a, _ := defProject(t)
+	var c api.Case
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Shop",
+		Definitions: []api.Definition{{Name: "Guest", Text: "Not signed in"}},
+		Steps:       []api.Step{{Kind: api.StepInline, Action: "Sign in as [[Guest]]."}}}}, &c)
+	x := c.CaseContent
+	x.Definitions[0].Category = "User"
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 1, CaseContent: x}, &c)
+	if c.Version != 2 || c.Definitions[0].Category != "User" || c.Steps[0].Action != "Sign in as [[User: Guest]]." {
+		t.Fatalf("a category in the case: %+v %q", c.Definitions, c.Steps[0].Action)
+	}
+	if n := a.runOf(t, 1).Items[0].Definitions[0].Name; n != "User: Guest – CHK-TC1" {
+		t.Errorf("the run name: %q", n)
+	}
+	x = c.CaseContent
+	x.Definitions = append(x.Definitions, api.Definition{Name: "User: Guest"})
+	a.must(422, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 2, CaseContent: x}, nil)
+	a.must(200, "POST", "/api/projects/CHK/cases/1/restore", api.RestoreRequest{Version: 1}, &c)
+	if c.Definitions[0].Category != "" || c.Steps[0].Action != "Sign in as [[Guest]]." {
+		t.Errorf("restore: %+v %q", c.Definitions, c.Steps[0].Action)
+	}
+}
+
+// "Product: Mug" as a name and "Mug" in the category "Product" have one label.
+// A change from the one to the other is still a change of the case.
+func TestACategoryFromTheNameOfACaseDefinition(t *testing.T) {
+	a, _ := defProject(t)
+	var c api.Case
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Shop",
+		Definitions: []api.Definition{{Name: "Product: Mug", Text: "Blue"}},
+		Steps:       []api.Step{{Kind: api.StepInline, Action: "Find [[Product: Mug]]."}}}}, &c)
+	x := c.CaseContent
+	x.Definitions[0].Name, x.Definitions[0].Category = "Mug", "Product"
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 1, CaseContent: x}, &c)
+	if c.Version != 2 || c.Definitions[0].Name != "Mug" || c.Definitions[0].Category != "Product" || c.Steps[0].Action != "Find [[Product: Mug]]." {
+		t.Errorf("version %d: %+v %q", c.Version, c.Definitions, c.Steps[0].Action)
+	}
+}
+
+// An own definition of a case takes the place of the one of the project. When
+// it gets a category and the steps come back as they were (an API client), the
+// mentions stay on it. A text that changed names the one of the project.
+func TestACategoryKeepsTheMentionsOfTheCase(t *testing.T) {
+	a, _ := defProject(t)
+	a.newDef(t, "Mug", "Of the project", nil)
+	var c api.Case
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Shop",
+		Definitions:   []api.Definition{{Name: "Mug", Text: "Of the case"}},
+		Preconditions: []api.Precondition{{Text: "[[Mug]] is in the shop.", Steps: []api.Step{}}},
+		Steps: []api.Step{{Kind: api.StepInline, Action: "Find [[Mug]]."},
+			{Kind: api.StepInline, Action: "Open the shop."}}}}, &c)
+	x := c.CaseContent
+	x.Definitions[0].Category = "Product"
+	x.Steps[1].Action = "Then find [[Mug]]."
+	var it api.RunItem
+	a.must(200, "POST", "/api/projects/CHK/cases/preview", api.CasePreviewInput{Number: ptr(1), CaseContent: x}, &it)
+	if it.Steps[0].Action != "Find [[Product: Mug – CHK-TC1]]." || it.Steps[1].Action != "Then find [[Mug]]." {
+		t.Errorf("the preview: %+v", it.Steps)
+	}
+	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 1, CaseContent: x}, &c)
+	if c.Preconditions[0].Text != "[[Product: Mug]] is in the shop." || c.Steps[0].Action != "Find [[Product: Mug]]." || c.Steps[1].Action != "Then find [[Mug]]." {
+		t.Errorf("after the save: %+v %+v", c.Preconditions, c.Steps)
+	}
+}

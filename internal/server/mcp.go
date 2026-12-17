@@ -510,6 +510,7 @@ func unscrubCase(in *api.CaseContent, old api.CaseContent, secrets []string) {
 		for _, o := range old.Definitions {
 			if o.ID == in.Definitions[i].ID && o.ID != 0 {
 				in.Definitions[i].Name = unscrub(in.Definitions[i].Name, o.Name, secrets)
+				in.Definitions[i].Category = unscrub(in.Definitions[i].Category, o.Category, secrets)
 				in.Definitions[i].Text = unscrub(in.Definitions[i].Text, o.Text, secrets)
 			}
 		}

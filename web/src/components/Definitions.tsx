@@ -3,6 +3,8 @@ import { type FormEvent, type ReactNode, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError, errorText } from '@/api/client'
+import { useDefinitions } from '@/api/hooks'
+import { CategorySelect } from '@/components/CategorySelect'
 import { CopyId } from '@/components/CopyId'
 import type { DefinitionEntry } from '@/api/types'
 import { Field } from '@/components/Field'
@@ -11,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { defKey, definitionJson, folderId, jsonPart, looksLikeJson } from '@/lib/helpers'
+import { categoriesOf, defKey, defLabel, definitionJson, folderId, jsonPart, looksLikeJson, oneSpace } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 /** The limits of the server: a name of 120 characters, a text of 10,000. */
@@ -19,7 +21,7 @@ const maxName = 120
 const maxText = 10000
 
 /** A definition as the lists show it. */
-export type DefRow = { name: string; text: string }
+export type DefRow = { name: string; category: string; text: string }
 
 /** The problem with a name before it goes to the server, or "". */
 function nameProblem(name: string) {
@@ -30,24 +32,30 @@ function nameProblem(name: string) {
 }
 
 /**
- * Make or change a definition: its name and its text. "Delete definition" is at the bottom left when onDelete is set.
- * taken gives the problem of a name that the place has already. An error of the server shows at its field.
+ * Make or change a definition: its name, its category (optional, any word) and its text. The category field offers the
+ * categories of the project and its folders, and ownCategories (the ones of the case that is open). "Delete definition"
+ * is at the bottom left when onDelete is set. taken gives the problem of a name that the place has already. An error of the server shows at its field.
  */
 export function DefinitionDialog(props: {
+  projectKey: string
+  ownCategories?: string[]
   title: string
   /** One line below the title: where the definition belongs. */
   where: string
   action: string
-  initial?: { name: string; text: string }
-  taken?: (name: string) => string
-  onSubmit: (v: { name: string; text: string }) => Promise<unknown> | void
+  initial?: DefRow
+  taken?: (d: { name: string; category: string }) => string
+  onSubmit: (v: DefRow) => Promise<unknown> | void
   /** false: the person said no to the question of the delete. The dialog stays open. */
   onDelete?: () => Promise<unknown> | void | false
   onClose: () => void
 }) {
   const ids = useId()
   const [name, setName] = useState(props.initial?.name ?? '')
+  const [category, setCategory] = useState(props.initial?.category ?? '')
   const [text, setText] = useState(props.initial?.text ?? '')
+  const all = useDefinitions(props.projectKey, { all: true })
+  const categories = categoriesOf([...(all.data ?? []), ...(props.ownCategories ?? []).map((c) => ({ category: c }))])
   const [textFocus, setTextFocus] = useState(false)
   // JSON shows as a tree. A text that starts as JSON but does not parse shows as plain text: say so when the field is left.
   const isJson = definitionJson(text) !== undefined
@@ -63,6 +71,7 @@ export function DefinitionDialog(props: {
   )
   const [errors, setErrors] = useState<{
     name?: string
+    category?: string
     text?: string
     form?: string
   }>({})
@@ -78,23 +87,26 @@ export function DefinitionDialog(props: {
       props.onClose()
     } catch (err) {
       const field = err instanceof ApiError ? err.field : undefined
-      setErrors(field === 'name' || field === 'text' ? { [field]: errorText(err) } : { form: errorText(err) })
+      setErrors(field === 'name' || field === 'category' || field === 'text' ? { [field]: errorText(err) } : { form: errorText(err) })
       setBusy(null)
     }
   }
+
+  const values = (): DefRow => ({ name: oneSpace(name), category, text: text.replace(/\s+$/, '') })
 
   function submit(e: FormEvent) {
     e.preventDefault()
     // The dialog can be inside another form in the React tree (the case editor): its submit must not reach it.
     e.stopPropagation()
-    const problem = nameProblem(name) || props.taken?.(name.trim().split(/\s+/).join(' ')) || ''
+    const v = values()
+    const problem = nameProblem(name) || props.taken?.(v) || ''
     const tooLong = [...text].length > maxText ? `Use ${maxText.toLocaleString('en-US')} characters or less.` : ''
     if (problem || tooLong) {
       setErrors({ name: problem || undefined, text: tooLong || undefined })
       document.getElementById(problem ? `${ids}-name` : `${ids}-text`)?.focus()
       return
     }
-    void run('save', () => props.onSubmit({ name: name.trim().split(/\s+/).join(' '), text: text.replace(/\s+$/, '') }))
+    void run('save', () => props.onSubmit(v))
   }
 
   return (
@@ -105,7 +117,7 @@ export function DefinitionDialog(props: {
             <DialogTitle>{props.title}</DialogTitle>
             <DialogDescription>{props.where}</DialogDescription>
           </DialogHeader>
-          <Field id={`${ids}-name`} label="Name" error={errors.name} hint={<>A step mentions it as [[{name.trim() || 'name'}]].</>}>
+          <Field id={`${ids}-name`} label="Name" error={errors.name} hint={<>A step mentions it as [[{defLabel({ name: oneSpace(name) || 'name', category })}]].</>}>
             <Input
               id={`${ids}-name`}
               value={name}
@@ -115,7 +127,21 @@ export function DefinitionDialog(props: {
               onChange={(e) => {
                 setName(e.target.value)
                 // The error goes as soon as the name is good.
-                if (errors.name && !nameProblem(e.target.value) && !props.taken?.(e.target.value.trim())) setErrors((x) => ({ ...x, name: undefined }))
+                if (errors.name && !nameProblem(e.target.value) && !props.taken?.({ name: e.target.value, category })) setErrors((x) => ({ ...x, name: undefined }))
+              }}
+            />
+          </Field>
+          <Field id={`${ids}-category`} label="Category (optional)" error={errors.category} hint="What the object is, for example a product or a user.">
+            <CategorySelect
+              id={`${ids}-category`}
+              value={category}
+              categories={categories}
+              loading={all.isPending}
+              failed={all.isError}
+              invalid={!!errors.category}
+              onChange={(c) => {
+                setCategory(c)
+                setErrors((x) => ({ ...x, category: undefined }))
               }}
             />
           </Field>
@@ -194,7 +220,7 @@ export function DefinitionViewDialog(props: { projectKey: string; def: Definitio
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="wrap-anywhere">{d.name}</DialogTitle>
+          <DialogTitle className="wrap-anywhere">{defLabel(d)}</DialogTitle>
           <DialogDescription>{where}</DialogDescription>
         </DialogHeader>
         {/* A long text scrolls inside the dialog: the buttons stay on the screen. */}
@@ -252,11 +278,11 @@ export function DefinitionPart({ text, name, keys, className }: { text: string; 
 
 /** The small tag that says where a definition comes from. */
 export function FromTag({ children }: { children: ReactNode }) {
-  return <span className="shrink-0 rounded bg-muted px-1.5 py-px text-[11px] leading-4 whitespace-nowrap text-muted-foreground">{children}</span>
+  return <span className="max-w-full shrink-0 truncate rounded bg-muted px-1.5 py-px text-[11px] leading-4 whitespace-nowrap text-muted-foreground">{children}</span>
 }
 
 /**
- * The definitions of one place, one line each: the name only. A click opens the definition with its text (to change it,
+ * The definitions of one place, one line each: the name only, as a step shows it ("Category: name"). A click opens the definition with its text (to change it,
  * or to read it). A long name wraps.
  */
 export function DefinitionLines(props: { items: DefRow[]; label: string; onOpen: (index: number) => void; openLabel: (name: string) => string }) {
@@ -266,12 +292,12 @@ export function DefinitionLines(props: { items: DefRow[]; label: string; onOpen:
         <li key={`${defKey(d.name)}-${i}`} className="flex min-w-0">
           <button
             type="button"
-            aria-label={props.openLabel(d.name)}
+            aria-label={props.openLabel(defLabel(d))}
             onClick={() => props.onOpen(i)}
             className="-ml-[9px] flex w-[calc(100%+9px)] min-w-0 items-start gap-2 rounded-lg border border-transparent px-2 py-1 text-left hover:bg-accent/60 focus-visible:border-ring focus-visible:bg-accent/60 focus-visible:outline-none"
           >
             <BookText className="mt-[3.5px] size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="min-w-0 text-sm leading-normal wrap-anywhere">{d.name}</span>
+            <span className="min-w-0 text-sm leading-normal wrap-anywhere">{defLabel(d)}</span>
           </button>
         </li>
       ))}
