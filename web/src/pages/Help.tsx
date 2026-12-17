@@ -246,6 +246,10 @@ const sections: { title: string; topics: Topic[] }[] = [
                 Change them in the folder.
               </li>
               <li>
+                On a folder, "Add a precondition" and "Add a shared step" are on the right of the title Preconditions when the title shows: the folder has preconditions of its
+                own, or the folders above it have some. With none, they are in the folder heading (next to "Add a description" when the folder has no description).
+              </li>
+              <li>
                 On a folder, each line saves on its own, as the name does. A delete offers Undo. A change makes no version of a case: the History tab of each case shows it as
                 "Folder · not a version". When another member changed the list first, testgem refuses your change and asks you to reload.
               </li>

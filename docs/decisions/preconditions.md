@@ -73,3 +73,9 @@ Decisions about preconditions of cases and folders, and their marks in a run. Mo
 - The bullet dot is replaced by a muted `CircleCheck` (14 px), the size and place of the `BookText` icon of a definition: a precondition is a state that a run marks met or not met. A shared step has the same icon, then its blue `Repeat2` icon (the reviewer asked for the check icon on it too, 2026-12-16); its open lines are indented, their numbers under its title. This replaces the "bullet and the icon" of the shared step line of 2026-12-10. The popup of the setup steps shows the same icon before the text.
 - The lines of a viewer and of the folders get the same full-width row and hover as the lines that a person edits, so every line starts at one left edge. The open field keeps the icon and the text at their place.
 - The run page and Preview run do not change: they never had the dot (each precondition is a box with "Met" and "Not met").
+
+## The add links of a folder with inherited preconditions (2026-12-18, owner asked)
+
+- A folder with no own precondition that shows the ones of the folders above it ("N from the folder …" under the title Preconditions) has "Add a precondition" and "Add a shared step" on the right of that title, as the case editor does, not in the folder heading. With no precondition at all (none own, none above), they stay in the folder heading.
+- One helper, `preconditionsAbove` (`helpers.ts`), gives the lines of the folders above to both places (`Cases.tsx` for the heading, `FolderPreconditions.tsx` for the title), so they cannot disagree.
+- "Add a tag" in the heading and `FolderTags inHeading` keep their old rule (no own precondition), so the tags do not move.

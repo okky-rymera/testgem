@@ -3,11 +3,11 @@ import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import { useSaveFolderPreconditions } from '@/api/hooks'
-import type { DefinitionEntry, Folder, FolderPrecondition, Precondition } from '@/api/types'
+import type { DefinitionEntry, Folder, Precondition } from '@/api/types'
 import { MentionProvider } from '@/components/Mentions'
 import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
 import { SectionHead } from '@/components/SectionHead'
-import { sharedPrecondOf, showError } from '@/lib/helpers'
+import { preconditionsAbove, sharedPrecondOf, showError } from '@/lib/helpers'
 import { folderMentionOptions } from '@/lib/mentions'
 import { moveItem } from '@/lib/reorder'
 import { cn } from '@/lib/utils'
@@ -19,13 +19,14 @@ import { cn } from '@/lib/utils'
  * does a new order. A delete offers Undo. The preconditions of the folders
  * above show in one closed line above the own ones, the top folder first.
  *
- * With no own precondition, "Add a precondition" and "Add a shared step" are
- * in the folder heading (next to "Add a description" when that is empty too).
- * "Add a precondition" sets adding, and opens a new line through listRef;
- * "Add a shared step" opens the picker through listRef. With some, the links
- * are on the right of the title Preconditions. After a keyboard end, the focus
- * goes to the link of the title, or with no own line to the one of the folder
- * heading (focusHeadingAdd).
+ * "Add a precondition" and "Add a shared step" are on the right of the title
+ * Preconditions whenever the title shows: the folder has own lines, or the
+ * folders above it have some (as in the case editor). With neither, the links
+ * are in the folder heading (next to "Add a description" when that is empty
+ * too): "Add a precondition" sets adding, and opens a new line through
+ * listRef; "Add a shared step" opens the picker through listRef. After a
+ * keyboard end, the focus goes to the link of the title, or with no title to
+ * the one of the folder heading (focusHeadingAdd).
  */
 export function FolderPreconditions(props: {
   projectKey: string
@@ -55,9 +56,7 @@ export function FolderPreconditions(props: {
   const addSharedRef = useRef<HTMLButtonElement>(null)
   useImperativeHandle(props.listRef, () => ({ addNew: () => listApi.current?.addNew(), addShared: () => listApi.current?.addShared() }))
 
-  const above: FolderPrecondition[] = []
-  for (let f = props.folders.find((x) => x.id === folder.parent_id); f && above.length < 500; f = props.folders.find((x) => x.id === f?.parent_id))
-    above.unshift(...f.preconditions.map((p) => ({ ...p, folder_id: f!.id, folder_name: f!.name })))
+  const above = preconditionsAbove(props.folders, folder)
 
   const own = folder.preconditions
   const section = own.length > 0 || props.adding || addingShared > 0
@@ -99,7 +98,7 @@ export function FolderPreconditions(props: {
           title="Preconditions"
           actions={
             canEdit &&
-            own.length > 0 && (
+            (own.length > 0 || above.length > 0) && (
               <>
                 <AddLink ref={addRef} onClick={() => listApi.current?.addNew()}>
                   Add a precondition
@@ -139,7 +138,7 @@ export function FolderPreconditions(props: {
           ref={listApi}
           onNewClosed={props.onAddingEnd}
           focusAdd={(kind) => {
-            // The links of the title show with the own lines; else the ones of the folder heading.
+            // The links of the title show with the title; else the ones of the folder heading.
             const el = (kind === 'new' ? addRef : addSharedRef).current
             if (el?.isConnected) el.focus()
             else props.focusHeadingAdd(kind)

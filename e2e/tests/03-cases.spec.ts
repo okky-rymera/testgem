@@ -1222,6 +1222,8 @@ test('a folder has preconditions for each case in it, and in the folders inside 
 
   // The folder inside it and its case show the line closed, with the name of the folder.
   await page.goto(`/p/FPRE/cases?folder=${inner.id}`)
+  // The folder inside it has no own precondition, but shows the title for the line of Checkout: the add links are on the right of the title, not in the heading.
+  await expectAddLinksByTitle(page, page.getByRole('button', { name: '1 from the folder Checkout' }))
   await page.getByRole('button', { name: '1 from the folder Checkout' }).click()
   await expect(page.getByRole('list', { name: 'Preconditions from the folders' })).toContainText('The shop has one product in stock.')
   await page.goto('/p/FPRE/cases/1')
@@ -1267,7 +1269,39 @@ test('a folder has preconditions for each case in it, and in the folders inside 
   await expect(own).toContainText('The shop has one product in stock.')
   await page.reload()
   await expect(own).toContainText('The shop has one product in stock.')
+
+  // In the folder inside it, the link of the title opens a new line below the line of Checkout. Esc puts the focus back on that link.
+  await page.goto(`/p/FPRE/cases?folder=${inner.id}`)
+  const inherited = page.getByRole('button', { name: '1 from the folder Checkout' })
+  await expectAddLinksByTitle(page, inherited)
+  await addPre.click()
+  const field = page.getByLabel('New precondition')
+  expect((await field.boundingBox())!.y).toBeGreaterThan((await inherited.boundingBox())!.y)
+  await field.press('Escape')
+  await expect(addPre).toBeFocused()
+  await addPre.click()
+  await field.fill('A card can be saved.')
+  await field.press('Enter')
+  const cards = page.getByRole('list', { name: 'Preconditions of Cards' })
+  await expect(cards).toContainText('Saved')
+  await expect(cards).toContainText('A card can be saved.')
+  await expectAddLinksByTitle(page, inherited)
 })
+
+/** "Add a precondition" and "Add a shared step" show once, on the line of the title Preconditions and to its right, above the line of the folders above. */
+async function expectAddLinksByTitle(page: Page, inherited: Locator) {
+  const head = page.getByRole('heading', { name: 'Preconditions', exact: true })
+  await expect(head).toBeVisible()
+  const headBox = (await head.boundingBox())!
+  for (const name of ['Add a precondition', 'Add a shared step']) {
+    const link = page.getByRole('button', { name })
+    await expect(link).toHaveCount(1)
+    const box = (await link.boundingBox())!
+    expect(Math.abs(box.y + box.height / 2 - (headBox.y + headBox.height / 2))).toBeLessThan(4)
+    expect(box.x).toBeGreaterThan(headBox.x + headBox.width)
+    expect(box.y).toBeLessThan((await inherited.boundingBox())!.y)
+  }
+}
 
 /** The opened lines of a shared step precondition are indented: their numbers start under its title. */
 async function expectStepsUnderTitle(page: Page, list: Locator) {

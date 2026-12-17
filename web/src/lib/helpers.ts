@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
 
-import type { Folder, KeyCheck, Param, Precondition, RunCounts, RunItem, RunResult, SharedPick, Step } from '@/api/types'
+import type { Folder, FolderPrecondition, KeyCheck, Param, Precondition, RunCounts, RunItem, RunResult, SharedPick, Step } from '@/api/types'
 import { placeholderPattern } from '@/lib/textParts'
 
 export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string }
@@ -463,6 +463,14 @@ export const pickerFrame = 'max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 
 
 /** A precondition that a picked shared step makes: the shared step is its one setup step, and its title is its text. */
 export const sharedPrecondOf = (x: SharedPick): Precondition => ({ text: x.title, steps: [sharedStepOf(x)], shared_step: true })
+
+/** The preconditions of the folders above a folder, the top folder first, each with the ID and the name of its folder. */
+export function preconditionsAbove(folders: Folder[], folder: Folder): FolderPrecondition[] {
+  const above: FolderPrecondition[] = []
+  for (let f = folders.find((x) => x.id === folder.parent_id); f && above.length < 500; f = folders.find((x) => x.id === f?.parent_id))
+    above.unshift(...f.preconditions.map((p) => ({ ...p, folder_id: f!.id, folder_name: f!.name })))
+  return above
+}
 
 /** A step that uses a shared step, from the picker. It has the lines of the shared step, so the row shows them before the save. */
 export const sharedStepOf = (x: SharedPick): Step => ({
