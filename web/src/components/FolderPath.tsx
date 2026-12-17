@@ -13,8 +13,9 @@ import { cn } from '@/lib/utils'
  * The folders of a case or a shared step, as the breadcrumb of its editor (the collapsed breadcrumb of
  * GitHub, Jira and Google Drive). Each folder is a link to the list opened at it, with a chevron between
  * two. The bar shows the last folders that fit, the folder of the page first; when folders above them
- * do not fit, an "…" button at the start opens the whole path. A name keeps 8 rem (a shorter name stays
- * whole); a longer one ends with "…", the full name is its title.
+ * do not fit, an "…" button at the start opens the whole path. A name shows whole while the bar has room;
+ * when it has none, the longest names shrink first, down to 8 rem (a name of 8 rem or less stays whole),
+ * and end with "…"; the full name is its title.
  * With no folder: "All test cases" or "All shared steps". `folders` undefined (still loading): a gray bar.
  */
 export function FolderPath(props: { projectKey: string; folders: Folder[] | undefined; folderId: number | null; kind: 'case' | 'shared' }) {
@@ -84,15 +85,14 @@ export function FolderPath(props: { projectKey: string; folders: Folder[] | unde
       )}
       {shown.map((f, i) => {
         const last = i === shown.length - 1
-        // A long name gives up its width first, by its length, down to 8 rem; a name that fits in 8 rem
-        // never shrinks. The wrapper is the flex item: its size is the name at most its maximum width (a
-        // max-width on the flex item itself does not limit the size the shrink starts from).
+        // The wrapper is the flex item, its size is the whole name. When the folders do not fit, a long name
+        // gives up its width first, by its length, down to 8 rem; a name that fits in 8 rem never shrinks.
         const whole = room !== null && room.text(f.name) + pad * room.rem <= least * room.rem
         return (
           <Fragment key={f.id}>
             {i > 0 && <Chevron />}
             <span className="flex" style={whole ? { flexShrink: 0 } : { flexShrink: f.name.length, minWidth: `${least}rem` }}>
-              <Link to={`${list}?folder=${f.id}`} title={f.name} className={cn(segment, 'min-w-0 truncate', last ? 'max-w-64 font-medium' : 'max-w-48 text-muted-foreground')}>
+              <Link to={`${list}?folder=${f.id}`} title={f.name} className={cn(segment, 'min-w-0 truncate', last ? 'font-medium' : 'text-muted-foreground')}>
                 {f.name}
               </Link>
             </span>
