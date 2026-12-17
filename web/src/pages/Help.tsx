@@ -198,7 +198,7 @@ const sections: { title: string; topics: Topic[] }[] = [
               </li>
               <li>
                 The arrows at the right of the row with the case ID, above the title, go to the previous and the next case of the list
-                you opened the case from, in its order: its folder (with its subfolders when "Include subfolders" is on) and its sort.
+                you opened the case from, in its order: its folder and its sort.
                 "5 of 14" says where the case is in that list. A case opened from a link uses its folder, sorted by title.
               </li>
               <li>
@@ -267,14 +267,14 @@ const sections: { title: string; topics: Topic[] }[] = [
               uses this order: the shared steps, "Move to folder", the search, and the cases of a run.
             </p>
             <ul>
-              <li>A folder shows its own cases. Turn on "Include subfolders" to add the cases of the folders inside it. Such a case shows the name of its folder: click it to open that folder.</li>
+              <li>A folder shows its own cases. The number next to a folder in the tree counts the cases of the folders inside it too. To see the cases of a folder and the folders inside it in one list, use Advanced search with that folder.</li>
               <li>A long title shows on up to two lines. When it is longer, point at it or move to the row with the keyboard to see the full title. The cases of a run show their titles the same way.</li>
               <li>"All test cases" shows the cases of all folders. "No folder" shows the cases that are in no folder.</li>
               <li>
                 The list is sorted by title, A to Z. Click the heading ID, Title, Status, Priority or Owner to sort it another way; click it again for the other
                 direction. The arrow shows the sorted column. Status
                 sorts AI draft, Drifted, Follows steps, Automated, Manual; Priority sorts High, Medium, Low; Title and Owner sort A to Z in any letter case, and cases with
-                no owner come last. The order stays in the address, also for the next page and another folder. With "Include subfolders" the list has the same order.
+                no owner come last. The order stays in the address, also for the next page and another folder.
               </li>
               <li>
                 A folder can have tags: click "Add a tag" below its name, type a tag and press Enter. Each add and each remove saves at once. Each case in the folder, and in

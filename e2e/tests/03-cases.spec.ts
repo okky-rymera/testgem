@@ -645,15 +645,25 @@ test('folders hold cases, and a deleted folder does not delete its cases', async
   await expect(section.getByText('1 case', { exact: true })).toBeVisible()
   await expect(caseRow(page, 'FOLD-TC2')).toHaveCount(0)
   await expect(folders.getByRole('treeitem', { name: 'Checkout', exact: true })).toContainText('2')
-  // "Include subfolders" adds the cases of the folders inside, with the name of their folder.
-  await section.getByRole('switch', { name: 'Include subfolders' }).click()
-  await expect(section.getByText('2 cases', { exact: true })).toBeVisible()
-  await expect(page).toHaveURL(/sub=1/)
-  await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
-  // A click on that name opens the folder.
-  await section.getByRole('button', { name: 'Cards', exact: true }).click()
+  // The owner removed "Include subfolders" (2026-12-17): no switch, and an old address with sub=1 shows the own cases.
+  await expect(section.getByRole('switch', { name: 'Include subfolders' })).toHaveCount(0)
+  await page.goto(`/p/FOLD/cases?folder=${checkout.id}&sub=1`)
+  await expect(section.getByText('1 case', { exact: true })).toBeVisible()
+  await expect(caseRow(page, 'FOLD-TC1')).toBeVisible()
+  await expect(caseRow(page, 'FOLD-TC2')).toHaveCount(0)
+  // A folder with cases only in the folders inside it says so, and points to the folder list.
+  await api.call('PATCH', '/projects/FOLD/cases/1', { folder_id: cards.id })
+  await page.reload()
+  await expect(section.getByRole('heading', { name: 'No cases directly in this folder' })).toBeVisible()
+  await expect(section.getByText('The folders inside it have 2 cases. Open one in the folder list.')).toBeVisible()
+  await expect(section.getByRole('link', { name: 'Write the first case' })).toBeVisible()
+  await expect(section.getByRole('button', { name: 'Include subfolders' })).toHaveCount(0)
+  await api.call('PATCH', '/projects/FOLD/cases/1', { folder_id: checkout.id })
+  await page.reload()
+  await expect(section.getByText('1 case', { exact: true })).toBeVisible()
+  // The tree opens a folder inside.
+  await folders.getByRole('treeitem', { name: 'Cards', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Cards', exact: true })).toBeVisible()
-  await expect(page).not.toHaveURL(/sub=1/)
   await expect(page.getByText('Pay with a card')).toHaveCount(0)
   await expect(caseRow(page, 'FOLD-TC2')).toBeVisible()
   await expect(caseRow(page, 'FOLD-TC1')).toHaveCount(0)

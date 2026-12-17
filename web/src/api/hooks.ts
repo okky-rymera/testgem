@@ -544,7 +544,6 @@ export const useCaseNeighbors = (key: string, number: number | null, list: CaseL
       const params: Record<string, string> = { sort: list.sort }
       if (list.desc) params.dir = 'desc'
       if (list.folder) params.folder = list.folder
-      if (list.sub) params.subfolders = '1'
       return api<CaseNeighbors>('GET', `/projects/${key}/cases/${number}/neighbors?${new URLSearchParams(params)}`)
     },
     enabled: number !== null,
