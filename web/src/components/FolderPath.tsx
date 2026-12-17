@@ -30,7 +30,7 @@ export function FolderPath(props: {
   // The folder is not known until the folders came: a gray bar, never a path with no folder.
   const loading = props.folderId === undefined || (props.folderId !== null && props.folders === undefined)
   const path = loading ? [] : folderChain(props.folders, props.folderId ?? null)
-  if (!loading && path.length === 0) return <div className="flex min-h-6 min-w-0 flex-1 items-center">{props.children}</div>
+  if (!loading && path.length === 0) return <div className="-ml-2 flex min-h-6 min-w-0 flex-1 items-center">{props.children}</div>
 
   // From the folder of the page up: each folder that fits with the ones below it (and "…" for the rest).
   let keep = path.length
@@ -108,7 +108,7 @@ export function FolderPath(props: {
         </span>
       )}
       <CrumbChevron />
-      <span className="flex shrink-0 pl-1">{props.children}</span>
+      <span className="-ml-1 flex shrink-0">{props.children}</span>
     </nav>
   )
 }
@@ -139,7 +139,7 @@ function useRoom(el: HTMLElement | null) {
     const measure = () => {
       const gap = parseFloat(getComputedStyle(nav).columnGap) || 0
       let width = nav.clientWidth
-      for (const c of Array.from(nav.children)) if (c !== el) width -= c.getBoundingClientRect().width + gap
+      for (const c of Array.from(nav.children)) if (c !== el) width -= c.getBoundingClientRect().width + (parseFloat(getComputedStyle(c).marginLeft) || 0) + gap
       // From the longhands: the shorthand `font` of the computed style can be empty.
       const style = getComputedStyle(el)
       const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`

@@ -352,7 +352,7 @@ function RunView({ projectKey: key, run }: { projectKey: string; run: RunList })
               <div className="page-col flex flex-col gap-3 px-6 py-4">
                 {/* The ID above the title, as on the page of a case. */}
                 <div className="-mb-1.5 flex min-h-6 items-center">
-                  <CopyId id={`RUN-${run.number}`} />
+                  <CopyId id={`RUN-${run.number}`} className="-ml-2" />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="font-display text-xl font-semibold">{run.name}</h1>

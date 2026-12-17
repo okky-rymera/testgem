@@ -32,7 +32,9 @@ function CopyIcon({ copied, className }: { copied: boolean; className?: string }
   return copied ? <Check className={cn('size-3 text-green print:hidden', className)} aria-hidden /> : <Copy className={cn('size-3 print:hidden', className)} aria-hidden />
 }
 
-/** The gray ID chip of a case, folder, shared step or run, as a button that copies the ID. The copy icon shows on hover and focus. */
+/** The ID of a case, folder, shared step or run, as a button that copies the ID: gray text with no fill at rest, a fill
+ * and the copy icon on hover and focus. The padding holds the fill, so the text does not move; the place that puts it
+ * at the start of a line lines its text up with a negative margin (FolderPath, run page). */
 export function CopyId({ id, className }: { id: string; className?: string }) {
   const { copied, copy } = useCopy(id)
   return (
@@ -43,7 +45,7 @@ export function CopyId({ id, className }: { id: string; className?: string }) {
           onClick={copy}
           aria-label={`Copy ID ${id}`}
           className={cn(
-            'group inline-flex w-fit cursor-pointer items-center gap-1 rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+            'group inline-flex w-fit cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-mono text-xs text-ink-soft outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
             className,
           )}
         >

@@ -318,7 +318,7 @@ function SharedForm(props: SharedFormProps) {
           <div className="flex flex-col gap-3">
             <div className="flex min-h-8 flex-wrap items-center gap-2">
               <FolderPath projectKey={key} folders={props.foldersReady ? folders : undefined} folderId={folderId} kind="shared">
-                {saved ? <CopyId id={id} /> : <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
+                {saved ? <CopyId id={id} /> : <span className="px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
               </FolderPath>
               {at >= 0 && (
                 <nav aria-label="Shared steps of this folder" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">

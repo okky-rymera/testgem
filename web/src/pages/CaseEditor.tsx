@@ -638,7 +638,7 @@ function Editor(props: {
           <div className="flex min-h-8 flex-wrap items-center gap-2">
             {/* folderId follows "Move to folder…": a move shows the new path at once, a failed one keeps the old path. */}
             <FolderPath projectKey={key} folders={folders.data} folderId={folderId} kind="case">
-              {saved ? <CopyId id={id} /> : <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
+              {saved ? <CopyId id={id} /> : <span className="px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
             </FolderPath>
             {saved && neighbors.data && neighbors.data.position > 0 && (
               <nav aria-label="Cases of this list" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">
