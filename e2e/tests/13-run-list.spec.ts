@@ -63,9 +63,10 @@ test.describe('runList', () => {
 
 test('the cases of a run are in their folders, and the buttons go through them in that order', async ({ page }) => {
   await api.project('Run Folders', 'RFO')
+  // The folders show by name, not in the order they were made.
+  const account = await folder('RFO', 'Profile')
   const checkout = await folder('RFO', 'Checkout')
   const cards = await folder('RFO', 'Cards', checkout)
-  const account = await folder('RFO', 'Account')
   for (const [title, id] of [
     ['Sign out', account],
     ['Pay with Visa', cards],
@@ -76,7 +77,7 @@ test('the cases of a run are in their folders, and the buttons go through them i
   await startRun('RFO')
 
   await page.goto('/p/RFO/runs/1')
-  await expect(rowsOf(page)).toHaveText([/^Checkout0 of 2/, /^Open the cart/, /^Cards0 of 1/, /^Account0 of 1/, /^No folder0 of 1/])
+  await expect(rowsOf(page)).toHaveText([/^Checkout0 of 2/, /^Open the cart/, /^Cards0 of 1/, /^Profile0 of 1/, /^No folder0 of 1/])
   await expect(openCase(page)).toHaveText('Open the cart')
   await expect(pager(page)).toContainText('1 of 4')
   await expect(pager(page).getByRole('button', { name: 'Previous case: none' })).toBeDisabled()
@@ -86,28 +87,28 @@ test('the cases of a run are in their folders, and the buttons go through them i
   await pager(page).getByRole('button', { name: 'Next case: RFO-TC2' }).focus()
   await page.keyboard.press('Enter')
   await expect(openCase(page)).toHaveText('Pay with Visa')
-  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Open the cart/, /^Cards/, /^Pay with Visa/, /^Account/, /^No folder/])
+  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Open the cart/, /^Cards/, /^Pay with Visa/, /^Profile/, /^No folder/])
   await expect(pager(page).getByRole('button', { name: 'Next case: RFO-TC1' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(openCase(page)).toHaveText('Sign out')
-  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Account/, /^Sign out/, /^No folder/])
+  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Profile/, /^Sign out/, /^No folder/])
   await pager(page).getByRole('button', { name: 'Previous case: RFO-TC2' }).click()
   await expect(openCase(page)).toHaveText('Pay with Visa')
 
   // A closed folder hides its cases. The next case opens its folder again.
   await runList(page).getByRole('button', { name: 'Collapse all folders' }).click()
-  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Account/, /^No folder/])
+  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Profile/, /^No folder/])
   await pager(page).getByRole('button', { name: 'Next case: RFO-TC1' }).click()
-  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Account/, /^Sign out/, /^No folder/])
+  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Profile/, /^Sign out/, /^No folder/])
   await runList(page).getByRole('button', { name: 'Checkout: 0 of 2 cases done' }).click()
   // A folder that is opened by hand stays open next to the one of the open case.
-  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Open the cart/, /^Cards/, /^Account/, /^Sign out/, /^No folder/])
+  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Open the cart/, /^Cards/, /^Profile/, /^Sign out/, /^No folder/])
 
   // A result goes to the next case in the order of the list, and the folder counts it.
   await page.keyboard.press('p')
   await expect(openCase(page)).toHaveText('Read the terms')
-  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Account/, /^No folder/, /^Read the terms/])
-  await expect(runList(page).getByRole('button', { name: 'Account: 1 of 1 cases done' })).toBeVisible()
+  await expect(rowsOf(page)).toHaveText([/^Checkout/, /^Profile/, /^No folder/, /^Read the terms/])
+  await expect(runList(page).getByRole('button', { name: 'Profile: 1 of 1 cases done' })).toBeVisible()
   await expect(pager(page).getByRole('button', { name: 'Next case: none' })).toBeDisabled()
 })
 

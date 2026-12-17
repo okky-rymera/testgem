@@ -1971,3 +1971,28 @@ func TestCaseListOrder(t *testing.T) {
 		}
 	}
 }
+
+// The folders sort by name at each level of the tree, with no letter case and
+// with numbers as numbers. A folder with a missing parent or in a loop of
+// parents still comes once.
+func TestSortFolderTree(t *testing.T) {
+	type f struct {
+		id     int64
+		parent *int64
+		name   string
+	}
+	p := func(id int64) *int64 { return &id }
+	list := []f{
+		{1, nil, "step 10"}, {2, nil, "Step 2"}, {3, p(1), "b"}, {4, p(1), "A"},
+		{5, nil, "Same"}, {6, nil, "Same"}, {7, p(99), "lost"},
+		{8, p(9), "loop b"}, {9, p(8), "loop a"}, {10, p(9), "in loop"},
+	}
+	got := sortFolderTree(list, func(x f) (int64, *int64, string) { return x.id, x.parent, x.name })
+	var ids []int64
+	for _, x := range got {
+		ids = append(ids, x.id)
+	}
+	if want := []int64{7, 5, 6, 2, 1, 4, 3, 10, 9, 8}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("got %v, want %v", ids, want)
+	}
+}

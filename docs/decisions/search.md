@@ -87,3 +87,11 @@ Build decisions (the owner has not reviewed these):
 - A case that is not in the given list (it moved with "Move to folder…" while the address names the old folder, or a stale link) falls back to its own folder with the same sort. An archived case has `position` 0 (no arrows), as before.
 - A bad `sort` or `dir` gives the 400 messages of the case list; a bad `folder` gives `Send folder as a folder ID, "none" or "all".`. A folder of another project gives an empty list, so the fallback applies.
 - The nav of the arrows is "Cases of this list" (the list can be "All test cases").
+
+## Folder order (2026-12-17, build decisions, the owner has not reviewed these)
+
+- Folders show by name, A to Z, at each level of the tree, with no letter case and numbers as numbers ("Step 2" before "Step 10"). Before, they showed in the order they were made (`position`, max+1 at create). Folders have no manual reorder.
+- The server sorts in Go (`sortFolderTree`, `x/text/collate` with `IgnoreCase` and `Numeric`), not in SQL, so SQLite and PostgreSQL give one order (SQLite `lower()` folds ASCII only, and the two sort text differently).
+- The list is in tree order: a folder, then the folders inside it, depth first. So a flat list that shows a path ("Checkout › Cards") reads as the tree. Equal names go by the exact name, then by ID. A folder with a missing parent is a root; a folder in a loop of parents goes at the end, once.
+- One rule for `GET /folders` (case and shared folders, MCP `list_folders`) and `caseFoldersOf` (search, quick search, the case list of a run). The screens keep the server order; the folder select of "Insert shared steps" no longer sorts by path on its own.
+- `position` no longer orders a list. It stays in the table, is still written at create, and the backup still writes folders in its order (a parent before its children).

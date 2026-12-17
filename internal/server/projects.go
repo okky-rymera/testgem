@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/testgem/testgem/internal/api"
@@ -816,7 +819,7 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 		            else (select count(*) from shared_steps x where x.folder_id = f.id and x.archived_at is null) end,
 		       f.preconds_rev, f.tags
 		from folders f where f.project_id = $1 and f.kind = $2
-		order by f.position, f.name, f.id`, currentProject(r).ID, kind)
+		order by f.id`, currentProject(r).ID, kind)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -833,11 +836,73 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	out = sortFolderTree(out, func(f api.Folder) (int64, *int64, string) { return f.ID, f.ParentID, f.Name })
 	if err := s.folderPrecondsOf(r.Context(), currentProject(r).ID, currentUser(r).Role, out); err != nil {
 		fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// sortFolderTree puts folders in the order of the tree: each folder by name,
+// then the folders inside it, at each level. The names sort with no letter
+// case and with numbers as numbers ("Step 2" before "Step 10"), in Go, so both
+// databases give the same order. Equal names go by the exact name, then by id.
+// A folder with a missing parent is a root; a folder in a loop of parents goes
+// at the end, once.
+func sortFolderTree[T any](list []T, of func(T) (id int64, parent *int64, name string)) []T {
+	c := collate.New(language.Und, collate.IgnoreCase, collate.Numeric)
+	ids := make(map[int64]bool, len(list))
+	for _, f := range list {
+		id, _, _ := of(f)
+		ids[id] = true
+	}
+	byName := func(a, b T) int {
+		ai, _, an := of(a)
+		bi, _, bn := of(b)
+		if n := c.CompareString(an, bn); n != 0 {
+			return n
+		}
+		if n := strings.Compare(an, bn); n != 0 {
+			return n
+		}
+		return cmp.Compare(ai, bi)
+	}
+	var roots []T
+	children := map[int64][]T{}
+	for _, f := range list {
+		if _, parent, _ := of(f); parent != nil && ids[*parent] {
+			children[*parent] = append(children[*parent], f)
+		} else {
+			roots = append(roots, f)
+		}
+	}
+	out := make([]T, 0, len(list))
+	seen := make(map[int64]bool, len(list))
+	var walk func(level []T)
+	walk = func(level []T) {
+		slices.SortFunc(level, byName)
+		for _, f := range level {
+			id, _, _ := of(f)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, f)
+			walk(children[id])
+		}
+	}
+	walk(roots)
+	var rest []T
+	for _, f := range list {
+		if id, _, _ := of(f); !seen[id] {
+			rest = append(rest, f)
+		}
+	}
+	// A loop of parents: each folder in it comes once, by name, with the
+	// folders inside it.
+	walk(rest)
+	return out
 }
 
 // folderInProject checks that a folder is in the project and has the kind.
