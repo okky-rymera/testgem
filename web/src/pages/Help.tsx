@@ -81,7 +81,7 @@ const sections: { title: string; topics: Topic[] }[] = [
               issue with the same key, such as <Code>CHK-12</Code> in Jira.
             </p>
             <p>
-              Click an ID (the gray label above the title of a case or the name of a folder) to copy it. In the case list and the search page, point at a row and click the copy
+              Click an ID (the gray text above the title of a case or the name of a folder) to copy it. In the case list and the search page, point at a row and click the copy
               icon next to its ID. On a run page, the copy icon is next to the ID of the case.
             </p>
             <p>
