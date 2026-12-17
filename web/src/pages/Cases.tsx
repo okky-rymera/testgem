@@ -27,7 +27,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { mentionOptions, projectOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 import { ClampedTitle } from '@/components/ClampedTitle'
-import { caseId, caseListQuery, caseSortOf, folderTotals, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
+import { caseId, caseListQuery, caseSortOf, folderTotals, preconditionsAbove, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
 
 
 const PAGE = 50
@@ -75,8 +75,11 @@ export function Cases() {
   const defs = useDefinitions(key, { folder: current?.id ?? null }, current !== undefined)
   const ownDefs = (defs.data ?? []).filter((d) => d.level === 'folder' && d.folder_id === current?.id).length
   // The heading has the add links of the parts that are empty: "Add a definition" while the folder has no own
-  // definition, "Add a precondition" and "Add a shared step" while it has no precondition.
+  // definition, "Add a tag" while it has no tag and no own precondition, "Add a precondition" and "Add a shared step"
+  // while no precondition shows (none of its own, none of the folders above: else they are by the title Preconditions).
   const noPrecondition = current !== undefined && canWrite(me) && current.preconditions.length === 0 && addingPre !== current.id
+  const tagInHeading = noPrecondition && current.tags.length === 0 && addingTag !== current.id
+  const preInHeading = noPrecondition && preconditionsAbove(list, current).length === 0
   const addDefinition = current !== undefined && canWrite(me) && defs.data !== undefined && ownDefs === 0
   const params: Record<string, string> = { limit: String(PAGE), offset: String((page - 1) * PAGE) }
   if (folder) params.folder = folder
@@ -252,13 +255,11 @@ export function Cases() {
                   canEdit={canWrite(me)}
                   onSave={(change) => actions.update.mutateAsync({ id: current.id, ...change })}
                   addLinks={
-                    noPrecondition || addDefinition ? (
+                    tagInHeading || addDefinition || preInHeading ? (
                       <>
-                        {noPrecondition && current.tags.length === 0 && addingTag !== current.id && (
-                          <AddLink onClick={() => setAddingTag(current.id)}>Add a tag</AddLink>
-                        )}
+                        {tagInHeading && <AddLink onClick={() => setAddingTag(current.id)}>Add a tag</AddLink>}
                         {addDefinition && <AddLink onClick={() => setAddingDef(current.id)}>Add a definition</AddLink>}
-                        {noPrecondition && (
+                        {preInHeading && (
                           <>
                             <AddLink
                               ref={addPreButton}
