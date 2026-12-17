@@ -110,7 +110,7 @@ function Mention({ text }: { text: string }) {
           <DefinitionPart text={def.text} name={def.name} keys={keys} className="text-[13px]" />
           {keys.length > 0 && !missing && (
             <details className="group border-t border-line-soft pt-2">
-              <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-[13px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+              <summary className="flex w-fit list-none items-center gap-1 rounded text-[13px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
                 <ChevronRight className="size-3.5 transition-transform duration-150 group-open:rotate-90" aria-hidden />
                 <span className="group-open:hidden">Show the whole definition</span>
                 <span className="hidden group-open:inline">Hide the whole definition</span>

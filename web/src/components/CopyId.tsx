@@ -45,7 +45,7 @@ export function CopyId({ id, className }: { id: string; className?: string }) {
           onClick={copy}
           aria-label={`Copy ID ${id}`}
           className={cn(
-            'group inline-flex w-fit cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-mono text-xs text-ink-soft outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+            'group inline-flex w-fit items-center gap-1 rounded px-2 py-0.5 font-mono text-xs text-ink-soft outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
             className,
           )}
         >
@@ -69,7 +69,7 @@ export function CopyIdButton({ id, className }: { id: string; className?: string
           onClick={copy}
           aria-label={`Copy ID ${id}`}
           className={cn(
-            'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring print:hidden',
+            'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring print:hidden',
             className,
           )}
         >

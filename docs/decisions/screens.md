@@ -207,3 +207,10 @@ Build decisions (the owner has not reviewed these):
 - Paper has the whole description, with no fade and no button (code review, 2026-12-17).
 - The description field measures its height at one line for a moment at each key press. With a long text the browser moved the page then (444 px in a test), so the field puts the scroll place back (code review, 2026-12-17).
 - Enter in the title of a case or a shared step does not save while an input method ends a word, also in Safari (key code 229), as in the other fields (code review, 2026-12-17).
+
+## The pointer cursor (2026-12-18, task plan, not reviewed by the owner)
+
+- Tailwind 4 gives buttons the default cursor (v3 gave the hand). One rule in `@layer base` of `web/src/index.css` gives the hand to buttons, links with `href`, `summary`, `select`, `label[for]`, the clickable kinds of `input`, a label that wraps a checkbox, radio or switch, and the roles `button`, `link`, `tab`, `checkbox`, `switch`, `radio`, `option`, `treeitem`, `menuitem*`, and `combobox` when it is not a text field. A disabled control, and a label that wraps one, get `not-allowed`. A disabled shadcn `Button`, menu item or select item takes no pointer events (`pointer-events-none`), so it shows the arrow of the area under it. A `label[for]` that does not wrap its control still shows the hand when the control is disabled (CSS cannot see the target of `for`); give it a `cursor-*` class where that matters.
+- A `cursor-*` class in a component always wins over the base rule (cascade layers), so a control that needs another cursor sets its class: the grab of a drag handle, the text cursor of an editable text, `zoom-in` of a step screenshot, and `cursor-default` of a busy button or the current folder.
+- `cursor-default` was removed from the shadcn menu items and select items, and the `cursor-pointer` classes that the rule now gives were removed.
+- A new clickable element that is not a button, a link or one of these roles needs a role (better for access) or `cursor-pointer`.

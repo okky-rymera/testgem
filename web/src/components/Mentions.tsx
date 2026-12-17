@@ -745,7 +745,7 @@ export function MentionTextarea({ ref, onKeyDown, onChange, onSelect, onClick, o
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(o)}
                   onMouseMove={() => setActive(i)}
-                  className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-1.5 aria-selected:bg-accent"
+                  className="flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 aria-selected:bg-accent"
                 >
                   {o.key ? (
                     // A key and its value on one line, as in the tree.

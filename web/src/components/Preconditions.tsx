@@ -49,7 +49,7 @@ export function AddLink(props: { ref?: Ref<HTMLButtonElement>; onClick: () => vo
       type="button"
       aria-label={props.label}
       title={props.label}
-      className="flex min-h-[31px] w-fit cursor-pointer items-center gap-1.5 rounded py-[5px] text-[13px] leading-normal text-muted-foreground underline-offset-3 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="flex min-h-[31px] w-fit items-center gap-1.5 rounded py-[5px] text-[13px] leading-normal text-muted-foreground underline-offset-3 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       onClick={props.onClick}
     >
       <Icon className="size-3.5 shrink-0" aria-hidden />

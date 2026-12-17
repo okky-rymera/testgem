@@ -272,7 +272,7 @@ function MembersForm(props: { projectKey: string; readOnly: boolean; saved: { vi
             ['members', 'Project members only', 'Only the members of the list below, and the admins. Other members do not see the project.'],
           ] as const
         ).map(([value, title, text]) => (
-          <label key={value} className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-foreground">
+          <label key={value} className="flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-foreground">
             <input type="radio" name="visibility" className="mt-1" value={value} checked={visibility === value} disabled={readOnly} onChange={() => setVisibility(value)} />
             <span className="flex flex-col">
               <span className="font-medium">{title}</span>

@@ -239,7 +239,7 @@ function Picker(props: {
                   onClick={() => setActive(i)}
                   onDoubleClick={() => props.onInsert(x)}
                   className={cn(
-                    'flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2',
+                    'flex flex-col gap-0.5 rounded-lg px-2.5 py-2',
                     i === active ? 'bg-blue-soft-hover shadow-[inset_0_0_0_1px_var(--color-blue)]' : 'hover:bg-accent',
                   )}
                 >
@@ -266,7 +266,7 @@ function Picker(props: {
                 role="option"
                 aria-selected={active === items.length}
                 onClick={loadMore}
-                className="flex cursor-pointer items-center justify-between gap-2 py-1 pr-1 pl-2.5 text-xs text-muted-foreground"
+                className="flex items-center justify-between gap-2 py-1 pr-1 pl-2.5 text-xs text-muted-foreground"
               >
                 {search.isFetchNextPageError ? (
                   <span className="text-red">The next shared steps did not load.</span>

@@ -179,7 +179,7 @@ function Preferences() {
         <legend className="mb-1.5 text-[13px] font-medium">Appearance</legend>
         <div className="flex flex-wrap items-center gap-2">
           {themes.map(([value, name]) => (
-            <label key={value} className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm has-checked:border-foreground has-checked:font-medium">
+            <label key={value} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm has-checked:border-foreground has-checked:font-medium">
               <input type="radio" name="theme" value={value} checked={theme === value} onChange={() => save(themeSave, { theme: value })} />
               {name}
             </label>
