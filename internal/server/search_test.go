@@ -254,8 +254,9 @@ func TestProjectSearchFindsFoldersAndCases(t *testing.T) {
 	a.must(400, "GET", "/api/projects/CHK/search?folder=999999", nil, nil)
 }
 
-// subfolders=1 adds the cases of the folders inside the folder to the case list.
-func TestCaseListWithSubfolders(t *testing.T) {
+// A folder of the case list holds only the cases directly in it. The owner
+// removed "Include subfolders" on 2026-12-17: an old subfolders=1 is ignored.
+func TestCaseListFolderOwnCasesOnly(t *testing.T) {
 	a, ids := searchProject(t)
 	numbers := func(query string) []int {
 		var list api.CaseList
@@ -270,29 +271,17 @@ func TestCaseListWithSubfolders(t *testing.T) {
 		return out
 	}
 	top := ids["Wholesale Price"]
-	if got := numbers(fmt.Sprintf("folder=%d", top)); len(got) != 0 {
-		t.Errorf("the folder alone: %v, want no case", got)
-	}
-	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1", top)); !reflect.DeepEqual(got, []int{2, 3, 4, 5}) {
-		t.Errorf("with subfolders: %v", got)
-	}
-	// The cases directly in the folder come first.
-	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1", ids["Range"])); !reflect.DeepEqual(got, []int{4}) {
-		t.Errorf("a folder with no folder inside: %v", got)
+	for _, query := range []string{"folder=%d", "folder=%d&subfolders=1", "folder=%d&subfolders=1&sort=title"} {
+		if got := numbers(fmt.Sprintf(query, top)); len(got) != 0 {
+			t.Errorf("%s: %v, want no case", query, got)
+		}
+		if got := numbers(fmt.Sprintf(query, ids["Range"])); !reflect.DeepEqual(got, []int{4}) {
+			t.Errorf("%s, Range: %v, want [4]", query, got)
+		}
 	}
 	a.must(200, "POST", "/api/projects/CHK/cases/bulk", api.CaseBulk{Numbers: []int{5}, FolderID: &top}, nil)
-	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1", top)); !reflect.DeepEqual(got, []int{5, 2, 3, 4}) {
-		t.Errorf("the own case first: %v", got)
-	}
-	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1&priority=high", ids["Variable products"])); !reflect.DeepEqual(got, []int{2}) {
-		t.Errorf("with subfolders and a filter: %v", got)
-	}
-	// A sort of a column orders the whole list, not the own cases first.
-	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1&sort=title", top)); !reflect.DeepEqual(got, []int{2, 3, 4, 5}) {
-		t.Errorf("with subfolders, by title: %v", got)
-	}
-	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1&sort=id&dir=desc", top)); !reflect.DeepEqual(got, []int{5, 4, 3, 2}) {
-		t.Errorf("with subfolders, by ID down: %v", got)
+	if got := numbers(fmt.Sprintf("folder=%d&subfolders=1", top)); !reflect.DeepEqual(got, []int{5}) {
+		t.Errorf("a moved case: %v, want [5]", got)
 	}
 }
 

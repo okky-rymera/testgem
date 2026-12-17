@@ -248,6 +248,15 @@ func TestMCPToolsUseTheAPI(t *testing.T) {
 	if len(tools) != 1 || !strings.Contains(tools[0], "leave folder_preconditions out of save_case") {
 		t.Fatalf("the description of get_case: %q", tools)
 	}
+	// list_cases has no subfolders: the owner removed "Include subfolders" on 2026-12-17.
+	for _, tl := range listed.Tools {
+		if tl.Name == "list_cases" {
+			schema, _ := json.Marshal(tl.InputSchema)
+			if strings.Contains(string(schema), "subfolders") {
+				t.Errorf("list_cases still offers subfolders: %s", schema)
+			}
+		}
+	}
 
 	// The query values of a route are inputs of the tool.
 	var list api.CaseList

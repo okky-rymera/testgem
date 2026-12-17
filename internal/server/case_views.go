@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"errors"
 	"net/http"
 	"slices"
@@ -16,7 +15,7 @@ import (
 // its results in the runs.
 
 // caseNeighbors gives the place of a case in the case list, for "2 of 24" and
-// the previous and next links. It takes the folder, subfolders, sort and dir of
+// the previous and next links. It takes the folder, sort and dir of
 // the list; with none, the list is the folder of the case, by number.
 func (s *Server) caseNeighbors(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
@@ -58,23 +57,19 @@ func (s *Server) caseNeighbors(w http.ResponseWriter, r *http.Request) {
 		}
 		order = o
 	}
-	list := func(folder string, subfolders bool) ([]int, error) {
+	list := func(folder string) ([]int, error) {
 		args := []any{p.ID}
 		arg := func(v any) string {
 			args = append(args, v)
 			return "$" + strconv.Itoa(len(args))
 		}
 		where := "c.project_id = $1 and c.archived_at is null"
-		scope, scopeOrder, err := s.caseScope(ctx, p.ID, folder, subfolders, arg)
-		if err != nil {
-			return nil, err
-		}
-		if scope != "" {
+		if scope := caseListScope(folder, arg); scope != "" {
 			where += " and " + scope
 		}
 		by := order
 		if by == "" {
-			by = cmp.Or(scopeOrder, "c.number")
+			by = "c.number"
 		}
 		rows, err := s.pool.Query(ctx, `select c.number from test_cases c join case_versions v on v.id = c.current_version_id
 			left join users u on u.id = v.owner_id where `+where+` order by `+by, args...)
@@ -83,17 +78,16 @@ func (s *Server) caseNeighbors(w http.ResponseWriter, r *http.Request) {
 		}
 		return pgx.CollectRows(rows, pgx.RowTo[int])
 	}
-	subfolders := q.Get("subfolders") == "1"
-	numbers, err := list(folder, subfolders)
+	numbers, err := list(folder)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	at := slices.Index(numbers, number)
-	if at < 0 && (folder != own || subfolders) {
+	if at < 0 && folder != own {
 		// The case is not in that list (it moved to another folder): its own folder.
 		// An archived case is in no list: position 0.
-		if numbers, err = list(own, false); err != nil {
+		if numbers, err = list(own); err != nil {
 			fail(w, r, err)
 			return
 		}

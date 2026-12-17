@@ -49,8 +49,8 @@ export function caseSortOf(search: URLSearchParams): { sort: CaseSort; desc: boo
   return { sort, desc }
 }
 
-/** The case list that a case was opened from: its folder (a folder ID, "none" or "all"), "Include subfolders" and its sort. */
-export type CaseListContext = { folder?: string; sub?: boolean; sort: CaseSort; desc: boolean }
+/** The case list that a case was opened from: its folder (a folder ID, "none" or "all") and its sort. */
+export type CaseListContext = { folder?: string; sort: CaseSort; desc: boolean }
 
 const isFolderId = (folder?: string) => folder !== undefined && /^\d+$/.test(folder)
 
@@ -61,14 +61,13 @@ const isFolderId = (folder?: string) => folder !== undefined && /^\d+$/.test(fol
 export function caseListOf(search: URLSearchParams): CaseListContext {
   const f = search.get('folder') ?? ''
   const folder = f === 'all' || f === 'none' || isFolderId(f) ? f : undefined
-  return { folder, sub: isFolderId(folder) && search.get('sub') === '1', ...(caseSortOf(search) ?? { sort: 'title', desc: false }) }
+  return { folder, ...(caseSortOf(search) ?? { sort: 'title', desc: false }) }
 }
 
 /** The address part ("?folder=…&sort=…") that carries a case list to a case, with no default values. */
 export function caseListQuery(list: CaseListContext): string {
   const q = new URLSearchParams()
   if (list.folder) q.set('folder', list.folder)
-  if (list.sub && isFolderId(list.folder)) q.set('sub', '1')
   if (list.sort !== 'title' || list.desc) q.set('sort', list.sort)
   if (list.desc) q.set('dir', 'desc')
   const text = q.toString()

@@ -6,7 +6,7 @@ The owner approved the design of the artboard "FolderTreeSearchStates" and these
 
 - The folders of the case list are a tree that opens and closes. Each folder has the same folder icon. The number of a folder counts its cases and the cases of the folders inside it. Before (2026-12-01), the list showed the folders inside a folder as rows, and the tree showed the own cases only.
 - The case list has no search box, no filters, no folder rows and no smart views ("Manual only", "AI drafts to review", "Drifted from code", "Flaky"). The owner removed the smart views on 2026-12-11. The status filter of the search page does the same work.
-- A folder shows its own cases. The switch "Include subfolders" adds the cases of the folders inside it.
+- A folder shows its own cases. The switch "Include subfolders" adds the cases of the folders inside it. (removed on 2026-12-17)
 - The search starts in the box "Search or jump to" at the top of the menu (⌘K or Ctrl+K). The link "Advanced search" is below the box, at the right, in a row of its own that is always there. The link shows on hover, on focus, and always on touch screens. It never covers another control (UI guide rule of the owner).
 - The search page has a full-width field, the filters in a column at the left, the count and the sort above the results, and one list of folders and cases. Each result shows where it is, its title, and its details.
 
@@ -23,7 +23,7 @@ Server:
 - The counts of a filter group use the choices of the other groups only (a "disjunctive" count, as in most shops). An option shows when its count is more than 0, or when it is chosen.
 - A chosen owner with no case in the results keeps the name of the member: the server reads the names of the chosen owners from the members.
 - Over MCP, the search matches the text with the secret values hidden, so a search cannot find a secret.
-- The case list takes `subfolders=1` with a folder. It then shows the own cases of the folder first, then the cases of the folders inside it, each part by number.
+- The case list takes `subfolders=1` with a folder. It then shows the own cases of the folder first, then the cases of the folders inside it, each part by number. (removed on 2026-12-17)
 
 Screens:
 
@@ -31,8 +31,8 @@ Screens:
 - ⌘K (Ctrl+K) does nothing while another dialog is open, so it does not take the focus from a form.
 - The box "Search or jump to" shows only inside a project, because the search is for one project.
 - An old address of the case list with a search or a filter (`q`, `status`, `priority`, `owner`, `tag`) goes to the search page with the same values. The case list sends no request of its list first. An old address with a folder and words now also finds the cases of the folders inside that folder, as the folder filter of the search page does. The Automation page (flaky cases) and the Overview (drifted cases) link to the search page.
-- A folder with no own cases, but with cases in the folders inside it, says "No cases directly in this folder" and offers "Include subfolders".
-- With "Include subfolders", a case of a folder inside shows the name of its folder on a second line. A click opens that folder. Another folder starts with the switch off.
+- A folder with no own cases, but with cases in the folders inside it, says "No cases directly in this folder" and offers "Include subfolders". (removed on 2026-12-17)
+- With "Include subfolders", a case of a folder inside shows the name of its folder on a second line. A click opens that folder. Another folder starts with the switch off. (removed on 2026-12-17)
 - A new folder opens after "Create folder", so the tree opens the folders above it.
 - The tree keeps the open folders of each project in the browser (`localStorage`). The folders above the selected folder open by themselves. "Collapse all folders" keeps the folders above the selected folder open, so it stays in view.
 - The keys of the tree follow the tree pattern of the WAI-ARIA practices: Up, Down, Home, End, Right, Left, Enter, Space, and a letter for type-ahead.
@@ -69,10 +69,10 @@ Build decisions (the owner has not reviewed these):
 - `GET /api/projects/{key}/cases` takes `sort` (`id`, `title`, `status`, `priority`, `owner`) and `dir` (`asc`, `desc`). Another value is a 400: `Send sort "id", "title", "status", "priority" or "owner".` or `Send dir "asc" or "desc".`. `caseListOrder` (`cases.go`) maps each value to fixed SQL text; no text of the request reaches the SQL. `dir` with no `sort` sorts by ID. The MCP tool `list_cases` takes both.
 - Each column: ID by number; Title by `lower(v.title)`; Status by the shown pill, most urgent first (AI draft, Drifted, Follows steps, Automated, Manual), the same precedence as `caseStatus` of `helpers.ts` (a comment in each place names the other; "Quarantined" does not change the order); Priority by rank (High, Medium, Low); Owner by `lower(u.name)`, with the cases with no owner last in both directions. `dir=desc` turns the main key only; the tie-break is always the number ascending, so the pages are stable.
 - `lower()` folds only ASCII letters on SQLite, all letters on PostgreSQL: a title or a name with a letter like `É` can sort in another place on the two databases. No `collate`.
-- With no `sort`, the order of the API is the old one: by number, or with "Include subfolders" the own cases of the folder first. A sort of a column orders the whole list (each case of a folder inside still shows its folder).
+- With no `sort`, the order of the API is the old one: by number, or with "Include subfolders" the own cases of the folder first. A sort of a column orders the whole list (each case of a folder inside still shows its folder). (the part of "Include subfolders" removed on 2026-12-17)
 - The screen keeps `sort` and `dir` in the address (`caseSortOf` of `helpers.ts`; an unknown value counts as the default and is not sent). Another folder keeps the sort; a new sort goes to page 1 and clears the selection.
 - The header row is `role="row"` with `role="columnheader"` cells and `aria-sort` on the sorted one; each sortable heading is a button. The rows stay links, so it is not a full ARIA table. The previous and next case of a case (`/neighbors`) follow the list since 2026-12-16 (see below).
-- Reviewer note of 2026-12-15: the default order of the screen is Title, A to Z. With no `sort` in the address the screen sends `sort=title`, also with "Include subfolders" (so the screen no longer shows "this folder first"); Title ascending is the clean address, and a click on ID gives `sort=id`. The API and MCP default stays by number (and folder first with `subfolders=1`), for the clients of the route and of the case neighbors with no `sort`.
+- Reviewer note of 2026-12-15: the default order of the screen is Title, A to Z. With no `sort` in the address the screen sends `sort=title`, also with "Include subfolders" (so the screen no longer shows "this folder first"); Title ascending is the clean address, and a click on ID gives `sort=id`. The API and MCP default stays by number (and folder first with `subfolders=1`), for the clients of the route and of the case neighbors with no `sort`. (removed on 2026-12-17)
 
 ## Folder description as Markdown (2026-12-15, build decisions, the owner has not reviewed these)
 
@@ -81,9 +81,9 @@ Build decisions (the owner has not reviewed these):
 ## Previous and next case follow the list (2026-12-16, build decisions, the owner has not reviewed these)
 
 - The owner reported that "7 of 8" and the arrows of the case editor followed the case number, not the order of the list. Now they follow the list the case was opened from: its folder and its sort.
-- The list travels in the address of the case, with the names of the case list address: `?folder=<id|none|all>&sub=1&sort=<col>&dir=desc` (`caseListQuery`, `caseListOf` in `helpers.ts`). Chosen over router state: it survives a reload, a new tab and a shared link, and the arrows copy it as is. The defaults stay out (no `sort` is Title A to Z, as in the list). A row of "All test cases" sends `folder=all`.
+- The list travels in the address of the case, with the names of the case list address: `?folder=<id|none|all>&sub=1&sort=<col>&dir=desc` (`caseListQuery`, `caseListOf` in `helpers.ts`). Chosen over router state: it survives a reload, a new tab and a shared link, and the arrows copy it as is. The defaults stay out (no `sort` is Title A to Z, as in the list). A row of "All test cases" sends `folder=all`. (`sub=1` removed on 2026-12-17)
 - A case opened with no list in its address (a pasted link, the search, a run) uses its own folder, Title A to Z.
-- `GET /cases/{n}/neighbors` takes `folder` (a folder ID, `none`, `all`; missing = the folder of the case), `subfolders=1`, `sort` and `dir`, with the scope (`caseScope`) and the order (`caseListOrder`, number as the tie-break) of `GET /cases`. It reads the ordered numbers and finds the case in Go: one form for SQLite and PostgreSQL, no window function. With no `sort` and no `dir` the order is by number (own folder first with `subfolders=1`), so the MCP tool and other clients keep the old answer.
+- `GET /cases/{n}/neighbors` takes `folder` (a folder ID, `none`, `all`; missing = the folder of the case), `subfolders=1`, `sort` and `dir`, with the scope (`caseScope`) and the order (`caseListOrder`, number as the tie-break) of `GET /cases`. It reads the ordered numbers and finds the case in Go: one form for SQLite and PostgreSQL, no window function. With no `sort` and no `dir` the order is by number (own folder first with `subfolders=1`), so the MCP tool and other clients keep the old answer. (`subfolders=1` removed on 2026-12-17; `caseScope` is now `caseListScope`)
 - A case that is not in the given list (it moved with "Move to folder…" while the address names the old folder, or a stale link) falls back to its own folder with the same sort. An archived case has `position` 0 (no arrows), as before.
 - A bad `sort` or `dir` gives the 400 messages of the case list; a bad `folder` gives `Send folder as a folder ID, "none" or "all".`. A folder of another project gives an empty list, so the fallback applies.
 - The nav of the arrows is "Cases of this list" (the list can be "All test cases").
@@ -95,3 +95,13 @@ Build decisions (the owner has not reviewed these):
 - The list is in tree order: a folder, then the folders inside it, depth first. So a flat list that shows a path ("Checkout › Cards") reads as the tree. Equal names go by the exact name, then by ID. A folder with a missing parent is a root; a folder in a loop of parents goes at the end, once.
 - One rule for `GET /folders` (case and shared folders, MCP `list_folders`) and `caseFoldersOf` (search, quick search, the case list of a run). The screens keep the server order; the folder select of "Insert shared steps" no longer sorts by path on its own.
 - `position` no longer orders a list. It stays in the table, is still written at create, and the backup still writes folders in its order (a parent before its children).
+
+## Owner decision of 2026-12-17: no "Include subfolders"
+
+- The owner removed "Include subfolders". A folder of the case list shows only the cases directly in it. The folder tree still counts the cases of the folders inside a folder.
+- Removed: the switch above the table, the button "Include subfolders" of the empty state, the folder line under the title of a case of a folder inside, `subfolders` of `GET /cases`, of `GET /cases/{n}/neighbors` and of the MCP tool `list_cases`, and `sub` of the address of the case list and of a case.
+- An old `subfolders=1` or `sub=1` is ignored, not refused, as any other unknown query value: an old script or link gets the own cases of the folder. The neighbors of a case of a folder inside fall back to the folder of the case.
+- With no `sort`, the API order of a folder is by number again. The scope of the case list and of the neighbors is `caseListScope` (`cases.go`).
+- A folder with no own cases but with cases in the folders inside it says "No cases directly in this folder", "The folders inside it have N cases. Open one in the folder list.", and "Write the first case" for a member who can write.
+- To see a whole branch in one list, use the folder filter of the search page: it still includes the folders inside (`folders.inside` in `project_search.go`).
+- Folder tags still apply to the cases of the folders inside (`folder_tags.go`), in search, run types and suggestions.

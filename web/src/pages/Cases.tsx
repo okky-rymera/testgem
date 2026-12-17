@@ -22,11 +22,10 @@ import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Switch } from '@/components/ui/switch'
 import { mentionOptions, projectOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 import { ClampedTitle } from '@/components/ClampedTitle'
-import { caseId, caseListQuery, caseSortOf, folderPath, folderTotals, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
+import { caseId, caseListQuery, caseSortOf, folderTotals, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
 
 
 const PAGE = 50
@@ -64,8 +63,6 @@ export function Cases() {
       if (value) next.set(name, value)
       else next.delete(name)
       if (name !== 'page') next.delete('page')
-      // Another folder starts with its own cases only.
-      if (name === 'folder') next.delete('sub')
     })
   }
 
@@ -78,17 +75,14 @@ export function Cases() {
   // definition, "Add a precondition" and "Add a shared step" while it has no precondition.
   const noPrecondition = current !== undefined && canWrite(me) && current.preconditions.length === 0 && addingPre !== current.id
   const addDefinition = current !== undefined && canWrite(me) && defs.data !== undefined && ownDefs === 0
-  // "Include subfolders" is for a folder of the tree, not for "All test cases" or "No folder".
-  const sub = current !== undefined && search.get('sub') === '1'
   const params: Record<string, string> = { limit: String(PAGE), offset: String((page - 1) * PAGE) }
   if (folder) params.folder = folder
-  if (sub) params.subfolders = '1'
-  // The sort of a column. With no sort in the address: by title, A to Z (also with subfolders).
+  // The sort of a column. With no sort in the address: by title, A to Z.
   const shownSort = caseSortOf(search) ?? { sort: 'title' as const, desc: false }
   params.sort = shownSort.sort
   if (shownSort.desc) params.dir = 'desc'
   // A case opened from the list goes on in its order: previous and next follow the folder and the sort of the list.
-  const caseList = caseListQuery({ folder: folder || 'all', sub, ...shownSort })
+  const caseList = caseListQuery({ folder: folder || 'all', ...shownSort })
   // A click on the sorted column turns the direction; another column sorts ascending. A new sort goes to page 1.
   const sortOn = (col: CaseSort) => {
     const desc = shownSort.sort === col ? !shownSort.desc : false
@@ -324,12 +318,6 @@ export function Cases() {
             )}
           </header>
           <div className="flex min-h-[34px] flex-wrap items-center gap-2 border-b px-5 pb-3.5">
-            {current && (
-              <label className="flex items-center gap-2 text-[13px] whitespace-nowrap text-ink-soft">
-                <Switch checked={sub} onCheckedChange={(on) => set('sub', on ? '1' : '')} />
-                Include subfolders
-              </label>
-            )}
             <span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground">
               {cases.isError ? null : rowsWait ? <Late><SkeletonCount /></Late> : `${total} ${total === 1 ? 'case' : 'cases'}`}
             </span>
@@ -342,25 +330,18 @@ export function Cases() {
           {/* Another folder or page keeps the old rows, lighter, until the new ones come. */}
           <Reloading busy={cases.isPlaceholderData}>
           {cases.isSuccess && !rowsWait && total === 0 ? (
-            <Empty icon={<ListChecks aria-hidden />} title={inside > 0 && !sub ? 'No cases directly in this folder' : 'No test cases here yet'}>
-              {inside > 0 && !sub ? (
-                <>
-                  <p>
-                    The folders inside it have {inside} {inside === 1 ? 'case' : 'cases'}.
-                  </p>
-                  <Button variant="outline" onClick={() => set('sub', '1')}>
-                    Include subfolders
-                  </Button>
-                </>
+            <Empty icon={<ListChecks aria-hidden />} title={inside > 0 ? 'No cases directly in this folder' : 'No test cases here yet'}>
+              {inside > 0 ? (
+                <p>
+                  The folders inside it have {inside} {inside === 1 ? 'case' : 'cases'}. Open one in the folder list.
+                </p>
               ) : (
-                <>
-                  <p>A test case says what to do, step by step, and what must happen.</p>
-                  {canWrite(me) && (
-                    <Button asChild>
-                      <Link to={`/p/${key}/cases/new${current ? `?folder=${current.id}` : ''}`}>Write the first case</Link>
-                    </Button>
-                  )}
-                </>
+                <p>A test case says what to do, step by step, and what must happen.</p>
+              )}
+              {canWrite(me) && (
+                <Button asChild>
+                  <Link to={`/p/${key}/cases/new${current ? `?folder=${current.id}` : ''}`}>Write the first case</Link>
+                </Button>
               )}
             </Empty>
           ) : (
@@ -389,10 +370,7 @@ export function Cases() {
                 </div>
                 </div>
                 {rowsWait && <CaseRowsSkeleton editable={editable} />}
-                {!rowsWait && cases.data?.cases.map((c) => {
-                  // With "Include subfolders", a case of a folder inside names that folder under its title.
-                  const other = sub && c.folder_id !== null && c.folder_id !== current?.id ? list.find((f) => f.id === c.folder_id) : undefined
-                  return (
+                {!rowsWait && cases.data?.cases.map((c) => (
                   <div key={c.number} className={cn('group relative flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
                   {editable && (
                     <span className="flex w-11 shrink-0 justify-end">
@@ -410,7 +388,7 @@ export function Cases() {
                     <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
                       {caseId(key, c.number)}
                     </span>
-                    <span className={cn('min-w-0 py-2', other && 'pb-[26px]')}>
+                    <span className="min-w-0 py-2">
                       <ClampedTitle text={c.title} className="text-sm font-medium" />
                     </span>
                     <span className="flex flex-wrap items-center gap-1">
@@ -453,30 +431,8 @@ export function Cases() {
                     id={caseId(key, c.number)}
                     className={cn('absolute opacity-0 group-hover:opacity-100 focus-visible:opacity-100', editable ? 'left-[152px]' : 'left-[108px]')}
                   />
-                  {other && (
-                    // The folder line is a button of its own, over the link of the row (no link inside a link). A grid
-                    // with the columns of the row puts it under the title, in the width of the title column.
-                    <div className="pointer-events-none absolute inset-0 flex">
-                      {editable && <span className="w-11 shrink-0" />}
-                      <span className={cn(cols, 'flex-1 [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}>
-                        <span />
-                        <span className="flex min-w-0 items-end pb-[7px]">
-                          <button
-                            type="button"
-                            onClick={() => set('folder', String(other.id))}
-                            title={folderPath(list, other.id)}
-                            className="pointer-events-auto flex max-w-full min-w-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
-                          >
-                            <FolderIcon className="size-3 shrink-0" aria-hidden />
-                            <span className="truncate">{other.name}</span>
-                          </button>
-                        </span>
-                      </span>
-                    </div>
-                  )}
                   </div>
-                  )
-                })}
+                ))}
               </div>
             </div>
           )}

@@ -448,9 +448,6 @@ func TestCaseNeighborsFollowTheList(t *testing.T) {
 		{p + "&sort=owner&dir=desc", []int{1, 4, 2, 3, 5}},
 		{p + "&sort=id&dir=desc", []int{5, 4, 3, 2, 1}},
 		{p + "&sort=status", nil},
-		// The folders inside it too; with no sort, the own cases first.
-		{p + "&subfolders=1&sort=title", []int{2, 4, 1, 5, 3, 6}},
-		{p + "&subfolders=1", []int{1, 2, 3, 4, 5, 6}},
 		{"folder=all&sort=title", []int{2, 4, 1, 5, 7, 3, 6}},
 		{"folder=none&sort=title", []int{7}},
 	} {
@@ -475,6 +472,10 @@ func TestCaseNeighborsFollowTheList(t *testing.T) {
 	}
 	if n := get(6, p+"&sort=title&dir=desc"); n.Position != 1 || n.Total != 1 {
 		t.Errorf("case 6 in Payment without subfolders: %+v", n)
+	}
+	// An old subfolders=1 is ignored: case 6 is in a folder inside Payment, so its own folder.
+	if n := get(6, p+"&subfolders=1&sort=title"); n.Position != 1 || n.Total != 1 {
+		t.Errorf("case 6 with an old subfolders=1: %+v", n)
 	}
 	// An archived case is in no list.
 	yes := true

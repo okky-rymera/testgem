@@ -65,8 +65,7 @@ Roles: a viewer can only read. A tester can change cases, shared steps and runs.
 // that listCases reads.
 var caseListQuery = []mcpQuery{
 	{name: "q", desc: `Search text. It also takes filters: priority:high, automated:yes|no, status:manual|automated|draft|drifted|flaky, tag:smoke, tag:area:checkout (a tag can have a colon), owner:me, owner:none, owner:"part of a name".`},
-	{name: "folder", desc: `A folder ID (the cases directly in that folder; add subfolders "1" for the cases of the folders inside it too), or "none" for cases with no folder.`},
-	{name: "subfolders", desc: `"1": with folder, also the cases of the folders inside it.`, enum: []string{"1"}},
+	{name: "folder", desc: `A folder ID (the cases directly in that folder), or "none" for cases with no folder.`},
 	{name: "priority", desc: "Only cases with this priority.", enum: []string{"high", "medium", "low"}},
 	{name: "automation", desc: "Only manual or only automated cases.", enum: []string{"manual", "automated"}},
 	{name: "review_state", desc: "Only AI drafts or only accepted cases.", enum: []string{"draft", "accepted"}},
@@ -221,7 +220,7 @@ var mcpTools = []mcpTool{
 		desc: "Undo a change that the AI of testgem made to a case (in 7 days, while it is the newest version). Lead or admin."},
 	{name: "get_case_neighbors", method: mGet, path: "/projects/{key}/cases/{number}/neighbors", query: []mcpQuery{
 		{name: "folder", desc: `The list: a folder ID, "none" for cases with no folder, or "all" for all cases. Default: the folder of the case. A case that is not in it uses its own folder.`},
-		caseListQueryOf("subfolders"), caseListQueryOf("sort"), caseListQueryOf("dir"),
+		caseListQueryOf("sort"), caseListQueryOf("dir"),
 	}, desc: "Get the place of a case in the case list (position of total) and the previous and next case, in the order of sort and dir (by number by default)."},
 	{name: "get_case_code", method: mGet, path: "/projects/{key}/cases/{number}/code",
 		desc: "Get the test code of an automated case (Playwright or a Gherkin scenario), as the last sync stored it, with a link to the file on GitHub. steps are the steps of the code; background is the lines of the Background of a Gherkin scenario. compare says if the code follows the case (same, differs, off, no_steps, gone). pre_diffs and step_diffs are only the rows that differ: the preconditions of the case (with the ones of its folders, in any order) next to the lines of the Background, and the steps of the case next to the steps of the code. same_rows counts the rows that are the same."},

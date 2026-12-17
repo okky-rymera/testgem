@@ -25,7 +25,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 17. A shared step as a precondition (2026-12-10): "Add a shared step" next to "Add a precondition", in a case and in a folder; the line shows the current title of the shared step as a link. The owner approved the design (canvas version 167), and it is built.
 18. Loading and busy states (2026-12-10): each click that sends a request shows a spinner or "Saving…" on its control, each load shows gray bars after 0.3 s, a line at the top of the page shows each other wait, and each failure shows a message. The owner approved the design (canvas version 168), and it is built.
 19. Code map (2026-12-11): a map tool outside testgem sends which parts of the product code each case covers (API and MCP); the Overview shows the code with a case and the case gap, and a case has the tab "Code". The owner approved the design (canvas version 175), and it is built.
-20. Folder tree and search (2026-12-11): the folders of the case list are a tree that opens and closes, "Include subfolders" adds the cases of the folders inside, the box "Search or jump to" (⌘K) finds folders and cases, and "Advanced search" opens a search page with filters. The case list has no filters and no smart views. The owner approved the design (canvas version 187), and it is built.
+20. Folder tree and search (2026-12-11): the folders of the case list are a tree that opens and closes, the box "Search or jump to" (⌘K) finds folders and cases, and "Advanced search" opens a search page with filters. The case list has no filters and no smart views. The owner approved the design (canvas version 187), and it is built. The owner removed "Include subfolders" on 2026-12-17.
 21. Folder tags (2026-12-14): a folder of cases has tags; each case in it and in its subfolders counts as having them (run types, search, suggestions).
 22. Definitions (2026-12-14): a name with details for an object that the tests need, at the project, a folder or a case; a step mentions it as `[[name]]`, with autocomplete; a run shows it on hover or click. A folder has the ID `KEY-Fn`. The owner approved the design in words (no canvas), and it is built.
 23. Reorder by drag handle (2026-12-15): the preconditions of a case and a folder, the steps of each list, and the columns and rows of the test data move by a handle (drag, or a click for a menu of moves). No arrows. The owner chose it by ask_user, and it is built.
@@ -215,7 +215,7 @@ The detailed decisions of each build are in `docs/decisions/`, word for word as 
 - `shared-steps.md`: the shared step picker, the shared step row.
 - `github.md`: the GitHub connection state.
 - `code-map.md`: the code map (code to case), its save and check, the Overview parts and the Code tab.
-- `search.md`: the folder tree of the case list, "Include subfolders", the quick search, the search page and its filters, the folder tags.
+- `search.md`: the folder tree of the case list, the removal of "Include subfolders", the quick search, the search page and its filters, the folder tags.
 - `security.md`: the sign-in limit, API tokens, the token guard, the security headers, the time limits, private files, the two code reviews of that work.
 - `definitions.md`: the definitions, the `[[name]]` mentions and their links, the categories, the run copy, the folder ID.
 - `run-preview.md`: "Preview run" in the case editor, the route `cases/preview`, the run components that the run page and the preview share.
