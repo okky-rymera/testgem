@@ -124,7 +124,7 @@ func caseFoldersOf(ctx context.Context, q querier, projectID int64) (caseFolders
 	rows, err := q.Query(ctx, `
 		select f.id, f.parent_id, f.name, f.description,
 		       (select count(*) from test_cases c where c.folder_id = f.id and c.archived_at is null), f.tags
-		from folders f where f.project_id = $1 and f.kind = 'case' order by f.position, f.name, f.id`, projectID)
+		from folders f where f.project_id = $1 and f.kind = 'case' order by f.id`, projectID)
 	if err != nil {
 		return caseFolders{}, err
 	}
@@ -140,6 +140,7 @@ func caseFoldersOf(ctx context.Context, q querier, projectID int64) (caseFolders
 	if err != nil {
 		return caseFolders{}, err
 	}
+	list = sortFolderTree(list, func(f api.SearchFolder) (int64, *int64, string) { return f.ID, f.ParentID, f.Name })
 	return newCaseFolders(list, tags), nil
 }
 

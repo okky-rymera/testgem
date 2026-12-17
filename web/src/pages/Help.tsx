@@ -263,6 +263,8 @@ const sections: { title: string; topics: Topic[] }[] = [
             <p>
               The folders are a tree at the left. Click the arrow of a folder, or press Right and Left, to open and close it. The tree keeps the open folders for the
               next visit. The button next to "Folders" closes or opens all folders. The number of a folder counts its cases and the cases of the folders inside it.
+              The folders show by name, A to Z, at each level, with no letter case, and numbers sort as numbers ("Step 2" before "Step 10"). Each list of folders
+              uses this order: the shared steps, "Move to folder", the search, and the cases of a run.
             </p>
             <ul>
               <li>A folder shows its own cases. Turn on "Include subfolders" to add the cases of the folders inside it. Such a case shows the name of its folder: click it to open that folder.</li>

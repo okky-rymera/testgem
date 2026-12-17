@@ -53,17 +53,18 @@ func listTitles(l api.RunList) (items, folders []string) {
 	return items, folders
 }
 
-// The list of a run is in the order of the folder tree, and follows a case
+// The list of a run is in the order of the folder tree (by name, so Account
+// before Checkout, which was made first), and follows a case
 // that moves to another folder.
 func TestRunListFollowsTheFolders(t *testing.T) {
 	a, folders := runListProject(t)
 	var l api.RunList
 	a.must(200, "GET", "/api/projects/CHK/runs/1/items", nil, &l)
 	items, names := listTitles(l)
-	if want := []string{"In checkout", "In cards", "In account", "No folder"}; !reflect.DeepEqual(items, want) {
+	if want := []string{"In account", "In checkout", "In cards", "No folder"}; !reflect.DeepEqual(items, want) {
 		t.Errorf("the cases: got %q, want %q", items, want)
 	}
-	if want := []string{"Checkout", "Cards", "Account"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"Account", "Checkout", "Cards"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("the folders: got %q, want %q (no folder without a case)", names, want)
 	}
 	if l.Counts.Untested != 4 || l.Number != 1 || len(l.Items[0].Results) != 1 || l.Items[0].Results[0].Status != "untested" {
@@ -73,7 +74,7 @@ func TestRunListFollowsTheFolders(t *testing.T) {
 	to := folders["Checkout"]
 	a.must(200, "PATCH", "/api/projects/CHK/cases/1", api.CaseMove{FolderID: &to}, nil)
 	a.must(200, "GET", "/api/projects/CHK/runs/1/items", nil, &l)
-	if items, _ = listTitles(l); !reflect.DeepEqual(items, []string{"No folder", "In checkout", "In cards", "In account"}) {
+	if items, _ = listTitles(l); !reflect.DeepEqual(items, []string{"In account", "No folder", "In checkout", "In cards"}) {
 		t.Errorf("after a move to Checkout: %q", items)
 	}
 	a.must(404, "GET", "/api/projects/CHK/runs/9/items", nil, nil)

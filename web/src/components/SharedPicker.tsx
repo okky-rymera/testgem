@@ -346,7 +346,6 @@ function Picker(props: {
               <SelectItem value="all">All folders</SelectItem>
               {folders
                 .map((f) => ({ id: f.id, name: folderPath(folders, f.id) }))
-                .sort((a, b) => a.name.localeCompare(b.name))
                 .map((f) => (
                   <SelectItem key={f.id} value={String(f.id)}>
                     {f.name}
