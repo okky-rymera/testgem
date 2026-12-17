@@ -80,11 +80,11 @@ test('a shared step is written one time, used in a case, and a change reaches th
   await page.getByRole('tab', { name: 'Used in · 1' }).click()
   const used = page.getByRole('table', { name: 'Cases that use this shared step' })
   await expect(used.getByRole('row', { name: /SHR-TC1 Pay with a saved card/ })).toContainText('Not run')
-  // A shared step that is not there: its message, and the path leads back to the list (no gray bar).
+  // A shared step that is not there: its message, and the title of the top bar leads back to the list (no gray bar).
   await page.goto('/p/SHR/shared/99')
   await expect(page.getByText('No such shared step.')).toBeVisible()
   // The list page has a row for each shared step.
-  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'All shared steps' }).click()
+  await page.getByRole('main').getByRole('link', { name: 'Shared steps' }).click()
   const row = page.getByRole('link', { name: /^SHR-S1\b/ })
   await expect(row).toContainText('Sign in')
   await expect(row).toContainText('2 steps')
@@ -265,7 +265,7 @@ test('an edit of a shared step stays when another member saves a newer version',
   await expect(notice).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('My title')
   // The notice is below the top bar, as on the page of a case.
-  const bar = (await page.getByRole('navigation', { name: 'Breadcrumb' }).boundingBox())!
+  const bar = (await page.getByRole('heading', { name: 'Shared steps', level: 1 }).boundingBox())!
   expect((await notice.boundingBox())!.y).toBeGreaterThan(bar.y + bar.height)
 
   // A save on top of version 2 is refused, and the text stays.
@@ -278,6 +278,54 @@ test('an edit of a shared step stays when another member saves a newer version',
   await page.getByRole('button', { name: 'Load version 2' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Their title')
   await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('Enter in the title of a shared step saves from each tab, with the checks of the save button', async ({ page }) => {
+  await api.project('Shared Enter', 'SEN')
+  const first = await api.call<T.SharedStep>('POST', '/projects/SEN/shared-steps', {
+    folder_id: null,
+    title: 'Sign in',
+    owner_id: null,
+    steps: [{ action: 'Open the sign-in page.', expected: 'The form shows.' }],
+    params: [],
+  })
+  await api.newCase('SEN', 'Pay with a card', [['Pay.', 'The order is paid.']], { steps: [{ kind: 'shared', shared_number: first.number }] })
+  let saves = 0
+  page.on('request', (r) => {
+    if (r.method() === 'PUT' && r.url().endsWith('/shared-steps/1')) saves++
+  })
+  const title = page.getByLabel('Title')
+  const filter = page.getByLabel('Filter cases')
+
+  // Enter in the filter of the cases is not a save: not in the read view, and not with a change in the title.
+  await page.goto('/p/SEN/shared/1?tab=used')
+  await filter.press('Enter')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('button', { name: 'See cases' }).click()
+  // The save button is in the tab "Steps". With no change, or with no title, it is off, and Enter saves nothing.
+  await title.press('Enter')
+  await title.fill('')
+  await title.press('Enter')
+  await title.fill('Sign in with a password')
+  await filter.press('Enter')
+  await expect(filter).toBeVisible()
+  expect(saves).toBe(0)
+
+  await title.press('Enter')
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sign in with a password')
+  expect(saves).toBe(1)
+
+  // A refused save shows its message, also when it started in another tab.
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await title.fill('My title')
+  await page.getByRole('tab', { name: 'History' }).click()
+  await page.route('**/api/projects/SEN/shared-steps/1', (route) =>
+    route.request().method() === 'PUT' ? route.fulfill({ status: 409, json: { error: 'This shared step has a newer version (v3).' } }) : route.fallback(),
+  )
+  await title.press('Enter')
+  await expect(page.getByRole('alert').filter({ hasText: 'This shared step has a newer version (v3).' })).toBeVisible()
+  await expect(title).toHaveValue('My title')
 })
 
 test('the lines of a shared step take a new order by their handles', async ({ page }) => {

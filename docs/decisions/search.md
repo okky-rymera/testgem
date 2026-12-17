@@ -78,6 +78,8 @@ Build decisions (the owner has not reviewed these):
 
 - A folder description is Markdown (`screens.md`). The search matches its words without the marks, and a found folder gives that text as its description: `markdownText` (`markdown.go`) drops headings, list and quote marks, emphasis, backticks, code fence lines (the code stays), HTML tags and link addresses (the link text stays), and makes one line. `snake_case` keeps its `_`, `\*` gives `*`, a `*` with no other `*` on its line stays (`5*3`), and only a text that looks like an HTML tag goes (`Map<K,V>` stays). Over MCP the secret values are hidden first (`plain`), then the marks go. So "saved card" finds `**saved** card`, and the snippet has no `**` or `#`.
 
+- Since 2026-12-17 a description of more than 240 characters shows only the part with the words, with "…" where it is cut (`textAround`). The field is `description_excerpt`, so that a program does not take it for the description. The search still reads the whole text.
+
 ## Previous and next case follow the list (2026-12-16, build decisions, the owner has not reviewed these)
 
 - The owner reported that "7 of 8" and the arrows of the case editor followed the case number, not the order of the list. Now they follow the list the case was opened from: its folder and its sort.

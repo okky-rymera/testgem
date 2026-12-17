@@ -11,55 +11,40 @@ import (
 	"github.com/testgem/testgem/internal/api"
 )
 
-const mcpInstructions = `testgem is a test management app. These tools act as the member who owns the API token, with the role of that member.
+// maxMCPText is the longest text that the MCP server sends as its instructions or as the description
+// of a tool, in UTF-16 units. Claude Code cuts a longer one at its end and tells nobody: at 4,096 for
+// the instructions and for a tool that loads at the start, and at 2,048 before its version 2.1.296
+// (https://code.claude.com/docs/en/mcp). TestMCPTextsFit checks each text.
+const maxMCPText = 2048
+
+// mcpInstructions are only what is true for many tools. What is about one tool is in its description.
+const mcpInstructions = `testgem is a test management app: test cases, shared steps, runs, results and test code. These tools act as the member who owns the API token, with the role of that member (a viewer can only read).
 
 IDs:
-- A project has a short key, for example CHK. Each tool of a project takes the key as "project".
-- Cases are KEY-TCn (CHK-TC12) and shared steps are KEY-Sn (CHK-S3). The tools take the number n. Old case IDs (CHK-12) name the same case.
-- A Playwright test or a Gherkin scenario points to its case with the tag @KEY-TCn (@CHK-TC12), or @KEY-TCn:2 for data row 2.
+- Give the key of the project, for example CHK, as "project".
+- A case is CHK-TC12 and a shared step is CHK-S3: the tools take the number. An old case ID (CHK-12) is the same case.
+- A Playwright test or a Gherkin scenario names its case with the tag @CHK-TC12, or @CHK-TC12:2 for data row 2.
 
-Cases:
-- get_case gives the full case with its version. save_case replaces the full content and needs "base_version": the version that get_case gave. testgem refuses the save when the case has a newer version.
-- Each save makes a new version. A save with no change makes no version. restore_case_version adds a version with old content.
-- A step has "kind": "inline" (with "action" and "expected") or "shared" (with "shared_number", a shared step).
-- An inline step can have "image": the screenshot of the expected screen. A step that you send with no "image" keeps the screenshot of the old step with the same action. You cannot read a screenshot.
-- To add a screenshot: get_screenshot_upload_link gives a one-time link. Send the picture file to it with the command of the answer (curl). The answer of the upload has the "id" of the screenshot. Then save the step with "image": {"id": "<that id>"}, in save_case, save_shared_step or update_folder (a setup step).
-- Parameters ("params") have a "key" and a "type": text, list (with "options") or secret. A step uses a parameter as {key}. Each data row ("rows") has "values" (parameter key to value) and a "row_key": keep the row_key of a row that exists. The case runs one time for each row.
-- To archive a case (for example a duplicate), use move_case with "archived": true.
-
-Folders:
-- A folder description is Markdown (headings, bold, italic, lists, links, inline code, code blocks). The screens show it formatted; HTML and pictures are not shown. Write it short: it shows above the list of the folder.
-
-Definitions:
-- A definition is a named description of an object that the tests need, for example "Variable – all wholesale" with its variations and prices. A step, a precondition, a setup step or a data row value mentions it with [[name]], for example: Open [[Guest checkout page]].
-- Give a definition a "category" when its name alone does not say what the object is: a word such as "Product", "Coupon" or "Page". Use a category that the project has (list_definitions with "all") before you make a new one. A mention shows it before the name: [[Product: Variable – all wholesale]]. The category is part of the sentence, so do not write it again: Add the [[Product: Variable – all wholesale]] to the cart. The name alone finds the definition too, and the save adds the category.
-- A definition belongs to the project, to a folder of cases (create_definition with folder_id), or to one case (the "definitions" of the case in get_case and save_case). list_definitions with "case" gives all that a case can mention.
-- When the text of a definition is a JSON object or list, a mention can point to one value in it: [[name.key]], with a dot before each key, and the number of a list item (from 0) as a key: [[Order.items.0.price]]. The run shows the value. A name with a dot that is a whole name of a definition finds that definition.
-- A mention finds the definition with that name: the case first, then its folders (the nearest first), then the project. A definition of a case can have the name of one of the project: in that case it takes its place.
-- Keep the "id" of each definition of a case that you send back: the mentions stay linked to it. A rename or a new category (save_definition) changes each text that mentions it. A definition of a case that you send with no "category" loses its category.
-- Use a definition when a step needs an object with many details: the step stays short, and the tester sees the details in the run.
+Changes:
+- save_case and save_shared_step replace the full content, and a new folder description replaces all of the old one. Read the item with its get tool, change that, and send all of it. Lists and searches can give only a part of a text.
+- Send back the version that you read: base_version (a case, a shared step), description_rev and preconditions_rev (a folder). testgem refuses a save over a newer change: read the item again.
+- The restore tools put old content back.
 
 Secret values:
-- testgem hides each secret test data value from you. A secret value in a data row shows as "•••". Send "•••" back unchanged: the save keeps the real value.
-- A secret value in other text shows as "[secret]". When you save a case, a shared step, a data set or a folder, a text that you send back unchanged keeps its stored text. testgem refuses a changed or new text that contains "[secret]", and each other write that contains it.
+- "•••" stands for a secret test data value. Send it back unchanged to keep the real value.
+- "[secret]" stands for a secret value in other text. Send that text back unchanged. testgem refuses a new or changed text with "[secret]" in it.
 
-Analysis:
-- find_similar_cases gives the cases with the nearest meaning to a text or to a case, when the embeddings are on. Use it first to find duplicates.
-- To find duplicate or weak cases, read the cases with list_cases (pages of up to 200: use "limit" and "offset"), then get_case for the cases that you want to compare.
-- get_case_results, get_case_code, get_automation and get_overview give results, test code and health.
+Definitions:
+- [[name]] in a step, a precondition or a data row mentions a definition: an object that the tests need, with its details, for example a product with its prices. The step stays short, and the tester sees the details. Look in list_definitions before you make one.
 
-Code map (which code each case covers):
-- A tool outside testgem decides which code belongs to which case, and sends it with save_code_map. How the tool finds the links (it reads the code, or it runs the tests and records the code that the test of each case runs) is its own choice. testgem keeps one map for each project, and each sync marks the files that changed on GitHub.
-- A unit is one function, or the code outside all functions of a file. Its "hash" is a content hash that the tool makes (the same way each time): testgem only compares it. "range" is the lines at the commit, for example "120-148". "sha" of a file is its git blob hash at the commit (git rev-parse <commit>:<path>).
-- Each unit has cases, or a decision ("library", "unused"), or neither: that is feature code with no case (the case gap); give it a "note" that says what the code does.
-- The first map: a save with replace "list" (all the files, no units), then saves with replace "files" (each unit of the files). A save is 4 MB at most.
-- get_code_map_work says what to do next: files to check, files with changed units, files not mapped yet, links whose case changed. For a changed file, send check_code_map with the hash of each unit now: units with the same hash keep their cases and take the new lines, and the answer lists the new and the changed units. Then send a save with replace "parts": the new units with their cases in units, and the hashes of the changed units in remove. The other units of the file stay as they are, so do not send them again.
+Where to start:
+- Find cases: search_project, or find_similar_cases for duplicates.
+- Results and health: get_overview, get_automation, get_case_results.
+- Which code each case covers: get_code_map, then get_code_map_work for what to do next.
+- The tools that start with ask_ai give a task to the AI of testgem. The result comes later, in the matching list tool or in list_ai_inbox.`
 
-The AI of testgem:
-- testgem has its own AI. Tools whose name starts with "ask_ai" put a task in its queue. The result comes later: read it with the matching list tool.
-- Proposals of that AI wait in the AI inbox: list_ai_inbox, then decide_ai_proposal.
-
-Roles: a viewer can only read. A tester can change cases, shared steps and runs. A lead or an admin can also change projects, folders, run types and quarantine. A tool that the role does not allow gives an error.`
+// caseParts says what the content of a case is made of, for the tools that write one.
+const caseParts = `A step has kind "inline" (with action and expected) or "shared" (with shared_number). params are the parameters: a key and a type (text, list with options, or secret); a step uses one as {key}. rows are the data rows, with values (parameter key to value): the case runs one time for each row. definitions are the ones of this case only. `
 
 // caseListQuery are the query values of the case list. The names are the ones
 // that listCases reads.
@@ -137,24 +122,33 @@ var mcpTools = []mcpTool{
 	{name: "rate_automation", method: mPost, path: "/projects/{key}/automation/rating",
 		desc: "Ask the AI of testgem to rate which manual cases are ready to automate (ready or not ready, with a reason). Lead or admin."},
 	{name: "get_code_map", method: mGet, path: "/projects/{key}/code-map",
-		desc: "Get the code map of a project: the last save, the totals (units and lines with a case), the case gap (units with no case, the most lines first), the files not mapped yet, the counts of the work, and the cases with no code."},
+		desc: "Get the code map of a project (which code each case covers): the last save, the totals (units and lines with a case), the case gap (units with no case, the most lines first), the files not mapped yet, the counts of the work, and the cases with no code. A tool outside testgem finds the links, in its own way (it reads the code, or records what each test runs), and sends them with save_code_map. testgem keeps one map, and each sync marks the files that changed on GitHub."},
 	{name: "save_code_map", method: mPost, path: "/projects/{key}/code-map", body: api.CodeMapSave{},
-		desc: `Save a part of the code map. commit is the full commit hash that the tool read. replace: "list" (the full list of files, no units: a file not in the list goes, a new file is "not mapped yet", the other files keep their units), "files" (all units of the files of the save), "cases" (new links for some cases only: the old links of the cases in ran and in the units go, then the links of the units are added), or "parts" (some units of the files only, for example after check_code_map: each unit of the save is added, or replaces the unit with its hash with its cases, decision and note; the units in remove (file and hash) go; the other units of the files stay; each file must have units in the map already (send a new file with "files"), and its sha must be the one of the last save or check). A "cases" or "parts" save to a file that is not on the branch is refused. Each unit has file (its place in files), hash, range (the lines, for example "120-148"), and cases (case IDs such as CHK-TC12), or a decision ("library", "unused"), or neither with a note. testgem refuses the whole save when a case does not exist or an input is not valid. Drafts and archived cases get no link (see skipped). The answer counts the files, the units, the links and the removed units. Tester, lead or admin.`},
+		desc: `Save a part of the code map. The first map: one save with replace "list" (all the files), then saves with replace "files" (the units of the files). A save is 4 MB at most. commit is the full commit hash that the tool read. replace: "list" (the full list of files, no units: a file not in the list goes, a new file is "not mapped yet", the other files keep their units), "files" (all units of the files of the save), "cases" (new links for some cases only: the old links of the cases in ran and in the units go, then the links of the units are added), or "parts" (some units of the files only, for example after check_code_map: each unit of the save is added, or replaces the unit with its hash with its cases, decision and note; the units in remove (file and hash) go; the other units of the files stay; each file must have units in the map already (send a new file with "files"), and its sha must be the one of the last save or check). A "cases" or "parts" save to a file that is not on the branch is refused. sha of a file is its git blob hash at the commit (git rev-parse <commit>:<path>). A unit is one function, or the code outside all functions of a file. It has file (its place in files), hash (of its content, made by the tool in the same way each time), range (the lines, for example "120-148"), and cases (case IDs such as CHK-TC12), or a decision ("library", "unused"), or neither: feature code with no case, with a note that says what it does. testgem refuses the whole save when a case does not exist or an input is not valid. Drafts and archived cases get no link (see skipped). The answer counts the files, the units, the links and the removed units. Tester, lead or admin.`},
 	{name: "check_code_map", method: mPost, path: "/projects/{key}/code-map/check", body: api.CodeMapCheck{},
 		desc: "Tell testgem the units of files that changed: for each file its new blob hash (sha) and each unit now (hash, symbol, range). A unit with the same hash keeps its cases and takes the new range; a unit whose hash is not in the check becomes changed; a unit of a file that is gone moves to the file with its hash, when only one gone unit has that hash and its file is not in the check. The answer lists for each file the new units (they need a save) and the changed units with their old cases. Tester, lead or admin."},
 	{name: "get_code_map_work", method: mGet, path: "/projects/{key}/code-map/work",
-		desc: "Get the work of the code map tools: check (files that changed on GitHub: send check_code_map), changed (files with changed units: save them), not_mapped (files with no unit yet: save them), case_changed (units whose case has a newer version than when the link was saved: check the links), gone (files not on the branch now). 500 entries at most in each list."},
+		desc: "Get the work of the code map tools: check (files that changed on GitHub: send check_code_map), changed (files with changed units: save them), not_mapped (files with no unit yet: save them), case_changed (units whose case has a newer version than when the link was saved: check the links), gone (files not on the branch now). For a changed file, send check_code_map with all its units now, then save_code_map with replace \"parts\": only the new units with their cases, and the hashes of the changed units in remove. 500 entries at most in each list."},
 	{name: "sync_with_github", method: mPost, path: "/projects/{key}/sync",
 		desc: "Compare the project with its GitHub repository now: linked issues, story issues, test code and repeated steps. Lead or admin."},
 
 	// ---- folders and tags --------------------------------------------------
 	{name: "list_folders", method: mGet, path: "/projects/{key}/folders",
-		desc:  "List the folders of the cases, or of the shared steps. A folder of cases has its own preconditions and preconditions_rev, and its own tags. Each case in the folder and in the folders inside it gets these preconditions, and counts as having these tags (run types, search, the tag filter). A description is Markdown; the screens show it formatted.",
-		query: []mcpQuery{{name: "kind", desc: "Folders of cases (default) or of shared steps.", enum: []string{"case", "shared"}}}},
+		desc:   "List the folders of the cases, or of the shared steps. A folder of cases has its own preconditions and preconditions_rev, and its own tags. Each case in the folder and in the folders inside it gets these preconditions, and counts as having these tags (run types, search, the tag filter). A description is Markdown; the screens show it formatted. A folder with a long description has no description here, only description_start: its first 200 characters. get_folder gives all of it.",
+		always: map[string]string{"description": "short"},
+		query:  []mcpQuery{{name: "kind", desc: "Folders of cases (default) or of shared steps.", enum: []string{"case", "shared"}}}},
+	{name: "get_folder", method: mGet, path: "/projects/{key}/folders/{id}",
+		desc: "Get one folder, of cases or of shared steps: its full description (Markdown) with its code description_rev, its preconditions and preconditions_rev, its tags and the number of cases or shared steps directly in it."},
+	{name: "list_folder_changes", method: mGet, path: "/projects/{key}/folders/{id}/changes",
+		desc: "List the changes of the name, the description and the preconditions of a folder, the newest first (200 at most): who, when, and a short summary. A change of the name or the description has an id: get_folder_change gives its lines, and restore_folder_change puts the old text back."},
+	{name: "get_folder_change", method: mGet, path: "/projects/{key}/folders/{id}/changes/{change}",
+		desc: "Get one change of the name or the description of a folder, line by line: each line is same, added or removed. The old text is the lines that are same or removed."},
+	{name: "restore_folder_change", method: mPost, path: "/projects/{key}/folders/{id}/changes/{change}/restore",
+		desc: "Put back the name or the description that a folder had before a change (the id of list_folder_changes). Use it to repair a wrong save. The restore is a new change, so it can be undone in the same way. Tester, lead or admin."},
 	{name: "create_folder", method: mPost, path: "/projects/{key}/folders", body: api.FolderInput{},
-		desc: "Make a folder. kind is \"case\" or \"shared\". parent_id makes it a folder in a folder. description is optional Markdown (headings, **bold**, _italic_, lists, [links](url), `code`, code blocks; a single line break is a line break; no HTML or pictures: testgem does not show them), 2000 characters at most. Tester, lead or admin."},
+		desc: "Make a folder. kind is \"case\" or \"shared\". parent_id makes it a folder in a folder. description is optional Markdown (headings, **bold**, _italic_, lists, [links](url), `code`, code blocks; a single line break is a line break; no HTML or pictures: testgem does not show them), 10000 characters at most. The screens show its first lines, and the rest after \"Show more\": put what the folder is for first. Tester, lead or admin."},
 	{name: "update_folder", method: mPatch, unscrubs: true, path: "/projects/{key}/folders/{id}", body: api.FolderUpdate{},
-		desc: "Rename a folder, or change its description (Markdown, as in create_folder, 2000 characters at most), or its preconditions. Send only the field to change: no name keeps the name, no description keeps it, and \"\" removes the description. preconditions replaces the full list of the folder (folders of cases only) and needs preconditions_rev, as list_folders gave it; testgem refuses the save when another member changed the list first. Each precondition is a state in one line (text), with optional setup steps (steps) that make it true. A precondition with shared_step true is a shared step: its steps are that one shared step (kind shared, shared_number), and its text is the title of the shared step (testgem sets it). tags replaces the tags of the folder (folders of cases only, 50 at most; [] removes all): each case in the folder and in the folders inside it counts as having them. Tester, lead or admin."},
+		desc: "Rename a folder, or change its description (Markdown, as in create_folder, 10000 characters at most), or its preconditions. A new description replaces all of the old one: read the folder with get_folder, make your change in its full description, and send the description_rev of that answer with it. list_folders and search_project do not give description_rev, because they cut a long description. A folder with no description needs no description_rev. testgem refuses the save when another member changed the description first. Send only the field to change: no name keeps the name, no description keeps it, and \"\" removes the description. preconditions replaces the full list of the folder (folders of cases only) and needs preconditions_rev, as list_folders or get_folder gave it; testgem refuses the save when another member changed the list first. Each precondition is a state in one line (text), with optional setup steps (steps) that make it true. A precondition with shared_step true is a shared step: its steps are that one shared step (kind shared, shared_number), and its text is the title of the shared step (testgem sets it). tags replaces the tags of the folder (folders of cases only, 50 at most; [] removes all): each case in the folder and in the folders inside it counts as having them. Tester, lead or admin."},
 	{name: "delete_folder", method: mDelete, path: "/projects/{key}/folders/{id}",
 		desc: "Delete a folder and the folders in it. Their cases and shared steps stay, with no folder. Tester, lead or admin."},
 	{name: "list_tags", method: mGet, path: "/projects/{key}/tags",
@@ -162,9 +156,9 @@ var mcpTools = []mcpTool{
 
 	// ---- cases -------------------------------------------------------------
 	{name: "list_cases", method: mGet, path: "/projects/{key}/cases", query: caseListQuery,
-		desc: "List the cases of a project, one page at a time, with the total. Each case has its number, title, priority, tags, folder, owner and states. Use get_case for the steps."},
+		desc: "List the cases of a project, one page at a time, with the total. Each case has its number, title, priority, tags, folder, owner and states. Use get_case for the steps. To find weak cases, read the pages (limit and offset), then get_case for the ones to compare."},
 	{name: "search_project", method: mGet, path: "/projects/{key}/search",
-		desc: "Search the folders and the cases of a project in one list, as the search page does. A folder is found by its name or description; a case by its ID, its title, or the name of its folder or a folder above it. A folder is found by the words of its description without the Markdown marks, and the description of a found folder is that plain text (use list_folders for the Markdown). Best match first. The answer has the count of each kind and of each filter option (facets). Folders show only for words with no filter of status, priority, owner or tag. With no words and no filter the answer is empty.",
+		desc: "Search the folders and the cases of a project in one list, as the search page does. A folder is found by its name or description; a case by its ID, its title, or the name of its folder or a folder above it. A folder is found by the words of its description without the Markdown marks, and description_excerpt of a found folder is that plain text: of a long description only the part with the words, with \"…\" where it is cut. get_folder gives the full Markdown. Best match first. The answer has the count of each kind and of each filter option (facets). Folders show only for words with no filter of status, priority, owner or tag. With no words and no filter the answer is empty.",
 		query: []mcpQuery{
 			{name: "q", desc: `Search words. They also take the filters of list_cases: priority:high, status:flaky, tag:smoke, tag:area:checkout, owner:me.`},
 			{name: "kind", desc: "Which results to list (the counts are for both).", enum: []string{"all", "folders", "cases"}},
@@ -192,18 +186,20 @@ var mcpTools = []mcpTool{
 		desc: "Get a case: its version, title, preconditions, priority, owner, tags, steps (shared steps written in), parameters and data rows. preconditions are the own preconditions of the case: each is a state (text) with optional setup steps (steps). A precondition with shared_step true is a shared step: its steps are that one shared step, and its text is the current title of the shared step. folder_preconditions are the preconditions that the case gets from its folders; leave folder_preconditions out of save_case (it refuses them), and use update_folder to change them. folder_tags are the tags that the case gets from its folders (a tag that the case has itself is not in it); leave folder_tags out of save_case, and use update_folder to change them."},
 	{name: "create_case", method: mPost, path: "/projects/{key}/cases", body: api.CaseCreate{},
 		bodyDesc: "The new case. title and steps are needed. priority is high, medium or low.",
-		desc:     "Make a new case. Tester, lead or admin."},
+		desc:     "Make a new case. " + caseParts + "Tester, lead or admin."},
 	{name: "save_case", method: mPut, unscrubs: true, path: "/projects/{key}/cases/{number}", body: api.CaseSave{},
 		bodyDesc: "The full content of the case, as get_case gives it, with your changes. base_version is the version that get_case gave.",
-		desc:     "Save a case: this replaces its content and makes a new version. Send all fields; a field that you leave out becomes empty, except definitions: no definitions keeps them. Tester, lead or admin."},
+		desc: "Save a case: this replaces its content and makes a new version. Send all fields; a field that you leave out becomes empty, except definitions: no definitions keeps them. A save with no change makes no version. " + caseParts +
+			"Keep the row_key of each row that exists, and the id of each definition that exists, so that the mentions stay linked to it. A definition that you send with no category loses its category. " +
+			"A step with no image keeps the screenshot of the old step with the same action. Tester, lead or admin."},
 	{name: "get_screenshot_upload_link", method: mPost, path: "/projects/{key}/step-images/links",
 		desc: "Get a one-time link to upload one picture: the screenshot of the expected screen of a step (a step of a case, a line of a shared step, or a setup step). " +
 			"Send the file with the command of the answer (curl, with the path of your picture in place of /path/to/picture.png): a POST of a form with the field \"file\". " +
 			"The link takes one picture, until expires_at (15 minutes). PNG, JPEG, GIF or WebP of max_bytes or less. " +
 			"The upload answers with the screenshot: put {\"id\": \"<its id>\"} as the \"image\" of the step, and save the case, the shared step or the folder. " +
-			"A picture that no save uses goes away after a day. Tester, lead or admin."},
+			"A picture that no save uses goes away after a day. You cannot read a screenshot. Tester, lead or admin."},
 	{name: "move_case", method: mPatch, path: "/projects/{key}/cases/{number}", body: api.CaseMove{},
-		desc: "Move a case to a folder (folder_id, or no_folder), or archive it (archived true) or take it out of the archive (archived false). Tester, lead or admin."},
+		desc: "Move a case to a folder (folder_id, or no_folder), or archive it (archived true, for example a duplicate) or take it out of the archive (archived false). Tester, lead or admin."},
 	{name: "bulk_change_cases", method: mPost, path: "/projects/{key}/cases/bulk", body: api.CaseBulk{},
 		desc: "Change up to 200 cases in one step: folder, archive, priority, owner, add tags, remove tags. All cases change or none. Tester, lead or admin."},
 	{name: "duplicate_case", method: mPost, path: "/projects/{key}/cases/{number}/duplicate",
@@ -324,7 +320,9 @@ var mcpTools = []mcpTool{
 
 	// ---- definitions -------------------------------------------------------
 	{name: "list_definitions", method: mGet, path: "/projects/{key}/definitions",
-		desc: "List the definitions that a text can mention with [[name]]: named descriptions of the objects that the tests need, for example a product with its prices. With all: each definition of the project and of its folders, the ones of the project first. With no folder and no case: the definitions of the project. With folder: the ones of that folder and the folders above it (the nearest first), then the project. With case: the own definitions of the case first, then the ones of its folders and the project. When two have one name, the first one in the list is the one that a mention finds.",
+		desc: "List the definitions that a text can mention with [[name]]: named descriptions of the objects that the tests need, for example a product with its prices. With all: each definition of the project and of its folders, the ones of the project first. With no folder and no case: the definitions of the project. With folder: the ones of that folder and the folders above it (the nearest first), then the project. With case: the own definitions of the case first, then the ones of its folders and the project. When two have one name, the first one in the list is the one that a mention finds. " +
+			"A definition with a category has it before its name in a mention: [[Product: Blue mug]]. The name alone finds it too, and the save adds the category. " +
+			"When the text of a definition is a JSON object or list, a mention can point to one value in it: [[Order.items.0.price]] (a dot before each key; a list item is its number, from 0).",
 		query: []mcpQuery{
 			{name: "folder", desc: "The ID of a folder of cases."},
 			{name: "case", desc: "The number of a case: 12 for CHK-TC12."},
@@ -333,7 +331,9 @@ var mcpTools = []mcpTool{
 	{name: "get_definition", method: mGet, path: "/projects/{key}/definitions/{id}",
 		desc: "Get a definition: its text, the cases, shared steps, folders and data sets that mention it now, and its changes."},
 	{name: "create_definition", method: mPost, path: "/projects/{key}/definitions", body: api.DefinitionInput{},
-		desc: "Make a definition of the project, or of a folder of cases with folder_id (for each case in that folder and in the folders inside it). A definition of one case is part of the case: send it in the definitions of save_case. Tester, lead or admin."},
+		desc: "Make a definition of the project, or of a folder of cases with folder_id (for each case in that folder and in the folders inside it). A definition of one case is part of the case: send it in the definitions of save_case. It can have the name of a definition of the project, and takes its place in that case. " +
+			"Give a category when the name alone does not say what the object is: a word such as Product, Coupon or Page. Use one that the project has (list_definitions with all) before a new one. " +
+			"The category is part of the sentence: write \"Add the [[Product: Blue mug]]\", not \"Add the product [[Product: Blue mug]]\". Tester, lead or admin."},
 	{name: "save_definition", method: mPut, unscrubs: true, path: "/projects/{key}/definitions/{id}", body: api.DefinitionInput{},
 		desc: "Change the name, the category or the text of a definition of the project or of a folder. A new name or category changes each mention of it in the cases, shared steps, folders and data sets. With no category, the definition keeps the one it has; \"\" removes it. Tester, lead or admin."},
 	{name: "delete_definition", method: mDelete, path: "/projects/{key}/definitions/{id}",

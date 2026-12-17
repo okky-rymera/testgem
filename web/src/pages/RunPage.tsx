@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useProject, useRun, useRunActions, useRunItem, useRunItemsAhead, useUsers, useRunTrend } from '@/api/hooks'
+import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailureActions, useResultIssue, useRowHistory, useMe, useRun, useRunActions, useRunItem, useRunItemsAhead, useUsers, useRunTrend } from '@/api/hooks'
 import type { Attachment, RunItem, RunList, RunListItem, RunResult, StepImage } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { BugDialog } from '@/components/BugDialog'
@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils'
 import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, rowSummary, useSaveState } from '@/lib/helpers'
 import { AddShotsButton, RunShotDialog, RunStepShots } from '@/components/StepImages'
 import { Filled, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
-import { CopyIdButton } from '@/components/CopyId'
+import { CopyId, CopyIdButton } from '@/components/CopyId'
 import { RunListPane, RunPager } from '@/components/RunList'
 import { RunDefsContext } from '@/lib/mentions'
 import { inTab, isToDo, matchesSearch, type RunTab } from '@/lib/runList'
@@ -34,28 +34,26 @@ import { inTab, isToDo, matchesSearch, type RunTab } from '@/lib/runList'
 export function RunPage() {
   const { key = '', number: n } = useParams()
   const number = Number(n)
-  const project = useProject(key)
   const run = useRun(key, number)
 
-  if (run.isError) return <p className="page-col p-6 text-sm text-red">{errorText(run.error)}</p>
-  if (!run.data) return <RunSkeleton projectKey={key} projectName={project.data?.name ?? key} number={number} />
-  return <RunView key={`${key}-${number}`} projectKey={key} projectName={project.data?.name ?? key} run={run.data} />
+  if (run.isError)
+    return (
+      <>
+        <PageBar title="Runs" to={`/p/${key}/runs`} />
+        <p className="page-col p-6 text-sm text-red">{errorText(run.error)}</p>
+      </>
+    )
+  if (!run.data) return <RunSkeleton projectKey={key} />
+  return <RunView key={`${key}-${number}`} projectKey={key} run={run.data} />
 }
 
 /** The run page while the run loads: the page bar at once, then gray bars in the shape of the header, the list of cases and the case. */
-function RunSkeleton({ projectKey: key, projectName, number }: { projectKey: string; projectName: string; number: number }) {
+function RunSkeleton({ projectKey: key }: { projectKey: string }) {
   return (
     <SplitPage
       bar={
         <>
-          <PageBar
-            crumbs={[
-              <Link key="c1" to="/">Projects</Link>,
-              <Link key="c2" to={`/p/${key}/runs`}>{projectName}</Link>,
-              <Link key="c3" to={`/p/${key}/runs`}>Runs</Link>,
-              <b key="c4" className="font-semibold">RUN-{number}</b>,
-            ]}
-          >
+          <PageBar title="Runs" to={`/p/${key}/runs`}>
             {/* In the place of the buttons, so the bar keeps its height when the run comes. */}
             <Bar className="h-9 w-36 rounded-md" />
           </PageBar>
@@ -105,7 +103,7 @@ function Spin({ className }: { className?: string }) {
   return <Loader2 aria-hidden className={cn('size-3.5 shrink-0 animate-spin motion-reduce:animate-none', className)} />
 }
 
-function RunView({ projectKey: key, projectName, run }: { projectKey: string; projectName: string; run: RunList }) {
+function RunView({ projectKey: key, run }: { projectKey: string; run: RunList }) {
   const me = useMe()
   const navigate = useNavigate()
   const actions = useRunActions(key, run.number)
@@ -301,14 +299,7 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
       <SplitPage
         bar={
           <>
-            <PageBar
-              crumbs={[
-                <Link key="c1" to="/">Projects</Link>,
-                <Link key="c2" to={`/p/${key}/runs`}>{projectName}</Link>,
-                <Link key="c3" to={`/p/${key}/runs`}>Runs</Link>,
-                <b key="c4" className="font-semibold">RUN-{run.number}</b>,
-              ]}
-            >
+            <PageBar title="Runs" to={`/p/${key}/runs`} headingBelow>
               {mayWrite && !open && failedCount > 0 && (
                 <Button
                   variant="outline"
@@ -359,11 +350,15 @@ function RunView({ projectKey: key, projectName, run }: { projectKey: string; pr
 
             <div className="border-b">
               <div className="page-col flex flex-col gap-3 px-6 py-4">
+                {/* The ID above the title, as on the page of a case. */}
+                <div className="-mb-1.5 flex min-h-6 items-center">
+                  <CopyId id={`RUN-${run.number}`} />
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-xl font-semibold">{run.name}</h1>
                   {run.type_name && <Pill className="bg-accent text-ink-soft">{run.type_name}</Pill>}
                   {run.source === 'ci' && <Pill className="bg-accent text-ink-soft">Playwright CI</Pill>}
                   <RunStatus run={run} />
-                  <h1 className="font-display text-xl font-semibold">{run.name}</h1>
                 </div>
                 <p className="text-[13px] text-muted-foreground">
                   {[run.environment, run.build, run.data_set_name && `Data: ${run.data_set_name} (for this run)`, `started ${ago(run.created_at)}${run.started_by ? ` by ${run.started_by.name}` : ''}`].filter(Boolean).join(' · ')}

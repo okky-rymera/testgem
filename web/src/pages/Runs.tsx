@@ -24,7 +24,6 @@ const cols = 'grid grid-cols-[minmax(240px,1fr)_120px_120px_220px_130px_170px]'
 export function Runs() {
   const key = useParams().key!
   const me = useMe()
-  const project = useProject(key)
   const [tab, setTab] = useState('open')
   const runs = useRuns(key, tab)
   const [creating, setCreating] = useState(false)
@@ -42,12 +41,12 @@ export function Runs() {
 
   return (
     <>
-      <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Runs']}>
+      <PageBar title="Runs">
         {canWrite(me) && <Button onClick={() => setCreating(true)}>New run</Button>}
       </PageBar>
 
       <div className="border-b">
-        <div className="page-col flex flex-wrap items-center gap-2 px-5 py-3">
+        <div className="page-col flex flex-wrap items-center gap-2 px-6 py-3">
           <Tabs value={tab} onValueChange={setTab} className="flex-1">
             <TabsList>
               <TabsTrigger value="open">Active</TabsTrigger>
@@ -87,8 +86,8 @@ export function Runs() {
       </div>
 
       <div className="page-col">
-        {runs.isError && <p className="p-5 text-sm text-red">{errorText(runs.error)}</p>}
-        {runs.data && !runs.isPlaceholderData && runs.data.length > 0 && shown.length === 0 && <p className="p-5 text-sm text-muted-foreground">No runs match the search and the filters.</p>}
+        {runs.isError && <p className="px-6 py-5 text-sm text-red">{errorText(runs.error)}</p>}
+        {runs.data && !runs.isPlaceholderData && runs.data.length > 0 && shown.length === 0 && <p className="px-6 py-5 text-sm text-muted-foreground">No runs match the search and the filters.</p>}
         {runs.data?.length === 0 && !runs.isPlaceholderData ? (
           <Empty icon={<Play aria-hidden />} title={tab === 'open' ? 'No active runs' : 'No runs here yet'}>
             <p>A run takes a set of test cases and records a result for each one.</p>
@@ -98,7 +97,7 @@ export function Runs() {
           // A new tab keeps the old rows, lighter, until the new ones come.
           <Reloading busy={runs.isPlaceholderData && (runs.data?.length ?? 0) > 0} className="overflow-x-auto">
             <div className="min-w-[1000px]">
-              <div className={cn(cols, 'items-center border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
+              <div className={cn(cols, 'items-center border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-6')}>
                 <span>Run</span>
                 <span>Type</span>
                 <span>Status</span>
@@ -112,7 +111,7 @@ export function Runs() {
                 <Link
                   key={r.number}
                   to={`/p/${key}/runs/${r.number}`}
-                  className={cn(cols, 'min-h-[60px] items-center border-b border-line-soft text-[13px] hover:bg-surface-soft [&>span]:px-3 [&>span:first-child]:pl-5')}
+                  className={cn(cols, 'min-h-[60px] items-center border-b border-line-soft text-[13px] hover:bg-surface-soft [&>span]:px-3 [&>span:first-child]:pl-6')}
                 >
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate text-sm font-medium">{r.name}</span>
@@ -156,7 +155,7 @@ function SkeletonRunRows() {
     <Late>
       <div aria-busy="true" aria-label="Loading the runs">
         {[62, 48, 74, 55, 68, 42].map((w, i) => (
-          <div key={i} className={cn(cols, 'min-h-[60px] items-center border-b border-line-soft [&>span]:px-3 [&>span:first-child]:pl-5')}>
+          <div key={i} className={cn(cols, 'min-h-[60px] items-center border-b border-line-soft [&>span]:px-3 [&>span:first-child]:pl-6')}>
             <span className="flex flex-col gap-2">
               <Bar style={{ width: `${w}%` }} />
               <Bar className="h-2 w-16" />

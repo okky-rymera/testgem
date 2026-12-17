@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canManage, canWrite, useDefinition, useDefinitionActions, useDefinitions, useMe, useProject } from '@/api/hooks'
+import { canManage, canWrite, useDefinition, useDefinitionActions, useDefinitions, useMe } from '@/api/hooks'
 import type { DefinitionDetail, DefinitionEntry, DefinitionUse } from '@/api/types'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { DefinitionBody, DefinitionDialog, FromTag } from '@/components/Definitions'
@@ -32,7 +32,6 @@ function byCategory(defs: DefinitionEntry[]): { title: string; items: Definition
 export function DefinitionsPage() {
   const { key = '' } = useParams()
   const me = useMe()
-  const project = useProject(key)
   const list = useDefinitions(key, { all: true })
   const actions = useDefinitionActions(key)
   const [search, setSearch] = useSearchParams()
@@ -51,17 +50,8 @@ export function DefinitionsPage() {
     <>
       <SplitPage
         bar={
-          <PageBar
-            crumbs={[
-              <Link key="c1" to="/">
-                Projects
-              </Link>,
-              <b key="c2" className="font-semibold text-foreground">
-                {project.data?.name ?? key}
-              </b>,
-              'Definitions',
-            ]}
-          >
+          // The open definition has the main heading of the page.
+          <PageBar title="Definitions" headingBelow={detail.data !== undefined}>
             {canWrite(me) && <Button onClick={() => setDialog('new')}>New definition</Button>}
           </PageBar>
         }

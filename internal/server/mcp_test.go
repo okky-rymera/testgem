@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -93,6 +95,43 @@ func (m *mcpClient) mustFail(name string, args map[string]any, want string) {
 	text, isErr := m.call(name, args)
 	if !isErr || !strings.Contains(text, want) {
 		m.t.Fatalf("%s %v: got error=%v %q, want an error with %q", name, args, isErr, text, want)
+	}
+}
+
+// An MCP client cuts a long text at its end and tells nobody, so each text must fit. The instructions
+// name only tools that exist.
+func TestMCPTextsFit(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	m := connectMCP(t, a.base, a.newToken())
+	list, err := m.cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fits := func(what, text string) {
+		t.Helper()
+		if n := len(utf16.Encode([]rune(text))); n == 0 || n > 2048 {
+			t.Errorf("%s has %d characters, want 1 to 2048: a client cuts the rest", what, n)
+		}
+	}
+	instructions := m.cs.InitializeResult().Instructions
+	fits("the text of the instructions", instructions)
+	tools := map[string]bool{}
+	for _, tool := range list.Tools {
+		tools[tool.Name] = true
+		fits("the description of "+tool.Name, tool.Description)
+	}
+	fields := []string{"base_version", "description_rev", "preconditions_rev"}
+	for _, name := range regexp.MustCompile(`[a-z]+(_[a-z]+)+`).FindAllString(instructions, -1) {
+		if !tools[name] && name != "ask_ai" && !slices.Contains(fields, name) {
+			t.Errorf("the instructions name %q, which is not a tool", name)
+		}
+	}
+	// The rules that an AI tool cannot find out by itself.
+	for _, want := range []string{"•••", "[secret]", "base_version", "description_rev", "[[name]]", "@CHK-TC12:2"} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("the instructions do not have %q", want)
+		}
 	}
 }
 
@@ -417,14 +456,16 @@ func TestMCPFolderDescriptionHidesSecrets(t *testing.T) {
 		t.Fatalf("a rename over MCP changed the description to %q", got)
 	}
 	// The description with "[secret]" sent back unchanged keeps the stored text.
+	var read api.Folder
+	m.must("get_folder", map[string]any{"project": "CHK", "id": f.ID}, &read)
 	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID,
-		"body": map[string]any{"name": "Payments", "description": folders[0].Description}}, nil)
+		"body": map[string]any{"name": "Payments", "description": read.Description, "description_rev": read.DescriptionRev}}, nil)
 	if got := stored(); got != desc {
 		t.Fatalf("an unchanged description over MCP: stored %q, want %q", got, desc)
 	}
 	// A changed description with "[secret]" is refused.
 	m.mustFail("update_folder", map[string]any{"project": "CHK", "id": f.ID,
-		"body": map[string]any{"name": "Payments", "description": "Use [secret] here."}}, `"[secret]"`)
+		"body": map[string]any{"name": "Payments", "description": "Use [secret] here.", "description_rev": read.DescriptionRev}}, `"[secret]"`)
 
 	// The preconditions of a folder: the same rules, by place.
 	a.must(204, "PATCH", fmt.Sprintf("/api/projects/CHK/folders/%d", f.ID), map[string]any{"preconditions_rev": 0,
@@ -449,12 +490,13 @@ func TestMCPFolderDescriptionHidesSecrets(t *testing.T) {
 		"body": map[string]any{"preconditions": pre, "preconditions_rev": full[0].PreconditionsRev}}, `"[secret]"`)
 	// A new description over MCP is saved.
 	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID,
-		"body": map[string]any{"name": "Payments", "description": "Card cases."}}, nil)
+		"body": map[string]any{"name": "Payments", "description": "Card cases.", "description_rev": read.DescriptionRev}}, nil)
 	if got := stored(); got != "Card cases." {
 		t.Fatalf("update_folder over MCP: the description is %q", got)
 	}
 	// A description with no name keeps the name.
-	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID, "body": map[string]any{"description": "Cards."}}, nil)
+	m.must("get_folder", map[string]any{"project": "CHK", "id": f.ID}, &read)
+	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID, "body": map[string]any{"description": "Cards.", "description_rev": read.DescriptionRev}}, nil)
 	var after []api.Folder
 	a.must(200, "GET", "/api/projects/CHK/folders", nil, &after)
 	if after[0].Name != "Payments" || after[0].Description != "Cards." {
@@ -642,7 +684,7 @@ func TestMCPEachToolReachesItsRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fill := map[string]any{"project": "CHK", "number": 1, "id": 1, "result": 1, "item": 1, "version": 1, "issue": 1, "action": "reject"}
+	fill := map[string]any{"project": "CHK", "number": 1, "id": 1, "result": 1, "item": 1, "version": 1, "issue": 1, "change": 1, "action": "reject"}
 	for _, tool := range list.Tools {
 		schema, _ := json.Marshal(tool.InputSchema)
 		var sc struct {
@@ -936,9 +978,6 @@ func TestMCPFolderDescriptionIsMarkdown(t *testing.T) {
 	if seen != 3 {
 		t.Fatalf("found %d of the 3 folder tools", seen)
 	}
-	if got := m.cs.InitializeResult().Instructions; !strings.Contains(got, "A folder description is Markdown") {
-		t.Errorf("the instructions do not say that a folder description is Markdown")
-	}
 
 	desc := "## Scope\nPay with a **saved** card"
 	m.must("update_folder", map[string]any{"project": "CHK", "id": f.ID, "body": map[string]any{"description": desc}}, nil)
@@ -949,8 +988,132 @@ func TestMCPFolderDescriptionIsMarkdown(t *testing.T) {
 	}
 	var r api.SearchResult
 	m.must("search_project", map[string]any{"project": "CHK", "q": "saved card"}, &r)
-	if len(r.Items) != 1 || r.Items[0].Folder == nil || r.Items[0].Folder.Description != "Scope Pay with a saved card" {
+	if len(r.Items) != 1 || r.Items[0].Folder == nil || r.Items[0].Folder.DescriptionExcerpt != "Scope Pay with a saved card" {
 		t.Fatalf("search_project: %+v", r.Items)
+	}
+}
+
+// list_folders gives the start of a long description under its own name, and get_folder gives all of
+// it. A secret value at the place of the cut leaves no part of it. A save over MCP or with an API token
+// needs the code of the full text (description_rev), which only an answer with the full text has.
+func TestMCPLongFolderDescription(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay",
+		Params: []api.Param{{Key: "phrase", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"phrase": "correct horse battery"}}}}}, nil)
+	// The place 200 is inside the secret value, after one of its words.
+	start := strings.TrimSpace(strings.Repeat("word ", 37))
+	desc := start + " correct horse battery opens it. " + strings.Repeat("More text. ", 50) + "The end."
+	var f api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Checkout", Kind: api.FolderCase, Description: &desc}, &f)
+	tester, _ := a.member(t, "Tess", api.RoleTester)
+	token := tester.newToken()
+	m := connectMCP(t, a.base, token)
+	path := fmt.Sprintf("/api/projects/CHK/folders/%d", f.ID)
+	stored := func() string {
+		t.Helper()
+		var x api.Folder
+		a.must(200, "GET", path, nil, &x)
+		return x.Description
+	}
+	update := func(body map[string]any) map[string]any {
+		return map[string]any{"project": "CHK", "id": f.ID, "body": body}
+	}
+
+	var folders []map[string]any
+	text := m.must("list_folders", map[string]any{"project": "CHK"}, &folders)
+	short, _ := folders[0]["description_start"].(string)
+	if !strings.HasPrefix(short, start) || !strings.HasSuffix(short, "…") || len([]rune(short)) > 201 ||
+		strings.Contains(text, "correct") || strings.Contains(text, "horse") {
+		t.Fatalf("list_folders: %s", text)
+	}
+	for _, name := range []string{"description", "description_rev"} {
+		if _, ok := folders[0][name]; ok {
+			t.Errorf("list_folders gives %s for a long description: %s", name, text)
+		}
+	}
+	text = m.must("search_project", map[string]any{"project": "CHK", "q": "the end."}, nil)
+	if !strings.Contains(text, `"description_excerpt":"…`) || strings.Contains(text, `"description":`) || strings.Contains(text, "description_rev") {
+		t.Fatalf("search_project: %s", text)
+	}
+	var full api.Folder
+	m.must("get_folder", map[string]any{"project": "CHK", "id": f.ID}, &full)
+	if full.Description != strings.Replace(desc, "correct horse battery", "[secret]", 1) || len(full.DescriptionRev) != 16 {
+		t.Fatalf("get_folder: %+v", full)
+	}
+	// A secret value that is a part of the code does not change the code.
+	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Type the PIN",
+		Params: []api.Param{{Key: "pin", Type: api.ParamSecret}},
+		Rows:   []api.DataRow{{Values: map[string]string{"pin": full.DescriptionRev[3:8]}}}}}, nil)
+	var again api.Folder
+	m.must("get_folder", map[string]any{"project": "CHK", "id": f.ID}, &again)
+	if again.DescriptionRev != full.DescriptionRev {
+		t.Fatalf("the code %q became %q with a secret value in it", full.DescriptionRev, again.DescriptionRev)
+	}
+	// The browser of a member has another code: the one of a text with the secret value would let a program try values.
+	var real api.Folder
+	a.must(200, "GET", path, nil, &real)
+	if real.DescriptionRev == full.DescriptionRev {
+		t.Error("the code over MCP is the code of the text with the secret value")
+	}
+
+	// With no code, or a wrong one, no save: not of the part, and not of a new text.
+	m.mustFail("update_folder", update(map[string]any{"description": short}), "send description_rev")
+	m.mustFail("update_folder", update(map[string]any{"description": ""}), "send description_rev")
+	m.mustFail("update_folder", update(map[string]any{"description": "New.", "description_rev": "1"}), "is not the code")
+	tokenClient(t, a.base, token).must(422, "PATCH", path, map[string]any{"description": "New."}, nil)
+	if stored() != desc {
+		t.Fatalf("after the refused saves: %q", stored())
+	}
+	// A save of another field needs no code, and a save in the browser needs none.
+	m.must("update_folder", update(map[string]any{"name": "Pay"}), nil)
+	a.must(204, "PATCH", path, map[string]any{"description": desc + " Edited."}, nil)
+	// Another member changed the text: the code of before is old.
+	m.mustFail("update_folder", update(map[string]any{"description": "New.", "description_rev": full.DescriptionRev}), "is not the code")
+	if stored() != desc+" Edited." {
+		t.Fatalf("after the save with an old code: %q", stored())
+	}
+
+	// The full text with its code: an unchanged one keeps the stored text with the secret value.
+	m.must("get_folder", map[string]any{"project": "CHK", "id": f.ID}, &full)
+	m.must("update_folder", update(map[string]any{"description": full.Description, "description_rev": full.DescriptionRev}), nil)
+	if stored() != desc+" Edited." {
+		t.Fatalf("after a save with no change: %q", stored())
+	}
+	// A short text, and a text that ends with "…", are no special case.
+	for _, sent := range []string{"More to come…", "One row."} {
+		m.must("get_folder", map[string]any{"project": "CHK", "id": f.ID}, &full)
+		m.must("update_folder", update(map[string]any{"description": sent, "description_rev": full.DescriptionRev}), nil)
+		if stored() != sent {
+			t.Fatalf("a new description: stored %q, want %q", stored(), sent)
+		}
+	}
+	// An empty description has nothing to lose.
+	m.must("get_folder", map[string]any{"project": "CHK", "id": f.ID}, &full)
+	m.must("update_folder", update(map[string]any{"description": "", "description_rev": full.DescriptionRev}), nil)
+	m.must("update_folder", update(map[string]any{"description": "Pour the first text."}), nil)
+	if stored() != "Pour the first text." {
+		t.Fatalf("the first description: %q", stored())
+	}
+	m.mustFail("get_folder", map[string]any{"project": "CHK", "id": 99999}, "No such folder")
+
+	// The history over MCP: the summaries, the lines of one change with no secret value, and the restore.
+	var history []api.FolderHistoryItem
+	m.must("list_folder_changes", map[string]any{"project": "CHK", "id": f.ID}, &history)
+	last := history[len(history)-1]
+	if last.Kind != "name" || len(last.Changes) != 1 || last.Changes[0].Old != "Checkout" {
+		t.Fatalf("the first change: %+v", last)
+	}
+	big := history[len(history)-3] // the description with the secret value became "More to come…"
+	text = m.must("get_folder_change", map[string]any{"project": "CHK", "id": f.ID, "change": big.ID}, nil)
+	if !strings.Contains(text, "[secret]") || strings.Contains(text, "horse") || !strings.Contains(text, "More to come…") {
+		t.Fatalf("get_folder_change: %s", text)
+	}
+	m.must("restore_folder_change", map[string]any{"project": "CHK", "id": f.ID, "change": big.ID}, nil)
+	if stored() != desc+" Edited." {
+		t.Fatalf("after the restore: %q", stored())
 	}
 }
 
@@ -971,7 +1134,7 @@ func TestMCPSearchHidesSecretWithMarkdownCharacters(t *testing.T) {
 
 	var r api.SearchResult
 	text := m.must("search_project", map[string]any{"project": "CHK", "q": "sign in with"}, &r)
-	if len(r.Items) != 1 || r.Items[0].Folder == nil || r.Items[0].Folder.Description != "Sign in with [secret] first." || strings.Contains(text, "ss_w0rd") {
+	if len(r.Items) != 1 || r.Items[0].Folder == nil || r.Items[0].Folder.DescriptionExcerpt != "Sign in with [secret] first." || strings.Contains(text, "ss_w0rd") {
 		t.Fatalf("search_project: %s", text)
 	}
 	for _, guess := range []string{"Pss_w0rd", "P*ss_w0rd"} {

@@ -26,7 +26,7 @@ export function OverviewPage() {
 
   return (
     <>
-      <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{p?.name ?? key}</b>, 'Overview']}>
+      <PageBar title="Overview">
         {canWrite(me) && (
           <Button asChild>
             <Link to={`/p/${key}/runs`}>New run</Link>
@@ -40,7 +40,7 @@ export function OverviewPage() {
         <Setup projectKey={key} name={p?.name ?? key} steps={o.setup} aiOff={ai.data?.state === 'off'} access={p?.repo_access ?? null} />
       )}
       {o && o.cases === 0 && o.latest_by_type.length === 0 && o.attention.length === 0 ? (
-        <section aria-label="What shows here later" className="page-col px-6 pb-10 sm:px-9">
+        <section aria-label="What shows here later" className="page-col px-6 pb-10">
           <div className="flex max-w-3xl flex-col gap-3">
             <h2 className="text-[15px] font-semibold text-ink-soft">After your first run, this page shows</h2>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
@@ -60,7 +60,7 @@ export function OverviewPage() {
         </section>
       ) : (
         o && (
-          <div className="page-col flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
+          <div className="page-col flex flex-wrap items-start gap-6 px-6 py-6">
             <div className="flex min-w-0 flex-[2_1_520px] flex-col gap-7">
               <WeekSummary projectKey={key} text={o.week_summary} at={o.week_summary_at} waiting={o.week_summary_waiting} aiOff={ai.data?.state === 'off'} inbox={p?.inbox_count ?? 0} />
               <section className="flex flex-col gap-3">
@@ -164,7 +164,7 @@ const textButton = 'h-auto p-0 align-baseline text-[13px] font-normal has-[>svg]
 function OverviewSkeleton() {
   return (
     <Late>
-      <div aria-busy="true" aria-label="Loading the overview" className="page-col flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
+      <div aria-busy="true" aria-label="Loading the overview" className="page-col flex flex-wrap items-start gap-6 px-6 py-6">
         <div className="flex min-w-0 flex-[2_1_520px] flex-col gap-7">
           <div className="h-[76px] rounded-xl bg-accent" />
           <section className="flex flex-col gap-3">
@@ -342,7 +342,7 @@ function Setup(props: { projectKey: string; name: string; steps: SetupStep[]; ai
   }
 
   return (
-    <section aria-labelledby="setup-h" className="page-col my-6 px-6 sm:px-9">
+    <section aria-labelledby="setup-h" className="page-col my-6 px-6">
       <div className="max-w-3xl overflow-hidden rounded-[14px] border">
         <div className="flex flex-col gap-3 border-b px-5 pt-5 pb-4">
           <div className="flex flex-wrap items-baseline justify-between gap-3">

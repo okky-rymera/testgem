@@ -170,6 +170,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* The widths of the page column (page-col, page-narrow) are in index.css. */}
       <main className={cn('flex min-w-0 flex-1 flex-col border-t bg-card md:border-t-0 md:border-l print:border-0', (projectSettings || ownSettings) && 'page-narrow')}>
         <TopLine />
+        {/* The main menu does not print, so paper gets the name of the project here. */}
+        {key && <p className="page-col hidden px-6 pt-4 text-sm text-muted-foreground print:block">{project.data?.name ?? key}</p>}
         <AIBanner admin={me.role === 'admin'} />
         {children}
       </main>
@@ -259,27 +261,29 @@ export function SplitPage({ bar, pane, children }: { bar: ReactNode; pane: React
   )
 }
 
-/** The top bar of a page: where you are on the left, the actions on the right. */
-export function PageBar({ crumbs, children }: { crumbs: ReactNode[]; children?: ReactNode }) {
+/**
+ * The top bar of a page: the name of the section in the main menu on the left, the actions on the right. It looks the
+ * same on each page: a list, a folder, and one item. The project is not in it: the main menu shows it.
+ * - `to`: on the page of an item, the name is a link back to the section. The path and the ID of the item are not in
+ *   the bar: they are above its title (FolderPath).
+ * - `headingBelow`: the content has the main heading (the open folder, the run), so the page keeps one h1.
+ */
+export function PageBar({ title, to, headingBelow, children }: { title: string; to?: string; headingBelow?: boolean; children?: ReactNode }) {
+  const Title = headingBelow ? 'p' : 'h1'
   return (
     <div className="border-b">
-      <div className="page-col flex flex-wrap items-center justify-between gap-3 px-6 py-[18px]">
-        {/* It shrinks before the actions do, down to 12 rem; then the actions go to the next line. The last
-            crumb (the page, a run name) never shortens, unless it is the only one (the folder path of an editor). */}
-        <nav aria-label="Breadcrumb" className="flex min-w-48 flex-1 basis-0 items-center gap-2 text-sm text-muted-foreground">
-          {crumbs.map((c, i) => {
-            const last = i === crumbs.length - 1
-            return (
-              <span key={i} className={cn('flex items-center gap-2', last && crumbs.length > 1 ? 'shrink-0' : 'min-w-0')}>
-                {i > 0 && <span aria-hidden>/</span>}
-                <span className={cn('truncate', last && 'text-foreground')} aria-current={last ? 'page' : undefined}>
-                  {c}
-                </span>
-              </span>
-            )
-          })}
-        </nav>
-        <div className="flex flex-wrap gap-2 print:hidden">{children}</div>
+      {/* The height of a button also with no button, so the bar is the same on each page. */}
+      <div className="page-col flex min-h-[72px] flex-wrap items-center justify-between gap-3 px-6 py-[18px]">
+        <Title className="font-display text-xl leading-tight font-semibold">
+          {to ? (
+            <Link to={to} className="underline-offset-4 hover:underline">
+              {title}
+            </Link>
+          ) : (
+            title
+          )}
+        </Title>
+        {children && <div className="flex flex-wrap gap-2 print:hidden">{children}</div>}
       </div>
     </div>
   )

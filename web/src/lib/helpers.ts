@@ -604,8 +604,16 @@ export function duration(ms: number) {
   return ms >= 1000 ? `${Math.round(ms / 100) / 10} s` : `${ms} ms`
 }
 
+/** The part of the page around an element that scrolls up and down. */
+export function scrollerOf(el: HTMLElement) {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight) return p
+  }
+  return document.scrollingElement
+}
+
 /** The longest description of a folder, in characters. The server has the same limit. */
-export const maxFolderDescription = 2000
+export const maxFolderDescription = 10000
 
 /** The number of characters as the server counts them: an emoji is one character, not two. */
 export const charCount = (s: string) => [...s].length

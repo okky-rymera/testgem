@@ -193,8 +193,8 @@ const sections: { title: string; topics: Topic[] }[] = [
                 shows the case in its last 50 runs.
               </li>
               <li>
-                The path at the top of a case names its folders, the top folder first, or "All test cases" for a case in no folder. Click a folder to open it in the
-                list. When the path does not fit, the top folders go behind "…" at its start; click "…" to see the whole path.
+                The path above the title of a case names its folders, the top folder first, and ends with the case ID. Click a folder to open it in the list. "Test cases" in the top bar
+                opens the whole list. When the path does not fit, the top folders go behind "…"; click "…" to see the whole path.
               </li>
               <li>
                 The arrows at the right of the row with the case ID, above the title, go to the previous and the next case of the list
@@ -270,6 +270,7 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>A folder shows its own cases. The number next to a folder in the tree counts the cases of the folders inside it too. To see the cases of a folder and the folders inside it in one list, use Advanced search with that folder.</li>
               <li>A long title shows on up to two lines. When it is longer, point at it or move to the row with the keyboard to see the full title. The cases of a run show their titles the same way.</li>
               <li>"All test cases" shows the cases of all folders. "No folder" shows the cases that are in no folder.</li>
+              <li>The line above the name of an open folder names the folders that it is in, and ends with its ID. Click a folder in it to open that folder.</li>
               <li>
                 The list is sorted by title, A to Z. Click the heading ID, Title, Status, Priority or Owner to sort it another way; click it again for the other
                 direction. The arrow shows the sorted column. Status
@@ -309,12 +310,18 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>Esc puts the saved text back.</li>
               <li>Shift+Enter makes a new line in the description.</li>
               <li>An empty name puts the old name back.</li>
-              <li>A description has 2,000 characters at most. An emoji counts as one character.</li>
+              <li>A description has 10,000 characters at most. An emoji counts as one character.</li>
             </ul>
             <p>
               A description can use Markdown: <Code># </Code> for a heading, <Code>**bold**</Code>, <Code>_italic_</Code>, <Code>- </Code> for a list,{' '}
               <Code>`code`</Code>, <Code>```</Code> on the lines above and below a code block, and <Code>[text](link)</Code> for a link. Links open in a new tab.
               Pictures and HTML are not shown.
+            </p>
+            <p>A long description shows its first lines. Choose "Show more" to read all of it.</p>
+            <p>
+              <b>History of a folder.</b> Open ⋯ next to a folder and choose "History". It lists each change of the name, the description and the preconditions, with the
+              person and the time. Open a change to see the lines that it added and removed. "Restore the old description" or "Restore the old name" puts back the text from
+              before that change; the restore is a new change, so you can undo it too. A deleted folder takes its history with it.
             </p>
             <p>With no description, choose "Add a description". A folder of shared steps has the same, above its list.</p>
             <p>
@@ -324,7 +331,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <p>
               <b>Move a case to another folder.</b> Open ⋯ at the top of the case editor and choose "Move to folder…". The folders start closed, except the folders above the
               current one, so it shows. Open the others with the arrows, or type part of a name in "Filter folders". Select a folder, or "No folder", and click "Move here" (or double-click the folder). The current folder is marked
-              "Current". A move saves at once and makes no new version; changes that are not saved stay in the editor, and the path at the top shows the new folder. In a new case, the same item chooses the folder
+              "Current". A move saves at once and makes no new version; changes that are not saved stay in the editor, and the path above the title shows the new folder. In a new case, the same item chooses the folder
               before "Create case".
             </p>
             <p>
@@ -502,8 +509,8 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
                 When another member saves a newer version while you edit, your changes stay on the screen, but testgem refuses to save them on top of it. "Load version N" shows the
                 newer version, and your changes that are not saved are lost.
               </li>
-              <li>The path at the top names the folder of the shared step, or "All shared steps". Click it to open that list.</li>
-              <li>The arrows at the top go to the previous and the next shared step of the same folder.</li>
+              <li>The path above the title names the folder of the shared step. Click it to open that folder. "Shared steps" in the top bar opens the whole list.</li>
+              <li>The arrows at the right of the row with the ID go to the previous and the next shared step of the same folder.</li>
               <li>"Compare" shows an old version next to the current one. "Restore" makes the old version the current one again.</li>
               <li>"Duplicate" makes a copy that no case uses.</li>
               <li>
@@ -1218,7 +1225,7 @@ export function Help() {
     <>
       <SplitPage
         bar={
-          <PageBar crumbs={['testgem', <b key="c1" className="font-semibold">Help</b>]}>
+          <PageBar title="Help" headingBelow={topic !== undefined}>
             <Input type="search" aria-label="Search the help" placeholder="Search the help" className="h-[34px] w-full sm:w-72" value={find} onChange={(e) => setFind(e.target.value)} />
           </PageBar>
         }
@@ -1248,7 +1255,7 @@ export function Help() {
       >
         <div className="page-col">
           {topic ? (
-            <article className="flex max-w-3xl min-w-0 flex-col gap-4 px-6 py-8 text-[15px] leading-relaxed sm:px-12 [&_li]:mt-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
+            <article className="flex max-w-3xl min-w-0 flex-col gap-4 px-6 py-8 text-[15px] leading-relaxed [&_li]:mt-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6">
               <span className="text-[13px] text-muted-foreground">{topic.section}</span>
               <h1 className="font-display text-3xl font-semibold tracking-tight">{topic.title}</h1>
               <p className="text-base text-ink-soft">{topic.summary}</p>

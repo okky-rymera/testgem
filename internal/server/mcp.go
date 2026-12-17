@@ -173,6 +173,9 @@ func (s *Server) runTool(ctx context.Context, auth string, t mcpTool, raw json.R
 		path = strings.Replace(path, "{"+p.name+"}", url.PathEscape(text), 1)
 	}
 	q := url.Values{}
+	for name, v := range t.always {
+		q.Set(name, v)
+	}
 	for _, qp := range t.query {
 		if v, ok := args[qp.name]; ok {
 			q.Set(qp.name, argText(v))
@@ -387,6 +390,8 @@ var plainFields = map[string]bool{
 	"url": true, "repo_url": true, "repo": true, "issue_url": true, "source_url": true, "api_url": true, "photo": true, "link": true,
 	// The curl command of an upload link (get_screenshot_upload_link): it holds the link.
 	"command": true,
+	// The code of a description: the AI tool sends it back.
+	"description_rev": true,
 }
 
 // namedByUser are the fields that hold a map with keys that a person chose:
@@ -607,6 +612,19 @@ func (s *Server) mcpUnscrub(ctx context.Context, projectID int64, content any, f
 	return nil
 }
 
+// hideSecretText gives the function that an answer uses before it cuts or searches a text: over
+// MCP and for an API token it puts "[secret]" in place of each secret value. Else the text stays.
+func (s *Server) hideSecretText(ctx context.Context, projectID int64) (func(string) string, error) {
+	if fromMCP(ctx) == nil {
+		return func(text string) string { return text }, nil
+	}
+	secrets, err := s.secretValues(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return func(text string) string { return scrub(text, secrets) }, nil
+}
+
 // ---- tool inputs -----------------------------------------------------------
 
 // mcpTool is one tool of the MCP server: one route of the API.
@@ -616,6 +634,8 @@ type mcpTool struct {
 	path   string // the route below /api, as in server.go, with no "/" at the end
 	desc   string
 	query  []mcpQuery
+	// always are query values that the tool sends in each call. They are not inputs of the tool.
+	always map[string]string
 	// body is a value of the type that the route reads, or nil for no body.
 	body         any
 	bodyOptional bool
@@ -667,6 +687,8 @@ func pathParams(path string) []pathParam {
 			}[before]
 		case "version":
 			p.desc = "The version number."
+		case "change":
+			p.desc = "The ID of a change of the name or the description. list_folder_changes gives them."
 		case "result":
 			p.desc = "The ID of a result in the run (each data row of each case has one). get_run and list_run_items give them."
 		case "item":

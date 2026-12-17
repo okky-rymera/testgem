@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { ApiError, errorText } from '@/api/client'
 import { canManage, useCreateGroup, useCreateProject, useGroupActions, useGroups, useKeyCheck, useMe, useMoveProject, useProjects, useStarProject } from '@/api/hooks'
 import type { Group, Project } from '@/api/types'
-import { Empty } from '@/components/AppShell'
+import { Empty, PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
 import { Field } from '@/components/Field'
 import { Bar, Late, SkeletonCount } from '@/components/Loading'
@@ -87,160 +87,159 @@ export function Projects() {
   const activeCount = all.filter((p) => !p.archived).length
 
   return (
-    <div className="page-col flex flex-col gap-6 px-6 pt-7 pb-12 sm:px-9">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="font-display text-[28px] font-semibold tracking-tight">Projects</h1>
-          <p className="min-h-5 text-sm text-muted-foreground">
-            {loading ? (
-              <Late>
-                <SkeletonCount className="w-40" />
-              </Late>
-            ) : (
-              <>
-                {activeCount} {activeCount === 1 ? 'project' : 'projects'} in {groups.data?.length ?? 0}{' '}
-                {groups.data?.length === 1 ? 'group' : 'groups'}.{manage && activeCount > 0 && (groups.data?.length ?? 0) > 0 && ' Drag a project onto a group to move it.'}
-              </>
-            )}
-          </p>
-        </div>
+    <>
+      <PageBar title="Projects">
         {canManage(me) && (
-          <div className="flex flex-wrap gap-2">
+          <>
             <Button variant="outline" onClick={() => setNewGroup(true)}>
               New group
             </Button>
             <Button onClick={() => setNewProject(true)}>New project</Button>
+          </>
+        )}
+      </PageBar>
+      <div className="page-col flex flex-col gap-5 px-6 pt-5 pb-12">
+        <p className="min-h-5 text-sm text-muted-foreground">
+          {loading ? (
+            <Late>
+              <SkeletonCount className="w-40" />
+            </Late>
+          ) : (
+            <>
+              {activeCount} {activeCount === 1 ? 'project' : 'projects'} in {groups.data?.length ?? 0}{' '}
+              {groups.data?.length === 1 ? 'group' : 'groups'}.{manage && activeCount > 0 && (groups.data?.length ?? 0) > 0 && ' Drag a project onto a group to move it.'}
+            </>
+          )}
+        </p>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-2">
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList>
+              <TabsTrigger value="active">All</TabsTrigger>
+              <TabsTrigger value="starred">Starred</TabsTrigger>
+              <TabsTrigger value="mine">My projects</TabsTrigger>
+              <TabsTrigger value="archived">Archived</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              type="search"
+              aria-label="Filter projects"
+              placeholder="Filter projects"
+              className="h-[34px] w-56"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <Select value={sort} onValueChange={setSort}>
+              <SelectTrigger size="sm" aria-label="Sort" className="h-[34px] text-[13px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(sorts).map(([value, name]) => (
+                  <SelectItem key={value} value={value}>
+                    Sort: {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
+        </div>
+
+        {projects.isError && <p className="text-sm text-red">{errorText(projects.error)}</p>}
+        {groups.isError && !projects.isError && <p className="text-sm text-red">{errorText(groups.error)}</p>}
+        {loading && !projects.isError && !groups.isError && <SkeletonCards />}
+
+        {!loading && projects.isSuccess && shown.length === 0 && (
+          <Empty icon={<FolderKanban aria-hidden />} title={all.length === 0 ? 'No projects yet' : 'No projects match'}>
+            {all.length === 0 ? (
+              <>
+                <p>A project holds the test cases and runs of one product or one code repository.</p>
+                {canManage(me) ? (
+                  <Button onClick={() => setNewProject(true)}>Create the first project</Button>
+                ) : (
+                  <p>Ask an admin or a lead to create one.</p>
+                )}
+              </>
+            ) : tab === 'starred' && filter === '' ? (
+              <p>You have no projects with a star. Select the star on the card of a project to keep it here.</p>
+            ) : tab === 'mine' && filter === '' ? (
+              <p>A project is yours when you made it, own one of its cases, or have a case in one of its open runs.</p>
+            ) : (
+              <p>Change the filter, or look in the other tab.</p>
+            )}
+          </Empty>
+        )}
+
+        {sections.map(({ group, projects }) => (
+          <section
+            key={group?.id ?? 'none'}
+            aria-label={group?.name ?? 'No group'}
+            className={cn('flex flex-col gap-3 rounded-xl', dragged !== null && over === (group?.id ?? 'none') && 'outline-2 outline-offset-4 outline-blue')}
+            onDragOver={(e) => {
+              if (dragged === null) return
+              e.preventDefault() // this lets the project drop here
+              setOver(group?.id ?? 'none')
+            }}
+            onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null)}
+            onDrop={(e) => {
+              e.preventDefault()
+              drop(group?.id ?? null)
+            }}
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="size-2.5 rounded-[3px]" style={{ background: group?.color ?? '#9A9BA1' }} />
+              <h2 className="text-[15px] font-semibold">{group?.name ?? 'No group'}</h2>
+              <span className="text-[13px] text-muted-foreground">
+                {projects.length} {projects.length === 1 ? 'project' : 'projects'}
+              </span>
+              <span className="h-px flex-1 bg-accent" />
+              {group && canManage(me) && (
+                <span className="flex gap-3 text-[13px] text-muted-foreground">
+                  <button type="button" className="hover:text-foreground hover:underline" onClick={() => setRenaming(group)}>
+                    Rename
+                  </button>
+                  <DeleteGroup group={group} count={projects.length} />
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3.5">
+              {projects.length === 0 && (
+                <p className="rounded-xl border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
+                  {dragged !== null ? 'Drop the project here.' : 'No projects in this group. Drag a project here.'}
+                </p>
+              )}
+              {projects.map((p) => (
+                <ProjectCard
+                  key={p.id}
+                  p={p}
+                  draggable={manage && !p.archived && !move.isPending}
+                  dragged={dragged === p.key}
+                  moving={moving?.key === p.key}
+                  onDragStart={() => setDragged(p.key)}
+                  onDragEnd={() => {
+                    setDragged(null)
+                    setOver(null)
+                  }}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+
+        {newProject && <NewProjectDialog groups={groups.data ?? []} onClose={() => setNewProject(false)} />}
+        {newGroup && <NewGroupDialog onClose={() => setNewGroup(false)} />}
+        {renaming && (
+          <NameDialog
+            title="Rename group"
+            label="Group name"
+            initial={renaming.name}
+            action="Rename"
+            onClose={() => setRenaming(null)}
+            onSubmit={(name) => groupActions.rename.mutateAsync({ id: renaming.id, name, color: renaming.color })}
+          />
         )}
       </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-2">
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
-            <TabsTrigger value="active">All</TabsTrigger>
-            <TabsTrigger value="starred">Starred</TabsTrigger>
-            <TabsTrigger value="mine">My projects</TabsTrigger>
-            <TabsTrigger value="archived">Archived</TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            type="search"
-            aria-label="Filter projects"
-            placeholder="Filter projects"
-            className="h-[34px] w-56"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-          <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger size="sm" aria-label="Sort" className="h-[34px] text-[13px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {Object.entries(sorts).map(([value, name]) => (
-                <SelectItem key={value} value={value}>
-                  Sort: {name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      {projects.isError && <p className="text-sm text-red">{errorText(projects.error)}</p>}
-      {groups.isError && !projects.isError && <p className="text-sm text-red">{errorText(groups.error)}</p>}
-      {loading && !projects.isError && !groups.isError && <SkeletonCards />}
-
-      {!loading && projects.isSuccess && shown.length === 0 && (
-        <Empty icon={<FolderKanban aria-hidden />} title={all.length === 0 ? 'No projects yet' : 'No projects match'}>
-          {all.length === 0 ? (
-            <>
-              <p>A project holds the test cases and runs of one product or one code repository.</p>
-              {canManage(me) ? (
-                <Button onClick={() => setNewProject(true)}>Create the first project</Button>
-              ) : (
-                <p>Ask an admin or a lead to create one.</p>
-              )}
-            </>
-          ) : tab === 'starred' && filter === '' ? (
-            <p>You have no projects with a star. Select the star on the card of a project to keep it here.</p>
-          ) : tab === 'mine' && filter === '' ? (
-            <p>A project is yours when you made it, own one of its cases, or have a case in one of its open runs.</p>
-          ) : (
-            <p>Change the filter, or look in the other tab.</p>
-          )}
-        </Empty>
-      )}
-
-      {sections.map(({ group, projects }) => (
-        <section
-          key={group?.id ?? 'none'}
-          aria-label={group?.name ?? 'No group'}
-          className={cn('flex flex-col gap-3 rounded-xl', dragged !== null && over === (group?.id ?? 'none') && 'outline-2 outline-offset-4 outline-blue')}
-          onDragOver={(e) => {
-            if (dragged === null) return
-            e.preventDefault() // this lets the project drop here
-            setOver(group?.id ?? 'none')
-          }}
-          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null)}
-          onDrop={(e) => {
-            e.preventDefault()
-            drop(group?.id ?? null)
-          }}
-        >
-          <div className="flex items-center gap-2.5">
-            <span className="size-2.5 rounded-[3px]" style={{ background: group?.color ?? '#9A9BA1' }} />
-            <h2 className="text-[15px] font-semibold">{group?.name ?? 'No group'}</h2>
-            <span className="text-[13px] text-muted-foreground">
-              {projects.length} {projects.length === 1 ? 'project' : 'projects'}
-            </span>
-            <span className="h-px flex-1 bg-accent" />
-            {group && canManage(me) && (
-              <span className="flex gap-3 text-[13px] text-muted-foreground">
-                <button type="button" className="hover:text-foreground hover:underline" onClick={() => setRenaming(group)}>
-                  Rename
-                </button>
-                <DeleteGroup group={group} count={projects.length} />
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3.5">
-            {projects.length === 0 && (
-              <p className="rounded-xl border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
-                {dragged !== null ? 'Drop the project here.' : 'No projects in this group. Drag a project here.'}
-              </p>
-            )}
-            {projects.map((p) => (
-              <ProjectCard
-                key={p.id}
-                p={p}
-                draggable={manage && !p.archived && !move.isPending}
-                dragged={dragged === p.key}
-                moving={moving?.key === p.key}
-                onDragStart={() => setDragged(p.key)}
-                onDragEnd={() => {
-                  setDragged(null)
-                  setOver(null)
-                }}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
-
-      {newProject && <NewProjectDialog groups={groups.data ?? []} onClose={() => setNewProject(false)} />}
-      {newGroup && <NewGroupDialog onClose={() => setNewGroup(false)} />}
-      {renaming && (
-        <NameDialog
-          title="Rename group"
-          label="Group name"
-          initial={renaming.name}
-          action="Rename"
-          onClose={() => setRenaming(null)}
-          onSubmit={(name) => groupActions.rename.mutateAsync({ id: renaming.id, name, color: renaming.color })}
-        />
-      )}
-    </div>
+    </>
   )
 }
 

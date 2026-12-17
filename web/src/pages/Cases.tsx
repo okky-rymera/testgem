@@ -11,8 +11,10 @@ import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { BulkBar } from '@/components/BulkBar'
 import { DraftDialog } from '@/components/DraftDialog'
 import { FolderIdTag } from '@/components/Definitions'
+import { FolderPath } from '@/components/FolderPath'
 import { FolderDefinitions } from '@/components/FolderDefinitions'
 import { FolderHeading } from '@/components/FolderHeading'
+import { FolderHistoryDialog } from '@/components/FolderHistory'
 import { MentionProvider } from '@/components/Mentions'
 import { FolderPreconditions } from '@/components/FolderPreconditions'
 import { FolderTags } from '@/components/FolderTags'
@@ -31,7 +33,7 @@ import { caseId, caseListQuery, caseSortOf, folderTotals, priorityName, resultCo
 const PAGE = 50
 const cols = 'grid grid-cols-[136px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
 
-type FolderDialog = { mode: 'new'; parent: number | null } | null
+type FolderDialog = { mode: 'new'; parent: number | null } | { mode: 'history'; id: number } | null
 
 export function Cases() {
   const key = useParams().key!
@@ -68,6 +70,7 @@ export function Cases() {
 
   const list = folders.data ?? []
   const current = list.find((f) => String(f.id) === folder)
+  const historyOf = dialog?.mode === 'history' ? list.find((f) => f.id === dialog.id) : undefined
   // The definitions that the open folder can mention: its own, the ones of the folders above, and the project.
   const defs = useDefinitions(key, { folder: current?.id ?? null }, current !== undefined)
   const ownDefs = (defs.data ?? []).filter((d) => d.level === 'folder' && d.folder_id === current?.id).length
@@ -138,7 +141,7 @@ export function Cases() {
     <>
       <SplitPage
         bar={
-          <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Test cases']}>
+          <PageBar title="Test cases" headingBelow>
             {canWrite(me) && (
               <>
                 <Button variant="outline" className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark" onClick={() => setDrafting(true)}>
@@ -199,6 +202,7 @@ export function Cases() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="start">
                           <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
+                          <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'history', id: f.id })}>History</DropdownMenuItem>
                           <DropdownMenuItem
                             variant="destructive"
                             disabled={deleting}
@@ -235,10 +239,13 @@ export function Cases() {
         }
       >
         <section aria-label={heading} className="page-col flex min-w-0 flex-col">
-          <header className="px-5 pt-[18px] pb-2">
+          <header className="px-6 pt-[18px] pb-2">
             {current ? (
               <>
-                <FolderIdTag projectKey={key} id={current.id} />
+                {/* The folders that this folder is in; its own name is the title below. */}
+                <FolderPath projectKey={key} folders={list} folderId={current.parent_id} kind="case">
+                  <FolderIdTag projectKey={key} id={current.id} />
+                </FolderPath>
                 <FolderHeading
                   key={current.id}
                   folder={current}
@@ -317,13 +324,13 @@ export function Cases() {
               <h1 className="flex h-9 items-center font-display text-xl leading-tight font-semibold">{heading}</h1>
             )}
           </header>
-          <div className="flex min-h-[34px] flex-wrap items-center gap-2 border-b px-5 pb-3.5">
+          <div className="flex min-h-[34px] flex-wrap items-center gap-2 border-b px-6 pb-3.5">
             <span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground">
               {cases.isError ? null : rowsWait ? <Late><SkeletonCount /></Late> : `${total} ${total === 1 ? 'case' : 'cases'}`}
             </span>
           </div>
 
-          {cases.isError && <p className="p-5 text-sm text-red">{errorText(cases.error)}</p>}
+          {cases.isError && <p className="px-6 py-5 text-sm text-red">{errorText(cases.error)}</p>}
 
           <BulkBar projectKey={key} selected={selected} tags={pickedTags} onDone={() => select([])} />
 
@@ -349,7 +356,7 @@ export function Cases() {
               <div className="min-w-[944px]">
                 <div className="flex items-center border-b bg-surface-soft">
                   {editable && (
-                    <span className="flex w-11 shrink-0 justify-end">
+                    <span className="flex w-10 shrink-0 justify-end">
                       {shown.length > 0 && (
                         <Checkbox
                           aria-label="Select all cases"
@@ -359,7 +366,7 @@ export function Cases() {
                       )}
                     </span>
                   )}
-                <div role="row" className={cn(cols, 'flex-1 items-center text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5', !editable && '[&>span:first-child]:pl-5')}>
+                <div role="row" className={cn(cols, 'flex-1 items-center text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5', !editable && '[&>span:first-child]:pl-6')}>
                   {sortHeading('id', 'ID')}
                   {sortHeading('title', 'Title')}
                   {sortHeading('status', 'Status')}
@@ -373,7 +380,7 @@ export function Cases() {
                 {!rowsWait && cases.data?.cases.map((c) => (
                   <div key={c.number} className={cn('group relative flex items-center border-b border-line-soft hover:bg-surface-soft', selected.includes(c.number) && 'bg-blue-soft/60')}>
                   {editable && (
-                    <span className="flex w-11 shrink-0 justify-end">
+                    <span className="flex w-10 shrink-0 justify-end">
                       <Checkbox
                         aria-label={`Select ${caseId(key, c.number)}`}
                         checked={selected.includes(c.number)}
@@ -383,7 +390,7 @@ export function Cases() {
                   )}
                   <Link
                     to={`/p/${key}/cases/${c.number}${caseList}`}
-                    className={cn(cols, 'min-h-[52px] flex-1 items-center text-[13px] [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}
+                    className={cn(cols, 'min-h-[52px] flex-1 items-center text-[13px] [&>span]:px-3', !editable && '[&>span:first-child]:pl-6')}
                   >
                     <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">
                       {caseId(key, c.number)}
@@ -429,7 +436,7 @@ export function Cases() {
                   {/* The copy button sits over the right end of the ID cell, outside the link (no button inside a link). */}
                   <CopyIdButton
                     id={caseId(key, c.number)}
-                    className={cn('absolute opacity-0 group-hover:opacity-100 focus-visible:opacity-100', editable ? 'left-[152px]' : 'left-[108px]')}
+                    className={cn('absolute opacity-0 group-hover:opacity-100 focus-visible:opacity-100', editable ? 'left-[148px]' : 'left-[112px]')}
                   />
                   </div>
                 ))}
@@ -440,7 +447,7 @@ export function Cases() {
           </Reloading>
 
           {total > PAGE && (
-            <nav aria-label="Pagination" className="flex items-center gap-1.5 px-5 py-3.5 text-[13px] text-muted-foreground">
+            <nav aria-label="Pagination" className="flex items-center gap-1.5 px-6 py-3.5 text-[13px] text-muted-foreground">
               <span className="flex-1">
                 {(page - 1) * PAGE + 1}–{Math.min(page * PAGE, total)} of {total}
               </span>
@@ -466,6 +473,7 @@ export function Cases() {
           onSubmit={(name) => actions.create.mutateAsync({ name, description: null, parent_id: dialog.parent, kind: 'case' }).then((f) => set('folder', String(f.id)))}
         />
       )}
+      {historyOf && <FolderHistoryDialog projectKey={key} folder={historyOf} onClose={() => setDialog(null)} />}
     </>
   )
 }
@@ -534,8 +542,8 @@ function CaseRowsSkeleton({ editable }: { editable: boolean }) {
       <div aria-busy="true" aria-label="Loading the cases">
         {widths.map((w, r) => (
           <div key={r} className="flex items-center border-b border-line-soft">
-            {editable && <span className="w-11 shrink-0" />}
-            <span className={cn(cols, 'min-h-[52px] flex-1 items-center [&>span]:px-3', !editable && '[&>span:first-child]:pl-5')}>
+            {editable && <span className="w-10 shrink-0" />}
+            <span className={cn(cols, 'min-h-[52px] flex-1 items-center [&>span]:px-3', !editable && '[&>span:first-child]:pl-6')}>
               <span><Bar className="w-14" /></span>
               <span><Bar style={{ width: `${w}%` }} /></span>
               <span><Bar className="w-14" /></span>

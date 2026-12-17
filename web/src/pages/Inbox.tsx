@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canManage, canWrite, useAIStatus, useDecide, useInbox, useMarkSeen, useMe, useProject } from '@/api/hooks'
+import { canManage, canWrite, useAIStatus, useDecide, useInbox, useMarkSeen, useMe } from '@/api/hooks'
 import type { Suggestion } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
@@ -37,7 +37,6 @@ const statusText: Record<string, string> = {
 export function InboxPage() {
   const key = useParams().key!
   const me = useMe()
-  const project = useProject(key)
   const status = useAIStatus()
   const [show, setShow] = useState<'' | 'done'>('')
   const [kind, setKind] = useState('all')
@@ -56,7 +55,7 @@ export function InboxPage() {
 
   return (
     <>
-      <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'AI inbox']}>
+      <PageBar title="AI inbox">
         {me.role === 'admin' && (
           <Button asChild variant="outline">
             <Link to="/admin/ai">Auto-accept rules</Link>
@@ -64,15 +63,12 @@ export function InboxPage() {
         )}
       </PageBar>
 
-      <div className="page-col flex flex-col gap-4 px-6 py-5 sm:px-9">
-        <div className="flex flex-col gap-1">
-          <h1 className="font-display text-[26px] font-semibold tracking-tight">AI inbox</h1>
-          <p className="text-sm text-muted-foreground">
-            {inbox.data === undefined ? <SkeletonCount /> : waiting} waiting
-            {oldest && ` · oldest is from ${ago(oldest)}`}
-            {inbox.data && inbox.data.auto_today > 0 && ` · ${inbox.data.auto_today} accepted automatically today`}
-          </p>
-        </div>
+      <div className="page-col flex flex-col gap-4 px-6 py-5">
+        <p className="text-sm text-muted-foreground">
+          {inbox.data === undefined ? <SkeletonCount /> : waiting} waiting
+          {oldest && ` · oldest is from ${ago(oldest)}`}
+          {inbox.data && inbox.data.auto_today > 0 && ` · ${inbox.data.auto_today} accepted automatically today`}
+        </p>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b">
           <div role="tablist" aria-label="Kind of proposal" className="flex flex-wrap gap-x-4">

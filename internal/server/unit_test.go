@@ -1948,6 +1948,85 @@ func TestMarkdownText(t *testing.T) {
 	}
 }
 
+// A short description keeps whole words, and says if it is cut.
+func TestShortDescription(t *testing.T) {
+	fits := strings.Repeat("ü", 200)
+	for _, c := range []struct {
+		in, want string
+		cut      bool
+	}{
+		{"", "", false},
+		{fits, fits, false},
+		{fits + "x", fits + "…", true},
+		{strings.Repeat("a", 190) + " payments and more", strings.Repeat("a", 190) + " payments…", true},
+		{strings.Repeat("a", 195) + " payments and more", strings.Repeat("a", 195) + "…", true},
+	} {
+		if got, cut := shortDescription(c.in); got != c.want || cut != c.cut {
+			t.Errorf("shortDescription(%q) = %q %v, want %q %v", c.in, got, cut, c.want, c.cut)
+		}
+	}
+}
+
+// The lines of a change of a description, in the order of the text.
+func TestTextDiff(t *testing.T) {
+	short := func(lines []api.TextLine) string {
+		var b strings.Builder
+		for _, l := range lines {
+			b.WriteString(map[string]string{api.LineSame: " ", api.LineAdded: "+", api.LineRemoved: "-"}[l.Op] + l.Text + "|")
+		}
+		return b.String()
+	}
+	for _, c := range []struct{ before, after, want string }{
+		{"", "", ""},
+		{"", "a\nb", "+a|+b|"},
+		{"a\nb", "", "-a|-b|"},
+		{"a\nb\nc", "a\nc", " a|-b| c|"},
+		{"a\nb\nc", "a\nx\nc", " a|-b|+x| c|"},
+		{"a\na", "a", " a|-a|"},
+		{"a\nb\nc\nd", "x\nb\nc\ny\nz", "-a|+x| b| c|-d|+y|+z|"},
+		{"a\n\nb", "a\n\nnew\n\nb", " a| |+new|+| b|"},
+	} {
+		if got := short(textDiff(c.before, c.after)); got != c.want {
+			t.Errorf("textDiff(%q, %q) = %q, want %q", c.before, c.after, got, c.want)
+		}
+	}
+	// Two texts with very many different lines do not go through the compare of each pair of lines.
+	a, b := strings.TrimSuffix(strings.Repeat("a\n", 4999), "\n"), strings.TrimSuffix(strings.Repeat("b\n", 4999), "\n")
+	lines := textDiff("same\n"+a, "same\n"+b)
+	if len(lines) != 1+2*4999 || lines[0].Op != api.LineSame || lines[1].Op != api.LineRemoved || lines[len(lines)-1].Op != api.LineAdded {
+		t.Errorf("a large change: %d lines", len(lines))
+	}
+	if allocated := testing.AllocsPerRun(1, func() { textDiff(a, b) }); allocated > 1000 {
+		t.Errorf("a large change made %v allocations: it compared each pair of lines", allocated)
+	}
+}
+
+// The search shows the part of a long description that has the words.
+func TestTextAround(t *testing.T) {
+	if got := textAround("Pay with a Saved Card", "saved card"); got != "Pay with a Saved Card" {
+		t.Errorf("a short text: %q", got)
+	}
+	before, after := strings.Repeat("über ", 100), strings.Repeat("after ", 100)
+	for name, in := range map[string]string{"start": "Saved Card " + after, "middle": before + "Saved Card " + after, "end": before + "Saved Card"} {
+		got := textAround(in, "saved card")
+		if !strings.Contains(got, "Saved Card") || len([]rune(got)) > searchTextLength+2 {
+			t.Errorf("%s: %q", name, got)
+		}
+		if strings.HasPrefix(got, "…") != (name != "start") || strings.HasSuffix(got, "…") != (name != "end") {
+			t.Errorf("%s: the cut marks of %q", name, got)
+		}
+		for _, w := range strings.Fields(strings.Trim(got, "…")) {
+			if !slices.Contains([]string{"über", "after", "Saved", "Card"}, w) {
+				t.Errorf("%s: the cut is inside the word %q", name, w)
+			}
+		}
+	}
+	// No match (the name of the folder matched): the start.
+	if got := textAround(after, "checkout"); !strings.HasPrefix(got, "after after") || !strings.HasSuffix(got, "after…") {
+		t.Errorf("no match: %q", got)
+	}
+}
+
 func TestCaseListOrder(t *testing.T) {
 	for _, c := range []struct{ sort, dir, want string }{
 		{"", "", "c.number"},

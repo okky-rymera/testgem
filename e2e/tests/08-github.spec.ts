@@ -116,8 +116,8 @@ test('an admin connects GitHub with a personal token, and testgem tests the toke
   await expect(page.getByText('A token is saved (it ends with good). Paste a new token to replace it.')).toBeVisible()
   // testgem checked the repository of each project with the new token: no notice any more.
   await page.goto('/p/GHL')
-  // The name in the path shows when the project (with its access to the repository) has loaded.
-  await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('GitHub Links')
+  // The name in the main menu shows when the project (with its access to the repository) has loaded.
+  await expect(page.getByRole('navigation', { name: 'Main' })).toContainText('GitHub Links')
   await expect(githubBanner(page)).toBeHidden()
   // The database holds the token encrypted.
   expect(sql(`select value::text from settings where key = 'github'`, `select value from settings where key = 'github'`)).not.toContain(goodGitHubToken)
@@ -792,7 +792,7 @@ test('a repository that the token cannot see, and a token that GitHub starts to 
   await expect(page.getByText('The token works.')).toBeVisible()
   await expect(page.getByText('Connected as maya').first()).toBeVisible()
   await page.goto('/p/GHL')
-  await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('GitHub Links')
+  await expect(page.getByRole('navigation', { name: 'Main' })).toContainText('GitHub Links')
   await expect(githubBanner(page)).toBeHidden()
 })
 

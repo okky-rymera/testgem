@@ -189,6 +189,10 @@ func (s *Server) Handler() http.Handler {
 				r.Delete("/star", s.starProject)
 
 				r.Get("/folders", s.listFolders)
+				r.Get("/folders/{id}", s.getFolder)
+				r.Get("/folders/{id}/changes", s.listFolderChanges)
+				r.Get("/folders/{id}/changes/{change}", s.getFolderChange)
+				r.With(write).Post("/folders/{id}/changes/{change}/restore", s.restoreFolderChange)
 				r.With(write).Post("/folders", s.createFolder)
 				r.With(write).Patch("/folders/{id}", s.updateFolder)
 				r.With(write).Delete("/folders/{id}", s.deleteFolder)

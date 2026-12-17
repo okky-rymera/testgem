@@ -177,7 +177,7 @@ func TestTokenNeverGetsSecretValue(t *testing.T) {
 		t.Fatalf("the folder with a token: %+v", folders[0])
 	}
 	direct.must(204, "PATCH", fmt.Sprintf("/api/projects/CHK/folders/%d", folders[0].ID),
-		api.FolderUpdate{Name: ptr("Sign in"), Description: &folders[0].Description}, nil)
+		api.FolderUpdate{Name: ptr("Sign in"), Description: &folders[0].Description, DescriptionRev: &folders[0].DescriptionRev}, nil)
 	a.must(200, "GET", "/api/projects/CHK/folders", nil, &folders)
 	if folders[0].Name != "Sign in" || folders[0].Description != "Use the password "+canary+"." {
 		t.Fatalf("the folder after a save with a token: %+v", folders[0])
@@ -329,7 +329,7 @@ func TestTokenHidesSecretOnEachReadRoute(t *testing.T) {
 		"/api/auth/github/start":                  404, // the sign-in with GitHub is off
 		"/api/auth/github/callback":               403, // a page for the browser, not JSON: refused for a token
 	}
-	fill := strings.NewReplacer("{key}", "CHK", "{number}", "1", "{id}", "1", "{result}", fmt.Sprint(result), "{item}", fmt.Sprint(run.Items[0].ID), "{version}", "1")
+	fill := strings.NewReplacer("{key}", "CHK", "{number}", "1", "{id}", "1", "{result}", fmt.Sprint(result), "{item}", fmt.Sprint(run.Items[0].ID), "{version}", "1", "{change}", "1")
 	routes := a.srv.Handler().(chi.Routes)
 	count, withSecretWord := 0, 0
 	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {

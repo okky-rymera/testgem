@@ -812,17 +812,63 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "The folder kind is not valid.")
 		return
 	}
+	out, err := s.foldersOf(r, `f.kind = $2`, kind)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	// The list of a large project has hundreds of descriptions. An AI tool gets the start of each long one.
+	if r.URL.Query().Get("description") == "short" {
+		// The secret values go before the cut: a cut inside a secret value would leave a part of it.
+		plain, err := s.hideSecretText(r.Context(), currentProject(r).ID)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		short := make([]api.ShortFolder, len(out))
+		for i, f := range out {
+			short[i] = api.ShortFolder{ID: f.ID, ParentID: f.ParentID, Name: f.Name, Count: f.Count,
+				Preconditions: f.Preconditions, PreconditionsRev: f.PreconditionsRev, Tags: f.Tags}
+			if text, cut := shortDescription(plain(f.Description)); cut {
+				short[i].DescriptionStart = text
+			} else {
+				short[i].Description = &text
+			}
+		}
+		writeJSON(w, http.StatusOK, short)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// getFolder gives one folder, of cases or of shared steps, with its full description.
+func (s *Server) getFolder(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathInt(r, "id")
+	out, err := s.foldersOf(r, `f.id = $2`, id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if len(out) == 0 {
+		writeError(w, http.StatusNotFound, "No such folder.")
+		return
+	}
+	writeJSON(w, http.StatusOK, out[0])
+}
+
+// foldersOf gives the folders of the project of the request that match the condition, with
+// their preconditions. The condition is SQL of the caller, and $2 is its value.
+func (s *Server) foldersOf(r *http.Request, where string, arg any) ([]api.Folder, error) {
 	rows, err := s.pool.Query(r.Context(), `
 		select f.id, f.parent_id, f.name, f.description,
 		       case when f.kind = 'case'
 		            then (select count(*) from test_cases c where c.folder_id = f.id and c.archived_at is null)
 		            else (select count(*) from shared_steps x where x.folder_id = f.id and x.archived_at is null) end,
 		       f.preconds_rev, f.tags
-		from folders f where f.project_id = $1 and f.kind = $2
-		order by f.id`, currentProject(r).ID, kind)
+		from folders f where f.project_id = $1 and `+where+`
+		order by f.id`, currentProject(r).ID, arg)
 	if err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.Folder, error) {
 		f := api.Folder{Preconditions: []api.Precondition{}}
@@ -833,15 +879,20 @@ func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
 		return f, err
 	})
 	if err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
 	out = sortFolderTree(out, func(f api.Folder) (int64, *int64, string) { return f.ID, f.ParentID, f.Name })
 	if err := s.folderPrecondsOf(r.Context(), currentProject(r).ID, currentUser(r).Role, out); err != nil {
-		fail(w, r, err)
-		return
+		return nil, err
 	}
-	writeJSON(w, http.StatusOK, out)
+	plain, err := s.hideSecretText(r.Context(), currentProject(r).ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].DescriptionRev = descriptionRev(plain(out[i].Description))
+	}
+	return out, nil
 }
 
 // sortFolderTree puts folders in the order of the tree: each folder by name,
@@ -924,7 +975,31 @@ func folderInProject(ctx context.Context, q interface {
 }
 
 // maxFolderDescription is the longest description of a folder, in characters.
-const maxFolderDescription = 2000
+const maxFolderDescription = 10000
+
+// shortFolderDescription is how many characters of a description the short list gives.
+const shortFolderDescription = 200
+
+// shortDescription gives the start of a description, cut after a word and with "…" at its end,
+// and says if it cut the text.
+func shortDescription(s string) (string, bool) {
+	r := []rune(s)
+	if len(r) <= shortFolderDescription {
+		return s, false
+	}
+	return strings.TrimSpace(string(r[:wordBefore(r, shortFolderDescription)])) + "…", true
+}
+
+// wordBefore gives the place of the last space before the place n, so that a cut there keeps
+// whole words. A text with no space near n is cut at n.
+func wordBefore(r []rune, n int) int {
+	for i := n; i > n-40 && i > 0; i-- {
+		if unicode.IsSpace(r[i]) {
+			return i
+		}
+	}
+	return n
+}
 
 // folderDescription cleans the description of a folder: no spaces at the start
 // and the end, and not too long. No value gives "".
@@ -969,6 +1044,12 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	plain, err := s.hideSecretText(r.Context(), p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	f.DescriptionRev = descriptionRev(plain(desc))
 	writeJSON(w, http.StatusCreated, f)
 }
 
@@ -990,11 +1071,11 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		var kind api.FolderKind
-		var folderName, oldDesc string
+		var title, oldDesc string
 		var rev int
 		var oldTags []string
 		err := tx.QueryRow(ctx, `select kind, name, description, preconds_rev, tags from folders where id = $1 and project_id = $2 for update`,
-			id, p.ID).Scan(&kind, &folderName, &oldDesc, &rev, &oldTags)
+			id, p.ID).Scan(&kind, &title, &oldDesc, &rev, &oldTags)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errStatus(http.StatusNotFound, "No such folder.")
 		}
@@ -1026,14 +1107,19 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// Over MCP, a text that came back unchanged with "[secret]" gets its stored text.
+		// And a program must have read the full description that its save replaces.
+		var unread error
 		if err := s.mcpUnscrub(ctx, p.ID, &in, func(secrets []string) {
 			if in.Description != nil {
+				unread = checkDescriptionRev(in.DescriptionRev, scrub(oldDesc, secrets))
 				*in.Description = unscrub(*in.Description, oldDesc, secrets)
 			}
 			if in.Preconditions != nil {
 				unscrubPreconds(*in.Preconditions, old, secrets)
 			}
-		}); err != nil {
+		}); unread != nil {
+			return unread
+		} else if err != nil {
 			return err
 		}
 		if fromMCP(ctx) != nil && in.Preconditions != nil {
@@ -1046,26 +1132,28 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// A field that is not in the request keeps the stored value.
-		if _, err := tx.Exec(ctx, `
-			update folders set name = case when $3 then $4 else name end,
-			       description = case when $5 then $6 else description end
-			where id = $1 and project_id = $2`,
-			id, p.ID, in.Name != nil, name, in.Description != nil, desc); err != nil {
-			return err
-		}
+		author := currentUser(r).ID
 		if in.Name != nil {
+			if err := setFolderText(ctx, tx, p.ID, id, folderFieldName, name, title, name, author, false); err != nil {
+				return err
+			}
 			// The log names the folder as it is after this request.
-			folderName = name
+			title = name
+		}
+		if in.Description != nil {
+			if err := setFolderText(ctx, tx, p.ID, id, folderFieldDesc, title, oldDesc, desc, author, false); err != nil {
+				return err
+			}
 		}
 		if in.Tags != nil {
-			if err := setFolderTags(ctx, tx, p, id, folderName, oldTags, tags, currentUser(r).ID); err != nil {
+			if err := setFolderTags(ctx, tx, p, id, title, oldTags, tags, author); err != nil {
 				return err
 			}
 		}
 		if in.Preconditions == nil {
 			return nil
 		}
-		return setFolderPreconds(ctx, tx, p, id, folderName, old, *in.Preconditions, currentUser(r).ID)
+		return setFolderPreconds(ctx, tx, p, id, title, old, *in.Preconditions, author)
 	})
 	if err != nil {
 		respondErr(w, r, err)

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -131,7 +133,7 @@ func caseFoldersOf(ctx context.Context, q querier, projectID int64) (caseFolders
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.SearchFolder, error) {
 		var f api.SearchFolder
 		var t []string
-		err := row.Scan(&f.ID, &f.ParentID, &f.Name, &f.Description, &f.CaseCount, &t)
+		err := row.Scan(&f.ID, &f.ParentID, &f.Name, &f.DescriptionExcerpt, &f.CaseCount, &t)
 		if len(t) > 0 {
 			tags[f.ID] = t
 		}
@@ -353,14 +355,10 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 	// Over MCP a name or title has "[secret]" in place of each secret value
 	// (scrubJSON), so the search reads that text: a tool must not test a
 	// guess of a secret value.
-	plain := func(s string) string { return s }
-	if fromMCP(ctx) != nil {
-		secrets, err := s.secretValues(ctx, p.ID)
-		if err != nil {
-			fail(w, r, err)
-			return
-		}
-		plain = func(s string) string { return scrub(s, secrets) }
+	plain, err := s.hideSecretText(ctx, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
 	}
 	low := strings.ToLower(text)
 	has := func(s string) bool { return strings.Contains(strings.ToLower(plain(s)), low) }
@@ -500,15 +498,16 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 			// A description is Markdown: the words match, and show, without its marks.
 			// The secret values go first (plain), so a secret with a Markdown
 			// character in it stays hidden, and its stripped form is no guess.
-			f.Description = markdownText(plain(f.Description))
+			f.DescriptionExcerpt = markdownText(plain(f.DescriptionExcerpt))
 			switch {
 			case isFolderID && f.ID == folderID:
 			case has(f.Name):
-			case has(f.Description):
+			case has(f.DescriptionExcerpt):
 				f.DescriptionMatch = true
 			default:
 				continue
 			}
+			f.DescriptionExcerpt = textAround(f.DescriptionExcerpt, text)
 			found = append(found, f)
 		}
 	}
@@ -560,6 +559,40 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// searchTextLength is how many characters of a description the search gives.
+const searchTextLength = 240
+
+// textAround gives the part of a long text that has the words, with some words before them,
+// and "…" where it cut the text. With no match it gives the start of the text.
+func textAround(s, words string) string {
+	r := []rune(s)
+	if len(r) <= searchTextLength {
+		return s
+	}
+	// ToLower changes one character into one character, so a place in low is the same place in r.
+	low := strings.ToLower(s)
+	start := 0
+	if at := strings.Index(low, strings.ToLower(words)); at > 0 {
+		start = utf8.RuneCountInString(low[:at]) - 60
+	}
+	start = max(0, min(start, len(r)-searchTextLength))
+	for i := start; start > 0 && i < start+40; i++ {
+		if unicode.IsSpace(r[i]) {
+			start = i + 1
+			break
+		}
+	}
+	end := min(len(r), start+searchTextLength)
+	out := ""
+	if start > 0 {
+		out = "…"
+	}
+	if end == len(r) {
+		return out + string(r[start:])
+	}
+	return out + strings.TrimSpace(string(r[start:wordBefore(r, end)])) + "…"
 }
 
 func mustParse(s string) int64 {

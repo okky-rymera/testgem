@@ -26,7 +26,29 @@ Decisions about the MCP server, secret values over MCP, and step screenshots ove
 
 ## Folder description as Markdown (2026-12-15, build decisions, the owner has not reviewed these)
 
-- A folder description is Markdown. The tool texts of `create_folder`, `update_folder`, `list_folders` and `search_project`, and the instructions (a "Folders:" part), say so, so an outside AI tool writes formatted text on purpose. `list_folders` and the folder tools take and give the raw Markdown; `search_project` gives the text without the marks. No new tool or route. The secret rules are the same: they work on the raw text, and the search hides the secret values before it strips the marks, so a secret with a Markdown character (`P*ss_w0rd!`) stays "[secret]", and its stripped form finds nothing.
+- A folder description is Markdown. The tool texts of `create_folder`, `update_folder`, `list_folders` and `search_project`, say so (until 2026-12-17 also the instructions), so an outside AI tool writes formatted text on purpose. `list_folders` and the folder tools take and give the raw Markdown; `search_project` gives the text without the marks. No new tool or route. The secret rules are the same: they work on the raw text, and the search hides the secret values before it strips the marks, so a secret with a Markdown character (`P*ss_w0rd!`) stays "[secret]", and its stripped form finds nothing.
+
+## Short folder list and get_folder (owner, 2026-12-17)
+
+- `list_folders` gives the first 200 characters of each description, under the name `description_start` when it cut the text. `get_folder` (`GET /folders/{id}`, new) gives one folder in full. Before, the list of WWP was 295,000 characters, 187,000 of them descriptions. Now it is about 143,000: 47,000 are the preconditions. Not built: leave the preconditions out of the short list, or list one part of the tree.
+
+Build decisions (the owner has not reviewed these):
+
+- The tool sends `?description=short` in each call (`always` of `mcpTool`). The API with no such value gives the full texts, so the screens and other API clients did not change.
+- The secret values go before the cut (`hideSecretText`). A cut first could leave a part of a secret value, which the scrub then does not find.
+- The code of a description (owner, 2026-12-17, after research): over MCP and with an API token, a save of a description needs `description_rev`, the code of the full text. `get_folder`, the answer of `create_folder` and the full list of the API give it. `list_folders` and `search_project` do not, so a program that read only a part cannot save it over the full text. A missing code is 422, another code is 409, and both messages say what to do (a client can cut the tool texts). An empty description needs no code. A save in the browser needs none. This replaced a check that guessed from the "…" in the sent text.
+- Sources: Google AIP-154 (an etag, a 409 on a mismatch; testgem makes it required for a program), WordPress (`excerpt` and `content` are two fields), Notion and the text editor tool of Claude (an edit of a part by find and replace). The edit of a part is not built: it adds a second way to save.
+- The code is a hash of the text as the reader got it, with "[secret]" in place of a secret value (`descriptionRev`), and no column stores it. A hash of the stored text would let a program try values until the hash fits. `description_rev` is a plain field, so the scrub does not change it. A counter such as 1, 2, 3 would be easy to guess.
+- The cut text has its own name: `description_start` in `list_folders` (that folder has no `description`), and `description_excerpt` in the search. Before, both were `description`, the name that a save takes.
+- The tools `list_folder_changes`, `get_folder_change` and `restore_folder_change` give the history of a folder (`folders.md`). The list has no description text, so that it stays small. A restore takes the ID of a change, so no text with "[secret]" comes back.
+- `search_project` gives the part of a long description around the found words (`search.md`).
+
+## Short instructions (owner, 2026-12-17)
+
+- Claude Code cuts the instructions of a server and the description of a tool at their end, and the AI tool sees no more of them. The limit is 4,096 characters for the instructions and for a tool that loads at the start, and it was 2,048 before version 2.1.296 (https://code.claude.com/docs/en/mcp). The instructions had 6,900, so the parts about secret values, analysis, the code map, the AI inbox and the roles never arrived.
+- Now they have less than 2,048 (`maxMCPText`), so they fit the old limit too. They hold only what is true for many tools: IDs, the versions of a save, secret values, the `[[name]]` mentions, and where to start. What is about one tool moved to the description of that tool.
+- The old text said that only a lead or an admin can change folders. A tester can too. The role is in the description of each tool, so the instructions do not repeat it.
+- `TestMCPTextsFit` fails when a text is too long, and when the instructions name a tool that does not exist.
 
 ## The cases of a run (2026-12-16, build decisions, the owner has not reviewed these)
 

@@ -32,7 +32,7 @@ function CopyIcon({ copied, className }: { copied: boolean; className?: string }
   return copied ? <Check className={cn('size-3 text-green print:hidden', className)} aria-hidden /> : <Copy className={cn('size-3 print:hidden', className)} aria-hidden />
 }
 
-/** The gray ID chip of a case or folder, as a button that copies the ID. The copy icon shows on hover and focus. */
+/** The gray ID chip of a case, folder, shared step or run, as a button that copies the ID. The copy icon shows on hover and focus. */
 export function CopyId({ id, className }: { id: string; className?: string }) {
   const { copied, copy } = useCopy(id)
   return (

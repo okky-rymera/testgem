@@ -268,7 +268,10 @@ type Folder struct {
 	ParentID    *int64 `json:"parent_id"`
 	Name        string `json:"name"`
 	Description string `json:"description"` // Markdown, shown formatted; "" when the folder has none
-	Count       int    `json:"count"`       // items directly in this folder
+	// DescriptionRev is the code of the full description. A save of the description over MCP or
+	// with an API token sends it, as the proof that the program read all of the text that it replaces.
+	DescriptionRev string `json:"description_rev"`
+	Count          int    `json:"count"` // items directly in this folder
 	// Preconditions are for each case in the folder and in the folders inside
 	// it. Only folders of cases have them.
 	Preconditions []Precondition `json:"preconditions"`
@@ -284,9 +287,24 @@ type FolderInput struct {
 	Name     string     `json:"name"`
 	ParentID *int64     `json:"parent_id"`
 	Kind     FolderKind `json:"kind"`
-	// Description is Markdown, shown formatted, 2000 characters at most. On an update, no
+	// Description is Markdown, shown formatted, 10000 characters at most. On an update, no
 	// value keeps the description; "" removes it.
 	Description *string `json:"description,omitempty"`
+}
+
+// ShortFolder is a folder in the list with ?description=short, the list of an AI tool. A long
+// description is not in it: DescriptionStart has the start of it, under its own name, so that a
+// program does not take it for the full text.
+type ShortFolder struct {
+	ID               int64          `json:"id"`
+	ParentID         *int64         `json:"parent_id"`
+	Name             string         `json:"name"`
+	Description      *string        `json:"description,omitempty"`
+	DescriptionStart string         `json:"description_start,omitempty"`
+	Count            int            `json:"count"`
+	Preconditions    []Precondition `json:"preconditions"`
+	PreconditionsRev int            `json:"preconditions_rev"`
+	Tags             []string       `json:"tags"`
 }
 
 // FolderUpdate changes the name or the description of a folder. No value keeps
@@ -295,6 +313,9 @@ type FolderInput struct {
 type FolderUpdate struct {
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
+	// DescriptionRev is the description_rev of the text that this description replaces. Over MCP and
+	// with an API token it is needed with Description, except for a folder with no description.
+	DescriptionRev *string `json:"description_rev,omitempty"`
 	// Preconditions replace the list of the folder. No value keeps it.
 	Preconditions *[]Precondition `json:"preconditions,omitempty"`
 	// PreconditionsRev is the count that the screen read. It is needed with
@@ -508,10 +529,11 @@ type SearchItem struct {
 }
 
 type SearchFolder struct {
-	ID          int64  `json:"id"`
-	ParentID    *int64 `json:"parent_id"`
-	Name        string `json:"name"`
-	Description string `json:"description"` // the text of the Markdown description, without its marks
+	ID       int64  `json:"id"`
+	ParentID *int64 `json:"parent_id"`
+	Name     string `json:"name"`
+	// DescriptionExcerpt is the text of the Markdown description without its marks: only the part with the words when it is long.
+	DescriptionExcerpt string `json:"description_excerpt"`
 	// DescriptionMatch is true when the words are in the description, not in the name.
 	DescriptionMatch bool `json:"description_match"`
 	CaseCount        int  `json:"case_count"`   // with the cases of the folders inside
@@ -799,6 +821,41 @@ type SharedChange struct {
 	// Gone is true when the shared step was deleted or converted back to steps
 	// later. Its page and its history do not open any more.
 	Gone bool `json:"gone"`
+}
+
+// FolderHistoryItem is one change in the history of a folder.
+type FolderHistoryItem struct {
+	// ID names a change of the name or the description (for its lines and the restore). It is 0 for
+	// a change of the preconditions.
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind"` // name | description | preconditions
+	Author    *UserRef  `json:"author"`
+	Summary   string    `json:"summary"`
+	CreatedAt time.Time `json:"created_at"`
+	// Changes are the old and the new name, or the lines of the preconditions. It is empty for a
+	// description: ask for the change to get its lines.
+	Changes []FieldChange `json:"changes"`
+	// CanRestore: the name or the description from before the change is not the one of now.
+	CanRestore bool `json:"can_restore"`
+}
+
+// FolderTextChange is a change of the name or the description of a folder, line by line. The old
+// text is the lines that are same or removed.
+type FolderTextChange struct {
+	ID    int64      `json:"id"`
+	Kind  string     `json:"kind"` // name | description
+	Lines []TextLine `json:"lines"`
+}
+
+const (
+	LineSame    = "same"
+	LineAdded   = "added"
+	LineRemoved = "removed"
+)
+
+type TextLine struct {
+	Op   string `json:"op"` // same | added | removed
+	Text string `json:"text"`
 }
 
 // FolderChange is a change of the preconditions of a folder that the case is

@@ -30,6 +30,7 @@ import { CopyId } from '@/components/CopyId'
 import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
 import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
 import { FolderPath } from '@/components/FolderPath'
+import { TitleField } from '@/components/TitleField'
 import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
 import { MentionProvider, ParamProvider } from '@/components/Mentions'
 import { AddLink, FolderPreconditionList, PreconditionList, SetupStepsDialog } from '@/components/Preconditions'
@@ -187,7 +188,7 @@ export function CaseEditor() {
   const me = useMe()
   const project = useProject(key)
   const existing = useCase(key, number)
-  // The path of the top bar: the folders load with the case, not after it.
+  // The path above the title: the folders load with the case, not after it.
   useFolders(key, 'case')
 
   // An old project key in the address still works. Show the current key.
@@ -200,10 +201,7 @@ export function CaseEditor() {
   if (number !== null && existing.isPending)
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <PageBar
-          // The folder of the case is not known yet. The ID is not in the bar: it is above the title.
-          crumbs={[<Bar key="c1" className="w-40" />]}
-        >
+        <PageBar title="Test cases" to={`/p/${key}/cases`}>
           {/* In the place of the buttons, so the bar keeps its height when the case comes. */}
           <Bar className="h-9 w-40 rounded-md" />
         </PageBar>
@@ -212,12 +210,15 @@ export function CaseEditor() {
     )
   if (number !== null && existing.isError)
     return (
-      <div className="page-col flex flex-col items-start gap-3 p-6 text-sm">
-        <p className="text-red">{errorText(existing.error)}</p>
-        <Button asChild variant="outline">
-          <Link to={`/p/${key}/cases`}>Back to the test cases</Link>
-        </Button>
-      </div>
+      <>
+        <PageBar title="Test cases" to={`/p/${key}/cases`} />
+        <div className="page-col flex flex-col items-start gap-3 p-6 text-sm">
+          <p className="text-red">{errorText(existing.error)}</p>
+          <Button asChild variant="outline">
+            <Link to={`/p/${key}/cases`}>Back to the test cases</Link>
+          </Button>
+        </div>
+      </>
     )
 
   return <Loaded projectKey={key} incoming={existing.data ?? null} readOnly={!canWrite(me)} />
@@ -479,12 +480,7 @@ function Editor(props: {
 
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-      <PageBar
-        crumbs={[
-          // folderId follows "Move to folder…": a move shows the new path at once, a failed one keeps the old path.
-          <FolderPath key="c1" projectKey={key} folders={folders.data} folderId={folderId} kind="case" />,
-        ]}
-      >
+      <PageBar title="Test cases" to={`/p/${key}/cases`}>
         <Button
           type="button"
           variant="outline"
@@ -612,7 +608,7 @@ function Editor(props: {
       </PageBar>
       {props.notice}
 
-      <div className="page-col flex flex-col gap-6 px-6 py-6 sm:px-8">
+      <div className="page-col flex flex-col gap-6 px-6 py-6">
         {error && (
           <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
             {error.message}
@@ -640,31 +636,10 @@ function Editor(props: {
 
         <div className="flex flex-col gap-3">
           <div className="flex min-h-8 flex-wrap items-center gap-2">
-            {saved ? <CopyId id={id} /> : <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
-            {saved && <StatusPill c={saved} />}
-            {saved?.archived && <Pill className="bg-accent text-ink-soft">Archived</Pill>}
-            {saved?.quarantined && (
-              <span title="This case still runs, but it does not count for the pass rule of a run.">
-                <Pill className="bg-purple-soft text-purple">Quarantined</Pill>
-              </span>
-            )}
-            {draft.rows.length > 0 && (
-              <Pill className="bg-blue-soft text-blue-dark">
-                Data-driven · {draft.rows.length} {draft.rows.length === 1 ? 'row' : 'rows'}
-              </Pill>
-            )}
-            {saved && !saved.archived && <AIJump projectKey={key} number={saved.number} />}
-            {saved && (
-              <span className="text-xs text-muted-foreground">
-                Version {saved.version} · saved {ago(saved.updated_at)}
-              </span>
-            )}
-            {saved?.code_file && (
-              <span className="font-mono text-xs text-muted-foreground" title="The Playwright test that reports for this case">
-                {saved.code_file}
-                {saved.code_line !== null && `:${saved.code_line}`}
-              </span>
-            )}
+            {/* folderId follows "Move to folder…": a move shows the new path at once, a failed one keeps the old path. */}
+            <FolderPath projectKey={key} folders={folders.data} folderId={folderId} kind="case">
+              {saved ? <CopyId id={id} /> : <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
+            </FolderPath>
             {saved && neighbors.data && neighbors.data.position > 0 && (
               <nav aria-label="Cases of this list" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">
                 <span className="mr-1 whitespace-nowrap">
@@ -679,15 +654,42 @@ function Editor(props: {
               </nav>
             )}
           </div>
-          <input
-            aria-label="Title"
+          <TitleField
             placeholder="Title of the test case"
             value={draft.title}
             disabled={readOnly}
             autoFocus={!saved}
-            onChange={(e) => set({ title: e.target.value })}
-            className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-display text-[26px] font-semibold tracking-tight placeholder:text-muted-foreground/60 hover:border-border focus:border-input focus:outline-2 focus:outline-ring/40 disabled:hover:border-transparent"
+            onValue={(title) => set({ title })}
+            className="-mx-[5px] w-[calc(100%+10px)] rounded-md border-transparent bg-transparent px-1 hover:border-border focus:border-input focus:outline-2 focus:outline-ring/40 disabled:hover:border-transparent"
           />
+          {(saved || draft.rows.length > 0) && (
+            <div className="flex min-h-6 flex-wrap items-center gap-2">
+              {saved && <StatusPill c={saved} />}
+              {saved?.archived && <Pill className="bg-accent text-ink-soft">Archived</Pill>}
+              {saved?.quarantined && (
+                <span title="This case still runs, but it does not count for the pass rule of a run.">
+                  <Pill className="bg-purple-soft text-purple">Quarantined</Pill>
+                </span>
+              )}
+              {draft.rows.length > 0 && (
+                <Pill className="bg-blue-soft text-blue-dark">
+                  Data-driven · {draft.rows.length} {draft.rows.length === 1 ? 'row' : 'rows'}
+                </Pill>
+              )}
+              {saved && !saved.archived && <AIJump projectKey={key} number={saved.number} />}
+              {saved && (
+                <span className="text-xs text-muted-foreground">
+                  Version {saved.version} · saved {ago(saved.updated_at)}
+                </span>
+              )}
+              {saved?.code_file && (
+                <span className="font-mono text-xs text-muted-foreground" title="The Playwright test that reports for this case">
+                  {saved.code_file}
+                  {saved.code_line !== null && `:${saved.code_line}`}
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
             <Meta label="Priority" id="priority">

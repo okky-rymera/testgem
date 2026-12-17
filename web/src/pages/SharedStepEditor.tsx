@@ -23,7 +23,9 @@ import {
 import type { Folder, SharedContent, SharedParam, SharedStep, SharedSummary, SharedVersion } from '@/api/types'
 import { PageBar } from '@/components/AppShell'
 import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
+import { CopyId } from '@/components/CopyId'
 import { FolderPath } from '@/components/FolderPath'
+import { TitleField } from '@/components/TitleField'
 import { MentionProvider, ParamProvider, TextChips } from '@/components/Mentions'
 import { Bar, SaveStatus, SkeletonCount, SkeletonLines, SkeletonList, SkeletonPage, SkeletonRows } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
@@ -59,18 +61,7 @@ export function SharedStepEditor() {
   if (!isNew && !current.data) {
     return (
       <>
-        <PageBar
-          // A failed load has no folder to show: the path leads back to the list.
-          crumbs={[
-            current.isError ? (
-              <Link key="c1" to={`/p/${key}/shared`} className="truncate hover:text-foreground">
-                All shared steps
-              </Link>
-            ) : (
-              <Bar key="c1" className="w-32" />
-            ),
-          ]}
-        >
+        <PageBar title="Shared steps" to={`/p/${key}/shared`}>
           {/* In the place of the buttons, so the bar keeps its height when the shared step comes. */}
           {!current.isError && <Bar className="h-9 w-24 rounded-md" />}
         </PageBar>
@@ -211,8 +202,13 @@ function SharedForm(props: SharedFormProps) {
   const near = saved ? props.list.filter((x) => x.folder_id === saved.folder_id).sort((a, b) => a.number - b.number) : []
   const at = saved ? near.findIndex((x) => x.number === saved.number) : -1
 
+  const cannotSave = img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''
+
   function submit(e: FormEvent) {
     e.preventDefault()
+    // Enter in the title saves from each tab. The save button, its spinner and the error are in the tab "Steps".
+    if (!editing || cannotSave || save.isPending) return
+    if (tab !== 'steps') setTab('steps')
     save.mutate(saved ? { number: saved.number, base_version: saved.version, ...draft } : { number: null, folder_id: folderId, ...draft }, {
       onSuccess: (x) => {
         toast.success(saved ? `Saved as version ${x.version}` : `Created ${key}-S${x.number}`)
@@ -235,24 +231,7 @@ function SharedForm(props: SharedFormProps) {
     // A shared step is for many cases: its lines mention the definitions of the project only.
     <MentionProvider options={mentionOptions([], projectDefs.data)} ready={projectDefs.data !== undefined}>
       <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-        <PageBar
-          crumbs={[
-            <FolderPath key="c1" projectKey={key} folders={props.foldersReady ? folders : undefined} folderId={folderId} kind="shared" />,
-          ]}
-        >
-          {at >= 0 && (
-            <nav aria-label="Shared steps of this folder" className="flex items-center gap-1 text-[13px] text-muted-foreground">
-              <span className="mr-1 whitespace-nowrap">
-                {at + 1} of {near.length}
-              </span>
-              <Neighbor projectKey={key} number={near[at - 1]?.number ?? null} label="Previous shared step">
-                <ChevronLeft aria-hidden />
-              </Neighbor>
-              <Neighbor projectKey={key} number={near[at + 1]?.number ?? null} label="Next shared step">
-                <ChevronRight aria-hidden />
-              </Neighbor>
-            </nav>
-          )}
+        <PageBar title="Shared steps" to={`/p/${key}/shared`} headingBelow={!editing}>
           {saved && canEdit && !editing && (
             <Button
               type="button"
@@ -335,32 +314,46 @@ function SharedForm(props: SharedFormProps) {
         </PageBar>
         {props.notice}
 
-        <article className="page-col flex flex-col gap-5 px-6 py-6 sm:px-8">
+        <article className="page-col flex flex-col gap-5 px-6 py-6">
           <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="rounded bg-muted px-2 py-0.5 font-mono text-ink-soft">{id}</span>
+            <div className="flex min-h-8 flex-wrap items-center gap-2">
+              <FolderPath projectKey={key} folders={props.foldersReady ? folders : undefined} folderId={folderId} kind="shared">
+                {saved ? <CopyId id={id} /> : <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
+              </FolderPath>
+              {at >= 0 && (
+                <nav aria-label="Shared steps of this folder" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">
+                  <span className="mr-1 whitespace-nowrap">
+                    {at + 1} of {near.length}
+                  </span>
+                  <Neighbor projectKey={key} number={near[at - 1]?.number ?? null} label="Previous shared step">
+                    <ChevronLeft aria-hidden />
+                  </Neighbor>
+                  <Neighbor projectKey={key} number={near[at + 1]?.number ?? null} label="Next shared step">
+                    <ChevronRight aria-hidden />
+                  </Neighbor>
+                </nav>
+              )}
+            </div>
+            {editing ? (
+              <TitleField
+                placeholder="Title of the shared step"
+                value={draft.title}
+                autoFocus={!saved}
+                onValue={(title) => setDraft({ ...draft, title })}
+                className="-mx-[9px] w-[calc(100%+18px)] rounded-lg border-input bg-card px-2 focus:border-ring focus:ring-3 focus:ring-ring/30 focus:outline-none"
+              />
+            ) : (
+              <h1 className="-mx-[9px] border border-transparent px-2 py-0.5 font-display text-[26px] leading-tight font-semibold tracking-tight wrap-anywhere">{saved?.title}</h1>
+            )}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted-foreground">
               {saved && (
-                <>
+                <span className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="rounded-full bg-blue-soft px-2 py-0.5 font-medium text-blue">
                     Used in {saved.used_in} {saved.used_in === 1 ? 'case' : 'cases'}
                   </span>
                   <span className="rounded-full bg-muted px-2 py-0.5 font-medium text-ink-soft">Version {saved.version}</span>
-                </>
+                </span>
               )}
-            </div>
-            {editing ? (
-              <input
-                aria-label="Title"
-                placeholder="Title of the shared step"
-                value={draft.title}
-                autoFocus={!saved}
-                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                className="-mx-[9px] w-[calc(100%+18px)] rounded-lg border border-input bg-card px-2 py-0.5 font-display text-[26px] leading-tight font-semibold tracking-tight placeholder:text-muted-foreground/60 focus:border-ring focus:ring-3 focus:ring-ring/30 focus:outline-none"
-              />
-            ) : (
-              <h1 className="-mx-[9px] border border-transparent px-2 py-0.5 font-display text-[26px] leading-tight font-semibold tracking-tight">{saved?.title}</h1>
-            )}
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted-foreground">
               <span>
                 Owner <strong className="font-semibold text-foreground">{saved?.owner?.name ?? 'No owner'}</strong>
               </span>
@@ -371,7 +364,7 @@ function SharedForm(props: SharedFormProps) {
                 </span>
               )}
               {canEdit ? (
-                <label className="flex items-center gap-2">
+                <label className="flex flex-wrap items-center gap-2">
                   Folder
                   <Select
                     value={folderId === null ? 'none' : String(folderId)}
@@ -566,7 +559,7 @@ function SharedForm(props: SharedFormProps) {
                       Cancel
                     </Button>
                     {img.anyUploading && <span className="text-muted-foreground">Wait for the screenshot to upload.</span>}
-                    <Button type="submit" size="sm" loading={save.isPending} disabled={img.anyUploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
+                    <Button type="submit" size="sm" loading={save.isPending} disabled={cannotSave}>
                       {saved ? `Save as version ${saved.version + 1}` : 'Create shared step'}
                     </Button>
                   </div>
@@ -711,7 +704,16 @@ function UsedIn(props: { projectKey: string; projectName: string; shared: Shared
         <span className="text-[13px] text-muted-foreground">
           {loading ? <SkeletonCount /> : `${usage.data.length} ${usage.data.length === 1 ? 'case' : 'cases'}`} in {props.projectName}
         </span>
-        <Input type="search" aria-label="Filter cases" placeholder="Filter cases" className="ml-auto h-8 w-60" value={text} onChange={(e) => setText(e.target.value)} />
+        <Input
+          type="search"
+          aria-label="Filter cases"
+          placeholder="Filter cases"
+          className="ml-auto h-8 w-60"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          // The filter is inside the form of the shared step: Enter in it must not save that form.
+          onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
+        />
       </div>
       <div className="overflow-hidden rounded-xl border text-sm">
         <table aria-label="Cases that use this shared step" className="w-full border-collapse">

@@ -3,10 +3,11 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, useFolderActions, useFolders, useMe, useProject, useSharedList } from '@/api/hooks'
+import { canWrite, useFolderActions, useFolders, useMe, useSharedList } from '@/api/hooks'
 import type { Folder } from '@/api/types'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { FolderHeading } from '@/components/FolderHeading'
+import { FolderHistoryDialog } from '@/components/FolderHistory'
 import { Bar, SkeletonCount, SkeletonList } from '@/components/Loading'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
@@ -21,7 +22,6 @@ const cols = 'grid grid-cols-[96px_minmax(200px,3fr)_80px_96px_minmax(150px,1.5f
 export function SharedSteps() {
   const { key = '' } = useParams()
   const me = useMe()
-  const project = useProject(key)
   const list = useSharedList(key)
   const folders = useFolders(key, 'shared')
   const folderActions = useFolderActions(key)
@@ -43,7 +43,7 @@ export function SharedSteps() {
     <>
       <SplitPage
         bar={
-          <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Shared steps']}>
+          <PageBar title="Shared steps" headingBelow>
             {canWrite(me) && (
               <Button asChild>
                 <Link to={`/p/${key}/shared/new${q}`}>New shared step</Link>
@@ -80,7 +80,7 @@ export function SharedSteps() {
         }
       >
         <section aria-label={heading} className="page-col flex min-w-0 flex-col">
-          <header className="px-5 pt-[18px] pb-4">
+          <header className="px-6 pt-[18px] pb-4">
             {openFolder ? (
               <FolderHeading
                 key={openFolder.id}
@@ -95,19 +95,19 @@ export function SharedSteps() {
               </h1>
             )}
           </header>
-          <div role="search" className="flex flex-wrap items-center gap-2 border-b px-5 pb-3.5">
+          <div role="search" className="flex flex-wrap items-center gap-2 border-b px-6 pb-3.5">
             <Input type="search" aria-label="Search shared steps" placeholder="Search shared steps by title" className="h-[34px] w-full sm:w-80" value={text} onChange={(e) => setText(e.target.value)} />
             <span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground">
               {list.data === undefined ? <SkeletonCount /> : `${shown.length} ${shown.length === 1 ? 'shared step' : 'shared steps'}`}
             </span>
           </div>
 
-          {list.isError && <p className="p-5 text-sm text-red">{errorText(list.error)}</p>}
+          {list.isError && <p className="px-6 py-5 text-sm text-red">{errorText(list.error)}</p>}
           {list.isPending && (
             <div className="overflow-x-auto">
               <div className="min-w-[760px]">
                 <TableHead />
-                <SkeletonList rows={6} label="Loading the shared steps" row="border-b border-line-soft py-4 pl-5" />
+                <SkeletonList rows={6} label="Loading the shared steps" row="border-b border-line-soft py-4 pl-6" />
               </div>
             </div>
           )}
@@ -121,7 +121,7 @@ export function SharedSteps() {
           ) : (
             list.data &&
             (shown.length === 0 ? (
-              <p className="p-5 text-[13px] text-muted-foreground">{text ? 'No shared steps match the search.' : 'No shared steps in this folder.'}</p>
+              <p className="px-6 py-5 text-[13px] text-muted-foreground">{text ? 'No shared steps match the search.' : 'No shared steps in this folder.'}</p>
             ) : (
               <div className="overflow-x-auto">
                 <div className="min-w-[760px] text-[13px]">
@@ -130,7 +130,7 @@ export function SharedSteps() {
                     <Link
                       key={x.number}
                       to={`/p/${key}/shared/${x.number}`}
-                      className={cn(cols, 'items-center border-b border-line-soft hover:bg-surface-soft [&>span]:px-3 [&>span]:py-3 [&>span:first-child]:pl-5')}
+                      className={cn(cols, 'items-center border-b border-line-soft hover:bg-surface-soft [&>span]:px-3 [&>span]:py-3 [&>span:first-child]:pl-6')}
                     >
                       <span className="font-mono text-xs text-muted-foreground">
                         {key}-S{x.number}
@@ -165,7 +165,7 @@ export function SharedSteps() {
               </div>
             ))
           )}
-          {shown.length > 0 && <p className="px-5 py-4 text-[13px] text-muted-foreground">Open a shared step to see its steps, the cases that use it, and its history.</p>}
+          {shown.length > 0 && <p className="px-6 py-4 text-[13px] text-muted-foreground">Open a shared step to see its steps, the cases that use it, and its history.</p>}
         </section>
       </SplitPage>
       {newFolder && (
@@ -183,7 +183,7 @@ export function SharedSteps() {
 
 function TableHead() {
   return (
-    <div aria-hidden className={cn(cols, 'border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-5')}>
+    <div aria-hidden className={cn(cols, 'border-b bg-surface-soft text-xs font-semibold text-muted-foreground [&>span]:px-3 [&>span]:py-2.5 [&>span:first-child]:pl-6')}>
       <span>ID</span>
       <span>Title</span>
       <span>Steps</span>
@@ -202,34 +202,39 @@ function TableHead() {
 function FolderMenu(props: { projectKey: string; folder: Folder; onDeleted: () => void }) {
   const remove = useFolderActions(props.projectKey).remove
   const f = props.folder
+  const [history, setHistory] = useState(false)
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild disabled={remove.isPending}>
-        <button
-          type="button"
-          aria-label={`Actions for folder ${f.name}`}
-          aria-busy={remove.isPending || undefined}
-          className={cn(
-            'flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100',
-            remove.isPending && 'opacity-100',
-          )}
-        >
-          {remove.isPending ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <MoreHorizontal className="size-4" aria-hidden />}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuItem
-          variant="destructive"
-          onSelect={() => {
-            if (confirm(`Delete the folder "${f.name}"? Its shared steps stay in the project, with no folder.`)) {
-              remove.mutateAsync(f.id).then(props.onDeleted, showError)
-            }
-          }}
-        >
-          Delete folder
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild disabled={remove.isPending}>
+          <button
+            type="button"
+            aria-label={`Actions for folder ${f.name}`}
+            aria-busy={remove.isPending || undefined}
+            className={cn(
+              'flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100',
+              remove.isPending && 'opacity-100',
+            )}
+          >
+            {remove.isPending ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <MoreHorizontal className="size-4" aria-hidden />}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem onSelect={() => setHistory(true)}>History</DropdownMenuItem>
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => {
+              if (confirm(`Delete the folder "${f.name}"? Its shared steps stay in the project, with no folder.`)) {
+                remove.mutateAsync(f.id).then(props.onDeleted, showError)
+              }
+            }}
+          >
+            Delete folder
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {history && <FolderHistoryDialog projectKey={props.projectKey} folder={f} onClose={() => setHistory(false)} />}
+    </>
   )
 }
 

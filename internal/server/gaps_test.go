@@ -291,20 +291,43 @@ func TestFolderDescription(t *testing.T) {
 	a.must(422, "PATCH", path, api.FolderUpdate{Name: text("  ")}, nil)
 	a.must(204, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: text("")}, nil)
 
-	// 2000 characters are allowed (ü is one character, two bytes); 2001 are not.
-	long := strings.Repeat("ü", 2000)
+	// 10000 characters are allowed (ü is one character, two bytes); 10001 are not.
+	long := strings.Repeat("ü", 10000)
 	a.must(204, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: &long}, nil)
 	a.must(422, "PATCH", path, api.FolderUpdate{Name: text("Payment"), Description: text(long + "x")}, nil)
 	a.must(422, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Too long", Kind: api.FolderCase, Description: text(long + "x")}, nil)
 	if got := description(api.FolderCase, f.ID); got != long {
 		t.Error("a refused change must keep the old description")
 	}
+	// One folder has its full description. The short list has the start of it, the full list all of it.
+	var one api.Folder
+	a.must(200, "GET", path, nil, &one)
+	if one.ID != f.ID || one.Name != "Payment" || one.Description != long {
+		t.Errorf("one folder: ID %d, name %q, %d characters", one.ID, one.Name, len([]rune(one.Description)))
+	}
+	var short []api.ShortFolder
+	a.must(200, "GET", "/api/projects/CHK/folders?description=short", nil, &short)
+	for _, x := range short {
+		if x.ID == f.ID && (x.DescriptionStart != strings.Repeat("ü", 200)+"…" || x.Description != nil) {
+			t.Errorf("the short list: start %q, description %v", x.DescriptionStart, x.Description)
+		}
+		if x.ID == plain.ID && (x.DescriptionStart != "" || x.Description == nil || *x.Description != "") {
+			t.Errorf("a folder with no description in the short list: start %q, description %v", x.DescriptionStart, x.Description)
+		}
+	}
+	// A folder of another project is not there.
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Other", Key: "OTH"}, nil)
+	a.must(404, "GET", fmt.Sprintf("/api/projects/OTH/folders/%d", f.ID), nil, nil)
 
 	// A folder of shared steps has a description too.
 	var sf api.Folder
 	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Sign in", Kind: api.FolderShared, Description: text("Steps to sign in.")}, &sf)
 	if got := description(api.FolderShared, sf.ID); got != "Steps to sign in." {
 		t.Errorf("shared folder: %q", got)
+	}
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/folders/%d", sf.ID), nil, &one)
+	if one.Name != "Sign in" || one.Description != "Steps to sign in." {
+		t.Errorf("one shared folder: %+v", one)
 	}
 
 	// A viewer cannot change it.

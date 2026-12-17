@@ -300,6 +300,11 @@ export interface Folder {
   parent_id: number /* int64 */ | null;
   name: string;
   description: string; // Markdown, shown formatted; "" when the folder has none
+  /**
+   * DescriptionRev is the code of the full description. A save of the description over MCP or
+   * with an API token sends it, as the proof that the program read all of the text that it replaces.
+   */
+  description_rev: string;
   count: number /* int */; // items directly in this folder
   /**
    * Preconditions are for each case in the folder and in the folders inside
@@ -322,10 +327,26 @@ export interface FolderInput {
   parent_id: number /* int64 */ | null;
   kind: FolderKind;
   /**
-   * Description is Markdown, shown formatted, 2000 characters at most. On an update, no
+   * Description is Markdown, shown formatted, 10000 characters at most. On an update, no
    * value keeps the description; "" removes it.
    */
   description: string | null;
+}
+/**
+ * ShortFolder is a folder in the list with ?description=short, the list of an AI tool. A long
+ * description is not in it: DescriptionStart has the start of it, under its own name, so that a
+ * program does not take it for the full text.
+ */
+export interface ShortFolder {
+  id: number /* int64 */;
+  parent_id: number /* int64 */ | null;
+  name: string;
+  description: string | null;
+  description_start: string | null;
+  count: number /* int */;
+  preconditions: Precondition[];
+  preconditions_rev: number /* int */;
+  tags: string[];
 }
 /**
  * FolderUpdate changes the name or the description of a folder. No value keeps
@@ -335,6 +356,11 @@ export interface FolderInput {
 export interface FolderUpdate {
   name: string | null;
   description: string | null;
+  /**
+   * DescriptionRev is the description_rev of the text that this description replaces. Over MCP and
+   * with an API token it is needed with Description, except for a folder with no description.
+   */
+  description_rev: string | null;
   /**
    * Preconditions replace the list of the folder. No value keeps it.
    */
@@ -577,7 +603,10 @@ export interface SearchFolder {
   id: number /* int64 */;
   parent_id: number /* int64 */ | null;
   name: string;
-  description: string; // the text of the Markdown description, without its marks
+  /**
+   * DescriptionExcerpt is the text of the Markdown description without its marks: only the part with the words when it is long.
+   */
+  description_excerpt: string;
   /**
    * DescriptionMatch is true when the words are in the description, not in the name.
    */
@@ -915,6 +944,46 @@ export interface SharedChange {
    * later. Its page and its history do not open any more.
    */
   gone: boolean;
+}
+/**
+ * FolderHistoryItem is one change in the history of a folder.
+ */
+export interface FolderHistoryItem {
+  /**
+   * ID names a change of the name or the description (for its lines and the restore). It is 0 for
+   * a change of the preconditions.
+   */
+  id: number /* int64 */;
+  kind: string; // name | description | preconditions
+  author: UserRef | null;
+  summary: string;
+  created_at: string;
+  /**
+   * Changes are the old and the new name, or the lines of the preconditions. It is empty for a
+   * description: ask for the change to get its lines.
+   */
+  changes: FieldChange[];
+  /**
+   * CanRestore: the name or the description from before the change is not the one of now.
+   */
+  can_restore: boolean;
+}
+/**
+ * FolderTextChange is a change of the name or the description of a folder, line by line. The old
+ * text is the lines that are same or removed.
+ */
+export interface FolderTextChange {
+  id: number /* int64 */;
+  kind: string; // name | description
+  lines: TextLine[];
+}
+export const LineSame = "same";
+export const LineAdded = "added";
+export const LineRemoved = "removed";
+export type Line = typeof LineSame | typeof LineAdded | typeof LineRemoved;
+export interface TextLine {
+  op: string; // same | added | removed
+  text: string;
 }
 /**
  * FolderChange is a change of the preconditions of a folder that the case is

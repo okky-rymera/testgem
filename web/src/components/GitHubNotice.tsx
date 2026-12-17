@@ -55,7 +55,7 @@ export function GitHubBanner({ project }: { project: Project | undefined }) {
   }
   return (
     <div role="alert" className="border-b border-amber/30 bg-amber-soft text-[13px] text-amber">
-      <div className="page-col flex flex-wrap items-center gap-3 px-6 py-2.5 sm:px-9">
+      <div className="page-col flex flex-wrap items-center gap-3 px-6 py-2.5">
         <span className="flex min-w-0 flex-[1_1_420px] items-start gap-3 leading-normal">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>

@@ -1,36 +1,36 @@
-import { ChevronRight, MoreHorizontal } from 'lucide-react'
+import { MoreHorizontal } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import { Fragment, useLayoutEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { Fragment, type ReactNode, useLayoutEffect, useState } from 'react'
 
 import type { Folder } from '@/api/types'
+import { CrumbChevron, CrumbLink } from '@/components/Crumb'
 import { Bar } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { folderChain } from '@/lib/helpers'
-import { cn } from '@/lib/utils'
 
 /**
- * The folders of a case or a shared step, as the breadcrumb of its editor (the collapsed breadcrumb of
- * GitHub, Jira and Google Drive). Each folder is a link to the list opened at it, with a chevron between
- * two. The bar shows the last folders that fit, the folder of the page first; when folders above them
- * do not fit, an "…" button at the start opens the whole path. A name shows whole while the bar has room;
- * when it has none, the longest names shrink first, down to 8 rem (a name of 8 rem or less stays whole),
- * and end with "…"; the full name is its title.
- * With no folder: "All test cases" or "All shared steps". `folders` undefined (still loading): a gray bar.
+ * The row above the title of a case, a folder of cases and a shared step: the folders that it is in, then its ID
+ * (`children`). It is the collapsed breadcrumb of GitHub, Jira and Google Drive. Each folder is a link to the list
+ * opened at it, with a chevron between two. The row shows the last folders that fit, the nearest one first; when
+ * folders above them do not fit, an "…" button before them opens the whole path. A name shows whole while the row has
+ * room; when it has none, the longest names shrink first, down to 8 rem (a name of 8 rem or less stays whole), and
+ * end with "…"; the full name is its title.
+ * In no folder: the ID alone. `folderId` or `folders` undefined (still loading): a gray bar before the ID.
  */
-export function FolderPath(props: { projectKey: string; folders: Folder[] | undefined; folderId: number | null; kind: 'case' | 'shared' }) {
+export function FolderPath(props: {
+  projectKey: string
+  folders: Folder[] | undefined
+  folderId: number | null | undefined
+  kind: 'case' | 'shared'
+  children: ReactNode
+}) {
   const [el, setEl] = useState<HTMLSpanElement | null>(null)
   const room = useRoom(el)
   const list = `/p/${props.projectKey}/${props.kind === 'case' ? 'cases' : 'shared'}`
-  // The folder is not known until the folders came: a gray bar, never "All test cases".
-  if (props.folderId !== null && props.folders === undefined) return <Bar className="w-40" />
-  const path = folderChain(props.folders, props.folderId)
-  if (path.length === 0)
-    return (
-      <Link to={list} className="truncate hover:text-foreground">
-        {props.kind === 'case' ? 'All test cases' : 'All shared steps'}
-      </Link>
-    )
+  // The folder is not known until the folders came: a gray bar, never a path with no folder.
+  const loading = props.folderId === undefined || (props.folderId !== null && props.folders === undefined)
+  const path = loading ? [] : folderChain(props.folders, props.folderId ?? null)
+  if (!loading && path.length === 0) return <div className="flex min-h-6 min-w-0 flex-1 items-center">{props.children}</div>
 
   // From the folder of the page up: each folder that fits with the ones below it (and "…" for the rest).
   let keep = path.length
@@ -39,75 +39,78 @@ export function FolderPath(props: { projectKey: string; folders: Folder[] | unde
   const hidden = path.length - keep
   const more = `Show ${hidden} more ${hidden === 1 ? 'folder' : 'folders'}`
   return (
-    <span ref={setEl} className="flex min-w-0 items-center gap-1">
-      {hidden > 0 && (
-        <>
-          <Popover.Root>
-            <Popover.Trigger asChild>
-              <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground focus-visible:ring-inset" aria-label={more} title={more}>
-                <MoreHorizontal aria-hidden />
-              </Button>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content
-                align="start"
-                sideOffset={6}
-                collisionPadding={8}
-                aria-label="Folder path"
-                className="z-50 w-max max-w-[min(40rem,calc(100vw-16px))] rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
-              >
-                {/* The whole path as one breadcrumb in running text: it fills each line and wraps between words.
-                    The chevron sticks to the name before it, so no line starts with a chevron. */}
-                <p className="leading-6 break-words">
-                  {path.map((f, i) => (
-                    <Fragment key={f.id}>
-                      <Popover.Close asChild>
-                        <Link to={`${list}?folder=${f.id}`} className={cn(segment, 'box-decoration-clone', i === path.length - 1 ? 'font-medium text-foreground' : 'text-muted-foreground')}>
-                          {f.name}
-                        </Link>
-                      </Popover.Close>
-                      {i < path.length - 1 && (
-                        <>
-                          {/* A text chevron: a line cannot break before it (it can before an icon). */}
-                          <span aria-hidden="true" className="mx-0.5 text-base leading-none text-muted-foreground">
-                            ›
-                          </span>{' '}
-                        </>
-                      )}
-                    </Fragment>
-                  ))}
-                </p>
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
-          {shown.length > 0 && <Chevron />}
-        </>
+    // -ml-1 puts the text of the first link at the edge of the column. The nav grows from 0: useRoom measures it. 18 rem
+    // hold "…", a short folder name and the ID; with less room, the arrows next to it go to the next line.
+    <nav aria-label="Breadcrumb" className="-ml-1 flex min-h-6 min-w-[min(18rem,100%)] flex-1 basis-0 items-center gap-1 text-[13px]">
+      {/* The folders mount after the gray bar went away, so useRoom does not count it. */}
+      {loading ? (
+        <Bar className="ml-1 w-40" />
+      ) : (
+        <span ref={setEl} className="flex min-w-0 items-center gap-1">
+          {hidden > 0 && (
+            <>
+              <Popover.Root>
+                <Popover.Trigger asChild>
+                  <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground focus-visible:ring-inset" aria-label={more} title={more}>
+                    <MoreHorizontal aria-hidden />
+                  </Button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="start"
+                    sideOffset={6}
+                    collisionPadding={8}
+                    aria-label="Folder path"
+                    className="z-50 w-max max-w-[min(40rem,calc(100vw-16px))] rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+                  >
+                    {/* The whole path as one breadcrumb in running text: it fills each line and wraps between words.
+                        The chevron sticks to the name before it, so no line starts with a chevron. */}
+                    <p className="leading-6 break-words">
+                      {path.map((f, i) => (
+                        <Fragment key={f.id}>
+                          <Popover.Close asChild>
+                            <CrumbLink to={`${list}?folder=${f.id}`} className="box-decoration-clone">
+                              {f.name}
+                            </CrumbLink>
+                          </Popover.Close>
+                          {i < path.length - 1 && (
+                            <>
+                              {/* A text chevron: a line cannot break before it (it can before an icon). */}
+                              <span aria-hidden="true" className="mx-0.5 text-base leading-none text-muted-foreground">
+                                ›
+                              </span>{' '}
+                            </>
+                          )}
+                        </Fragment>
+                      ))}
+                    </p>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+              {shown.length > 0 && <CrumbChevron />}
+            </>
+          )}
+          {shown.map((f, i) => {
+            // The wrapper is the flex item, its size is the whole name. When the folders do not fit, a long name
+            // gives up its width first, by its length, down to 8 rem; a name that fits in 8 rem never shrinks.
+            const whole = room !== null && room.text(f.name) + pad * room.rem <= least * room.rem
+            return (
+              <Fragment key={f.id}>
+                {i > 0 && <CrumbChevron />}
+                <span className="flex" style={whole ? { flexShrink: 0 } : { flexShrink: f.name.length, minWidth: `${least}rem` }}>
+                  <CrumbLink to={`${list}?folder=${f.id}`} title={f.name} className="min-w-0 truncate">
+                    {f.name}
+                  </CrumbLink>
+                </span>
+              </Fragment>
+            )
+          })}
+        </span>
       )}
-      {shown.map((f, i) => {
-        const last = i === shown.length - 1
-        // The wrapper is the flex item, its size is the whole name. When the folders do not fit, a long name
-        // gives up its width first, by its length, down to 8 rem; a name that fits in 8 rem never shrinks.
-        const whole = room !== null && room.text(f.name) + pad * room.rem <= least * room.rem
-        return (
-          <Fragment key={f.id}>
-            {i > 0 && <Chevron />}
-            <span className="flex" style={whole ? { flexShrink: 0 } : { flexShrink: f.name.length, minWidth: `${least}rem` }}>
-              <Link to={`${list}?folder=${f.id}`} title={f.name} className={cn(segment, 'min-w-0 truncate', last ? 'font-medium' : 'text-muted-foreground')}>
-                {f.name}
-              </Link>
-            </span>
-          </Fragment>
-        )
-      })}
-    </span>
+      <CrumbChevron />
+      <span className="flex shrink-0 pl-1">{props.children}</span>
+    </nav>
   )
-}
-
-// A folder of the path: a link with a gray background on hover, as the segments of a breadcrumb.
-const segment = 'rounded-sm px-1 py-0.5 hover:bg-accent hover:text-foreground'
-
-function Chevron() {
-  return <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
 }
 
 // The width (rem) that a folder name keeps before it ends with "…", and the padding of a segment (rem).
@@ -125,35 +128,35 @@ function need(room: Room, shown: Folder[], menu: boolean) {
 
 const canvas = document.createElement('canvas').getContext('2d')
 
-/** The room of the path in the breadcrumb: the width of the bar less the other crumbs and its own "/",
- *  and the width of a text in the font of the bar. The bar has a width of its own (it grows from 0), so
- *  the room does not depend on the path. */
+/** The room of the folders in the row: the width of the row less the ID and the chevron before it, and the width of a
+ *  text in the font of the row. The row has a width of its own (it grows from 0), so the room does not depend on the
+ *  path. */
 function useRoom(el: HTMLElement | null) {
   const [room, setRoom] = useState<Room | null>(null)
   useLayoutEffect(() => {
     const nav = el?.closest('nav')
-    const inner = el?.parentElement
-    if (!el || !nav || !inner) return
+    if (!el || !nav) return
     const measure = () => {
       const gap = parseFloat(getComputedStyle(nav).columnGap) || 0
       let width = nav.clientWidth
-      for (const c of Array.from(nav.children))
-        width -= c.contains(el) ? c.getBoundingClientRect().width - inner.getBoundingClientRect().width : c.getBoundingClientRect().width + gap
+      for (const c of Array.from(nav.children)) if (c !== el) width -= c.getBoundingClientRect().width + gap
       // From the longhands: the shorthand `font` of the computed style can be empty.
       const style = getComputedStyle(el)
       const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-      const em = parseFloat(style.fontSize) || 14
+      const em = parseFloat(style.fontSize) || 13
       const text = (s: string) => {
         if (!canvas) return s.length * 0.6 * em
         canvas.font = font
-        // A little more: the folder of the page is in medium weight.
-        return canvas.measureText(s).width * 1.05
+        // A little more: the canvas and the page can round a width in another way.
+        return canvas.measureText(s).width * 1.02
       }
       setRoom({ width, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, text })
     }
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(nav)
+    // The ID next to the path can change its width, for example from F9 to F120.
+    for (const c of Array.from(nav.children)) if (c !== el) watch.observe(c)
     // The widths of the names change when the web font comes after the first measure.
     let live = true
     void document.fonts.ready.then(() => live && measure())

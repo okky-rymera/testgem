@@ -709,15 +709,27 @@ func (s *Server) listCaseFolderChanges(w http.ResponseWriter, r *http.Request) {
 	for _, f := range path {
 		names[f.ID] = f.Name
 	}
-	rows, err := s.pool.Query(ctx, `
-		select c.folder_id, c.before, c.after, c.summary, c.created_at, u.id, u.name
-		from folder_precond_changes c left join users u on u.id = c.author_id
-		where c.folder_id = any($1) and c.created_at >= $2 order by c.created_at desc, c.id desc limit 200`, folderIDs(path), since)
-	if err != nil {
+	if out, err = folderPrecondChanges(ctx, s.pool, folderIDs(path), since); err != nil {
 		fail(w, r, err)
 		return
 	}
-	out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.FolderChange, error) {
+	for i := range out {
+		out[i].FolderName = names[out[i].FolderID]
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// folderPrecondChanges reads the changes of the preconditions of some folders
+// since a time, the newest first. FolderName is not set.
+func folderPrecondChanges(ctx context.Context, q querier, folders []int64, since time.Time) ([]api.FolderChange, error) {
+	rows, err := q.Query(ctx, `
+		select c.folder_id, c.before, c.after, c.summary, c.created_at, u.id, u.name
+		from folder_precond_changes c left join users u on u.id = c.author_id
+		where c.folder_id = any($1) and c.created_at >= $2 order by c.created_at desc, c.id desc limit 200`, folders, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (api.FolderChange, error) {
 		var c api.FolderChange
 		var before, after []string
 		var uid *int64
@@ -728,7 +740,6 @@ func (s *Server) listCaseFolderChanges(w http.ResponseWriter, r *http.Request) {
 		if uid != nil {
 			c.Author = &api.UserRef{ID: *uid, Name: *uname}
 		}
-		c.FolderName = names[c.FolderID]
 		c.Changes = []api.FieldChange{}
 		same := func(i, j int) bool { return before[i] == after[j] }
 		for _, d := range lineChanges(diffLines(len(before), len(after), same), same) {
@@ -750,9 +761,4 @@ func (s *Server) listCaseFolderChanges(w http.ResponseWriter, r *http.Request) {
 		}
 		return c, nil
 	})
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
 }

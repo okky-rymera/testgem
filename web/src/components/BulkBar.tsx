@@ -44,7 +44,7 @@ export function BulkBar(props: {
   if (selected.length === 0 && !bulk.isPending) return null
   return (
     <>
-      <div role="toolbar" aria-label="Actions for the selected cases" aria-busy={bulk.isPending || undefined} className="flex flex-wrap items-center gap-2 border-b bg-blue-soft px-5 py-2.5 text-[13px]">
+      <div role="toolbar" aria-label="Actions for the selected cases" aria-busy={bulk.isPending || undefined} className="flex flex-wrap items-center gap-2 border-b bg-blue-soft px-6 py-2.5 text-[13px]">
         {/* While a change runs, the count names the work. The buttons wait for it. */}
         <span aria-live="polite" className="mr-1 flex items-center gap-1.5 font-semibold">
           {bulk.isPending ? (

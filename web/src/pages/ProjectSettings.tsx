@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { ApiError, errorText } from '@/api/client'
@@ -36,11 +36,17 @@ import { RunTypes } from './RunTypes'
 export function ProjectSettings() {
   const key = useParams().key!
   const project = useProject(key)
-  if (project.isError) return <p className="page-col p-6 text-sm text-red">{errorText(project.error)}</p>
+  if (project.isError)
+    return (
+      <>
+        <PageBar title="Settings" />
+        <p className="page-col p-6 text-sm text-red">{errorText(project.error)}</p>
+      </>
+    )
   if (!project.data)
     return (
       <>
-        <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{key}</b>, 'Settings']} />
+        <PageBar title="Settings" />
         <SkeletonPage label="Loading the settings" />
       </>
     )
@@ -84,8 +90,8 @@ function Settings({ project }: { project: Project }) {
 
   return (
     <>
-      <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.name}</b>, 'Settings']} />
-      <div className="page-col flex flex-col gap-10 px-6 py-7 sm:px-9">
+      <PageBar title="Settings" />
+      <div className="page-col flex flex-col gap-10 px-6 py-7">
         <form onSubmit={save} className="flex flex-col gap-5">
           <h2 className="font-display text-xl font-semibold">General</h2>
           <Field id="sname" label="Project name">

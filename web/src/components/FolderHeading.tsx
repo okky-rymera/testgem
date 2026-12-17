@@ -2,9 +2,10 @@ import { Check, Loader2, Pencil } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { Folder } from '@/api/types'
+import { LongText } from '@/components/LongText'
 import { Markdown } from '@/components/Markdown'
 import { AddLink } from '@/components/Preconditions'
-import { charCount, cutText, maxFolderDescription, showError } from '@/lib/helpers'
+import { charCount, cutText, maxFolderDescription, scrollerOf, showError } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 type Field = 'name' | 'description'
@@ -25,6 +26,7 @@ type Saving = { text: string; saved: boolean }
  * button is the way in by the keyboard. The field takes the full width, and its
  * text stays at the place of the text at rest; the description field is 20 px
  * taller, for the Markdown hint.
+ * A long description shows its first lines and "Show more" (LongText); the field has all of it.
  * A viewer sees the formatted text.
  */
 export function FolderHeading(props: {
@@ -60,12 +62,16 @@ export function FolderHeading(props: {
     }
   }, [])
 
-  // The description field grows with its text.
+  // The description field grows with its text. The measure makes the field one line high for a
+  // moment. With a long text the page gets shorter then, and the browser moves it up: put it back.
   useLayoutEffect(() => {
     const el = area.current
     if (!el) return
+    const page = scrollerOf(el)
+    const top = page?.scrollTop ?? 0
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight + 2}px`
+    if (page && page.scrollTop !== top) page.scrollTop = top
   }, [open.description])
 
   const stored = (field: Field) => (field === 'name' ? folder.name : folder.description)
@@ -155,7 +161,13 @@ export function FolderHeading(props: {
         <h1 className={nameBox}>
           <span className="truncate">{folder.name}</span>
         </h1>
-        {folder.description && <Markdown text={folder.description} className="py-[5px]" />}
+        {folder.description && (
+          <div className="flex flex-col py-[5px]">
+            <LongText>
+              <Markdown text={folder.description} />
+            </LongText>
+          </div>
+        )}
       </div>
     )
   }
@@ -245,7 +257,7 @@ export function FolderHeading(props: {
             <span className="pointer-events-none absolute right-24 bottom-[7px] left-0 truncate text-[11px] leading-none text-muted-foreground">
               Markdown: **bold**, _italic_, `code`, [link](url), - list, # heading
             </span>
-            {length >= 1800 && (
+            {length >= maxFolderDescription * 0.9 && (
               <span aria-live="polite" className="pointer-events-none absolute right-0 bottom-[7px] text-[11px] leading-none text-muted-foreground">
                 {length.toLocaleString('en-US')} / {maxFolderDescription.toLocaleString('en-US')}
               </span>
@@ -255,28 +267,36 @@ export function FolderHeading(props: {
           // The formatted text holds links and headings, so it is not inside a button. A click
           // on the text opens the field; a click on a link follows the link. The pencil is a
           // real button, for the keyboard.
-          <div className="group -mx-[9px] flex w-fit max-w-[calc(100%+18px)]">
-            <div
-              className={cn(hug, 'flex cursor-text items-start gap-1.5 py-1 group-focus-within:bg-accent/60')}
-              onClick={(e) => {
-                if ((e.target as Element).closest('a, button') || selecting(e.currentTarget)) return
-                start('description')
-              }}
+          <div className="flex flex-col">
+            <LongText
+              frame={(text) => (
+                <div className="group -mx-[9px] flex w-fit max-w-[calc(100%+18px)]">
+                  <div
+                    className={cn(hug, 'flex cursor-text items-start gap-1.5 py-1 group-focus-within:bg-accent/60')}
+                    onClick={(e) => {
+                      if ((e.target as Element).closest('a, button') || selecting(e.currentTarget)) return
+                      start('description')
+                    }}
+                  >
+                    {text}
+                    {status('description')}
+                    <button
+                      ref={descButton}
+                      type="button"
+                      aria-label="Edit the description"
+                      title="Edit the description"
+                      // In the middle of the first line, which is 21 px high.
+                      className={cn(pen, 'mt-[3.5px] rounded-sm focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none')}
+                      onClick={() => start('description')}
+                    >
+                      <Pencil className="size-3.5" aria-hidden />
+                    </button>
+                  </div>
+                </div>
+              )}
             >
-              <Markdown text={description} className="min-w-0" />
-              {status('description')}
-              <button
-                ref={descButton}
-                type="button"
-                aria-label="Edit the description"
-                title="Edit the description"
-                // In the middle of the first line, which is 21 px high.
-                className={cn(pen, 'mt-[3.5px] rounded-sm focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none')}
-                onClick={() => start('description')}
-              >
-                <Pencil className="size-3.5" aria-hidden />
-              </button>
-            </div>
+              <Markdown text={description} />
+            </LongText>
           </div>
         ) : (
           // An empty description is a text link with the height of one line of text, so the

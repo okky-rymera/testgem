@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/testgem/testgem/internal/api"
@@ -437,6 +438,24 @@ func TestOverviewDriftedLinksToSearch(t *testing.T) {
 	}
 }
 
+// A long description shows only the part with the words, and the search still reads all of it.
+func TestProjectSearchCutsLongFolderDescription(t *testing.T) {
+	a := newFullApp(t, "")
+	a.setup()
+	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
+	desc := strings.Repeat("Other text. ", 400) + "Pay with a **saved card** here. " + strings.Repeat("More text. ", 300)
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Payment", Kind: api.FolderCase, Description: &desc}, nil)
+	var r api.SearchResult
+	a.must(200, "GET", "/api/projects/CHK/search?q=saved+card", nil, &r)
+	if len(r.Items) != 1 || r.Items[0].Folder == nil || !r.Items[0].Folder.DescriptionMatch {
+		t.Fatalf("the search: %+v", r)
+	}
+	got := r.Items[0].Folder.DescriptionExcerpt
+	if !strings.Contains(got, "Pay with a saved card here.") || !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "…") || len([]rune(got)) > 242 {
+		t.Errorf("the description of the folder found: %q", got)
+	}
+}
+
 // A folder description is Markdown: the search matches the words without the
 // marks, and the result shows the text without them.
 func TestProjectSearchFolderDescriptionWithoutMarkdown(t *testing.T) {
@@ -451,8 +470,8 @@ func TestProjectSearchFolderDescriptionWithoutMarkdown(t *testing.T) {
 		t.Fatalf("q=saved card: %v, want the folder Payment", results(r))
 	}
 	f := r.Items[0].Folder
-	if want := "Scope Pay with a saved card, see the docs."; !f.DescriptionMatch || f.Description != want {
-		t.Errorf("the folder found: match %v, description %q, want %q", f.DescriptionMatch, f.Description, want)
+	if want := "Scope Pay with a saved card, see the docs."; !f.DescriptionMatch || f.DescriptionExcerpt != want {
+		t.Errorf("the folder found: match %v, description %q, want %q", f.DescriptionMatch, f.DescriptionExcerpt, want)
 	}
 	// The address of a link is not a word of the text.
 	a.must(200, "GET", "/api/projects/CHK/search?q=example.com", nil, &r)

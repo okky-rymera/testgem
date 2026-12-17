@@ -56,7 +56,7 @@ func TestClosedProjectHidesEachRoute(t *testing.T) {
 	if !ok {
 		t.Fatal("the handler of the server does not list its routes")
 	}
-	fill := strings.NewReplacer("{key}", "CHK", "{number}", "1", "{id}", "1", "{result}", "1", "{version}", "1", "{issue}", "1", "{item}", "1", "{action}", "accept")
+	fill := strings.NewReplacer("{key}", "CHK", "{number}", "1", "{id}", "1", "{result}", "1", "{version}", "1", "{issue}", "1", "{item}", "1", "{change}", "1", "{action}", "accept")
 	count := 0
 	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if !strings.HasPrefix(route, "/api/projects/{key}") {

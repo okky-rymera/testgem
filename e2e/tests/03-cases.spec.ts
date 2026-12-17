@@ -303,7 +303,7 @@ test('a save on top of a newer version of another member is refused', async ({ p
   await expect(notice).toBeVisible()
   await expect(page.getByLabel('Title')).toHaveValue('My title')
   // The notice is below the top bar, as on the page of a shared step.
-  const bar = (await page.getByRole('navigation', { name: 'Breadcrumb' }).boundingBox())!
+  const bar = (await page.getByRole('heading', { name: 'Test cases', level: 1 }).boundingBox())!
   expect((await notice.boundingBox())!.y).toBeGreaterThan(bar.y + bar.height)
 
   // The person loads the newer version.
@@ -719,7 +719,7 @@ test('the path above a case names its folders, folds a deep tree, and follows a 
   await api.newCase('FPTH', 'Deep case', [], { folder_id: chain.at(-1)!.id })
   await api.newCase('FPTH', 'Case with no folder')
   // A name longer than the old caps (12 rem for a parent, 16 rem for the folder of the page) and shorter than the free
-  // room of the bar: it shows whole, as a parent and as the folder of the page.
+  // room of the row: it shows whole, as a parent and as the folder of the page.
   const wide = 'Disable coupons for whole cart when a gift card is in it'
   const coupons = await api.call<T.Folder>('POST', '/projects/FPTH/folders', { name: 'Coupons', parent_id: null, kind: 'case' })
   const disable = await api.call<T.Folder>('POST', '/projects/FPTH/folders', { name: wide, parent_id: coupons.id, kind: 'case' })
@@ -727,8 +727,8 @@ test('the path above a case names its folders, folds a deep tree, and follows a 
   await api.newCase('FPTH', 'Case in Cart', [], { folder_id: cart.id })
   await api.newCase('FPTH', 'Case in the long folder', [], { folder_id: disable.id })
 
-  // 8 folders: the bar shows the last folders that fit, the folder of the case first, and "…" at the start for the
-  // folders above them. The path is the current page; the case ID is not in the bar (it is above the title).
+  // 8 folders: the row above the title shows the last folders that fit, the folder of the case first, and "…" at the
+  // start for the folders above them. The case ID is at the end.
   await page.setViewportSize({ width: 1280, height: 800 })
   const nav = page.getByRole('navigation', { name: 'Breadcrumb' })
   for (const [n, path, last] of [
@@ -744,46 +744,57 @@ test('the path above a case names its folders, folds a deep tree, and follows a 
   }
   await page.goto('/p/FPTH/cases/1')
   await expect(nav.getByRole('link').last()).toHaveText('Line totals')
-  await expect(nav.locator('[aria-current="page"]')).toContainText('Line totals')
-  await expect(nav).not.toContainText('FPTH-TC1')
-  // The form of the bar: "…" (with the number of folders it holds) and the names, in the order of the page; and
-  // whether each name shows whole or keeps 8 rem (128 px), with no overflow of the path. It folds after the bar
+  await expect(nav).toHaveText(/FPTH-TC1$/)
+  // The form of the row: "…" (with the number of folders it holds) and the names, in the order of the page; and
+  // whether each name shows whole or keeps 8 rem (128 px), with no overflow of the path. It folds after the row
   // has its new width (a frame later), so the checks wait.
   const form = () =>
     nav.evaluate((el) => {
-      // The path is the current crumb; before the folders come it holds a gray bar.
-      const path = el.querySelector('[aria-current="page"]')
-      if (!path?.querySelector('a')) return { parts: [] as (string | null)[], fit: 'loading' }
-      const parts = [...path.querySelectorAll('a, button')].map((x) => (x.tagName === 'A' ? x.textContent : `…${/\d+/.exec(x.getAttribute('aria-label') ?? '')?.[0]}`))
-      const short = [...path.querySelectorAll('a')].filter((a) => a.clientWidth < Math.min(a.scrollWidth, 127)).map((a) => a.textContent)
-      const fit = path.scrollWidth > path.clientWidth ? 'the path overflows' : short.length > 0 ? `cut short: ${short.join(', ')}` : 'ok'
+      // Not the button that copies the ID. Before the folders come, a gray bar is in their place.
+      const folders = [...el.querySelectorAll('a, button:not([aria-label^="Copy"])')]
+      if (folders.length === 0) return { parts: [] as (string | null)[], fit: 'loading' }
+      const parts = folders.map((x) => (x.tagName === 'A' ? x.textContent : `…${/\d+/.exec(x.getAttribute('aria-label') ?? '')?.[0]}`))
+      const short = folders.filter((a) => a.tagName === 'A' && a.clientWidth < Math.min(a.scrollWidth, 127)).map((a) => a.textContent)
+      const fit = el.scrollWidth > el.clientWidth ? 'the path overflows' : short.length > 0 ? `cut short: ${short.join(', ')}` : 'ok'
       return { parts, fit }
     })
   const suffix = (n: number) => (n === names.length ? names : [`…${names.length - n}`, ...names.slice(names.length - n)])
   const shown: number[] = []
-  for (const width of [1280, 1150, 1050, 1000, 900]) {
+  for (const width of [1280, 1150, 1050, 900, 800, 520]) {
     await page.setViewportSize({ width, height: 800 })
     await expect.poll(async () => (await form()).fit, { message: `the names at ${width} px` }).toBe('ok')
     // The names are the end of the path, never its first folder alone; "…" is first and holds the others.
     const { parts } = await form()
     const n = parts.filter((x) => !x!.startsWith('…') || names.includes(x!)).length
-    expect(parts, `the bar at ${width} px`).toEqual(suffix(n))
+    expect(parts, `the row at ${width} px`).toEqual(suffix(n))
     shown.push(n)
   }
-  // A long name is cut, with the full name in its title. A shorter bar shows fewer folders, down to the last one.
+  // Folders that come after the case show in the same room: the gray bar in their place does not count any more.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.route('**/api/projects/FPTH/folders*', async (route) => {
+    await new Promise((done) => setTimeout(done, 800))
+    await route.continue()
+  })
+  await page.reload()
+  await expect(page.getByLabel('Title')).toHaveValue('Deep case')
+  expect((await form()).fit, 'the case shows before its folders').toBe('loading')
+  await expect.poll(async () => (await form()).parts, { message: 'the path after a slow load' }).toEqual(suffix(shown[0]))
+  await page.unroute('**/api/projects/FPTH/folders*')
+  // A long name is cut, with the full name in its title. A shorter row shows fewer folders, down to the last one.
   expect(shown[0]).toBeGreaterThanOrEqual(3)
   expect(shown).toEqual([...shown].sort((x, y) => y - x))
   expect(shown.at(-1)).toBe(1)
-  await page.setViewportSize({ width: 1280, height: 800 })
-  await expect.poll(async () => (await form()).parts.at(-shown[0] - 1)).toBe(`…${names.length - shown[0]}`)
+  await page.setViewportSize({ width: 1150, height: 800 })
+  await expect.poll(async () => (await form()).parts.at(-shown[1] - 1)).toBe(`…${names.length - shown[1]}`)
   const cut = nav.getByRole('link', { name: long })
   await expect(cut).toHaveAttribute('title', long)
   expect(await cut.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
-  // The path stays on one line, next to the buttons.
-  const bar = (await nav.boundingBox())!
+  // The path stays on one line, below the top bar and above the title.
+  const row = (await nav.boundingBox())!
   const save = (await page.getByRole('button', { name: 'Save as version 2' }).boundingBox())!
-  expect(bar.height).toBeLessThan(40)
-  expect(Math.abs(bar.y + bar.height / 2 - (save.y + save.height / 2))).toBeLessThan(4)
+  expect(row.height).toBeLessThan(40)
+  expect(row.y).toBeGreaterThan(save.y + save.height)
+  expect(row.y + row.height).toBeLessThanOrEqual((await page.getByLabel('Title').boundingBox())!.y)
 
   // "…" opens the whole path as one breadcrumb in running text: the long name goes on in the line of the folders
   // before it and wraps between its words (not on lines of its own).
@@ -824,10 +835,18 @@ test('the path above a case names its folders, folds a deep tree, and follows a 
   }
   await page.setViewportSize({ width: 1280, height: 800 })
 
-  // No folder: the path is "All test cases", a link to the whole list.
+  // The page of a folder shows the folders that it is in, and its ID.
+  await page.goto(`/p/FPTH/cases?folder=${cart.id}`)
+  await expect(nav.getByRole('link')).toHaveText(['Coupons', wide])
+  await expect(nav).toHaveText(new RegExp(`FPTH-F${cart.id}$`))
+  await page.goto(`/p/FPTH/cases?folder=${coupons.id}`)
+  await expect(page.getByRole('button', { name: `Copy ID FPTH-F${coupons.id}` })).toBeVisible()
+  await expect(nav).toHaveCount(0)
+
+  // A case in no folder: its ID alone, with no path.
   await page.goto('/p/FPTH/cases/2')
-  await expect(nav.getByRole('link')).toHaveText(['All test cases'])
-  await expect(nav.getByRole('link', { name: 'All test cases' })).toHaveAttribute('href', '/p/FPTH/cases')
+  await expect(page.getByRole('button', { name: 'Copy ID FPTH-TC2' })).toBeVisible()
+  await expect(nav).toHaveCount(0)
   // A move with ⋯ › "Move to folder…" shows the new path at once; a failed move keeps the old path.
   const moveTo = async (name: string) => {
     await page.getByRole('button', { name: 'More actions' }).click()
@@ -849,7 +868,7 @@ test('the path above a case names its folders, folds a deep tree, and follows a 
   // A new case from a folder shows the path of that folder.
   await page.goto(`/p/FPTH/cases/new?folder=${payments.id}`)
   await expect(nav.getByRole('link')).toHaveText(['Payments'])
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Payments')
+  await expect(nav.getByRole('link')).toHaveText(['Payments'])
 })
 
 test('the folder heading saves each field on its own, a click does not move the page, and a failed save opens the field again', async ({ page }) => {
@@ -988,10 +1007,10 @@ test('the folder heading opens with text selected elsewhere, waits for an input 
   const description = page.getByLabel('Folder description')
   await expect(heading).toHaveText('Checkout')
 
-  // Text that is still selected in another part of the page (here the path at the top) does not
+  // Text that is still selected in another part of the page (here the title in the top bar) does not
   // stop the name from opening. A mouse click clears the selection first; Enter on the focused
   // name does not.
-  await page.getByRole('navigation', { name: 'Breadcrumb' }).evaluate((el) => {
+  await page.getByRole('main').getByText('Test cases', { exact: true }).first().evaluate((el) => {
     const range = document.createRange()
     range.selectNodeContents(el)
     window.getSelection()!.removeAllRanges()
@@ -1009,13 +1028,13 @@ test('the folder heading opens with text selected elsewhere, waits for an input 
   await name.press('Escape')
   await expect(heading).toHaveText('Checkout')
 
-  // An emoji is one character, as the server counts it: 1,900 emoji fit, and a longer paste is cut at 2,000.
+  // An emoji is one character, as the server counts it: 9,900 emoji fit, and a longer paste is cut at 10,000.
   await page.getByRole('button', { name: 'Add a description' }).click()
-  await description.fill('🛒'.repeat(1900))
-  await expect(page.getByText('1,900 / 2,000')).toBeVisible()
-  await description.fill('🛒'.repeat(2100))
-  await expect(page.getByText('2,000 / 2,000')).toBeVisible()
-  await description.fill('🛒'.repeat(1900))
+  await description.fill('🛒'.repeat(9900))
+  await expect(page.getByText('9,900 / 10,000')).toBeVisible()
+  await description.fill('🛒'.repeat(10100))
+  await expect(page.getByText('10,000 / 10,000')).toBeVisible()
+  await description.fill('🛒'.repeat(9900))
 
   // Another member renames the folder while this page shows the old name. A save of the description
   // sends no name, so the new name stays.
@@ -1023,7 +1042,140 @@ test('the folder heading opens with text selected elsewhere, waits for an input 
   await description.press('Enter')
   await expect(page.locator('section > header').getByRole('status')).toHaveText('Saved')
   const saved = await api.call<T.Folder[]>('GET', '/projects/FHE/folders?kind=case')
-  expect(saved.find((f) => f.id === folder.id)).toMatchObject({ name: 'Payments', description: '🛒'.repeat(1900) })
+  expect(saved.find((f) => f.id === folder.id)).toMatchObject({ name: 'Payments', description: '🛒'.repeat(9900) })
+})
+
+test('a long folder description shows its first lines, and "Show more" shows all of it', async ({ page }) => {
+  await api.project('Folder Long', 'FHL')
+  const lines = Array.from({ length: 40 }, (_, i) => `- Rule ${i + 1} of the checkout.`).join('\n')
+  const folder = await api.call<T.Folder>('POST', '/projects/FHL/folders', {
+    name: 'Checkout',
+    description: `The checkout pages.\n\n${lines}\n\n[The last link](https://example.com/rules)`,
+    parent_id: null,
+    kind: 'case',
+  })
+  const short = await api.call<T.Folder>('POST', '/projects/FHL/folders', { name: 'Cart', description: 'The cart page.', parent_id: null, kind: 'case' })
+  await page.goto(`/p/FHL/cases?folder=${folder.id}`)
+  const header = page.locator('section > header')
+  const more = header.getByRole('button', { name: 'Show more' })
+  const less = header.getByRole('button', { name: 'Show less' })
+  const height = async () => (await header.boundingBox())!.height
+
+  // The first lines show, and the list of cases is on the screen.
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  expect(await height()).toBeLessThan(400)
+  await more.click()
+  await expect(less).toHaveAttribute('aria-expanded', 'true')
+  expect(await height()).toBeGreaterThan(800)
+  // After "Show less" at the end of the text, the button is still on the screen.
+  await less.click()
+  await expect(more).toBeInViewport()
+  expect(await height()).toBeLessThan(400)
+  // "Show more" does not open the field, and a click on the text opens the field with all of the text.
+  await expect(page.getByLabel('Folder description')).toHaveCount(0)
+  await header.getByText('The checkout pages.').click()
+  const field = page.getByLabel('Folder description')
+  await expect(field).toHaveValue(/Rule 40 of the checkout\./)
+  // The field opens at the place of the click, not at the end of the text.
+  await expect(page.getByRole('heading', { level: 1 })).toBeInViewport()
+  await field.press('Escape')
+  await expect(more).toBeVisible()
+
+  // The focus on a link in the hidden part shows the whole text.
+  await header.getByRole('link', { name: 'The last link' }).focus()
+  await expect(less).toBeVisible()
+  await expect(header.getByRole('link', { name: 'The last link' })).toBeInViewport()
+
+  // Paper has the whole text, and no button.
+  await page.reload()
+  await expect(more).toBeVisible()
+  await page.emulateMedia({ media: 'print' })
+  await expect(more).toBeHidden()
+  expect(await height()).toBeGreaterThan(800)
+  await page.emulateMedia({ media: null })
+
+  // A short description has no button.
+  await page.goto(`/p/FHL/cases?folder=${short.id}`)
+  await expect(header.getByText('The cart page.')).toBeVisible()
+  await expect(more).toHaveCount(0)
+
+  // The search shows the part of the description that has the words.
+  await page.goto('/p/FHL/search?q=Rule 30')
+  const found = page.getByRole('listitem').filter({ hasText: 'Rule 30' })
+  await expect(found).toContainText('…')
+  await expect(found).not.toContainText('Rule 1 of')
+})
+
+test('the history of a folder shows each change, and puts an old description and an old name back', async ({ page }) => {
+  await api.project('Folder History', 'FHI')
+  for (const kind of ['case', 'shared'] as const) {
+    const lines = Array.from({ length: 12 }, (_, i) => `Rule ${i + 1}.`)
+    const folder = await api.call<T.Folder>('POST', '/projects/FHI/folders', { name: 'Checkout', description: lines.join('\n'), parent_id: null, kind })
+    await page.goto(`/p/FHI/${kind === 'case' ? 'cases' : 'shared'}?folder=${folder.id}`)
+    const header = page.locator('section > header')
+    const openHistory = async () => {
+      await page.getByRole('button', { name: /^Actions for folder/ }).click()
+      await page.getByRole('menuitem', { name: 'History' }).click()
+    }
+    const dialog = page.getByRole('dialog', { name: /^History of/ })
+    await openHistory()
+    await expect(dialog.getByText('No changes yet.')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Close' }).click()
+
+    // A person removes most of the text by accident.
+    await header.getByText('Rule 1.').click()
+    await page.getByLabel('Folder description').fill('Rule 1.\nRule 7 is new.')
+    await page.keyboard.press('Enter')
+    await expect(header.getByText('Saved')).toBeVisible()
+    await page.getByRole('button', { name: 'Checkout', exact: true }).and(page.getByTitle('Edit the name')).click()
+    await page.getByLabel('Folder name').fill('Pay')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { level: 1, name: /^Pay/ })).toBeVisible()
+
+    await openHistory()
+    const text = dialog.getByRole('button', { name: 'Changed the description: 1 line added, 11 lines removed' })
+    await text.click()
+    await expect(text).toHaveAttribute('aria-expanded', 'true')
+    const changed = dialog.getByRole('list', { name: 'Changed lines' }).getByRole('listitem')
+    await expect(changed.filter({ hasText: 'Removed:' })).toHaveCount(11)
+    await expect(changed.filter({ hasText: 'Added:' })).toHaveText('+Added:Rule 7 is new.')
+    await dialog.getByRole('button', { name: 'Restore the old description' }).click()
+    await expect(page.getByText('Description restored')).toBeVisible()
+    await expect(dialog.getByText('The old description is the current one.')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Restored an old description' })).toBeVisible()
+
+    await dialog.getByRole('button', { name: 'Changed the name' }).click()
+    await dialog.getByRole('button', { name: 'Restore the old name' }).click()
+    await expect(page.getByText('Name restored')).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'History of Checkout' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(header.getByText('Rule 12.')).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /^Checkout/ })).toBeVisible()
+  }
+})
+
+test('a key press in a long folder description does not move the page', async ({ page }) => {
+  await api.project('Folder Jump', 'FJMP')
+  const description = Array.from({ length: 110 }, (_, i) => `- Rule ${i} of the checkout page, with a long line of text.`).join('\n')
+  const folder = await api.call<T.Folder>('POST', '/projects/FJMP/folders', { name: 'Checkout', description, parent_id: null, kind: 'case' })
+  await page.goto(`/p/FJMP/cases?folder=${folder.id}`)
+  await page.getByText('Rule 0 of').click()
+  const field = page.getByLabel('Folder description')
+  await expect(field).toBeFocused()
+  const box = async () => (await field.boundingBox())!
+
+  // Go near the end of the field, and click a line in the middle of the screen.
+  const middle = { x: (await box()).x + 200, y: page.viewportSize()!.height / 2 }
+  await page.mouse.move(middle.x, middle.y)
+  await page.mouse.wheel(0, 1600)
+  await expect.poll(async () => (await box()).y).toBeLessThan(-1000)
+  await page.mouse.click(middle.x, middle.y)
+  const before = await box()
+  for (const key of ['a', 'b', 'Backspace']) {
+    await page.keyboard.press(key)
+    expect(await box()).toEqual(before)
+  }
+  await field.press('Escape')
 })
 
 test('a folder has preconditions for each case in it, and in the folders inside it', async ({ page }) => {
@@ -1692,11 +1844,11 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await page.goto('/p/TABS/cases/2')
   const nav = page.getByRole('navigation', { name: 'Cases of this list' })
   await expect(nav).toContainText('2 of 3')
-  // The arrows are in the row with the case ID: below the header, above the title.
+  // The arrows are in the row with the case ID: below the top bar, above the title.
   const navBox = (await nav.boundingBox())!
-  const crumbsBox = (await page.getByRole('navigation', { name: 'Breadcrumb' }).boundingBox())!
+  const idBox = (await page.getByRole('button', { name: 'Copy ID TABS-TC2' }).boundingBox())!
   const titleBox = (await page.getByLabel('Title').boundingBox())!
-  expect(navBox.y).toBeGreaterThanOrEqual(crumbsBox.y + crumbsBox.height)
+  expect(Math.abs(navBox.y + navBox.height / 2 - (idBox.y + idBox.height / 2))).toBeLessThan(2)
   expect(navBox.y + navBox.height).toBeLessThanOrEqual(titleBox.y)
   // With a change that is not saved, the arrows ask first.
   await page.getByLabel('Title').fill('Pay with {card} now')

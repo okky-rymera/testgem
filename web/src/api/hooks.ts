@@ -40,7 +40,9 @@ import type {
   EmbedSettingsUpdate,
   Folder,
   FolderChange,
+  FolderHistoryItem,
   FolderInput,
+  FolderTextChange,
   FolderUpdate,
   GitHubSettings,
   GitHubSettingsUpdate,
@@ -325,6 +327,7 @@ export function useFolderActions(key: string) {
         api<void>('PATCH', `/projects/${key}/folders/${id}`, {
           name: name ?? null,
           description: description ?? null,
+          description_rev: null, // for a program: a member in the browser sees the full text
           preconditions: preconditions ?? null,
           preconditions_rev: rev ?? null,
           tags: tags ?? null,
@@ -349,6 +352,35 @@ export function useFolderActions(key: string) {
       },
     }),
   }
+}
+
+// The key is below "folders", so each save of a folder loads its open history again.
+/** The changes of the name, the description and the preconditions of a folder, the newest first. */
+export const useFolderHistory = (key: string, id: number) =>
+  useQuery({
+    queryKey: ['folders', key, 'history', id],
+    queryFn: () => api<FolderHistoryItem[]>('GET', `/projects/${key}/folders/${id}/changes`),
+  })
+
+/** The lines of one change of a name or a description. A change never changes. */
+export const useFolderChange = (key: string, folder: number, change: number) =>
+  useQuery({
+    queryKey: ['folder-change', key, folder, change],
+    queryFn: () => api<FolderTextChange>('GET', `/projects/${key}/folders/${folder}/changes/${change}`),
+    staleTime: Infinity,
+  })
+
+/** Puts back the name or the description from before a change. */
+export function useRestoreFolderText(key: string, folder: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (change: number) => api<void>('POST', `/projects/${key}/folders/${folder}/changes/${change}/restore`),
+    // The cases and the shared steps show the names of their folders. The restore ends when the folders are read again.
+    onSuccess: () => {
+      for (const k of ['cases', 'case', 'case-versions', 'shared']) qc.invalidateQueries({ queryKey: [k, key] })
+      return qc.invalidateQueries({ queryKey: ['folders', key] })
+    },
+  })
 }
 
 /**

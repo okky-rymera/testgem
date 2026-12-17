@@ -36,9 +36,9 @@ export function Admin() {
   if (me.role !== 'admin') return <Navigate to="/" replace />
   return (
     <>
-      <PageBar crumbs={['Workspace', <b key="c1" className="font-semibold">Admin</b>]} />
+      <PageBar title="Admin" />
       <div className="border-b">
-        <div role="tablist" aria-label="Admin sections" className="page-col flex gap-5 px-6 sm:px-9">
+        <div role="tablist" aria-label="Admin sections" className="page-col flex gap-5 px-6">
           {tabs.map(([id, name]) => (
             <NavLink
               key={id}
@@ -131,7 +131,7 @@ function AIPanel() {
 /** The cards of Admin › AI while the settings load: their titles, with gray bars for the content. */
 function AISkeleton() {
   return (
-    <div aria-busy="true" className="flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
+    <div aria-busy="true" className="flex flex-wrap items-start gap-6 px-6 py-6">
       <div className="flex min-w-0 flex-[2_1_520px] flex-col gap-5">
         <Card title="Workspace AI provider">
           <SkeletonLines lines={3} label="Loading the AI settings" />
@@ -185,7 +185,7 @@ function AIForm({ s }: { s: AISettings }) {
   const limitPct = s.monthly_limit_usd > 0 ? Math.min(100, (s.spent_usd / s.monthly_limit_usd) * 100) : 0
 
   return (
-    <div className="flex flex-wrap items-start gap-6 px-6 py-6 sm:px-9">
+    <div className="flex flex-wrap items-start gap-6 px-6 py-6">
       <div className="flex min-w-0 flex-[2_1_520px] flex-col gap-5">
         {paused && (
           <div role="alert" className="flex flex-col gap-2 rounded-xl border border-amber/40 bg-amber-soft p-4">
@@ -752,7 +752,7 @@ const githubText = 'testgem reads issues to draft cases, reads the test code to 
 function IntegrationsPanel() {
   const gh = useGitHubSettings()
   return (
-    <div className="flex max-w-3xl flex-col gap-5 px-6 py-6 sm:px-9">
+    <div className="flex max-w-3xl flex-col gap-5 px-6 py-6">
       {gh.data ? (
         <GitHubCard s={gh.data} />
       ) : (

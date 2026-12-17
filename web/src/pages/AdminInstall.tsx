@@ -27,7 +27,7 @@ export function GeneralPanel() {
   const install = useInstall()
   if (install.isError) return <p className="p-6 text-sm text-red">{errorText(install.error)}</p>
   return (
-    <div className="flex max-w-2xl flex-col gap-5 px-6 py-6 sm:px-9">
+    <div className="flex max-w-2xl flex-col gap-5 px-6 py-6">
       {install.data ? (
         <NameForm key={install.data.name} saved={install.data} />
       ) : (
@@ -68,7 +68,7 @@ export function SecurityPanel() {
   const install = useInstall()
   if (install.isError) return <p className="p-6 text-sm text-red">{errorText(install.error)}</p>
   return (
-    <div className="flex max-w-3xl flex-col gap-5 px-6 py-6 sm:px-9">
+    <div className="flex max-w-3xl flex-col gap-5 px-6 py-6">
       {install.data ? (
         <RulesForm key={`${install.data.min_password}-${install.data.session_days}`} saved={install.data} />
       ) : (

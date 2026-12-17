@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, useFolders, useMe, useProject, useSearch, useTags, useUsers } from '@/api/hooks'
+import { canWrite, useFolders, useMe, useSearch, useTags, useUsers } from '@/api/hooks'
 import type { Folder, SearchFacet, SearchItem } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { BulkBar } from '@/components/BulkBar'
@@ -51,7 +51,6 @@ const sorts: [string, string][] = [
 export function SearchPage() {
   const key = useParams().key!
   const me = useMe()
-  const project = useProject(key)
   const folders = useFolders(key, 'case')
   const [search, change] = useSearchChange()
   const [picked, setPicked] = useState<{ view: string; numbers: number[] }>({ view: '', numbers: [] })
@@ -127,7 +126,7 @@ export function SearchPage() {
 
   return (
     <SplitPage
-      bar={<PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Search']} />}
+      bar={<PageBar title="Search" />}
       pane={
         <FilterColumn
           projectKey={key}
@@ -146,7 +145,6 @@ export function SearchPage() {
       }
     >
       <section aria-label="Search" className="page-col flex min-w-0 flex-col">
-        <h1 className="sr-only">Search</h1>
         <div role="search" className="px-6 pt-5">
           <div className="flex h-11 items-center gap-2.5 rounded-[10px] border border-line-strong bg-card pr-2 pl-3.5 text-muted-foreground focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
             <SearchIcon className="size-[18px] shrink-0" aria-hidden />
@@ -485,7 +483,7 @@ function Result(props: {
         </span>
         {f?.description_match && (
           <span className="text-[13px] leading-snug text-ink-soft">
-            <Highlight text={f.description} words={words} />
+            <Highlight text={f.description_excerpt} words={words} />
           </span>
         )}
         <span className="mt-[3px] flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

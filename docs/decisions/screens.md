@@ -92,7 +92,7 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 - Headings are one level lower (`#` is an `h2`), because the folder name is the `h1`. All levels are small (15 px for the first, 14 px for the others), so a long text does not push the list down much. A code block scrolls on its own and does not make the column wider.
 - The formatted text is not inside a button (a link or a heading in a button loses its role). It is a box: a click on it opens the field, except a click on a link and a drag that selects text. The pencil after it is a real button, "Edit the description", for the keyboard, and gets the focus back after a save or Esc.
 - "Saving…" and "Saved" of the description show at the right end of the first line, before the pencil (the pencil stays, so the focus can go back to it).
-- The field has a muted hint at its bottom left, "Markdown: **bold**, _italic_, `code`, [link](url), - list, # heading", and keeps the room for it at all times (the count shows at the bottom right from 1,800 characters, as before). So the field is 20 px higher than the text at rest; the text itself does not move.
+- The field has a muted hint at its bottom left, "Markdown: **bold**, _italic_, `code`, [link](url), - list, # heading", and keeps the room for it at all times (the count shows at the bottom right from 9,000 characters, since the limit is 10,000). So the field is 20 px higher than the text at rest; the text itself does not move.
 
 ## Decisions made in the large test data view build, 2026-12-15 (the owner has not reviewed these)
 
@@ -120,10 +120,33 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 
 - "N of M" and the previous and next case arrows of the case editor moved from the page bar to the right end of the row with the case ID (above the title), with `ml-auto`. The header keeps the room for Preview run, Save, ⋯ and the coming folder breadcrumb.
 - The arrows are 32 px (`icon-sm`), so the row with its small badges stays low. The pager stays on one line, and wraps as one piece to its own line in a narrow window. It is hidden in print, as before.
-- The labels, the disabled "none" buttons at the ends and the unsaved-changes confirm did not change. The shared step editor keeps its arrows in the page bar for now.
+- The labels, the disabled "none" buttons at the ends and the unsaved-changes confirm did not change. The shared step editor got the same place for its arrows on 2026-12-17.
 - The ID row has `min-h-8` (the height of the arrows), so the title does not move down when the arrows load after the case, or up when there are none (code review, 2026-12-16).
 
+## One header rule for all pages (owner, 2026-12-17)
+
+The owner saw that "Projects / project / page" repeats the main menu, and that the folder path made the editors different from the other pages. The owner approved this rule in words (no canvas).
+
+- The top bar (`PageBar`) shows the name of the section in the main menu, in the same size and place on each page: a list, a folder, a case, a shared step, a run, Settings, Help. The project is not in it: the main menu shows it, and has "All projects".
+- On the page of an item, that name is a link back to the section. The bar holds no path, no ID and no name of the item.
+- The path and the ID are above the title, in the content (`FolderPath`): `Wholesale Price › Settings page › WWP-TC2`, then the title, then the status and the version. The page of a case, of a folder of cases (the folders that it is in, then its ID) and of a shared step have this same row. With no folder, the row has the ID alone. A run has no folder: `RUN-n` is alone in its row, above the name of the run.
+- The first build (the same day) had the path in the bar of a case and of a shared step: `Test cases › Checkout`. The owner saw that the case page was the only one with a breadcrumb, and that the bar had two looks. A folder three levels deep showed no path. The owner chose the path above the title, the first idea of the owner (2026-12-17). The other choice was one small path in the bar of each page, as the issue pages of GitLab do; there the path shared its row with the buttons, and the folder names were cut.
+- Cost: the page of a case is about 35 px taller.
+- The path keeps 18 rem ("…", a short folder name and the ID). In a narrow window the previous and next arrows go to the next line.
+- Sources: the file browser of GitLab (the same bar in each folder, the folder path above the folder name), Jira (the path and the issue ID above the title), Carbon (the path below the navigation and above the page title).
+- The previous and next arrows of a shared step moved from the bar to the right end of the row with its ID, as on the page of a case. "Used in" and the version are in the row below its title.
+- The title of a case, and of a shared step in edit, is a field that grows (`TitleField`, `field-sizing`, as the step fields): a long title wraps and shows whole. It stays one line of text: Enter saves as before, and a pasted line break becomes a space (owner, 2026-12-17). In a shared step, Enter in the title also saves when another tab is open, with the checks of the save button; the page then shows the tab "Steps", where the spinner and an error are. Enter in "Filter cases" saves nothing.
+- Below 640 px a row of tabs (`TabsList`) goes to a second line. With a sideways scroll in the row, "History" would be almost hidden (owner asked for the fix, 2026-12-17).
+- The large title "AI inbox" and the title row of the Projects page went away: the bar has the title and the buttons.
+- One `h1` for each page. When the content has its own main heading (the open folder, the definition, the help topic), the title in the bar is a `p` that looks the same (`headingBelow`).
+- The run number and the ID of a shared step are ID chips that copy, as the ID of a case.
+- On paper the main menu is not there: `AppShell` prints the name of the project above the bar.
+- The bar has the height of a button also with no button. An item that fails to load keeps its bar, with the link to its section.
+- The content of each page starts 24 px from the edge, as the title in the bar does. Before, it was 20, 24, 32, 36 or 48 px.
+
 ## Folder path in the editors (2026-12-16, not reviewed by the owner)
+
+Changed on 2026-12-17 by "One header rule for all pages" (above): the path is above the title and not in the top bar, also on the page of a folder; it ends with the ID; with no folder there is no path; all folders are muted, also in the popover; the path has no `aria-current`. How the path folds did not change: "the bar" below is now this row, and the room is the row less the ID and the previous and next arrows.
 
 The task asked for it; these choices of the build were not reviewed.
 
@@ -169,3 +192,18 @@ Decisions made in the build (the owner has not reviewed these):
 - A clicked case stays under the mouse when the folders above it close, as far as the list can scroll.
 - The heading of the folder at the top of the list stays there while its cases scroll.
 - The table "All cases" of the printed report is in the page only during a print (`usePrinting`, `RunPage.tsx`). Before, each closed run drew it on each load, hidden.
+
+## Long folder descriptions (owner, 2026-12-17)
+
+- The limit of a folder description went from 2000 to 10,000 characters (cases and shared steps), the limit of a definition. The reason: on the live project WWP, 102 folders describe a feature (roles, where, settings, notes, out of scope), and the import of the old tracker cut them at 2000. The longest full text was about 4,850 characters.
+- No new fields for a folder or a case. Headings in the Markdown do this job, and the other tools that were read (Qase, TestRail, Testmo, Zephyr Scale, PractiTest) showed no fields for roles, settings or scope of a folder.
+- A long description shows 8 lines (168 px), a fade and "Show more" (`components/LongText.tsx`). A text that is at most 3 lines longer shows whole. The state is not stored: each folder opens closed.
+
+Build decisions (the owner has not reviewed these):
+
+- The button is below the box that opens the field, so a click on it does not start an edit. The field always has the whole text.
+- The focus on a link in the hidden part, and a word that the search of the browser finds there, open the text and move the page to that place. The browser scrolls the cut box in both cases, and `LongText` listens to that scroll.
+- The search page shows the part of a long description around the found words, 240 characters (`textAround` in `project_search.go`), because a whole description would fill the page.
+- Paper has the whole description, with no fade and no button (code review, 2026-12-17).
+- The description field measures its height at one line for a moment at each key press. With a long text the browser moved the page then (444 px in a test), so the field puts the scroll place back (code review, 2026-12-17).
+- Enter in the title of a case or a shared step does not save while an input method ends a word, also in Safari (key code 229), as in the other fields (code review, 2026-12-17).

@@ -962,18 +962,18 @@ test('a side list stays at the left edge of the panel, and a case picked in a cl
 
   // A wide window: the list is at the left edge of the panel, and the page bar is to its right.
   await page.setViewportSize({ width: 1920, height: 300 })
-  for (const [url, list] of [
-    ['/p/SIDE/cases', 'Folders'],
-    ['/p/SIDE/runs/1', 'Cases in this run'],
+  for (const [url, list, title] of [
+    ['/p/SIDE/cases', 'Folders', 'Test cases'],
+    ['/p/SIDE/runs/1', 'Cases in this run', 'Runs'],
   ]) {
     await page.goto(url)
     const side = page.getByRole('complementary', { name: list })
     await expect(side).toBeVisible()
     const panel = (await page.getByRole('main').boundingBox())!
     const box = (await side.boundingBox())!
-    const crumbs = (await page.getByRole('navigation', { name: 'Breadcrumb' }).boundingBox())!
+    const bar = (await page.getByRole('main').getByText(title, { exact: true }).first().boundingBox())!
     expect(box.x - panel.x, `${list}: the gap between the panel and the list`).toBeLessThanOrEqual(1)
-    expect(crumbs.x, `${list}: the page bar starts after the list`).toBeGreaterThan(box.x + box.width)
+    expect(bar.x, `${list}: the page bar starts after the list`).toBeGreaterThan(box.x + box.width)
     // The Tab key follows the screen: after the main menu, the list on the left, then the page bar.
     await page.getByRole('button', { name: 'Sign out' }).focus()
     await page.keyboard.press('Tab')
@@ -999,5 +999,5 @@ test('a side list stays at the left edge of the panel, and a case picked in a cl
   await page.goto('/p/SIDE/cases')
   await page.getByRole('button', { name: 'Sign out' }).focus()
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('navigation', { name: 'Breadcrumb' }).locator(':focus')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Draft cases with AI' })).toBeFocused()
 })

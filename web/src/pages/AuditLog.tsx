@@ -31,9 +31,9 @@ export function AuditLog() {
   const entries: Activity[] = log.data?.pages.flatMap((p) => p.entries) ?? []
 
   return (
-    <div className="flex flex-col gap-4 px-6 py-6 sm:px-9">
+    <div className="flex flex-col gap-4 px-6 py-6">
       <div className="flex flex-col gap-1">
-        <h1 className="text-base font-semibold">Audit log</h1>
+        <h2 className="text-base font-semibold">Audit log</h2>
         <p className="max-w-3xl text-[13px] text-muted-foreground">
           What members and the AI changed: members, API tokens, the AI key and rules, GitHub, projects, runs that closed, and each AI change that was accepted, rejected or
           undone. The entries of a project go away when the project is deleted.

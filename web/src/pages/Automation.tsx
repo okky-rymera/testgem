@@ -28,7 +28,7 @@ export function AutomationPage() {
 
   return (
     <>
-      <PageBar crumbs={[<Link key="c1" to="/">Projects</Link>, <b key="c2" className="font-semibold text-foreground">{project.data?.name ?? key}</b>, 'Automation']}>
+      <PageBar title="Automation">
         <span className="self-center text-[13px] text-muted-foreground">
           {!project.data ? <SkeletonCount className="w-40" /> : project.data.synced_at ? `Last sync with GitHub ${ago(project.data.synced_at)}` : 'No sync with GitHub yet'}
         </span>
@@ -40,7 +40,7 @@ export function AutomationPage() {
       </PageBar>
       <GitHubBanner project={project.data} />
       <div className="page-col">
-        <div className="flex max-w-4xl flex-col gap-8 px-6 py-7 sm:px-9">
+        <div className="flex max-w-4xl flex-col gap-8 px-6 py-7">
           {auto.isError && <p className="text-sm text-red">{errorText(auto.error)}</p>}
           {sync.error && <p className="text-sm text-red">{errorText(sync.error)}</p>}
           {sync.data && (

@@ -29,7 +29,7 @@ export function MembersPanel() {
 
   return (
     <>
-      <div className="flex flex-col gap-5 px-6 py-6 sm:px-9">
+      <div className="flex flex-col gap-5 px-6 py-6">
         <div>
           <Button onClick={() => setAdding(true)}>Add member</Button>
         </div>
