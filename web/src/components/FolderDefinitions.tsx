@@ -76,6 +76,7 @@ export function FolderDefinitions(props: {
             where={`A definition of the folder ${folder.name}. A new name or category changes each mention of it.`}
             action="Save definition"
             initial={open}
+            usageOf={open.id}
             taken={taken(open.id)}
             onSubmit={(v) => actions.save.mutateAsync({ id: open.id, ...v, folder_id: null })}
             onDelete={() => {

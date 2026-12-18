@@ -76,6 +76,8 @@ test('a definition is made, mentioned with [[, renamed everywhere, and shown in 
 
   // A definition that a text mentions cannot be deleted. A new name changes each mention.
   await page.goto('/p/DEF/definitions')
+  // The page lists the definitions of the project only: the one of the folder shows in its folder.
+  await expect(page.getByRole('navigation', { name: 'Definitions' }).getByRole('button')).toHaveText(['Simple product'])
   await page.getByRole('button', { name: /Simple product/ }).click()
   await expect(page.getByRole('link', { name: /DEF-TC1 The shop shows the price/ })).toBeVisible()
   await page.getByRole('button', { name: 'Change definition' }).click()
@@ -594,4 +596,47 @@ test('a new category is the typed word, and a list that loads late keeps the mar
   await expect(options).toHaveText(['Add “Page”'])
   await page.keyboard.press('Enter')
   await expect(category).toHaveText('Page')
+})
+
+test('the dialog of a folder definition lists each place that mentions it and its history', async ({ page, browser }) => {
+  await api.project('Folder definition usage', 'FUS')
+  const folder = await api.call<T.Folder>('POST', '/projects/FUS/folders', { name: 'Shop page', parent_id: null, kind: 'case' })
+  await api.call('POST', '/projects/FUS/definitions', { name: 'Shop', text: 'The test shop.', folder_id: folder.id })
+  for (const n of [1, 2, 3, 4]) {
+    await api.call('POST', '/projects/FUS/cases', {
+      title: `Shop case ${n}`,
+      folder_id: folder.id,
+      steps: [{ kind: 'inline', action: 'Open the [[Shop]].', expected: '' }],
+    })
+  }
+
+  await page.goto(`/p/FUS/cases?folder=${folder.id}`)
+  await page.getByRole('button', { name: 'Change the definition Shop' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Change definition' })
+  // Both parts are closed, with their counts.
+  await expect(dialog.getByText(/^Used in\s*4$/)).toBeVisible()
+  await expect(dialog.getByRole('link', { name: /FUS-TC1/ })).toBeHidden()
+
+  // The message of a refused delete names 3 places: "Used in" opens with each one.
+  page.once('dialog', (d) => void d.accept())
+  await dialog.getByRole('button', { name: 'Delete definition' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('FUS-TC1, FUS-TC2, FUS-TC3 and 1 more')
+  for (const n of [1, 2, 3, 4]) await expect(dialog.getByRole('link', { name: `FUS-TC${n} Shop case ${n}` })).toBeVisible()
+
+  await dialog.getByText(/^History\s*1$/).click()
+  await expect(dialog.getByText('Created', { exact: true })).toBeVisible()
+
+  // A link leaves the dialog for the case.
+  await dialog.getByRole('link', { name: /FUS-TC4/ }).click()
+  await expect(page).toHaveURL(/\/p\/FUS\/cases\/4$/)
+
+  // A viewer reads the definition, with the same two parts.
+  await api.member('Fay Viewer', 'fay@example.test', 'viewer', 'viewer pass 2')
+  const viewer = await pageAs(browser, 'fay@example.test', 'viewer pass 2')
+  await viewer.goto(`/p/FUS/cases?folder=${folder.id}`)
+  await viewer.getByRole('button', { name: 'Open the definition Shop' }).click()
+  const view = viewer.getByRole('dialog', { name: 'Shop' })
+  await view.getByText(/^Used in\s*4$/).click()
+  await expect(view.getByRole('link', { name: /FUS-TC4/ })).toBeVisible()
+  await viewer.context().close()
 })

@@ -423,7 +423,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
             <ul>
               <li>
                 A definition belongs to the project (the page Definitions), to a folder of cases (above the preconditions of the folder), or to one case (the part
-                Definitions of the case, above its preconditions). A case or a folder lists only its own definitions there. "Add a definition" is on the right of the title
+                Definitions of the case, above its preconditions). The page Definitions, a folder and a case each list only their own definitions. "Add a definition" is on the right of the title
                 Definitions.
               </li>
               <li>
@@ -471,7 +471,7 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
                 in the cases and the folders inside it. A name with no definition yet links when you save the text again.
               </li>
               <li>
-                A definition that a text mentions cannot be deleted. The definition page lists each case, shared step, folder and data set that mentions it. A folder
+                A definition that a text mentions cannot be deleted. "Used in" lists each case, shared step, folder and data set that mentions it: on the page Definitions for a definition of the project, and in the dialog of a definition of a folder (it opens when a delete is refused). "History" is next to it. A folder
                 whose definitions a case mentions cannot be deleted either.
               </li>
               <li>A bug report from a run has the names with no brackets, and the definitions of the row below the steps.</li>

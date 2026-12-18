@@ -171,3 +171,13 @@ Build decisions (the owner has not reviewed these):
 - The history of a case has its own line for the category. So "Product: Mug" to "Mug" in the category "Product" is a change, and the save makes a version. (Code review, 2026-12-17.)
 - After "Add a new category", the list shows only the same word, so Enter adds the typed word. The marked line of the list is kept by its value, not by its place, because the categories can load while the list is open. (Code review, 2026-12-17.)
 - Not built: rename a category in all its definitions at once. Each definition changes on its own.
+
+## The Definitions page lists the project only (owner, 2026-12-18)
+
+- The page Definitions lists only the definitions of the project. A definition of a folder shows in its folder only. Reason (owner): the folder definitions on that page looked out of place ("weird").
+- The list has no place tag any more: each row is a definition of the project.
+- The API and MCP do not change: `GET /definitions?all=true` and `list_definitions` with "all" still give the folder definitions too. The category select of the definition dialog still offers the categories of the folders.
+- An old link `?id=` to a folder definition still opens it, with "A definition of the folder …" and a link to the folder. No screen makes such a link.
+- "Used in" and "History" of a folder definition were only on this page. They are now in the dialog of the definition in its folder (owner chose it on 2026-12-18, after a code review found the loss): two closed parts with their counts, below the fields, in the dialog to change it and in the dialog to read it. Each list scrolls inside (160 px at most), so the buttons stay on the screen.
+- A delete that a mention refuses opens "Used in" and loads it again. Reason: the message of the server names 3 places at most ("… and 2 more").
+- `UseLink`, `DefinitionUses` and `DefinitionHistory` moved from the page to `components/Definitions.tsx`, so the page and the dialog show the same lines.

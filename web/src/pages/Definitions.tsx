@@ -4,14 +4,13 @@ import { Link, useParams, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
 import { canManage, canWrite, useDefinition, useDefinitionActions, useDefinitions, useMe } from '@/api/hooks'
-import type { DefinitionDetail, DefinitionEntry, DefinitionUse } from '@/api/types'
+import type { DefinitionDetail, DefinitionEntry } from '@/api/types'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
-import { DefinitionBody, DefinitionDialog, FromTag } from '@/components/Definitions'
+import { DefinitionBody, DefinitionDialog, DefinitionHistory, DefinitionUses } from '@/components/Definitions'
 import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { caseId, categoriesOf, defKey, defLabel, formatDate, sameDef } from '@/lib/helpers'
-import { defFrom } from '@/lib/mentions'
+import { categoriesOf, defKey, defLabel, sameDef } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 /**
@@ -26,20 +25,21 @@ function byCategory(defs: DefinitionEntry[]): { title: string; items: Definition
 }
 
 /**
- * The definitions of a project and of its folders: a list at the left, the open definition at the right with the
- * places that mention it and its changes. The address keeps the open definition (?id=).
+ * The definitions of the project: a list at the left, the open definition at the right with the places that mention it
+ * and its changes. A definition of a folder shows in its folder, not here (owner, 2026-12-18). The address keeps the
+ * open definition (?id=).
  */
 export function DefinitionsPage() {
   const { key = '' } = useParams()
   const me = useMe()
-  const list = useDefinitions(key, { all: true })
+  const list = useDefinitions(key)
   const actions = useDefinitionActions(key)
   const [search, setSearch] = useSearchParams()
   const [text, setText] = useState('')
   const [dialog, setDialog] = useState<'new' | 'edit' | null>(null)
 
   const all = list.data ?? []
-  const shown = all.filter((d) => text === '' || `${defLabel(d)} ${d.text} ${d.folder_name}`.toLowerCase().includes(text.toLowerCase()))
+  const shown = all.filter((d) => text === '' || `${defLabel(d)} ${d.text}`.toLowerCase().includes(text.toLowerCase()))
   // The open definition: the one of the address, else the first of the list.
   const id = Number(search.get('id')) || byCategory(all)[0]?.items[0].id || 0
   const open = (n: number) => setSearch(n ? { id: String(n) } : {}, { replace: true })
@@ -85,13 +85,11 @@ export function DefinitionsPage() {
                       aria-current={d.id === id ? 'true' : undefined}
                       onClick={() => open(d.id)}
                       className={cn(
-                        'flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                        'flex min-h-9 items-center rounded-md px-2 py-1.5 text-left wrap-anywhere hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                         d.id === id && 'bg-accent font-medium text-foreground',
                       )}
                     >
-                      {/* A tag that leaves the name less than 60 % of the row goes below it. */}
-                      <span className="min-w-[60%] flex-1 wrap-anywhere">{d.name}</span>
-                      <FromTag>{defFrom(d)}</FromTag>
+                      {d.name}
                     </button>
                   ))}
                 </div>
@@ -200,36 +198,6 @@ function EditDialog(props: {
   )
 }
 
-/** The link to a place that mentions a definition. A data set has no page of its own: its name shows. */
-function UseLink({ projectKey, use }: { projectKey: string; use: DefinitionUse }) {
-  const link = 'underline-offset-3 hover:underline'
-  switch (use.kind) {
-    case 'case':
-      return (
-        <Link to={`/p/${projectKey}/cases/${use.number}`} className={link}>
-          <span className="font-mono text-xs text-muted-foreground">{caseId(projectKey, use.number)}</span> {use.title}
-        </Link>
-      )
-    case 'shared_step':
-      return (
-        <Link to={`/p/${projectKey}/shared/${use.number}`} className={link}>
-          <span className="font-mono text-xs text-muted-foreground">
-            {projectKey}-S{use.number}
-          </span>{' '}
-          {use.title}
-        </Link>
-      )
-    case 'folder':
-      return (
-        <Link to={`/p/${projectKey}/cases?folder=${use.id}`} className={link}>
-          The folder {use.title}
-        </Link>
-      )
-    default:
-      return <span>The data set {use.title}</span>
-  }
-}
-
 function Detail(props: { projectKey: string; def: DefinitionDetail; canEdit: boolean; onEdit: () => void }) {
   const d = props.def
   return (
@@ -262,31 +230,12 @@ function Detail(props: { projectKey: string; def: DefinitionDetail; canEdit: boo
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold">Used in</h2>
-        {d.used_in.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">No text mentions it yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-1 text-[13px]">
-            {d.used_in.map((u) => (
-              <li key={`${u.kind}-${u.id}-${u.number}`}>
-                <UseLink projectKey={props.projectKey} use={u} />
-              </li>
-            ))}
-          </ul>
-        )}
+        <DefinitionUses projectKey={props.projectKey} uses={d.used_in} />
       </section>
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold">History</h2>
-        <ul className="flex flex-col gap-1 text-[13px]">
-          {d.history.map((h, i) => (
-            <li key={i} className="flex flex-wrap gap-x-2">
-              <span>{h.summary}</span>
-              <span className="text-muted-foreground">
-                {h.by?.name ?? 'A removed member'} · {formatDate(h.at)}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <DefinitionHistory changes={d.history} />
       </section>
     </div>
   )
