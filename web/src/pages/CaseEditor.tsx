@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Eye, MoreHorizontal } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Eye, MoreHorizontal, PanelLeftOpen } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -24,7 +24,8 @@ import {
   useStepImageUploading,
 } from '@/api/hooks'
 import type { Case, CaseContent, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
-import { PageBar } from '@/components/AppShell'
+import { PageBar, SplitPage } from '@/components/AppShell'
+import { CaseFolderPane } from '@/components/CaseFolderPane'
 import { Bar, SkeletonPage } from '@/components/Loading'
 import { CopyId } from '@/components/CopyId'
 import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
@@ -42,6 +43,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   ago,
   applyChange,
@@ -200,28 +202,113 @@ export function CaseEditor() {
 
   if (number !== null && existing.isPending)
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <PageBar title="Test cases" to={`/p/${key}/cases`}>
-          {/* In the place of the buttons, so the bar keeps its height when the case comes. */}
-          <Bar className="h-9 w-40 rounded-md" />
-        </PageBar>
+      <EditorLayout
+        projectKey={key}
+        folderId={undefined}
+        bar={
+          <PageBar title="Test cases" to={`/p/${key}/cases`}>
+            {/* In the place of the buttons, so the bar keeps its height when the case comes. */}
+            <Bar className="h-9 w-40 rounded-md" />
+          </PageBar>
+        }
+      >
         <SkeletonPage label="Loading the case" tabs={4} />
-      </div>
+      </EditorLayout>
     )
   if (number !== null && existing.isError)
     return (
-      <>
-        <PageBar title="Test cases" to={`/p/${key}/cases`} />
+      // The page shows the error of the case: the pane does not say the same again (a project that the member cannot open).
+      <EditorLayout projectKey={key} folderId={undefined} hideFolderError bar={<PageBar title="Test cases" to={`/p/${key}/cases`} />}>
         <div className="page-col flex flex-col items-start gap-3 p-6 text-sm">
           <p className="text-red">{errorText(existing.error)}</p>
           <Button asChild variant="outline">
             <Link to={`/p/${key}/cases`}>Back to the test cases</Link>
           </Button>
         </div>
-      </>
+      </EditorLayout>
     )
 
   return <Loaded projectKey={key} incoming={existing.data ?? null} readOnly={!canWrite(me)} />
+}
+
+const paneStorage = 'testgem:case-editor-folders'
+
+function readPaneHidden() {
+  try {
+    return localStorage.getItem(paneStorage) === 'hidden'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The editor page: the folder tree of the test cases at the left (from 1024 px up), the bar and the content to its
+ * right. The folder of the case is selected; a click on a folder opens the case list at it, in the sort of the list
+ * that the case was opened from. The leave question of the editor asks first when there are changes. "Hide folders"
+ * makes the tree a narrow rail; this browser keeps the choice.
+ * folderId: the folder of the case (null: no folder), or undefined while the case loads (the folder of the address).
+ */
+function EditorLayout(props: { projectKey: string; folderId: number | null | undefined; hideFolderError?: boolean; bar: ReactNode; children: ReactNode }) {
+  const { projectKey: key } = props
+  const navigate = useNavigate()
+  const [search] = useSearchParams()
+  const [hidden, setHidden] = useState(readPaneHidden)
+  // After a click on "Hide folders" or "Show folders", the focus goes to the other button.
+  const toggled = useRef(false)
+  const showButton = useRef<HTMLButtonElement>(null)
+  const hideButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!toggled.current) return
+    toggled.current = false
+    ;(hidden ? showButton : hideButton).current?.focus()
+  }, [hidden])
+  const toggle = (hide: boolean) => {
+    toggled.current = true
+    setHidden(hide)
+    try {
+      if (hide) localStorage.setItem(paneStorage, 'hidden')
+      else localStorage.removeItem(paneStorage)
+    } catch {
+      // A browser that keeps nothing: the choice lasts until the page closes.
+    }
+  }
+
+  const list = caseListOf(search)
+  // While the case loads, the folder of the address ('all' is no folder of the tree).
+  const fromAddress = list.folder === 'all' ? '' : (list.folder ?? '')
+  const active = props.folderId === undefined ? fromAddress : props.folderId === null ? 'none' : String(props.folderId)
+  const pick = (folder: string) => navigate(`/p/${key}/cases${caseListQuery({ ...list, folder: folder || undefined })}`)
+
+  return (
+    <SplitPage
+      paneWideOnly
+      bar={props.bar}
+      pane={
+        hidden ? (
+          <div className="flex w-10 flex-col items-center py-4">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  ref={showButton}
+                  type="button"
+                  aria-label="Show folders"
+                  className="flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                  onClick={() => toggle(false)}
+                >
+                  <PanelLeftOpen className="size-4" aria-hidden />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Show folders</TooltipContent>
+            </Tooltip>
+          </div>
+        ) : (
+          <CaseFolderPane projectKey={key} active={active} onPick={pick} onHide={() => toggle(true)} hideRef={hideButton} hideError={props.hideFolderError} />
+        )
+      }
+    >
+      {props.children}
+    </SplitPage>
+  )
 }
 
 /**
@@ -480,546 +567,553 @@ function Editor(props: {
 
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-      <PageBar title="Test cases" to={`/p/${key}/cases`}>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={uploading}
-          title={uploading ? 'Wait for the screenshot to upload' : 'See this case as a tester sees it in a run'}
-          onClick={() => setPreviewing(true)}
-        >
-          <Eye aria-hidden />
-          Preview run
-        </Button>
-        {previewing && (
-          <PreviewRunDialog
-            projectKey={key}
-            number={saved?.number ?? null}
-            folderId={folderId}
-            draft={draft}
-            savedVersion={saved?.version ?? 0}
-            unsaved={!saved || dirty}
-            onClose={() => setPreviewing(false)}
-          />
-        )}
-        {!readOnly && (
-          <>
-            {dirty && saved && (
-              <Button type="button" variant="outline" disabled={uploading} onClick={() => setDraft(start)}>
-                Discard changes
-              </Button>
-            )}
-            {uploading && <span className="text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
-            <Button type="submit" loading={busy} disabled={uploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
-              {saved ? `Save as version ${saved.version + 1}` : 'Create case'}
+      <EditorLayout
+        projectKey={key}
+        folderId={folderId}
+        bar={
+          <PageBar title="Test cases" to={`/p/${key}/cases`}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={uploading}
+              title={uploading ? 'Wait for the screenshot to upload' : 'See this case as a tester sees it in a run'}
+              onClick={() => setPreviewing(true)}
+            >
+              <Eye aria-hidden />
+              Preview run
             </Button>
-          </>
-        )}
-        {moving && (
-          <MoveToFolderDialog
-            projectKey={key}
-            caseLabel={saved ? caseId(key, saved.number) : null}
-            currentId={folderId}
-            unsaved={saved !== null && dirty}
-            onMove={(id) => {
-              // A new case takes the folder when it is created.
-              if (!saved) {
-                setFolderId(id)
-                return Promise.resolve()
-              }
-              // A move is not a version of the case: it is saved at once, and the changes that are not saved stay.
-              return move.mutateAsync(id === null ? { no_folder: true } : { folder_id: id }).then((c) => {
-                setFolderId(c.folder_id)
-                toast.success(
-                  c.folder_id === null
-                    ? `Moved ${caseId(key, c.number)} out of its folder`
-                    : `Moved ${caseId(key, c.number)} to ${folderPath(folders.data ?? [], c.folder_id)}`,
-                )
-              })
-            }}
-            onClose={() => setMoving(false)}
-          />
-        )}
-        {!saved && !readOnly && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="icon" aria-label="More actions">
-                <MoreHorizontal aria-hidden />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setMoving(true)}>Move to folder…</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-        {saved && canWrite(me) && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="icon" aria-label="More actions" loading={menuBusy}>
-                <MoreHorizontal aria-hidden />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {!readOnly && (
-                <>
-                  <DropdownMenuItem disabled={menuBusy} onSelect={() => setMoving(true)}>
-                    Move to folder…
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                </>
-              )}
-              <DropdownMenuItem
-                disabled={menuBusy}
-                onSelect={() =>
-                  duplicate.mutateAsync().then((c) => {
-                    toast.success(`Made the copy ${caseId(key, c.number)}`)
-                    navigate(`/p/${key}/cases/${c.number}`)
-                  }, showError)
-                }
-              >
-                Duplicate
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={menuBusy}
-                onSelect={() =>
-                  archive.mutateAsync({ archived: !saved.archived }).then(() => toast.success(saved.archived ? 'Taken out of the archive' : 'Archived'), showError)
-                }
-              >
-                {saved.archived ? 'Take out of the archive' : 'Archive'}
-              </DropdownMenuItem>
-              {canManage(me) && (
-                <DropdownMenuItem
-                  disabled={menuBusy}
-                  onSelect={() =>
-                    quarantine
-                      .mutateAsync({ number: saved.number, on: !saved.quarantined })
-                      .then(
-                        () => toast.success(saved.quarantined ? 'The case counts for the pass rule again' : 'In quarantine: the case does not count for the pass rule'),
-                        showError,
-                      )
+            {previewing && (
+              <PreviewRunDialog
+                projectKey={key}
+                number={saved?.number ?? null}
+                folderId={folderId}
+                draft={draft}
+                savedVersion={saved?.version ?? 0}
+                unsaved={!saved || dirty}
+                onClose={() => setPreviewing(false)}
+              />
+            )}
+            {!readOnly && (
+              <>
+                {dirty && saved && (
+                  <Button type="button" variant="outline" disabled={uploading} onClick={() => setDraft(start)}>
+                    Discard changes
+                  </Button>
+                )}
+                {uploading && <span className="text-xs text-muted-foreground">Wait for the screenshot to upload.</span>}
+                <Button type="submit" loading={busy} disabled={uploading || (saved !== null && !dirty) || draft.title.trim() === ''}>
+                  {saved ? `Save as version ${saved.version + 1}` : 'Create case'}
+                </Button>
+              </>
+            )}
+            {moving && (
+              <MoveToFolderDialog
+                projectKey={key}
+                caseLabel={saved ? caseId(key, saved.number) : null}
+                currentId={folderId}
+                unsaved={saved !== null && dirty}
+                onMove={(id) => {
+                  // A new case takes the folder when it is created.
+                  if (!saved) {
+                    setFolderId(id)
+                    return Promise.resolve()
                   }
-                >
-                  {saved.quarantined ? 'Take out of quarantine' : 'Put in quarantine'}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </PageBar>
-      {props.notice}
-
-      <div className="page-col flex flex-col gap-6 px-6 py-6">
-        {error && (
-          <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
-            {error.message}
-          </p>
-        )}
-
-        {saved?.review_state === 'draft' && !saved.archived && (
-          <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-line bg-blue-faint px-4 py-3 text-[13px] text-blue-dark">
-            <span className="flex-1">
-              <b className="font-semibold">The AI wrote this case.</b> It is a draft: it is not in runs until someone accepts it. You can change it here first.
-            </span>
-            <Button asChild size="sm" variant="outline">
-              <Link to={`/p/${key}/inbox`}>Review in the AI inbox</Link>
-            </Button>
-          </div>
-        )}
-        {saved?.sync_state === 'drifted' && (
-          <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-[13px] text-amber">
-            <span className="flex-1">
-              <b className="font-semibold">The automated test of this case does not follow its steps, or testgem cannot find the test.</b> The Automation tab shows the
-              steps of the code and what differs.
-            </span>
-          </div>
-        )}
-
-        <div className="flex flex-col gap-3">
-          <div className="flex min-h-8 flex-wrap items-center gap-2">
-            {/* folderId follows "Move to folder…": a move shows the new path at once, a failed one keeps the old path. */}
-            <FolderPath projectKey={key} folders={folders.data} folderId={folderId} kind="case">
-              {saved ? <CopyId id={id} /> : <span className="px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
-            </FolderPath>
-            {saved && neighbors.data && neighbors.data.position > 0 && (
-              <nav aria-label="Cases of this list" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">
-                <span className="mr-1 whitespace-nowrap">
-                  {neighbors.data.position} of {neighbors.data.total}
-                </span>
-                <Neighbor projectKey={key} number={neighbors.data.prev} list={caseListQuery(caseList)} label="Previous case">
-                  <ChevronLeft aria-hidden />
-                </Neighbor>
-                <Neighbor projectKey={key} number={neighbors.data.next} list={caseListQuery(caseList)} label="Next case">
-                  <ChevronRight aria-hidden />
-                </Neighbor>
-              </nav>
+                  // A move is not a version of the case: it is saved at once, and the changes that are not saved stay.
+                  return move.mutateAsync(id === null ? { no_folder: true } : { folder_id: id }).then((c) => {
+                    setFolderId(c.folder_id)
+                    toast.success(
+                      c.folder_id === null
+                        ? `Moved ${caseId(key, c.number)} out of its folder`
+                        : `Moved ${caseId(key, c.number)} to ${folderPath(folders.data ?? [], c.folder_id)}`,
+                    )
+                  })
+                }}
+                onClose={() => setMoving(false)}
+              />
             )}
-          </div>
-          <TitleField
-            placeholder="Title of the test case"
-            value={draft.title}
-            disabled={readOnly}
-            autoFocus={!saved}
-            onValue={(title) => set({ title })}
-            className="-mx-[5px] w-[calc(100%+10px)] rounded-md border-transparent bg-transparent px-1 hover:border-border focus:border-input focus:outline-2 focus:outline-ring/40 disabled:hover:border-transparent"
-          />
-          {(saved || draft.rows.length > 0) && (
-            <div className="flex min-h-6 flex-wrap items-center gap-2">
-              {saved && <StatusPill c={saved} />}
-              {saved?.archived && <Pill className="bg-accent text-ink-soft">Archived</Pill>}
-              {saved?.quarantined && (
-                <span title="This case still runs, but it does not count for the pass rule of a run.">
-                  <Pill className="bg-purple-soft text-purple">Quarantined</Pill>
-                </span>
-              )}
-              {draft.rows.length > 0 && (
-                <Pill className="bg-blue-soft text-blue-dark">
-                  Data-driven · {draft.rows.length} {draft.rows.length === 1 ? 'row' : 'rows'}
-                </Pill>
-              )}
-              {saved && !saved.archived && <AIJump projectKey={key} number={saved.number} />}
-              {saved && (
-                <span className="text-xs text-muted-foreground">
-                  Version {saved.version} · saved {ago(saved.updated_at)}
-                </span>
-              )}
-              {saved?.code_file && (
-                <span className="font-mono text-xs text-muted-foreground" title="The Playwright test that reports for this case">
-                  {saved.code_file}
-                  {saved.code_line !== null && `:${saved.code_line}`}
-                </span>
-              )}
+            {!saved && !readOnly && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="icon" aria-label="More actions">
+                    <MoreHorizontal aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setMoving(true)}>Move to folder…</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {saved && canWrite(me) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="icon" aria-label="More actions" loading={menuBusy}>
+                    <MoreHorizontal aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {!readOnly && (
+                    <>
+                      <DropdownMenuItem disabled={menuBusy} onSelect={() => setMoving(true)}>
+                        Move to folder…
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuItem
+                    disabled={menuBusy}
+                    onSelect={() =>
+                      duplicate.mutateAsync().then((c) => {
+                        toast.success(`Made the copy ${caseId(key, c.number)}`)
+                        navigate(`/p/${key}/cases/${c.number}`)
+                      }, showError)
+                    }
+                  >
+                    Duplicate
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={menuBusy}
+                    onSelect={() =>
+                      archive.mutateAsync({ archived: !saved.archived }).then(() => toast.success(saved.archived ? 'Taken out of the archive' : 'Archived'), showError)
+                    }
+                  >
+                    {saved.archived ? 'Take out of the archive' : 'Archive'}
+                  </DropdownMenuItem>
+                  {canManage(me) && (
+                    <DropdownMenuItem
+                      disabled={menuBusy}
+                      onSelect={() =>
+                        quarantine
+                          .mutateAsync({ number: saved.number, on: !saved.quarantined })
+                          .then(
+                            () => toast.success(saved.quarantined ? 'The case counts for the pass rule again' : 'In quarantine: the case does not count for the pass rule'),
+                            showError,
+                          )
+                      }
+                    >
+                      {saved.quarantined ? 'Take out of quarantine' : 'Put in quarantine'}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </PageBar>
+        }
+      >
+        {props.notice}
+
+        <div className="page-col flex flex-col gap-6 px-6 py-6">
+          {error && (
+            <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-[13px] text-red">
+              {error.message}
+            </p>
+          )}
+
+          {saved?.review_state === 'draft' && !saved.archived && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-line bg-blue-faint px-4 py-3 text-[13px] text-blue-dark">
+              <span className="flex-1">
+                <b className="font-semibold">The AI wrote this case.</b> It is a draft: it is not in runs until someone accepts it. You can change it here first.
+              </span>
+              <Button asChild size="sm" variant="outline">
+                <Link to={`/p/${key}/inbox`}>Review in the AI inbox</Link>
+              </Button>
+            </div>
+          )}
+          {saved?.sync_state === 'drifted' && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-[13px] text-amber">
+              <span className="flex-1">
+                <b className="font-semibold">The automated test of this case does not follow its steps, or testgem cannot find the test.</b> The Automation tab shows the
+                steps of the code and what differs.
+              </span>
             </div>
           )}
 
-          <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
-            <Meta label="Priority" id="priority">
-              <Select value={draft.priority} disabled={readOnly} onValueChange={(v) => set({ priority: v })}>
-                <SelectTrigger id="priority" size="sm" className="w-32">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(priorityName).map(([v, n]) => (
-                    <SelectItem key={v} value={v}>
-                      {n}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Meta>
-            <Meta label="Owner" id="owner">
-              <Select
-                value={draft.owner_id === null ? 'none' : String(draft.owner_id)}
-                disabled={readOnly}
-                onValueChange={(v) => set({ owner_id: v === 'none' ? null : Number(v) })}
-              >
-                <SelectTrigger id="owner" size="sm" className="w-44">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">No owner</SelectItem>
-                  {users.data
-                    ?.filter((u) => !u.disabled || u.id === draft.owner_id)
-                    .map((u) => (
-                      <SelectItem key={u.id} value={String(u.id)}>
-                        {u.name}
+          <div className="flex flex-col gap-3">
+            <div className="flex min-h-8 flex-wrap items-center gap-2">
+              {/* folderId follows "Move to folder…": a move shows the new path at once, a failed one keeps the old path. */}
+              <FolderPath projectKey={key} folders={folders.data} folderId={folderId} kind="case">
+                {saved ? <CopyId id={id} /> : <span className="px-2 py-0.5 font-mono text-xs text-ink-soft">{id}</span>}
+              </FolderPath>
+              {saved && neighbors.data && neighbors.data.position > 0 && (
+                <nav aria-label="Cases of this list" className="ml-auto flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground print:hidden">
+                  <span className="mr-1 whitespace-nowrap">
+                    {neighbors.data.position} of {neighbors.data.total}
+                  </span>
+                  <Neighbor projectKey={key} number={neighbors.data.prev} list={caseListQuery(caseList)} label="Previous case">
+                    <ChevronLeft aria-hidden />
+                  </Neighbor>
+                  <Neighbor projectKey={key} number={neighbors.data.next} list={caseListQuery(caseList)} label="Next case">
+                    <ChevronRight aria-hidden />
+                  </Neighbor>
+                </nav>
+              )}
+            </div>
+            <TitleField
+              placeholder="Title of the test case"
+              value={draft.title}
+              disabled={readOnly}
+              autoFocus={!saved}
+              onValue={(title) => set({ title })}
+              className="-mx-[5px] w-[calc(100%+10px)] rounded-md border-transparent bg-transparent px-1 hover:border-border focus:border-input focus:outline-2 focus:outline-ring/40 disabled:hover:border-transparent"
+            />
+            {(saved || draft.rows.length > 0) && (
+              <div className="flex min-h-6 flex-wrap items-center gap-2">
+                {saved && <StatusPill c={saved} />}
+                {saved?.archived && <Pill className="bg-accent text-ink-soft">Archived</Pill>}
+                {saved?.quarantined && (
+                  <span title="This case still runs, but it does not count for the pass rule of a run.">
+                    <Pill className="bg-purple-soft text-purple">Quarantined</Pill>
+                  </span>
+                )}
+                {draft.rows.length > 0 && (
+                  <Pill className="bg-blue-soft text-blue-dark">
+                    Data-driven · {draft.rows.length} {draft.rows.length === 1 ? 'row' : 'rows'}
+                  </Pill>
+                )}
+                {saved && !saved.archived && <AIJump projectKey={key} number={saved.number} />}
+                {saved && (
+                  <span className="text-xs text-muted-foreground">
+                    Version {saved.version} · saved {ago(saved.updated_at)}
+                  </span>
+                )}
+                {saved?.code_file && (
+                  <span className="font-mono text-xs text-muted-foreground" title="The Playwright test that reports for this case">
+                    {saved.code_file}
+                    {saved.code_line !== null && `:${saved.code_line}`}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+              <Meta label="Priority" id="priority">
+                <Select value={draft.priority} disabled={readOnly} onValueChange={(v) => set({ priority: v })}>
+                  <SelectTrigger id="priority" size="sm" className="w-32">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(priorityName).map(([v, n]) => (
+                      <SelectItem key={v} value={v}>
+                        {n}
                       </SelectItem>
                     ))}
-                </SelectContent>
-              </Select>
-            </Meta>
-            <Meta label="Tags" id="tags">
-              <TagInput
-                id="tags"
-                tags={draft.tags}
-                suggestions={tagList.data}
-                readOnly={readOnly}
-                onAdd={(t) => set({ tags: [...draft.tags, t] })}
-                onRemove={(t) => set({ tags: draft.tags.filter((x) => x !== t) })}
-                extra={tagsFromFolders
-                  .filter((t) => !draft.tags.includes(t.tag))
-                  .map((t) => (
-                    <FolderTagChip key={`folder-${t.tag}`} tag={t.tag} folder={t.folder_name} />
-                  ))}
-              />
-            </Meta>
-          </div>
-        </div>
-
-        <Tabs defaultValue="steps">
-          <TabsList>
-            <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
-            {saved && <TabsTrigger value="code">Automation</TabsTrigger>}
-            {saved && <TabsTrigger value="map">Code</TabsTrigger>}
-            {saved && (
-              <TabsTrigger value="results">
-                Results
-                {results.data && results.data.length > 0 ? ` · ${results.data.length}` : ''}
-              </TabsTrigger>
-            )}
-            {saved && <TabsTrigger value="history">History · {saved.versions}</TabsTrigger>}
-          </TabsList>
-
-          <TabsContent value="steps" className="flex flex-col gap-10 pt-4">
-            <MentionProvider options={mentionList} project={projectOptions(outerDefs.data)} ready={outerDefs.data !== undefined}>
-              <Block
-                title="Definitions"
-                hint="Objects that a step can mention as [[name]]."
-                actions={!readOnly && <AddLink onClick={() => setDefOpen({ index: -1 })}>Add a definition</AddLink>}
-              >
-                <div className="flex flex-col">
-                  {draft.definitions.length > 0 && (
-                    <DefinitionLines
-                      items={draft.definitions}
-                      label="Definitions of this case"
-                      openLabel={(name) => (readOnly ? `Open the definition ${name}` : `Change the definition ${name}`)}
-                      onOpen={(index) =>
-                        readOnly
-                          ? setDefView({ ...draft.definitions[index], level: 'case', folder_id: null, folder_name: '', case_number: saved?.number ?? null, updated_at: '', updated_by: null })
-                          : setDefOpen({ index })
-                      }
-                    />
-                  )}
-                  {draft.definitions.length === 0 && <p className="text-[13px] text-muted-foreground">No definitions.</p>}
-                  {!readOnly && unknownMentions.length > 0 && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
-                      The case mentions {unknownMentions.length === 1 ? 'a name' : 'names'} with no definition:
-                      {unknownMentions.map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => setDefOpen({ index: -1, name: n })}
-                          className="rounded border border-amber/40 bg-card px-2 py-0.5 text-xs hover:bg-amber-soft"
-                        >
-                          [[{n}]] · Create definition
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {defOpen && (
-                  <DefinitionDialog
-                    projectKey={key}
-                    ownCategories={draft.definitions.map((d) => d.category)}
-                    title={defOpen.index < 0 ? 'New definition' : 'Change definition'}
-                    where={`A definition of ${saved ? caseId(key, saved.number) : 'this case'}. It takes the place of a definition with the same name and category of a folder or of the project. It saves with the case.`}
-                    action={defOpen.index < 0 ? 'Add definition' : 'Change definition'}
-                    initial={defOpen.index >= 0 ? draft.definitions[defOpen.index] : defOpen.name ? fromMention(defOpen.name, [...draft.definitions, ...(outerDefs.data ?? [])]) : undefined}
-                    taken={(def) =>
-                      draft.definitions.some((d, i) => i !== defOpen.index && sameDef(d, def)) ? 'This case has a definition with this name already.' : ''
-                    }
-                    onSubmit={(v) => {
-                      const i = defOpen.index
-                      setDraft((d) => {
-                        if (i < 0) return { ...d, definitions: [...d.definitions, { id: 0, ...v } satisfies Definition] }
-                        const old = d.definitions[i]
-                        const next = { ...d, definitions: d.definitions.map((x, j) => (j === i ? { ...x, ...v } : x)) }
-                        // A new name or category also changes the mentions of the case.
-                        if (!old || defLabel(old) === defLabel(v)) return next
-                        const others = mentionList.map((o) => o.name).filter((n) => defKey(n) !== defKey(defLabel(old)))
-                        return renameInCase(next, { name: defLabel(old), alias: old.category ? old.name : undefined }, defLabel(v), others)
-                      })
-                    }}
-                    onDelete={defOpen.index >= 0 ? () => setDraft((d) => ({ ...d, definitions: d.definitions.filter((_, j) => j !== defOpen.index) })) : undefined}
-                    onClose={() => setDefOpen(null)}
-                  />
-                )}
-                {defView && <DefinitionViewDialog projectKey={key} def={defView} onClose={() => setDefView(null)} />}
-              </Block>
-
-              <ParamProvider value={paramInfo}>
-                <Block
-                  title="Preconditions"
-                  hint="What must be true before step 1."
-                  actions={
-                    !readOnly && (
-                      <>
-                        <AddLink ref={addPreRef} onClick={() => preListRef.current?.addNew()}>
-                          Add a precondition
-                        </AddLink>
-                        <AddLink ref={addSharedPreRef} onClick={() => preListRef.current?.addShared()}>
-                          Add a shared step
-                        </AddLink>
-                      </>
-                    )
-                  }
+                  </SelectContent>
+                </Select>
+              </Meta>
+              <Meta label="Owner" id="owner">
+                <Select
+                  value={draft.owner_id === null ? 'none' : String(draft.owner_id)}
+                  disabled={readOnly}
+                  onValueChange={(v) => set({ owner_id: v === 'none' ? null : Number(v) })}
                 >
-                  <div className="flex flex-col gap-1">
-                    {/* The preconditions of the folders come first, the top folder first: they are true before the ones of the case. */}
-                    <FolderPreconditionList
-                      projectKey={key}
-                      items={fromFolders}
-                      onSteps={(index) => setSetupOf({ own: false, index })}
-                      mentionsFor={(id) => folderMentionOptions(outerDefs.data, folders.data, id)}
-                    />
-                    <PreconditionList
-                      ref={preListRef}
-                      focusAdd={(kind) => (kind === 'new' ? addPreRef : addSharedPreRef).current?.focus()}
-                      empty={fromFolders.length === 0 && <p className="text-[13px] text-muted-foreground">No preconditions.</p>}
-                      projectKey={key}
-                      items={draft.preconditions}
-                      canEdit={!readOnly}
-                      label="Preconditions of this case"
-                      addSharedTo="this case"
-                      onAddShared={(x) =>
-                        setDraft((d) => ({
-                          ...d,
-                          preconditions: [...d.preconditions, sharedPrecondOf(x)],
-                        }))
-                      }
-                      onCommit={(i, text) => {
-                        setDraft((d) => ({
-                          ...d,
-                          preconditions:
-                            i < d.preconditions.length
-                              ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
-                              : [...d.preconditions, { text, steps: [], shared_step: false }],
-                        }))
-                      }}
-                      onDelete={(i) =>
-                        setDraft((d) => ({
-                          ...d,
-                          preconditions: d.preconditions.filter((_, j) => j !== i),
-                        }))
-                      }
-                      onMove={(from, to) =>
-                        setDraft((d) => ({
-                          ...d,
-                          preconditions: moveItem(d.preconditions, from, to),
-                        }))
-                      }
-                      onSteps={(index) => setSetupOf({ own: true, index })}
-                    />
+                  <SelectTrigger id="owner" size="sm" className="w-44">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No owner</SelectItem>
+                    {users.data
+                      ?.filter((u) => !u.disabled || u.id === draft.owner_id)
+                      .map((u) => (
+                        <SelectItem key={u.id} value={String(u.id)}>
+                          {u.name}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </Meta>
+              <Meta label="Tags" id="tags">
+                <TagInput
+                  id="tags"
+                  tags={draft.tags}
+                  suggestions={tagList.data}
+                  readOnly={readOnly}
+                  onAdd={(t) => set({ tags: [...draft.tags, t] })}
+                  onRemove={(t) => set({ tags: draft.tags.filter((x) => x !== t) })}
+                  extra={tagsFromFolders
+                    .filter((t) => !draft.tags.includes(t.tag))
+                    .map((t) => (
+                      <FolderTagChip key={`folder-${t.tag}`} tag={t.tag} folder={t.folder_name} />
+                    ))}
+                />
+              </Meta>
+            </div>
+          </div>
+
+          <Tabs defaultValue="steps">
+            <TabsList>
+              <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
+              {saved && <TabsTrigger value="code">Automation</TabsTrigger>}
+              {saved && <TabsTrigger value="map">Code</TabsTrigger>}
+              {saved && (
+                <TabsTrigger value="results">
+                  Results
+                  {results.data && results.data.length > 0 ? ` · ${results.data.length}` : ''}
+                </TabsTrigger>
+              )}
+              {saved && <TabsTrigger value="history">History · {saved.versions}</TabsTrigger>}
+            </TabsList>
+
+            <TabsContent value="steps" className="flex flex-col gap-10 pt-4">
+              <MentionProvider options={mentionList} project={projectOptions(outerDefs.data)} ready={outerDefs.data !== undefined}>
+                <Block
+                  title="Definitions"
+                  hint="Objects that a step can mention as [[name]]."
+                  actions={!readOnly && <AddLink onClick={() => setDefOpen({ index: -1 })}>Add a definition</AddLink>}
+                >
+                  <div className="flex flex-col">
+                    {draft.definitions.length > 0 && (
+                      <DefinitionLines
+                        items={draft.definitions}
+                        label="Definitions of this case"
+                        openLabel={(name) => (readOnly ? `Open the definition ${name}` : `Change the definition ${name}`)}
+                        onOpen={(index) =>
+                          readOnly
+                            ? setDefView({ ...draft.definitions[index], level: 'case', folder_id: null, folder_name: '', case_number: saved?.number ?? null, updated_at: '', updated_by: null })
+                            : setDefOpen({ index })
+                        }
+                      />
+                    )}
+                    {draft.definitions.length === 0 && <p className="text-[13px] text-muted-foreground">No definitions.</p>}
+                    {!readOnly && unknownMentions.length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
+                        The case mentions {unknownMentions.length === 1 ? 'a name' : 'names'} with no definition:
+                        {unknownMentions.map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setDefOpen({ index: -1, name: n })}
+                            className="rounded border border-amber/40 bg-card px-2 py-0.5 text-xs hover:bg-amber-soft"
+                          >
+                            [[{n}]] · Create definition
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  {setupOf?.own && draft.preconditions[setupOf.index] && (
-                    // The dialog keeps the focus, so the card of a {name} has no link to the test data behind it.
-                    <ParamProvider value={{ ...paramInfo, onShow: undefined }}>
-                      <SetupStepsDialog
+                  {defOpen && (
+                    <DefinitionDialog
+                      projectKey={key}
+                      ownCategories={draft.definitions.map((d) => d.category)}
+                      title={defOpen.index < 0 ? 'New definition' : 'Change definition'}
+                      where={`A definition of ${saved ? caseId(key, saved.number) : 'this case'}. It takes the place of a definition with the same name and category of a folder or of the project. It saves with the case.`}
+                      action={defOpen.index < 0 ? 'Add definition' : 'Change definition'}
+                      initial={defOpen.index >= 0 ? draft.definitions[defOpen.index] : defOpen.name ? fromMention(defOpen.name, [...draft.definitions, ...(outerDefs.data ?? [])]) : undefined}
+                      taken={(def) =>
+                        draft.definitions.some((d, i) => i !== defOpen.index && sameDef(d, def)) ? 'This case has a definition with this name already.' : ''
+                      }
+                      onSubmit={(v) => {
+                        const i = defOpen.index
+                        setDraft((d) => {
+                          if (i < 0) return { ...d, definitions: [...d.definitions, { id: 0, ...v } satisfies Definition] }
+                          const old = d.definitions[i]
+                          const next = { ...d, definitions: d.definitions.map((x, j) => (j === i ? { ...x, ...v } : x)) }
+                          // A new name or category also changes the mentions of the case.
+                          if (!old || defLabel(old) === defLabel(v)) return next
+                          const others = mentionList.map((o) => o.name).filter((n) => defKey(n) !== defKey(defLabel(old)))
+                          return renameInCase(next, { name: defLabel(old), alias: old.category ? old.name : undefined }, defLabel(v), others)
+                        })
+                      }}
+                      onDelete={defOpen.index >= 0 ? () => setDraft((d) => ({ ...d, definitions: d.definitions.filter((_, j) => j !== defOpen.index) })) : undefined}
+                      onClose={() => setDefOpen(null)}
+                    />
+                  )}
+                  {defView && <DefinitionViewDialog projectKey={key} def={defView} onClose={() => setDefView(null)} />}
+                </Block>
+
+                <ParamProvider value={paramInfo}>
+                  <Block
+                    title="Preconditions"
+                    hint="What must be true before step 1."
+                    actions={
+                      !readOnly && (
+                        <>
+                          <AddLink ref={addPreRef} onClick={() => preListRef.current?.addNew()}>
+                            Add a precondition
+                          </AddLink>
+                          <AddLink ref={addSharedPreRef} onClick={() => preListRef.current?.addShared()}>
+                            Add a shared step
+                          </AddLink>
+                        </>
+                      )
+                    }
+                  >
+                    <div className="flex flex-col gap-1">
+                      {/* The preconditions of the folders come first, the top folder first: they are true before the ones of the case. */}
+                      <FolderPreconditionList
                         projectKey={key}
-                        text={draft.preconditions[setupOf.index].text}
-                        steps={draft.preconditions[setupOf.index].steps}
-                        mode={readOnly ? 'read' : 'case'}
-                        onDone={(steps) =>
+                        items={fromFolders}
+                        onSteps={(index) => setSetupOf({ own: false, index })}
+                        mentionsFor={(id) => folderMentionOptions(outerDefs.data, folders.data, id)}
+                      />
+                      <PreconditionList
+                        ref={preListRef}
+                        focusAdd={(kind) => (kind === 'new' ? addPreRef : addSharedPreRef).current?.focus()}
+                        empty={fromFolders.length === 0 && <p className="text-[13px] text-muted-foreground">No preconditions.</p>}
+                        projectKey={key}
+                        items={draft.preconditions}
+                        canEdit={!readOnly}
+                        label="Preconditions of this case"
+                        addSharedTo="this case"
+                        onAddShared={(x) =>
                           setDraft((d) => ({
                             ...d,
-                            preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)),
+                            preconditions: [...d.preconditions, sharedPrecondOf(x)],
                           }))
                         }
-                        onClose={() => setSetupOf(null)}
+                        onCommit={(i, text) => {
+                          setDraft((d) => ({
+                            ...d,
+                            preconditions:
+                              i < d.preconditions.length
+                                ? d.preconditions.map((p, j) => (j === i ? { ...p, text } : p))
+                                : [...d.preconditions, { text, steps: [], shared_step: false }],
+                          }))
+                        }}
+                        onDelete={(i) =>
+                          setDraft((d) => ({
+                            ...d,
+                            preconditions: d.preconditions.filter((_, j) => j !== i),
+                          }))
+                        }
+                        onMove={(from, to) =>
+                          setDraft((d) => ({
+                            ...d,
+                            preconditions: moveItem(d.preconditions, from, to),
+                          }))
+                        }
+                        onSteps={(index) => setSetupOf({ own: true, index })}
                       />
-                    </ParamProvider>
-                  )}
-                  {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
-                    // A precondition of a folder mentions the definitions of that folder, not the ones of the case, and has no parameters.
-                    <ParamProvider value={null}>
-                      <MentionProvider options={folderMentionOptions(outerDefs.data, folders.data, fromFolders[setupOf.index].folder_id)}>
+                    </div>
+                    {setupOf?.own && draft.preconditions[setupOf.index] && (
+                      // The dialog keeps the focus, so the card of a {name} has no link to the test data behind it.
+                      <ParamProvider value={{ ...paramInfo, onShow: undefined }}>
                         <SetupStepsDialog
                           projectKey={key}
-                          text={fromFolders[setupOf.index].text}
-                          steps={fromFolders[setupOf.index].steps}
-                          mode="read"
-                          folder={{
-                            id: fromFolders[setupOf.index].folder_id,
-                            name: fromFolders[setupOf.index].folder_name,
-                          }}
+                          text={draft.preconditions[setupOf.index].text}
+                          steps={draft.preconditions[setupOf.index].steps}
+                          mode={readOnly ? 'read' : 'case'}
+                          onDone={(steps) =>
+                            setDraft((d) => ({
+                              ...d,
+                              preconditions: d.preconditions.map((p, j) => (j === setupOf.index ? { ...p, steps } : p)),
+                            }))
+                          }
                           onClose={() => setSetupOf(null)}
                         />
-                      </MentionProvider>
-                    </ParamProvider>
-                  )}
-                </Block>
-              </ParamProvider>
+                      </ParamProvider>
+                    )}
+                    {setupOf && !setupOf.own && fromFolders[setupOf.index] && (
+                      // A precondition of a folder mentions the definitions of that folder, not the ones of the case, and has no parameters.
+                      <ParamProvider value={null}>
+                        <MentionProvider options={folderMentionOptions(outerDefs.data, folders.data, fromFolders[setupOf.index].folder_id)}>
+                          <SetupStepsDialog
+                            projectKey={key}
+                            text={fromFolders[setupOf.index].text}
+                            steps={fromFolders[setupOf.index].steps}
+                            mode="read"
+                            folder={{
+                              id: fromFolders[setupOf.index].folder_id,
+                              name: fromFolders[setupOf.index].folder_name,
+                            }}
+                            onClose={() => setSetupOf(null)}
+                          />
+                        </MentionProvider>
+                      </ParamProvider>
+                    )}
+                  </Block>
+                </ParamProvider>
 
-              {saved && (
-                <Block title="Linked issues">
-                  <Issues projectKey={key} number={saved.number} readOnly={readOnly} />
-                </Block>
-              )}
+                {saved && (
+                  <Block title="Linked issues">
+                    <Issues projectKey={key} number={saved.number} readOnly={readOnly} />
+                  </Block>
+                )}
 
-              <ParamProvider value={paramInfo}>
-                <Block title="Steps">
-                  <StepsEditor
-                    projectKey={key}
-                    steps={draft.steps}
-                    readOnly={readOnly}
-                    onChange={(next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) }))}
-                    ask={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
-                  />
-                  {unknown.length > 0 && !readOnly && (
-                    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
-                      The steps use {unknown.length === 1 ? 'a name' : 'names'} with no test data column:
-                      {unknown.map((p) => (
-                        <button key={p} type="button" onClick={() => setAddParam(p)} className="rounded border border-amber/40 bg-card px-2 py-0.5 font-mono text-xs hover:bg-amber-soft">
-                          {`{${p}}`} · Create parameter
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </Block>
-              </ParamProvider>
+                <ParamProvider value={paramInfo}>
+                  <Block title="Steps">
+                    <StepsEditor
+                      projectKey={key}
+                      steps={draft.steps}
+                      readOnly={readOnly}
+                      onChange={(next) => setDraft((d) => ({ ...d, steps: applyChange(d.steps, next) }))}
+                      ask={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
+                    />
+                    {unknown.length > 0 && !readOnly && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">
+                        The steps use {unknown.length === 1 ? 'a name' : 'names'} with no test data column:
+                        {unknown.map((p) => (
+                          <button key={p} type="button" onClick={() => setAddParam(p)} className="rounded border border-amber/40 bg-card px-2 py-0.5 font-mono text-xs hover:bg-amber-soft">
+                            {`{${p}}`} · Create parameter
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </Block>
+                </ParamProvider>
 
-              <Block
-                id="test-data"
-                title="Test data"
-                actions={draft.params.length > 0 && <ExpandButton ref={expandRef} open={false} onClick={() => setDataOpen(true)} />}
-              >
-                {dataOpen ? <p className="text-[13px] text-muted-foreground">The test data is open in a large view.</p> : dataEditor(false)}
-              </Block>
-              <Dialog open={dataOpen} onOpenChange={setDataOpen}>
-                <DialogContent
-                  className="flex h-[90vh] w-[95vw] max-w-none flex-col sm:max-w-none"
-                  // The button that opened the popup gets the focus back, also after the table in the page shows again.
-                  onCloseAutoFocus={(e) => {
-                    e.preventDefault()
-                    expandRef.current?.focus()
-                  }}
+                <Block
+                  id="test-data"
+                  title="Test data"
+                  actions={draft.params.length > 0 && <ExpandButton ref={expandRef} open={false} onClick={() => setDataOpen(true)} />}
                 >
-                  <DialogHeader>
-                    <DialogTitle>Test data</DialogTitle>
-                    <DialogDescription>
-                      {readOnly
-                        ? 'Read only.'
-                        : draft.data_set_id !== null
-                          ? 'The rows come from the data set. Change them with "Edit data set".'
-                          : dirty
-                          ? 'Changes stay in the case when you close this view. Save the case to keep them.'
-                          : 'Edits here change the case. Save the case to keep them.'}
-                    </DialogDescription>
-                  </DialogHeader>
-                  <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{dataEditor(true)}</div>
-                  <DialogFooter>
-                    <Button type="button" onClick={() => setDataOpen(false)}>
-                      Done
-                    </Button>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
-            </MentionProvider>
-          </TabsContent>
+                  {dataOpen ? <p className="text-[13px] text-muted-foreground">The test data is open in a large view.</p> : dataEditor(false)}
+                </Block>
+                <Dialog open={dataOpen} onOpenChange={setDataOpen}>
+                  <DialogContent
+                    className="flex h-[90vh] w-[95vw] max-w-none flex-col sm:max-w-none"
+                    // The button that opened the popup gets the focus back, also after the table in the page shows again.
+                    onCloseAutoFocus={(e) => {
+                      e.preventDefault()
+                      expandRef.current?.focus()
+                    }}
+                  >
+                    <DialogHeader>
+                      <DialogTitle>Test data</DialogTitle>
+                      <DialogDescription>
+                        {readOnly
+                          ? 'Read only.'
+                          : draft.data_set_id !== null
+                            ? 'The rows come from the data set. Change them with "Edit data set".'
+                            : dirty
+                            ? 'Changes stay in the case when you close this view. Save the case to keep them.'
+                            : 'Edits here change the case. Save the case to keep them.'}
+                      </DialogDescription>
+                    </DialogHeader>
+                    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{dataEditor(true)}</div>
+                    <DialogFooter>
+                      <Button type="button" onClick={() => setDataOpen(false)}>
+                        Done
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+              </MentionProvider>
+            </TabsContent>
 
-          {saved && (
-            <TabsContent value="code" className="pt-4">
-              <Code projectKey={key} number={saved.number} dirty={dirty} />
-            </TabsContent>
-          )}
-          {saved && (
-            <TabsContent value="map" className="pt-4">
-              <CodeMapTab projectKey={key} number={saved.number} />
-            </TabsContent>
-          )}
-          {saved && (
-            <TabsContent value="results" className="pt-4">
-              <Results projectKey={key} number={saved.number} />
-            </TabsContent>
-          )}
-          {saved && (
-            <TabsContent value="history" className="pt-4">
-              <History projectKey={key} number={saved.number} canRestore={canWrite(me) && !saved.archived} />
-            </TabsContent>
-          )}
-        </Tabs>
+            {saved && (
+              <TabsContent value="code" className="pt-4">
+                <Code projectKey={key} number={saved.number} dirty={dirty} />
+              </TabsContent>
+            )}
+            {saved && (
+              <TabsContent value="map" className="pt-4">
+                <CodeMapTab projectKey={key} number={saved.number} />
+              </TabsContent>
+            )}
+            {saved && (
+              <TabsContent value="results" className="pt-4">
+                <Results projectKey={key} number={saved.number} />
+              </TabsContent>
+            )}
+            {saved && (
+              <TabsContent value="history" className="pt-4">
+                <History projectKey={key} number={saved.number} canRestore={canWrite(me) && !saved.archived} />
+              </TabsContent>
+            )}
+          </Tabs>
 
-        {saved && !saved.archived && <AIPanel projectKey={key} number={saved.number} dirty={dirty} />}
-      </div>
+          {saved && !saved.archived && <AIPanel projectKey={key} number={saved.number} dirty={dirty} />}
+        </div>
+      </EditorLayout>
     </form>
   )
 }

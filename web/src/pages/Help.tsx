@@ -274,6 +274,11 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>A folder shows its own cases. The number next to a folder in the tree counts the cases of the folders inside it too. To see the cases of a folder and the folders inside it in one list, use Advanced search with that folder.</li>
               <li>A long title shows on up to two lines. When it is longer, point at it or move to the row with the keyboard to see the full title. The cases of a run show their titles the same way.</li>
               <li>"All test cases" shows the cases of all folders. "No folder" shows the cases that are in no folder.</li>
+              <li>
+                In a case the tree stays at the left, with the folder of the case open. Click a folder to go back to the list at that folder; with changes that are not
+                saved, testgem asks first. "Hide folders" hides the tree in the case page, and "Show folders" brings it back; this browser keeps the choice. On a screen
+                narrower than 1024 px the case page has no tree: use the path above the title.
+              </li>
               <li>The line above the name of an open folder names the folders that it is in, and ends with its ID. Click a folder in it to open that folder.</li>
               <li>
                 The list is sorted by title, A to Z. Click the heading ID, Title, Status, Priority or Owner to sort it another way; click it again for the other

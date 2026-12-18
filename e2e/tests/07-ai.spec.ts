@@ -478,7 +478,7 @@ test('"/" in an empty step asks the AI for steps, and a member adds them to the 
 
   await page.goto('/p/AISTP/cases/1')
   // A "/" inside a text is text: it does not open the dialog.
-  await page.getByLabel('Step 1 action').press('End')
+  await page.getByLabel('Step 1 action').press('ControlOrMeta+End')
   await page.getByLabel('Step 1 action').pressSequentially('/x')
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Open {base_url}/cart and select Checkout./x')
   await expect(page.getByRole('dialog', { name: 'Ask AI for steps' })).toBeHidden()

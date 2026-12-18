@@ -1,12 +1,12 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, Folder as FolderIcon, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import { canWrite, useCases, useDefinitions, useFolderActions, useFolders, useMe, useProject } from '@/api/hooks'
+import { canWrite, useCases, useDefinitions, useFolderActions, useFolders, useMe } from '@/api/hooks'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { CopyIdButton } from '@/components/CopyId'
-import { Bar, Late, Reloading, SkeletonCount, SkeletonList } from '@/components/Loading'
+import { Bar, Late, Reloading, SkeletonCount } from '@/components/Loading'
 import { Avatar, Pill, StatusPill, Tag } from '@/components/case-bits'
 import { BulkBar } from '@/components/BulkBar'
 import { DraftDialog } from '@/components/DraftDialog'
@@ -18,7 +18,7 @@ import { FolderHistoryDialog } from '@/components/FolderHistory'
 import { MentionProvider } from '@/components/Mentions'
 import { FolderPreconditions } from '@/components/FolderPreconditions'
 import { FolderTags } from '@/components/FolderTags'
-import { FolderTree } from '@/components/FolderTree'
+import { CaseFolderPane } from '@/components/CaseFolderPane'
 import { AddLink } from '@/components/Preconditions'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
@@ -38,7 +38,6 @@ type FolderDialog = { mode: 'new'; parent: number | null } | { mode: 'history'; 
 export function Cases() {
   const key = useParams().key!
   const me = useMe()
-  const project = useProject(key)
   const folders = useFolders(key, 'case')
   const actions = useFolderActions(key)
   const [search, change] = useSearchChange()
@@ -123,7 +122,6 @@ export function Cases() {
   const totals = folderTotals(list)
   // The cases of the folders inside the open one, for the empty list of a folder with no own case.
   const inside = current ? (totals.get(current.id) ?? 0) - current.count : 0
-  const noFolderCount = project.data ? project.data.case_count - list.reduce((n, f) => n + f.count, 0) : undefined
 
   // The selection is for one view of the list. Another folder or page starts with no selection.
   const view = search.toString()
@@ -158,87 +156,74 @@ export function Cases() {
           </PageBar>
         }
         pane={
-          <aside aria-label="Folders" className="flex flex-col gap-0.5 px-3 py-4 text-[13px] lg:w-[clamp(260px,20vw,360px)]">
-            <FolderRow active={folder === ''} onClick={() => set('folder', '')} icon={<ListChecks />} name="All test cases" count={project.data?.case_count} />
-            <FolderTree
-              projectKey={key}
-              folders={list}
-              active={folder}
-              onPick={(id) => set('folder', String(id))}
-              actions={
-                canWrite(me) && (
-                  <button
-                    type="button"
-                    aria-label="New folder"
-                    title="New folder"
-                    className="flex size-6 items-center justify-center rounded hover:bg-accent hover:text-foreground"
-                    onClick={() => setDialog({ mode: 'new', parent: null })}
-                  >
-                    <Plus className="size-4" aria-hidden />
-                  </button>
-                )
-              }
-              menu={
-                canWrite(me)
-                  ? (f, tabIndex) => {
-                      // The menu closes at the click: its button shows the spinner until the folder is gone.
-                      const deleting = actions.remove.isPending && actions.remove.variables === f.id
-                      return (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            tabIndex={tabIndex}
-                            aria-label={`Actions for folder ${f.name}`}
-                            aria-busy={deleting || undefined}
-                            className={cn(
-                              'flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100',
-                              deleting && 'opacity-100',
-                            )}
-                          >
-                            {deleting ? (
-                              <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
-                            ) : (
-                              <MoreHorizontal className="size-4" aria-hidden />
-                            )}
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start">
-                          <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
-                          <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'history', id: f.id })}>History</DropdownMenuItem>
-                          <DropdownMenuItem
-                            variant="destructive"
-                            disabled={deleting}
-                            onSelect={() => {
-                              if (confirm(`Delete the folder "${f.name}" and the folders in it, with their preconditions and definitions? The test cases stay in the project, with no folder.`)) {
-                                actions.remove.mutateAsync(f.id).then(() => {
-                                  // The open folder is gone: the list shows all cases. The address of now, not of the click.
-                                  if (new URLSearchParams(window.location.search).get('folder') === String(f.id)) set('folder', '')
-                                }, showError)
-                              }
-                            }}
-                          >
-                            Delete folder
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      )
-                    }
-                  : undefined
-              }
-            />
-            {folders.data === undefined ? (
-              folders.isError ? (
-                // The case list shows the same error (a project that the member cannot open): say it one time.
-                !cases.isError && <p className="px-2 py-1 text-red">{errorText(folders.error)}</p>
-              ) : (
-                <SkeletonList rows={4} label="Loading the folders" row="py-2.5" />
+          <CaseFolderPane
+            projectKey={key}
+            active={folder}
+            onPick={(f) => set('folder', f)}
+            // The case list shows the same error (a project that the member cannot open): say it one time.
+            hideError={cases.isError}
+            actions={
+              canWrite(me) && (
+                <button
+                  type="button"
+                  aria-label="New folder"
+                  title="New folder"
+                  className="flex size-6 items-center justify-center rounded hover:bg-accent hover:text-foreground"
+                  onClick={() => setDialog({ mode: 'new', parent: null })}
+                >
+                  <Plus className="size-4" aria-hidden />
+                </button>
               )
-            ) : (
-              list.length === 0 && <p className="px-2 py-1 text-muted-foreground">No folders yet.</p>
-            )}
-            <FolderRow active={folder === 'none'} onClick={() => set('folder', 'none')} icon={<FolderIcon />} name="No folder" count={noFolderCount} muted indent />
-          </aside>
+            }
+            menu={
+              canWrite(me)
+                ? (f, tabIndex) => {
+                    // The menu closes at the click: its button shows the spinner until the folder is gone.
+                    const deleting = actions.remove.isPending && actions.remove.variables === f.id
+                    return (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          tabIndex={tabIndex}
+                          aria-label={`Actions for folder ${f.name}`}
+                          aria-busy={deleting || undefined}
+                          className={cn(
+                            'flex size-6 items-center justify-center rounded opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 hover:bg-background focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100',
+                            deleting && 'opacity-100',
+                          )}
+                        >
+                          {deleting ? (
+                            <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
+                          ) : (
+                            <MoreHorizontal className="size-4" aria-hidden />
+                          )}
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start">
+                        <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
+                        <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'history', id: f.id })}>History</DropdownMenuItem>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          disabled={deleting}
+                          onSelect={() => {
+                            if (confirm(`Delete the folder "${f.name}" and the folders in it, with their preconditions and definitions? The test cases stay in the project, with no folder.`)) {
+                              actions.remove.mutateAsync(f.id).then(() => {
+                                // The open folder is gone: the list shows all cases. The address of now, not of the click.
+                                if (new URLSearchParams(window.location.search).get('folder') === String(f.id)) set('folder', '')
+                              }, showError)
+                            }
+                          }}
+                        >
+                          Delete folder
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    )
+                  }
+                : undefined
+            }
+          />
         }
       >
         <section aria-label={heading} className="page-col flex min-w-0 flex-col">
@@ -476,34 +461,6 @@ export function Cases() {
       )}
       {historyOf && <FolderHistoryDialog projectKey={key} folder={historyOf} onClose={() => setDialog(null)} />}
     </>
-  )
-}
-
-function FolderRow(props: {
-  active: boolean
-  onClick: () => void
-  icon: React.ReactNode
-  name: string
-  count?: number
-  muted?: boolean
-  /** Under the folders of the tree: the icon lines up with their icons. */
-  indent?: boolean
-}) {
-  return (
-    <div
-      className={cn(
-        'group flex h-[30px] items-center rounded-[7px] pr-1',
-        props.active ? 'bg-sidebar-accent font-semibold text-foreground' : 'text-ink-soft hover:bg-accent/60',
-        props.muted && !props.active && 'text-muted-foreground',
-      )}
-      style={{ paddingLeft: props.indent ? 25 : 8 }}
-    >
-      <button type="button" onClick={props.onClick} aria-current={props.active} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left [&_svg]:size-3.5 [&_svg]:shrink-0">
-        {props.icon}
-        <span className="flex-1 truncate" title={props.name}>{props.name}</span>
-      </button>
-      {props.count !== undefined && <span className="min-w-6 text-right text-xs font-normal text-muted-foreground tabular-nums">{props.count}</span>}
-    </div>
   )
 }
 
