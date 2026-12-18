@@ -1,5 +1,5 @@
-import { GripVertical, Loader2 } from 'lucide-react'
-import { useState } from 'react'
+import { GripHorizontal, GripVertical, Loader2 } from 'lucide-react'
+import { type CSSProperties, useState } from 'react'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { useReorder } from '@/lib/reorder'
@@ -17,16 +17,19 @@ const words = {
  * line shows where it lands). A click, Enter or Space opens a menu with "Move up", "Move down", "Move to top" and
  * "Move to bottom" ("left", "right", "start", "end" for columns): a way with no drag, for the keyboard and for touch.
  * busy: a save of the order runs; the handle shows a spinner, and does nothing.
+ * A handle of a column (axis "x") is a flat tab with a horizontal grip and a border, made to sit on the top edge of the
+ * table, above the name: it takes no room beside the name.
  */
-export function DragHandle(props: { reorder: Reorder; index: number; label: string; busy?: boolean; className?: string }) {
+export function DragHandle(props: { reorder: Reorder; index: number; label: string; busy?: boolean; className?: string; style?: CSSProperties }) {
   const { reorder: r, index: i } = props
   const [open, setOpen] = useState(false)
   const { ref, ...drag } = r.handleProps(i)
   const [up, down, top, bottom] = words[r.axis]
   const off = !r.on || props.busy
   const last = r.count - 1
+  const flat = r.axis === 'x'
   return (
-    <span className={cn('relative flex shrink-0', props.className)}>
+    <span className={cn('relative flex shrink-0', props.className)} style={props.style}>
       <button
         ref={ref}
         type="button"
@@ -39,11 +42,12 @@ export function DragHandle(props: { reorder: Reorder; index: number; label: stri
         onClick={() => !off && setOpen(true)}
         {...drag}
         className={cn(
-          'flex size-7 items-center justify-center rounded-md text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3.5',
+          'flex items-center justify-center text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3.5',
+          flat ? 'h-4 w-8 rounded border bg-card shadow-xs' : 'size-7 rounded-md',
           off ? 'cursor-default opacity-50' : 'cursor-grab hover:bg-accent hover:text-foreground active:cursor-grabbing',
         )}
       >
-        {props.busy ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <GripVertical aria-hidden />}
+        {props.busy ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : flat ? <GripHorizontal aria-hidden /> : <GripVertical aria-hidden />}
       </button>
       {/* The menu opens on a click, not on a press: a press on the handle starts a drag. This part only places the menu. */}
       <DropdownMenu open={open} onOpenChange={setOpen}>

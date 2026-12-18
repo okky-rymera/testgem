@@ -380,7 +380,9 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>"Import CSV" adds the lines of a file as rows. The first line holds the parameter names. A value in quotes can hold new lines.</li>
               <li>"Fill with AI" asks the AI for new rows. The AI gets the rows of that case without the secret values. You add a row, then save the case.</li>
               <li>
-                To change the order of the columns or the rows, drag one by its handle (the six dots), or click the handle for the moves. A row keeps its last result when
+                To change the order of the columns or the rows, drag one by its handle (the six dots), or click the handle for the moves. Point at a column name to show
+                its handle on the top edge of the table, and its "…" menu (rename, change type, delete) at the right end. While you drag a column, the table shows it
+                at its new place; a drop outside the table puts it back. A row has its handle before its number. A row keeps its last result when
                 it moves. A Playwright tag with a row number, such as <Code>@CHK-TC128:2</Code>, means the row at place 2: after a move, it reports for the row that is at
                 that place now.
               </li>

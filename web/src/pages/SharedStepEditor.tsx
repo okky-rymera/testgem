@@ -460,7 +460,7 @@ function SharedForm(props: SharedFormProps) {
                               reorder={reorder}
                               index={i}
                               label={`Move step ${i + 1}`}
-                              className="opacity-0 group-focus-within/step:opacity-100 group-hover/step:opacity-100 [@media(hover:none)]:opacity-100"
+                              className="opacity-0 group-hover/step:opacity-100 group-has-[:focus-visible]/step:opacity-100 [@media(hover:none)]:opacity-100"
                             />
                           ) : (
                             <span className="size-7 shrink-0" />

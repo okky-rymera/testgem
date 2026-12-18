@@ -410,14 +410,14 @@ export function PreconditionList(props: {
         label={`Move the precondition “${p.text}”`}
         busy={busyAt(i)}
         className={cn(
-          'absolute top-[1.5px] left-[2px] z-10 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100',
+          'absolute top-[1.5px] left-[2px] z-10 opacity-0 group-hover/item:opacity-100 group-has-[:focus-visible]/item:opacity-100 [@media(hover:none)]:opacity-100',
           busyAt(i) && 'opacity-100',
         )}
       />
     )
   // The icon of a line with a handle: hidden while the handle shows.
   const iconFor = (i: number) =>
-    grips ? cn('group-focus-within/item:opacity-0 group-hover/item:opacity-0 [@media(hover:none)]:opacity-0', busyAt(i) && 'opacity-0') : undefined
+    grips ? cn('group-hover/item:opacity-0 group-has-[:focus-visible]/item:opacity-0 [@media(hover:none)]:opacity-0', busyAt(i) && 'opacity-0') : undefined
 
   const status = (index: number) => (saving?.index === index && index < items.length ? <LineStatus saved={saving.saved} /> : null)
   // The delete of a line runs: its icons stay in view, with the spinner on "Delete".
@@ -498,7 +498,7 @@ export function PreconditionList(props: {
                   iconClass={iconFor(i)}
                   after={
                     canEdit && (
-                      <span className={cn('mt-0.5 ml-auto flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
+                      <span className={cn('mt-0.5 ml-auto flex shrink-0 gap-0.5 opacity-0 group-hover/item:opacity-100 group-has-[:focus-visible]/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
                         <ToolButton label={`Delete the precondition “${p.text}”`} title="Delete" busy={isDeleting(p)} onClick={() => del(i)}>
                           <Trash2 />
                         </ToolButton>
@@ -534,7 +534,7 @@ export function PreconditionList(props: {
                     />
                   </button>
                   {p.steps.length > 0 && <StepsLink count={p.steps.length} text={p.text} onClick={() => props.onSteps(i)} />}
-                  <span className={cn('mt-0.5 ml-auto flex shrink-0 gap-0.5 opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
+                  <span className={cn('mt-0.5 ml-auto flex shrink-0 gap-0.5 opacity-0 group-hover/item:opacity-100 group-has-[:focus-visible]/item:opacity-100 [@media(hover:none)]:opacity-100', isDeleting(p) && 'opacity-100')}>
                     {p.steps.length === 0 && (
                       <ToolButton label={`Add setup steps to “${p.text}”`} title="Add setup steps: how a tester makes this true" onClick={() => props.onSteps(i)}>
                         <ListPlus />

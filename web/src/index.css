@@ -257,3 +257,25 @@
     width: 100%;
   }
 }
+
+/* The handle of a column of the test data (Data.tsx): a tab on the top edge of the table, half above it. The table box
+   scrolls, so it cuts off what is outside it; a fixed box is not cut, and anchor positioning puts it on the top edge
+   of its header cell (the anchor) and moves it with a scroll. Without anchor positioning it stays inside the top of the
+   cell. Not in a layer: it wins over the "relative" of DragHandle. */
+.col-grip {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  /* --grip-shift: the handle sits over the part of the cell that shows (placeGrips in Data.tsx). */
+  translate: calc(-50% + var(--grip-shift, 0px)) 0;
+}
+@supports (anchor-name: --a) {
+  .col-grip {
+    position: fixed;
+    top: anchor(top);
+    left: anchor(center);
+    /* The center on the line of the table border, 1 px above the cell. */
+    translate: calc(-50% + var(--grip-shift, 0px)) calc(-50% - 1px);
+    position-visibility: anchors-visible;
+  }
+}

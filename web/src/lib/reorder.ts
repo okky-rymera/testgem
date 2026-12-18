@@ -37,7 +37,13 @@ export function withHandlers<T extends Record<string, unknown>>(a: T, b: Record<
  * The drag of a list in a new order, by the handle of each item. axis "y": a list from top to bottom; "x": the columns
  * of a table. A press on the handle (handleProps) lets the item start a drag, and the item takes the drop (itemProps): the half of the item
  * under the pointer says if the item lands before or after it. onMove gets the old and the new place. A move puts a
- * message in the live region (liveText), for a screen reader, and the focus on the handle at the new place.
+ * message in the live region (liveText), for a screen reader. A move from the menu of a handle puts the focus on the
+ * handle at the new place; a drop moves no focus.
+ *
+ * live: the list shows the new order while the drag runs (view gives it), in place of a drop line. The item under
+ * the pointer changes place with the dragged item when the pointer passes its middle, so items of other sizes do not
+ * swap back and forth. The list (listProps) takes the drop anywhere in it; a drag that ends outside the list puts the
+ * old order back. An index of itemProps, handleProps and dragging is the place in the shown order.
  */
 export function useReorder(opts: {
   count: number
@@ -46,6 +52,7 @@ export function useReorder(opts: {
   /** The name of an item for the message, for example "step 3" or "the precondition “The shop is open”". */
   name: (i: number) => string
   onMove: (from: number, to: number) => void
+  live?: boolean
 }) {
   const list = useId()
   const [dragging, setDragging] = useState<number | null>(null)
@@ -54,8 +61,12 @@ export function useReorder(opts: {
   const [drop, setDrop] = useState<DropPlace | null>(null)
   const [liveText, setLiveText] = useState('')
   const handles = useRef<(HTMLButtonElement | null)[]>([])
+  // live: the place that the dragged item has now in the shown order, and the items, to find the one under the pointer.
+  const [liveTo, setLiveTo] = useState<number | null>(null)
+  const items = useRef<(HTMLElement | null)[]>([])
   const on = !opts.disabled && opts.count > 1
   const axis = opts.axis ?? 'y'
+  const live = !!opts.live
 
   const mine = () => active !== null && active.list === list
   // A drop ends the press too: its move can turn the moves off (a save runs), and then the item has no dragend handler.
@@ -64,6 +75,7 @@ export function useReorder(opts: {
     setGrabbed(null)
     setDragging(null)
     setDrop(null)
+    setLiveTo(null)
   }
   // The new place of the item from a drop before or after the item at index.
   const target = (from: number, p: DropPlace) => {
@@ -74,8 +86,9 @@ export function useReorder(opts: {
   // The place of the item that a menu moved: the menu gives the focus back when it is gone, after its animation.
   const menuFocus = useRef<number | null>(null)
   /**
-   * Moves the item, says it, and puts the focus on the handle of the item at its new place. menu: the move comes from
-   * the menu of a handle, which calls focusAfterMenu when it closes.
+   * Moves the item and says it. menu: the move comes from the menu of a handle, which calls focusAfterMenu when it
+   * closes, and the focus goes to the handle of the item at its new place. A drop moves no focus: a focus by a script
+   * can count as a keyboard focus (Safari), and then the handle stays in view after the pointer is gone.
    */
   const move = (from: number, to: number, menu = false) => {
     if (to === from || to < 0 || to >= opts.count) return
@@ -83,7 +96,6 @@ export function useReorder(opts: {
     opts.onMove(from, to)
     setLiveText(`Moved ${name} to position ${to + 1} of ${opts.count}.`)
     if (menu) menuFocus.current = to
-    else requestAnimationFrame(() => handles.current[to]?.focus())
   }
   /** The menu of the handle at i closed: the focus goes to the handle of the moved item, or back to this handle. */
   const focusAfterMenu = (i: number) => {
@@ -109,8 +121,81 @@ export function useReorder(opts: {
     }),
   })
 
+  /**
+   * live: the dragged item goes to the place of the item under the pointer once the pointer passes its middle. Before
+   * the middle it goes next to that item, on the side it comes from: a fast drag can skip the items in between.
+   */
+  const liveOver = (e: React.DragEvent) => {
+    if (dragging === null || liveTo === null) return
+    const at = axis === 'y' ? e.clientY : e.clientX
+    for (let j = 0; j < opts.count; j++) {
+      const el = items.current[j]
+      if (!el || j === liveTo) continue
+      const box = el.getBoundingClientRect()
+      const [start, size] = axis === 'y' ? [box.top, box.height] : [box.left, box.width]
+      if (at < start || at >= start + size) continue
+      const middle = start + size / 2
+      const past = j > liveTo ? at > middle : at < middle
+      const to = past ? j : j > liveTo ? j - 1 : j + 1
+      if (to !== liveTo) {
+        setLiveTo(to)
+        setGrabbed(to)
+      }
+      return
+    }
+  }
+
+  /** live: the list takes the drag over it and the drop anywhere in it. Put these props on the box of the list. */
+  const listProps =
+    on && live
+      ? {
+          // The enter of each cell too: a browser can send the next dragover only after a pause.
+          onDragEnter: (e: React.DragEvent) => {
+            if (!mine() || !e.dataTransfer.types.includes(dragType)) return
+            e.preventDefault()
+            liveOver(e)
+          },
+          onDragOver: (e: React.DragEvent) => {
+            if (!mine() || !e.dataTransfer.types.includes(dragType)) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'move'
+            liveOver(e)
+          },
+          onDrop: (e: React.DragEvent) => {
+            if (!mine() || dragging === null || liveTo === null) return
+            e.preventDefault()
+            const from = dragging
+            const to = liveTo
+            end()
+            move(from, to)
+          },
+        }
+      : {}
+
+  /** The list in the order to show: live, with the dragged item at its place now. */
+  const view = <T,>(list: T[]): T[] => (live && dragging !== null && liveTo !== null ? moveItem(list, dragging, liveTo) : list)
+
   const itemProps = (i: number) =>
-    on
+    on && live
+      ? {
+          ref: (el: HTMLElement | null) => {
+            items.current[i] = el
+          },
+          draggable: grabbed === i,
+          onDragStart: (e: React.DragEvent) => {
+            if (grabbed !== i || e.target !== e.currentTarget) return
+            active = { list, from: i }
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData(dragType, list)
+            const box = e.currentTarget.getBoundingClientRect()
+            e.dataTransfer.setDragImage(e.currentTarget, e.clientX - box.left, e.clientY - box.top)
+            setDragging(i)
+            setLiveTo(i)
+            // The shown order moves the dragged item in the page; its dragend can then miss it, so the window ends it too.
+            window.addEventListener('dragend', end, { once: true })
+          },
+        }
+      : on
       ? {
           draggable: grabbed === i,
           onDragStart: (e: React.DragEvent) => {
@@ -149,9 +234,23 @@ export function useReorder(opts: {
 
   /** The drop line of the item: before it, after it, or none. The place that the dragged item has now shows none. */
   const lineAt = (i: number): 'before' | 'after' | null => {
-    if (dragging === null || drop?.index !== i) return null
+    if (live || dragging === null || drop?.index !== i) return null
     return target(dragging, drop) === dragging ? null : drop.side
   }
 
-  return { on, count: opts.count, axis, dragging, lineAt, move, focusAfterMenu, handleProps, itemProps, liveText }
+  return {
+    on,
+    count: opts.count,
+    axis,
+    // live: the place of the dragged item in the shown order.
+    dragging: live ? liveTo : dragging,
+    lineAt,
+    move,
+    focusAfterMenu,
+    handleProps,
+    itemProps,
+    listProps,
+    view,
+    liveText,
+  }
 }

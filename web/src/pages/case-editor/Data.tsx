@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2, MoreHorizontal, Sparkles, Trash2 } from 'lucide-react'
-import { type FormEvent, type Ref, useContext, useRef, useState } from 'react'
+import { type CSSProperties, type FormEvent, type Ref, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
@@ -93,7 +93,30 @@ export function DataEditor(props: {
     axis: 'x',
     name: (i) => `the column ${params[i].key}`,
     onMove: (from, to) => onChange(moveItem(params, from, to), rows),
+    live: true,
   })
+  // The columns in the order to show: while a column is dragged, at its new place.
+  const shown = columns.view(params)
+  // The name of the anchor of each header cell: the handle of the column sits on it. A page can have two tables.
+  const anchorBase = '--col-' + useId().replace(/[^a-zA-Z0-9]/g, '')
+  // The handle of a column sits over the part of its header cell that shows, inside the table box: a column that the
+  // box cuts (a wide table that scrolls, or the "#" column over it) would put it outside the table. Placed again on
+  // each scroll of the box and each change of size of the box or of a header cell.
+  const tableBox = useRef<HTMLDivElement>(null)
+  const columnKeys = shown.map((p) => p.key).join('\n')
+  useLayoutEffect(() => {
+    const box = tableBox.current
+    if (!box || !columns.on) return
+    const place = () => placeGrips(box)
+    const sizes = new ResizeObserver(place)
+    sizes.observe(box)
+    box.querySelectorAll('thead th').forEach((th) => sizes.observe(th))
+    box.addEventListener('scroll', place, { passive: true })
+    return () => {
+      sizes.disconnect()
+      box.removeEventListener('scroll', place)
+    }
+  }, [columnKeys, columns.on])
   const rowOrder = useReorder({
     count: rows.length,
     disabled: readOnly,
@@ -227,27 +250,48 @@ export function DataEditor(props: {
 
       {params.length > 0 && (
         // The table scrolls both ways inside its box. The header row and the "#" column stay in place.
-        <div className={cn('overflow-auto rounded-xl border bg-card', props.large ? 'min-h-40' : 'max-h-[70vh]')}>
+        // The handle of a column reaches 8 px above the table: 8 px more room keeps 12 px between it and the buttons.
+        <div
+          ref={tableBox}
+          {...columns.listProps}
+          // The scroll padding is the width of the "#" column: a cell that comes into view is not under it.
+          className={cn(
+            'overflow-auto rounded-xl border bg-card',
+            rowGrips ? 'scroll-pl-16' : 'scroll-pl-11',
+            props.large ? 'min-h-40' : 'max-h-[70vh]',
+            columns.on && 'mt-2',
+          )}
+        >
           <table className="w-full min-w-max border-collapse text-sm">
             <thead>
               <tr className="text-left text-xs text-muted-foreground">
                 <th className={cn(headCell, 'left-0 z-20 py-2.5 font-semibold', rowGrips ? 'w-16 pr-3 pl-9' : 'w-11 px-3')}>#</th>
-                {params.map((p, i) => (
+                {shown.map((p, i) => (
                   <th
                     key={p.key}
                     {...columns.itemProps(i)}
-                    className={cn(headCell, 'group/col px-3 py-2 font-semibold', columns.on && 'pl-1', columns.dragging === i && 'opacity-50')}
+                    style={{ anchorName: `${anchorBase}-${i}` } as CSSProperties}
+                    // A handle that gets the keyboard focus brings its column into view: the handle is outside the cell.
+                    onFocus={(e) => {
+                      if (e.target.closest('.col-grip')) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+                    }}
+                    // The name starts where the values of the column start: the cell (6 px), the field (10 px) and its border (1 px).
+                    className={cn(headCell, 'group/col py-2 pl-[17px] font-semibold', readOnly ? 'pr-3' : 'pr-1.5', columns.dragging === i && 'opacity-50')}
                   >
-                    <DropLine at={columns.lineAt(i)} axis="x" />
+                    {/* The handle sits on the top edge of the table, above the name (col-grip in index.css), so the name keeps its place. */}
+                    {columns.on && (
+                      <DragHandle
+                        reorder={columns}
+                        index={i}
+                        label={`Move the column ${p.key}`}
+                        style={{ positionAnchor: `${anchorBase}-${i}` } as CSSProperties}
+                        className={cn(
+                          'col-grip opacity-0 group-hover/col:opacity-100 group-has-[:focus-visible]/col:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100',
+                          columns.dragging !== null && 'opacity-0 group-hover/col:opacity-0',
+                        )}
+                      />
+                    )}
                     <span className="flex items-center gap-1.5">
-                      {columns.on && (
-                        <DragHandle
-                          reorder={columns}
-                          index={i}
-                          label={`Move the column ${p.key}`}
-                          className="-mr-1 opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 [@media(hover:none)]:opacity-100"
-                        />
-                      )}
                       <span className="font-mono text-foreground">{p.key}</span>
                       {p.type !== 'text' && <span className="rounded bg-accent px-1.5 py-px text-[10px] font-medium">{p.type}</span>}
                       {!props.usedInSteps.includes(p.key) && (
@@ -255,6 +299,7 @@ export function DataEditor(props: {
                           not used
                         </span>
                       )}
+                      {/* At the right end of the cell. It shows on hover and focus (always on a touch screen), and keeps its room. */}
                       {!readOnly && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
@@ -262,7 +307,7 @@ export function DataEditor(props: {
                               type="button"
                               aria-label={`Options for ${p.key}`}
                               title={`Options for ${p.key}: rename, change type, delete`}
-                              className="flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-foreground [&_svg]:size-3.5"
+                              className="ml-auto flex size-7 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/col:opacity-100 group-has-[:focus-visible]/col:opacity-100 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100 [&_svg]:size-3.5"
                             >
                               <MoreHorizontal aria-hidden />
                             </button>
@@ -316,7 +361,7 @@ export function DataEditor(props: {
                           reorder={rowOrder}
                           index={r}
                           label={`Move row ${r + 1}`}
-                          className="opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100"
+                          className="opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 [@media(hover:none)]:opacity-100"
                         />
                         {r + 1}
                       </span>
@@ -324,8 +369,8 @@ export function DataEditor(props: {
                   ) : (
                     <td className={cn(firstCell, 'px-3 pt-3 align-top text-[13px] text-muted-foreground')}>{r + 1}</td>
                   )}
-                  {params.map((p) => (
-                    <td key={p.key} className="p-1.5 align-top">
+                  {shown.map((p, c) => (
+                    <td key={p.key} className={cn('p-1.5 align-top', columns.dragging === c && 'opacity-50')}>
                       {p.type === 'list' ? (
                         <Select value={row.values[p.key] || undefined} disabled={readOnly} onValueChange={(v) => setCell(r, p.key, v)}>
                           <SelectTrigger size="sm" aria-label={`Row ${r + 1} ${p.key}`} className="min-w-32">
@@ -448,6 +493,28 @@ export function DataEditor(props: {
 
 // A cell of the header row: it stays at the top while the table scrolls. The line below it is a shadow, because the
 // border of the row does not move with a sticky cell.
+/**
+ * Puts the handle of each column of the table in the box over the middle of the part of its header cell that shows:
+ * right of the "#" column and inside the box. When that part is narrower than the handle, the handle stays inside the
+ * box at its edge. The shift goes in the CSS variable --grip-shift of the handle (col-grip in index.css).
+ */
+function placeGrips(box: HTMLElement) {
+  const cells = box.querySelectorAll<HTMLElement>('thead th')
+  if (cells.length === 0) return
+  const view = box.getBoundingClientRect()
+  const left = Math.max(cells[0].getBoundingClientRect().right, view.left + box.clientLeft)
+  const right = view.left + box.clientLeft + box.clientWidth
+  cells.forEach((th) => {
+    const grip = th.querySelector<HTMLElement>('.col-grip')
+    if (!grip) return
+    const cell = th.getBoundingClientRect()
+    const half = grip.offsetWidth / 2
+    const shown = (Math.max(cell.left, left) + Math.min(cell.right, right)) / 2
+    const center = Math.min(Math.max(shown, left + half), right - half)
+    grip.style.setProperty('--grip-shift', `${Math.round(center - (cell.left + cell.width / 2))}px`)
+  })
+}
+
 const headCell = 'sticky top-0 z-10 bg-surface-soft shadow-[inset_0_-1px_0_var(--border)]'
 // A "#" cell of a row: it stays at the left while the table scrolls. It needs a background, so no text shows through.
 const firstCell = 'sticky left-0 z-[1] bg-card'

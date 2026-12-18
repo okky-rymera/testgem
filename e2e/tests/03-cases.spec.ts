@@ -2002,6 +2002,47 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await expect(page).toHaveURL(/\/p\/TABS\/runs\/1$/)
 })
 
+test('a fast column drag moves the column, and the handle of a column at the edge of a wide table stays in the table', async ({ page }) => {
+  await api.project('Wide Data', 'WID')
+  const keys = Array.from({ length: 12 }, (_, i) => `column_number_${i}`)
+  await api.newCase('WID', 'Many columns', [[keys.map((k) => `{${k}}`).join(' '), 'All shows.']], {
+    params: keys.map((key) => ({ key, type: 'text', options: [] })),
+    rows: [{ row_key: '', values: Object.fromEntries(keys.map((k) => [k, 'a value of some length'])) }],
+  })
+  await page.goto('/p/WID/cases/1')
+  const header = (i: number) => page.getByRole('columnheader').nth(i + 1)
+
+  // The pointer jumps from column 0 to the left half of column 3, with no stop on the columns between: column 0 goes
+  // just before column 3. A drop there keeps it.
+  await page.getByRole('button', { name: 'Move the column column_number_0' }).hover()
+  const target = (await header(3).boundingBox())!
+  await page.mouse.down()
+  const start = (await page.getByRole('button', { name: 'Move the column column_number_0' }).boundingBox())!
+  await page.mouse.move(start.x + 10, start.y + 20)
+  await page.mouse.move(target.x + 6, target.y + 12)
+  await page.mouse.move(target.x + 8, target.y + 14)
+  await expect(header(2)).toContainText('column_number_0')
+  await page.mouse.up()
+  await expect(header(0)).toContainText('column_number_1')
+  await expect(header(1)).toContainText('column_number_2')
+  await expect(header(2)).toContainText('column_number_0')
+  await expect(header(3)).toContainText('column_number_3')
+
+  // A column that the right edge of the table box cuts: its handle sits over the part that shows, inside the box.
+  const box = (await page.getByRole('table').locator('..').boundingBox())!
+  let checked = 0
+  for (let i = 0; i < keys.length; i++) {
+    const cell = (await header(i).boundingBox())!
+    if (!(cell.x < box.x + box.width && cell.x + cell.width > box.x + box.width)) continue
+    await page.mouse.move(box.x + box.width - 10, cell.y + cell.height / 2)
+    const grip = (await header(i).getByRole('button', { name: /^Move the column/ }).boundingBox())!
+    expect(grip.x).toBeGreaterThanOrEqual(cell.x)
+    expect(grip.x + grip.width).toBeLessThanOrEqual(box.x + box.width)
+    checked++
+  }
+  expect(checked).toBe(1)
+})
+
 test('a parameter can get another name, place and type, and a CSV file adds rows', async ({ page }) => {
   await api.project('Param Edit', 'PRM')
   await api.newCase('PRM', 'Pay with a card', [['Pay with {card} and {pin}.', 'The {card} order is confirmed.']], {
@@ -2025,17 +2066,45 @@ test('a parameter can get another name, place and type, and a CSV file adds rows
   await expect(page.getByLabel('Step 1 expected result')).toHaveValue('The {card_brand} order is confirmed.')
   await expect(page.getByLabel('Row 1 card_brand')).toHaveValue('Visa')
 
-  // Move: a drag of the handle of the secret column to the left half of the first column puts it first.
-  await page.getByRole('button', { name: 'Move the column pin' }).dragTo(page.getByRole('columnheader').nth(1), { targetPosition: { x: 4, y: 10 } })
+  // Move: the handle of a column is a tab on the top edge of the table, half above it.
+  const pinGrip = page.getByRole('button', { name: 'Move the column pin' })
+  const dataTable = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: /pin/ }) })
+  await page.getByRole('columnheader', { name: /pin/ }).hover()
+  const grip = (await pinGrip.boundingBox())!
+  const table = (await dataTable.boundingBox())!
+  expect(grip.y).toBeLessThan(table.y)
+  expect(grip.y + grip.height).toBeGreaterThan(table.y)
+  // A drag shows the column at its new place at once, before the drop. A drop outside the table puts it back.
+  const first = (await page.getByRole('columnheader').nth(1).boundingBox())!
+  const dragPin = async (dropY: number) => {
+    await pinGrip.hover()
+    await page.mouse.down()
+    await page.mouse.move(first.x + 4, first.y + 10, { steps: 5 })
+    await expect(page.getByRole('columnheader').nth(1)).toContainText('pin')
+    await page.mouse.move(first.x + 4, dropY, { steps: 5 })
+    await page.mouse.up()
+  }
+  await dragPin(table.y - 40)
+  await expect(page.getByRole('columnheader').nth(1)).toContainText('card_brand')
+  // A drop in the table keeps it. The handle hides when the pointer leaves the column: the focus after a drag does not keep it.
+  await dragPin(first.y + 10)
   await expect(page.getByRole('columnheader').nth(1)).toContainText('pin')
+  await page.mouse.move(0, 0)
+  await expect(pinGrip.locator('..')).toHaveCSS('opacity', '0')
   // The menu of the handle moves it back, and the options menu has no move.
-  await page.getByRole('button', { name: 'Move the column pin' }).click()
+  await pinGrip.click()
   await expect(page.getByRole('menuitem', { name: 'Move left' })).toBeDisabled()
   await page.getByRole('menuitem', { name: 'Move right' }).click()
   await expect(page.getByRole('columnheader').nth(1)).toContainText('card_brand')
-  await page.getByRole('button', { name: 'Move the column pin' }).click()
-  await page.getByRole('menuitem', { name: 'Move to start' }).click()
+  // By the keyboard: the handle keeps the focus at the new place, and it shows.
+  await pinGrip.focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('menuitem', { name: 'Move to start' }).focus()
+  await page.keyboard.press('Enter')
   await expect(page.getByRole('columnheader').nth(1)).toContainText('pin')
+  await expect(pinGrip).toBeFocused()
+  await page.mouse.move(0, 0)
+  await expect(pinGrip.locator('..')).toHaveCSS('opacity', '1')
   await page.getByRole('button', { name: 'Options for pin' }).click()
   await expect(page.getByRole('menuitem', { name: 'Move left' })).toHaveCount(0)
   await page.keyboard.press('Escape')
