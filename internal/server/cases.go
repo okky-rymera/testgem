@@ -962,6 +962,10 @@ func (s *Server) duplicateCase(w http.ResponseWriter, r *http.Request) {
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		var vid int64
+		// The copy goes into the folder of the case: that folder cannot be deleted in the meantime.
+		if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+			return err
+		}
 		var folderID *int64
 		err := tx.QueryRow(ctx, `select current_version_id, folder_id from test_cases where project_id = $1 and number = $2`,
 			p.ID, caseNumber(r)).Scan(&vid, &folderID)
@@ -1101,6 +1105,12 @@ func (s *Server) createCase(w http.ResponseWriter, r *http.Request) {
 	var number int
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
+		if in.FolderID != nil {
+			// The folder cannot be deleted while the case goes into it.
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
 		if err := folderInProject(ctx, tx, p.ID, api.FolderCase, in.FolderID); err != nil {
 			return err
 		}
@@ -1315,7 +1325,14 @@ func (s *Server) moveCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		return moveCaseTx(r.Context(), tx, p.ID, number, in, currentUser(r).ID)
+		ctx := r.Context()
+		if in.FolderID != nil {
+			// The folder cannot be deleted while the case goes into it.
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
+		return moveCaseTx(ctx, tx, p.ID, number, in, currentUser(r).ID)
 	})
 	if err != nil {
 		respondErr(w, r, err)
@@ -1402,6 +1419,12 @@ func (s *Server) bulkCases(w http.ResponseWriter, r *http.Request) {
 	out := api.CaseBulkResult{}
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
+		if move.FolderID != nil {
+			// The folder cannot be deleted while the cases go into it.
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
 		for _, number := range numbers {
 			if moves {
 				if err := moveCaseTx(ctx, tx, p.ID, number, move, user); err != nil {

@@ -28,6 +28,12 @@ func (s *Server) moveShared(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
+		if in.FolderID != nil {
+			// The folder cannot be deleted while the shared step goes into it.
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
 		if err := folderInProject(ctx, tx, p.ID, api.FolderShared, in.FolderID); err != nil {
 			return err
 		}
@@ -132,6 +138,17 @@ func (s *Server) duplicateShared(w http.ResponseWriter, r *http.Request) {
 	var number int
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
+		// The copy goes into the folder of the shared step: that folder cannot be deleted in the
+		// meantime. Read the folder again under the lock: it can be gone since the read above.
+		folderID := src.FolderID
+		if folderID != nil {
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `select folder_id from shared_steps where project_id = $1 and number = $2`, p.ID, src.Number).Scan(&folderID); err != nil {
+				return err
+			}
+		}
 		c := src.SharedContent
 		c.Title = "Copy of " + c.Title
 		if err := cleanShared(ctx, tx, p.ID, &c); err != nil {
@@ -144,7 +161,7 @@ func (s *Server) duplicateShared(w http.ResponseWriter, r *http.Request) {
 		}
 		var id int64
 		if err := tx.QueryRow(ctx, `insert into shared_steps (project_id, number, folder_id) values ($1, $2, $3) returning id`,
-			p.ID, number, src.FolderID).Scan(&id); err != nil {
+			p.ID, number, folderID).Scan(&id); err != nil {
 			return err
 		}
 		m := userEdit(currentUser(r).ID, fmt.Sprintf("Copied from %s-S%d", p.Key, src.Number))

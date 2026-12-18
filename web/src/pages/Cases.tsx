@@ -1,8 +1,10 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
+import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
+import type { Folder } from '@/api/types'
 import { canWrite, useCases, useDefinitions, useFolderActions, useFolders, useMe } from '@/api/hooks'
 import { Empty, PageBar, SplitPage } from '@/components/AppShell'
 import { CopyIdButton } from '@/components/CopyId'
@@ -20,6 +22,7 @@ import { FolderPreconditions } from '@/components/FolderPreconditions'
 import { FolderTags } from '@/components/FolderTags'
 import { CaseFolderPane } from '@/components/CaseFolderPane'
 import { AddLink } from '@/components/Preconditions'
+import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
 import { NameDialog } from '@/components/NameDialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -27,13 +30,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { mentionOptions, projectOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 import { ClampedTitle } from '@/components/ClampedTitle'
-import { caseId, caseListQuery, caseSortOf, folderTotals, preconditionsAbove, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
+import { caseId, caseListQuery, caseSortOf, folderPath, folderTotals, preconditionsAbove, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
 
 
 const PAGE = 50
 const cols = 'grid grid-cols-[136px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
 
-type FolderDialog = { mode: 'new'; parent: number | null } | { mode: 'history'; id: number } | null
+type FolderDialog = { mode: 'new'; parent: number | null } | { mode: 'history'; id: number } | { mode: 'move'; id: number } | null
 
 export function Cases() {
   const key = useParams().key!
@@ -70,6 +73,36 @@ export function Cases() {
   const list = folders.data ?? []
   const current = list.find((f) => String(f.id) === folder)
   const historyOf = dialog?.mode === 'history' ? list.find((f) => f.id === dialog.id) : undefined
+  const movingOf = dialog?.mode === 'move' ? list.find((f) => f.id === dialog.id) : undefined
+  // The folder that moved last: the tree opens its new place, so it stays in view.
+  const [revealed, setRevealed] = useState<number | null>(null)
+
+  /** Moves a folder, with all that is in it, and says where. The message has "Undo", which moves it back. */
+  function moveFolder(f: Folder, parent: number | null) {
+    const from = f.parent_id
+    const place = (id: number | null) => (id === null ? 'to the top level' : `into “${folderPath(list, id)}”`)
+    const there = place(parent)
+    const back = place(from)
+    return actions.move.mutateAsync({ id: f.id, parent }).then(() => {
+      setRevealed(f.id)
+      toast.success(`Moved “${f.name}” ${there}`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            // The message closes at the click: a new one says that the folder goes back.
+            const wait = toast.loading(`Moving “${f.name}” back…`)
+            actions.move.mutateAsync({ id: f.id, parent: from }).then(
+              () => toast.success(`Moved “${f.name}” back ${back}`, { id: wait }),
+              (err) => {
+                toast.dismiss(wait)
+                showError(err)
+              },
+            )
+          },
+        },
+      })
+    })
+  }
   // The definitions that the open folder can mention: its own, the ones of the folders above, and the project.
   const defs = useDefinitions(key, { folder: current?.id ?? null }, current !== undefined)
   const ownDefs = (defs.data ?? []).filter((d) => d.level === 'folder' && d.folder_id === current?.id).length
@@ -160,6 +193,7 @@ export function Cases() {
             projectKey={key}
             active={folder}
             onPick={(f) => set('folder', f)}
+            reveal={revealed}
             // The case list shows the same error (a project that the member cannot open): say it one time.
             hideError={cases.isError}
             actions={
@@ -202,6 +236,7 @@ export function Cases() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start">
                         <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'new', parent: f.id })}>New folder inside</DropdownMenuItem>
+                        <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'move', id: f.id })}>Move to folder…</DropdownMenuItem>
                         <DropdownMenuItem disabled={deleting} onSelect={() => setDialog({ mode: 'history', id: f.id })}>History</DropdownMenuItem>
                         <DropdownMenuItem
                           variant="destructive"
@@ -460,6 +495,17 @@ export function Cases() {
         />
       )}
       {historyOf && <FolderHistoryDialog projectKey={key} folder={historyOf} onClose={() => setDialog(null)} />}
+      {movingOf && (
+        <MoveToFolderDialog
+          projectKey={key}
+          description={`Choose the new place of the folder “${movingOf.name}”. The folders and the test cases in it move with it.`}
+          currentId={movingOf.parent_id}
+          noneLabel="Top level"
+          moving={movingOf.id}
+          onMove={(parent) => moveFolder(movingOf, parent)}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </>
   )
 }

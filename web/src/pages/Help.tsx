@@ -344,6 +344,12 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               before "Create case".
             </p>
             <p>
+              <b>Move a folder.</b> Open ⋯ next to a folder of cases and choose "Move to folder…". Select another folder, or "Top level", and click "Move here". The folders and
+              the cases in it move with it. A folder cannot go into itself or into a folder inside it, so the folder shows gray, with no folders inside it. Its cases get the
+              preconditions and the tags of their new folders above; an open run keeps the preconditions that it started with. The message after the move has "Undo". A tester, a lead or an
+              admin moves a folder; the activity log keeps each move. A link from a step to a definition of a folder that is no longer above it stays until the step is saved again.
+            </p>
+            <p>
               <b>Preview a case as a run.</b> "Preview run" at the top of the case editor shows the case as a tester sees it in a run: the preconditions of its folders and of the case, the steps
               with each shared step written out at its current version, the expected results and screenshots, and the values of the test data in place of the{' '}
               <Code>{'{names}'}</Code>. A mention of a definition opens its details, as in a run.

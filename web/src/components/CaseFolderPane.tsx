@@ -26,6 +26,8 @@ export function CaseFolderPane(props: {
   hideRef?: Ref<HTMLButtonElement>
   /** Do not show the error of the folders (the page shows the same error). */
   hideError?: boolean
+  /** A folder whose new place the tree opens (a folder that moved). */
+  reveal?: number | null
 }) {
   const { projectKey: key, active, onPick } = props
   const project = useProject(key)
@@ -41,6 +43,7 @@ export function CaseFolderPane(props: {
         folders={list}
         active={active}
         onPick={(id) => onPick(String(id))}
+        reveal={props.reveal}
         actions={
           <>
             {props.actions}

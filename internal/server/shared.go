@@ -215,6 +215,12 @@ func (s *Server) createShared(w http.ResponseWriter, r *http.Request) {
 	var number int
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
+		if in.FolderID != nil {
+			// The folder cannot be deleted while the shared step goes into it.
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
 		if err := folderInProject(ctx, tx, p.ID, api.FolderShared, in.FolderID); err != nil {
 			return err
 		}

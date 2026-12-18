@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -1031,17 +1032,25 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, r, err)
 		return
 	}
-	if err := folderInProject(r.Context(), s.pool, p.ID, kind, in.ParentID); err != nil {
-		respondErr(w, r, err)
-		return
-	}
 	f := api.Folder{ParentID: in.ParentID, Name: in.Name, Description: desc, Preconditions: []api.Precondition{}, Tags: []string{}}
-	err = s.pool.QueryRow(r.Context(), `
-		insert into folders (project_id, parent_id, kind, name, description, position)
-		values ($1, $2, $3, $4, $5, (select coalesce(max(position), 0) + 1 from folders where project_id = $1))
-		returning id`, p.ID, in.ParentID, kind, in.Name, desc).Scan(&f.ID)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		if in.ParentID != nil {
+			// The parent cannot be deleted while the new folder goes into it.
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
+		if err := folderInProject(ctx, tx, p.ID, kind, in.ParentID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+			insert into folders (project_id, parent_id, kind, name, description, position)
+			values ($1, $2, $3, $4, $5, (select coalesce(max(position), 0) + 1 from folders where project_id = $1))
+			returning id`, p.ID, in.ParentID, kind, in.Name, desc).Scan(&f.ID)
+	})
 	if err != nil {
-		fail(w, r, err)
+		respondErr(w, r, err)
 		return
 	}
 	plain, err := s.hideSecretText(r.Context(), p.ID)
@@ -1067,15 +1076,30 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.NoParent && in.ParentID != nil {
+		writeFieldError(w, "parent_id", "Send parent_id or no_parent, not both.")
+		return
+	}
+	moves := in.NoParent || in.ParentID != nil
 	p := currentProject(r)
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
+		if moves {
+			// One move at a time in a project, so the check below sees each move that was saved before it.
+			// Two opposite moves at the same time (A into B, B into A) would each lock their own row and
+			// wait for the other one: PostgreSQL stops one of them as a deadlock, with a server error in
+			// place of the reason. A loop of parents would make each tree query run forever.
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
 		var kind api.FolderKind
 		var title, oldDesc string
 		var rev int
 		var oldTags []string
-		err := tx.QueryRow(ctx, `select kind, name, description, preconds_rev, tags from folders where id = $1 and project_id = $2 for update`,
-			id, p.ID).Scan(&kind, &title, &oldDesc, &rev, &oldTags)
+		var oldParent *int64
+		err := tx.QueryRow(ctx, `select kind, name, description, preconds_rev, tags, parent_id from folders where id = $1 and project_id = $2 for update`,
+			id, p.ID).Scan(&kind, &title, &oldDesc, &rev, &oldTags, &oldParent)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errStatus(http.StatusNotFound, "No such folder.")
 		}
@@ -1150,6 +1174,11 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if moves {
+			if err := moveFolder(ctx, tx, p.ID, id, kind, title, oldParent, in.ParentID, author); err != nil {
+				return err
+			}
+		}
 		if in.Preconditions == nil {
 			return nil
 		}
@@ -1162,11 +1191,76 @@ func (s *Server) updateFolder(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// lockFolders takes the lock of the folder tree of a project until the end of tx. A folder move and a
+// folder delete take it, and each write that puts a case, a shared step or a folder into a folder. So
+// the checks of a delete see each item that went into its folders before it, and a write after a
+// delete sees that its folder is gone. Take it before any other lock of tx: the delete changes the rows
+// of the items in its folders, so a write that holds the row of an item and waits for this lock would
+// deadlock with it. (On SQLite it does nothing: one write runs at a time.)
+func (s *Server) lockFolders(ctx context.Context, tx pgx.Tx, projectID int64) error {
+	return s.pool.TxLock(ctx, tx, "folder-tree-"+strconv.FormatInt(projectID, 10))
+}
+
+// moveFolder puts a folder into another folder of the same kind, or at the top level (parent nil).
+// The folders and the items inside it move with it. The cases in it get the preconditions and the
+// tags of their new folders above, so their tests are compared again. A definition that a text in
+// it mentions stays linked until the text is saved again, as when a case moves.
+func moveFolder(ctx context.Context, tx pgx.Tx, projectID, id int64, kind api.FolderKind, name string, oldParent, parent *int64, author int64) error {
+	if parent != nil {
+		var parentName string
+		err := tx.QueryRow(ctx, `select name from folders where id = $1 and project_id = $2 and kind = $3`, *parent, projectID, kind).Scan(&parentName)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errField("parent_id", "This folder does not exist.")
+		}
+		if err != nil {
+			return err
+		}
+		// The new parent must not be the folder or a folder inside it. The walk up stops after 1000
+		// folders, in case the data already has a loop.
+		var inside bool
+		if err := tx.QueryRow(ctx, `
+			with recursive up as (
+				select id, parent_id, 0 as depth from folders where id = $1
+				union all select f.id, f.parent_id, up.depth + 1 from folders f join up on f.id = up.parent_id where up.depth < 1000)
+			select exists(select 1 from up where id = $2)`, *parent, id).Scan(&inside); err != nil {
+			return err
+		}
+		if inside {
+			return errField("parent_id", "A folder cannot move into itself or into a folder inside it.")
+		}
+		if oldParent != nil && *oldParent == *parent {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `update folders set parent_id = $2 where id = $1`, id, *parent); err != nil {
+			return err
+		}
+		logActivity(ctx, tx, &projectID, &author, fmt.Sprintf("Moved the folder %s into the folder %s", name, parentName))
+	} else {
+		if oldParent == nil {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `update folders set parent_id = null where id = $1`, id); err != nil {
+			return err
+		}
+		logActivity(ctx, tx, &projectID, &author, fmt.Sprintf("Moved the folder %s to the top level", name))
+	}
+	if kind != api.FolderCase {
+		return nil
+	}
+	return recheckFolderTree(ctx, tx, id)
+}
+
 // deleteFolder removes a folder and the folders in it. The cases stay in the
 // project with no folder.
 func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathInt(r, "id")
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		// No folder moves into this tree while the checks below run. Else a folder that moves in after
+		// them goes with the delete with no check of its definitions and no compare of its cases, or the
+		// move fails on its parent with a server error.
+		if err := s.lockFolders(r.Context(), tx, currentProject(r).ID); err != nil {
+			return err
+		}
 		// The folder must be of this project before anything else reads its cases.
 		var found bool
 		if err := tx.QueryRow(r.Context(), `select exists(select 1 from folders where id = $1 and project_id = $2)`, id, currentProject(r).ID).Scan(&found); err != nil {

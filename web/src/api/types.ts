@@ -349,7 +349,7 @@ export interface ShortFolder {
   tags: string[];
 }
 /**
- * FolderUpdate changes the name or the description of a folder. No value keeps
+ * FolderUpdate changes the name, the description or the place of a folder. No value keeps
  * the stored one, so a save of one field cannot undo a change of the other by
  * another member. An empty name is refused; "" removes the description.
  */
@@ -374,6 +374,13 @@ export interface FolderUpdate {
    * Tags replace the tags of the folder. No value keeps them; [] removes all.
    */
   tags: string[] | null;
+  /**
+   * ParentID moves the folder into another folder of the same kind. NoParent moves it to the top
+   * level. With neither, the folder stays where it is. A folder cannot move into itself or into a
+   * folder inside it.
+   */
+  parent_id: number /* int64 */ | null;
+  no_parent: boolean | null;
 }
 export type StepKind = string;
 export const StepInline: StepKind = "inline";

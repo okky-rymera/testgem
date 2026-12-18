@@ -704,7 +704,7 @@ func (s *Server) listDefinitions(w http.ResponseWriter, r *http.Request) {
 			writeFieldError(w, "folder", "Give the ID of a folder.")
 			return
 		}
-		if err := s.caseFolderOf(ctx, p.ID, id); err != nil {
+		if err := caseFolderOf(ctx, s.pool, p.ID, id); err != nil {
 			respondErr(w, r, err)
 			return
 		}
@@ -719,9 +719,9 @@ func (s *Server) listDefinitions(w http.ResponseWriter, r *http.Request) {
 }
 
 // caseFolderOf checks that the folder is a folder of cases of the project.
-func (s *Server) caseFolderOf(ctx context.Context, projectID, folderID int64) error {
+func caseFolderOf(ctx context.Context, q querier, projectID, folderID int64) error {
 	var ok bool
-	if err := s.pool.QueryRow(ctx, `select exists(select 1 from folders where id = $1 and project_id = $2 and kind = 'case')`,
+	if err := q.QueryRow(ctx, `select exists(select 1 from folders where id = $1 and project_id = $2 and kind = 'case')`,
 		folderID, projectID).Scan(&ok); err != nil {
 		return err
 	}
@@ -942,15 +942,18 @@ func (s *Server) createDefinition(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.FolderID != nil {
-		if err := s.caseFolderOf(ctx, p.ID, *in.FolderID); err != nil {
-			respondErr(w, r, err)
-			return
-		}
-	}
 	user := currentUser(r).ID
 	var id int64
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		if in.FolderID != nil {
+			// The folder cannot be deleted while the definition goes into it.
+			if err := s.lockFolders(ctx, tx, p.ID); err != nil {
+				return err
+			}
+			if err := caseFolderOf(ctx, tx, p.ID, *in.FolderID); err != nil {
+				return err
+			}
+		}
 		var err error
 		if category, err = sameCategory(ctx, tx, p.ID, 0, category); err != nil {
 			return err

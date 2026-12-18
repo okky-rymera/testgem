@@ -37,6 +37,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 29. Long folder descriptions (2026-12-17): a folder description has 10,000 characters at most, a long one shows 8 lines and "Show more", and the MCP tool `list_folders` gives the start of each one (`get_folder` gives all). The owner approved it in words (no canvas), and it is built.
 30. Folder history (2026-12-17): "History" in the menu of a folder shows each change of its name, description and preconditions, with a restore of an old name or description. Over MCP and with an API token, a save of a description needs the code of the full text (`description_rev`), so a program cannot save a part over it. The owner approved it in words (no canvas), and it is built.
 31. Folder tree in the case editor (2026-12-18): a case and a new case show the folder tree of the case list at the left (from 1024 px up), with the folder of the case selected; a click opens the list at that folder, and "Hide folders" hides it. It is built.
+32. Move a folder (2026-12-18): "Move to folder…" in the menu of a folder of cases, `parent_id` or `no_parent` in the folder update of the API, and `update_folder` over MCP. A folder cannot go into itself or into a folder inside it. The owner approved the plan in words (no canvas), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
@@ -221,7 +222,7 @@ The detailed decisions of each build are in `docs/decisions/`, word for word as 
 - `code-map.md`: the code map (code to case), its save and check, the Overview parts and the Code tab.
 - `search.md`: the folder tree of the case list, the removal of "Include subfolders", the quick search, the search page and its filters, the folder tags.
 - `security.md`: the sign-in limit, API tokens, the token guard, the security headers, the time limits, private files, the two code reviews of that work.
-- `folders.md`: the history of a folder and the restore.
+- `folders.md`: the history of a folder and the restore, the move of a folder.
 - `definitions.md`: the definitions, the `[[name]]` mentions and their links, the categories, the run copy, the folder ID.
 - `run-preview.md`: "Preview run" in the case editor, the route `cases/preview`, the run components that the run page and the preview share.
 

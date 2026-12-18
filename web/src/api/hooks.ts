@@ -331,6 +331,8 @@ export function useFolderActions(key: string) {
           preconditions: preconditions ?? null,
           preconditions_rev: rev ?? null,
           tags: tags ?? null,
+          parent_id: null,
+          no_parent: null,
         } satisfies FolderUpdate),
       // The promise of the save ends when the folders are read again, so "Saved" shows the new text.
       onSuccess: (_, vars) => {
@@ -340,6 +342,30 @@ export function useFolderActions(key: string) {
           qc.invalidateQueries({ queryKey: ['tags', key] })
           qc.invalidateQueries({ queryKey: ['run-types', key] })
         }
+        return qc.invalidateQueries({ queryKey: ['folders', key] })
+      },
+    }),
+    move: useMutation({
+      // parent null moves the folder to the top level. The folders and the cases inside it go with it.
+      mutationFn: ({ id, parent }: { id: number; parent: number | null }) =>
+        api<void>('PATCH', `/projects/${key}/folders/${id}`, {
+          name: null,
+          description: null,
+          description_rev: null,
+          preconditions: null,
+          preconditions_rev: null,
+          tags: null,
+          parent_id: parent,
+          no_parent: parent === null,
+        } satisfies FolderUpdate),
+      // The cases inside get the preconditions and the tags of their new folders above: the run types count by them.
+      // The move ends when the folders are read again, so the tree shows the new place when the dialog closes.
+      // A folder and its cases mention the definitions of their folders above, and the case list of a run groups by folder.
+      onSuccess: () => {
+        done()
+        qc.invalidateQueries({ queryKey: ['run-types', key] })
+        qc.invalidateQueries({ queryKey: ['definitions', key] })
+        qc.invalidateQueries({ queryKey: ['run', key] })
         return qc.invalidateQueries({ queryKey: ['folders', key] })
       },
     }),

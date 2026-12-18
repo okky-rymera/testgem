@@ -524,6 +524,78 @@ test('a move keeps the changes that are not saved, and the current folder shows 
   expect((await api.call<T.Case>('GET', `/projects/FMOV/cases/${one.number}`)).folder_id).toBe(top.id)
 })
 
+test('a folder moves into another folder and back to the top level, with its folders and cases', async ({ page }) => {
+  await api.project('Folder tree moves', 'FTMV')
+  const payment = await api.call<T.Folder>('POST', '/projects/FTMV/folders', { name: 'Payment', parent_id: null, kind: 'case' })
+  const cards = await api.call<T.Folder>('POST', '/projects/FTMV/folders', { name: 'Cards', parent_id: payment.id, kind: 'case' })
+  const shop = await api.call<T.Folder>('POST', '/projects/FTMV/folders', { name: 'Shop', parent_id: null, kind: 'case' })
+  const checkout = await api.call<T.Folder>('POST', '/projects/FTMV/folders', { name: 'Checkout', parent_id: shop.id, kind: 'case' })
+  await api.call('POST', '/projects/FTMV/folders', { name: 'Account', parent_id: null, kind: 'case' })
+  const one = await api.newCase('FTMV', 'Pay with a saved card')
+  await api.call('PATCH', `/projects/FTMV/cases/${one.number}`, { folder_id: cards.id })
+  const parentOf = async (id: number) => (await api.call<T.Folder>('GET', `/projects/FTMV/folders/${id}`)).parent_id
+
+  await page.goto(`/p/FTMV/cases?folder=${payment.id}`)
+  const folders = page.getByRole('complementary', { name: 'Folders' })
+  await folders.getByRole('treeitem', { name: 'Payment', exact: true }).hover()
+  await folders.getByRole('button', { name: 'Actions for folder Payment' }).click()
+  await page.getByRole('menuitem', { name: 'Move to folder…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move to folder' })
+  const move = dialog.getByRole('button', { name: 'Move here' })
+  // It is at the top level now. The folder itself is gray and has no folders inside it: it cannot go into them.
+  await expect(dialog.getByRole('button', { name: 'Top level' })).toContainText('Current')
+  const self = dialog.getByRole('treeitem', { name: 'Payment', exact: true })
+  await expect(self).toHaveAttribute('aria-disabled', 'true')
+  await expect(self).not.toHaveAttribute('aria-expanded')
+  await self.click({ force: true })
+  await expect(self).toHaveAttribute('aria-selected', 'false')
+  await expect(move).toBeDisabled()
+  await dialog.getByLabel('Filter folders').fill('cards')
+  await expect(dialog.getByText('No folders match “cards”.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Clear filter' }).click()
+
+  // Into a folder inside another folder.
+  await dialog.getByRole('treeitem', { name: 'Shop', exact: true }).press('ArrowRight')
+  await dialog.getByRole('treeitem', { name: 'Checkout', exact: true }).click()
+  await move.click()
+  await expect(page.getByText('Moved “Payment” into “Shop › Checkout”')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  expect(await parentOf(payment.id)).toBe(checkout.id)
+  expect(await parentOf(cards.id)).toBe(payment.id)
+  // The tree opens the new place, so the open folder stays in view, with its path above its name.
+  await expect(folders.getByRole('treeitem', { name: 'Checkout', exact: true })).toHaveAttribute('aria-expanded', 'true')
+  await expect(folders.getByRole('treeitem', { name: 'Payment', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('Checkout')
+  // The tree opens the new place one time: a folder that the person closes stays closed at the next click.
+  const shopRow = folders.getByRole('treeitem', { name: 'Shop', exact: true })
+  await shopRow.focus()
+  await shopRow.press('ArrowLeft')
+  await expect(shopRow).toHaveAttribute('aria-expanded', 'false')
+  await folders.getByRole('treeitem', { name: 'Account', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
+  await expect(shopRow).toHaveAttribute('aria-expanded', 'false')
+
+  // Undo moves it back.
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('Moved “Payment” back to the top level')).toBeVisible()
+  expect(await parentOf(payment.id)).toBeNull()
+
+  // A move to the top level from the same menu.
+  await api.call('PATCH', `/projects/FTMV/folders/${payment.id}`, { parent_id: shop.id })
+  // The open folder opens the folders above it.
+  await page.goto(`/p/FTMV/cases?folder=${payment.id}`)
+  await folders.getByRole('treeitem', { name: 'Payment', exact: true }).hover()
+  await folders.getByRole('button', { name: 'Actions for folder Payment' }).click()
+  await page.getByRole('menuitem', { name: 'Move to folder…' }).click()
+  await expect(dialog.getByRole('treeitem', { name: 'Shop', exact: true })).toContainText('Current')
+  await dialog.getByRole('button', { name: 'Top level' }).click()
+  await move.click()
+  await expect(page.getByText('Moved “Payment” to the top level')).toBeVisible()
+  expect(await parentOf(payment.id)).toBeNull()
+  // The case went with its folders.
+  expect((await api.call<T.Case>('GET', `/projects/FTMV/cases/${one.number}`)).folder_id).toBe(cards.id)
+})
+
 test('folders hold cases, and a deleted folder does not delete its cases', async ({ page }) => {
   await api.project('Folders', 'FOLD')
   await api.newCase('FOLD', 'Case with no folder')

@@ -624,6 +624,24 @@ func TestCodeBackground(t *testing.T) {
 	if got := state(); got != "same" {
 		t.Fatalf("after the move back: %s", got)
 	}
+	// A folder that moves into the folder gives its case the precondition of the folder, and a
+	// move out takes it away.
+	var inner api.Folder
+	a.must(201, "POST", "/api/projects/CHK/folders", api.FolderInput{Name: "Saved cards", Kind: api.FolderCase}, &inner)
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{FolderID: &inner.ID}, nil)
+	if got := state(); got != "differs" {
+		t.Fatalf("in a folder at the top: %s", got)
+	}
+	innerPath := fmt.Sprintf("/api/projects/CHK/folders/%d", inner.ID)
+	a.must(204, "PATCH", innerPath, api.FolderUpdate{ParentID: &folder.ID}, nil)
+	if got := state(); got != "same" {
+		t.Fatalf("after its folder moved into the folder: %s", got)
+	}
+	a.must(204, "PATCH", innerPath, api.FolderUpdate{NoParent: true}, nil)
+	if got := state(); got != "differs" {
+		t.Fatalf("after its folder moved out of the folder: %s", got)
+	}
+	a.must(200, "PATCH", "/api/projects/CHK/cases/3", api.CaseMove{FolderID: &folder.ID}, nil)
 	a.must(204, "DELETE", fmt.Sprintf("/api/projects/CHK/folders/%d", folder.ID), nil, nil)
 	if got := state(); got != "differs" {
 		t.Fatalf("after the folder was deleted: %s", got)

@@ -8,22 +8,30 @@ import { SkeletonList } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { folderAncestors } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
-// "Move to folder…" of the case editor (the "Move to" dialog of Google Drive and Notion): a filter, "No folder"
-// and the folder tree of the case list, all folders closed. A click selects the target, "Move here" (or a double
-// click, or Enter on the selected row) moves the case. The current folder is marked and cannot be the target.
+// "Move to folder…" of the case editor and of a folder of the case list (the "Move to" dialog of Google Drive and
+// Notion): a filter, "No folder" (for a folder: "Top level") and the folder tree of the case list, all folders closed.
+// A click selects the target, "Move here" (or a double click, or Enter on the selected row) moves the case or the
+// folder. The current place is marked and cannot be the target. A folder that moves shows gray, with no folders
+// inside it: it cannot go into itself or into a folder inside it.
 
 /** The target: 'none' for no folder, else a folder ID. null while nothing is selected. */
 type Target = number | 'none' | null
 
 export function MoveToFolderDialog(props: {
   projectKey: string
-  /** The ID of the case, for the description ("KEY-TCn"), or null for a new case. */
-  caseLabel: string | null
+  /** The line below the title, for example "Choose the folder for CHK-TC12." */
+  description: string
+  /** The folder that it is in now, or null. */
   currentId: number | null
+  /** The name of the target with no folder. By default "No folder". */
+  noneLabel?: string
+  /** The folder that moves, when the dialog moves a folder. */
+  moving?: number
   /** The editor has changes that are not saved. */
-  unsaved: boolean
+  unsaved?: boolean
   onMove: (id: number | null) => Promise<unknown>
   onClose: () => void
 }) {
@@ -33,9 +41,10 @@ export function MoveToFolderDialog(props: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const filter = text.trim().toLowerCase()
-  const list = folders.data ?? []
+  // A folder that moves cannot go into a folder inside it: they are not in the tree.
+  const list = (folders.data ?? []).filter((f) => props.moving === undefined || !folderAncestors(folders.data ?? [], f.id).includes(props.moving))
   const matches = filter ? list.filter((f) => f.name.toLowerCase().includes(filter)) : list
-  const isCurrent = (t: Target) => (t === 'none' ? props.currentId === null : t === props.currentId)
+  const isCurrent = (t: Target) => (t === 'none' ? props.currentId === null : t === props.currentId || t === props.moving)
   // A selection that the filter hides is cleared, so "Move here" never moves to a folder that is not on the screen.
   const visible = target === null || (target === 'none' ? !filter : !filter || shownByFilter(list, filter, target))
   const chosen = visible ? target : null
@@ -56,7 +65,7 @@ export function MoveToFolderDialog(props: {
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Move to folder</DialogTitle>
-          <DialogDescription>{props.caseLabel ? `Choose the folder for ${props.caseLabel}.` : 'Choose the folder for the new case.'}</DialogDescription>
+          <DialogDescription>{props.description}</DialogDescription>
         </DialogHeader>
         <Input
           aria-label="Filter folders"
@@ -95,7 +104,7 @@ export function MoveToFolderDialog(props: {
                   )}
                 >
                   <FolderIcon className="mr-[7px] ml-[3px] size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="flex-1">No folder</span>
+                  <span className="flex-1">{props.noneLabel ?? 'No folder'}</span>
                   {props.currentId === null && <span className="text-xs font-normal text-muted-foreground">Current</span>}
                 </button>
               )}
@@ -124,6 +133,7 @@ export function MoveToFolderDialog(props: {
                       counts={false}
                       filter={filter}
                       currentId={props.currentId}
+                      disabledId={props.moving}
                     />
                   </div>
                 </>

@@ -511,6 +511,10 @@ func (s *Server) addDraftCase(ctx context.Context, projectID int64, folderID *in
 	var number int
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		if folderID != nil {
+			// The folder cannot be deleted while the draft goes into it.
+			if err := s.lockFolders(ctx, tx, projectID); err != nil {
+				return err
+			}
 			if err := folderInProject(ctx, tx, projectID, api.FolderCase, folderID); err != nil {
 				folderID = nil // the folder was removed after the request
 			}

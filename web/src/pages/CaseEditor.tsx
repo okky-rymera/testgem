@@ -609,7 +609,7 @@ function Editor(props: {
             {moving && (
               <MoveToFolderDialog
                 projectKey={key}
-                caseLabel={saved ? caseId(key, saved.number) : null}
+                description={saved ? `Choose the folder for ${caseId(key, saved.number)}.` : 'Choose the folder for the new case.'}
                 currentId={folderId}
                 unsaved={saved !== null && dirty}
                 onMove={(id) => {
