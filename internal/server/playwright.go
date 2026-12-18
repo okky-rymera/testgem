@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,42 +14,44 @@ import (
 	"github.com/testgem/testgem/internal/api"
 )
 
-// A Playwright test points to its case with a tag like @CHK-TC128. For a case
-// with data rows, @CHK-TC128:2 points to data row 2. The old form @CHK-128
-// still works, and the letter case does not count (@chk-tc128): a tag that
-// does not match would lose its results with no word. A tag starts the text or
-// comes after a character that is not a letter, a digit or "_" (a space, a
-// quote, a bracket), so an email address such as qa@shop-2.test is no tag.
-var caseTagRe = regexp.MustCompile(`(?i)(?:^|[^A-Z0-9_])@([A-Z][A-Z0-9]{1,5})-(?:TC)?(\d+)(?::(\d+))?\b`)
-
 // caseNumbers finds the cases of this project that a test points to, in its
-// tags and in its title. An old project key works too. The value is the data
-// rows (1-based) that the tags name, or one 0 when the test is for the whole
-// case. One test can name more than one row of a case.
-func caseNumbers(t api.PlaywrightTest, keys []string) map[int][]int {
-	out := map[int][]int{}
+// tags and in its title (see caseTagRe): @CHK-TC128 for the case, @CHK-TC128-2
+// for its data row with the number 2. An old key of the project works too,
+// and the letter case does not count. The value is the numbers of the data
+// rows that the tags name, or one 0 when the test is for the whole case. One
+// test can name more than one row of a case. A row tag wins over the tag of
+// the whole case: a test with @CHK-TC128 and @CHK-TC128-2 is for row 2 (a
+// Gherkin scenario gets the tags of its outline and of its Examples).
+//
+// old gives each tag in a form that testgem does not read any more
+// (@CHK-128, @CHK-TC128:2). Such a tag links nothing: a guess could put the
+// result on the wrong row.
+func caseNumbers(t api.PlaywrightTest, keys []string) (cases map[int][]int, old []caseTagHit) {
+	cases = map[int][]int{}
+	old = []caseTagHit{}
 	for _, text := range append(slices.Clone(t.Tags), t.Title) {
-		for _, m := range caseTagRe.FindAllStringSubmatch(text, -1) {
-			n, err := strconv.Atoi(m[2])
-			if err != nil || !slices.Contains(keys, strings.ToUpper(m[1])) {
+		for _, h := range findCaseTags(text, keys) {
+			if h.Old {
+				if !slices.Contains(old, h) {
+					old = append(old, h)
+				}
 				continue
 			}
-			row, _ := strconv.Atoi(m[3])
-			if _, ok := out[n]; !ok {
-				out[n] = []int{}
+			if _, ok := cases[h.Number]; !ok {
+				cases[h.Number] = []int{}
 			}
 			// The same tag can be in the tags and in the title.
-			if row > 0 && !slices.Contains(out[n], row) {
-				out[n] = append(out[n], row)
+			if h.Row > 0 && !slices.Contains(cases[h.Number], h.Row) {
+				cases[h.Number] = append(cases[h.Number], h.Row)
 			}
 		}
 	}
-	for n, rows := range out {
+	for n, rows := range cases {
 		if len(rows) == 0 {
-			out[n] = []int{0}
+			cases[n] = []int{0}
 		}
 	}
-	return out
+	return cases, old
 }
 
 // pickReported gives the test of a case that the report links: a test in the
@@ -163,16 +164,43 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 		type hit struct {
 			test  api.PlaywrightTest
 			index int // place of the test in the report
-			row   int // data row (1-based), or 0 for the whole case
+			row   int // the number of the data row, or 0 for the whole case
 		}
 		byCase := map[int][]hit{}
-		unlinked := []api.PlaywrightTest{}
-		isUnlinked := map[int]bool{} // by place in the report: a test goes in the list one time
+		// The tests with no case. A test goes in the list one time; the
+		// reasons of its tags (an old form, a row that is not there) add up.
+		type unlinkedTest struct {
+			test    api.PlaywrightTest
+			reasons []string
+		}
+		unlinked := []unlinkedTest{}
+		unlinkedAt := map[int]int{} // place in the report -> place in unlinked
+		addUnlinked := func(i int, reason string) {
+			at, ok := unlinkedAt[i]
+			if !ok {
+				at = len(unlinked)
+				unlinkedAt[i] = at
+				unlinked = append(unlinked, unlinkedTest{test: in.Tests[i], reasons: []string{}})
+			}
+			if reason != "" && !slices.Contains(unlinked[at].reasons, reason) {
+				unlinked[at].reasons = append(unlinked[at].reasons, reason)
+			}
+		}
+		// The rows of the cases now, for the reason of an old row tag: it
+		// names the row at a place, and the new tag needs its number.
+		var rowNumbers map[int][]int
 		for i, t := range in.Tests {
-			nums := caseNumbers(t, keys)
+			nums, old := caseNumbers(t, keys)
 			if len(nums) == 0 {
-				unlinked = append(unlinked, t)
-				isUnlinked[i] = true
+				addUnlinked(i, "")
+			}
+			for _, h := range old {
+				if rowNumbers == nil {
+					if rowNumbers, err = currentRowNumbers(ctx, tx, p.ID); err != nil {
+						return err
+					}
+				}
+				addUnlinked(i, oldTagReason(p.Key, h, rowNumbers[h.Number], true))
 			}
 			for n, rows := range nums {
 				for _, row := range rows {
@@ -209,15 +237,55 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, pgx.ErrNoRows) {
 				for _, h := range hits {
-					if !isUnlinked[h.index] { // the tag names a case that is not there
-						unlinked = append(unlinked, h.test)
-						isUnlinked[h.index] = true
-					}
+					addUnlinked(h.index, "") // the tag names a case that is not there
 				}
 				continue
 			}
 			if err != nil {
 				return err
+			}
+			// A tag for a row that the case does not have reports for no row:
+			// the result of another row would be a false pass or fail. Such a
+			// test does not link the case either. The rows are the ones of the
+			// case in this run, or, when the case is not in the run yet, the
+			// rows that it gets (its rows now).
+			if slices.ContainsFunc(hits, func(h hit) bool { return h.row > 0 }) {
+				var avail []int
+				rr, err := tx.Query(ctx, `
+					select r.row_number from run_results r join run_items i on i.id = r.run_item_id
+					where i.run_id = $1 and i.case_id = $2`, runID, caseID)
+				if err != nil {
+					return err
+				}
+				var inRun bool
+				var num int
+				if _, err := pgx.ForEachRow(rr, []any{&num}, func() error {
+					inRun = true
+					avail = append(avail, num)
+					return nil
+				}); err != nil {
+					return err
+				}
+				if !inRun {
+					if rowNumbers == nil {
+						if rowNumbers, err = currentRowNumbers(ctx, tx, p.ID); err != nil {
+							return err
+						}
+					}
+					avail = rowNumbers[n]
+				}
+				kept := []hit{}
+				for _, h := range hits {
+					if h.row > 0 && !slices.Contains(avail, h.row) {
+						addUnlinked(h.index, missingRowReason(p.Key, n, h.row))
+						continue
+					}
+					kept = append(kept, h)
+				}
+				if len(kept) == 0 {
+					continue
+				}
+				hits = kept
 			}
 			// The case has a Playwright test now. Remember where the test is.
 			// The order is the one of the code sync, so that the two do not
@@ -260,8 +328,8 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 					if err != nil {
 						break
 					}
-					_, err = tx.Exec(ctx, `insert into run_results (run_item_id, row_position, row_key, row_values) values ($1, $2, $3, $4)`,
-						itemID, i, row.RowKey, row.Values)
+					_, err = tx.Exec(ctx, `insert into run_results (run_item_id, row_position, row_number, row_key, row_values) values ($1, $2, $3, $4, $5)`,
+						itemID, i, row.Number, row.RowKey, row.Values)
 				}
 			}
 			if err != nil {
@@ -271,9 +339,10 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 			type result struct {
 				ID     int64
 				Pos    int
+				Number int // of the data row, 0 for a case with no rows
 				Before []api.PlaywrightTest
 			}
-			rrows, err := tx.Query(ctx, `select id, row_position, tests from run_results where run_item_id = $1 order by row_position`, itemID)
+			rrows, err := tx.Query(ctx, `select id, row_position, row_number, tests from run_results where run_item_id = $1 order by row_position`, itemID)
 			if err != nil {
 				return err
 			}
@@ -282,13 +351,13 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			for _, res := range results {
-				// A test with a row number (@KEY-TCn:2) reports for that row.
-				// A test with no row number, or with a row that the case does
-				// not have, reports for each row.
+				// A test with a row tag (@KEY-TCn-2) reports for the row with
+				// that number. A test with the tag of the case reports for
+				// each row.
 				fresh := []api.PlaywrightTest{}
 				seen := map[int]bool{}
 				for _, h := range hits {
-					if (h.row == 0 || h.row > len(results) || h.row-1 == res.Pos) && !seen[h.index] {
+					if (h.row == 0 || (res.Number > 0 && h.row == res.Number)) && !seen[h.index] {
 						fresh = append(fresh, h.test)
 						seen[h.index] = true
 					}
@@ -321,10 +390,13 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
-			// "128" is the case (its first row). "128:2" is data row 2.
+			// "128" is the case (its first row). "128-2" is the data row
+			// with the number 2.
 			out.Results[strconv.Itoa(n)] = results[0].ID
 			for _, res := range results {
-				out.Results[fmt.Sprintf("%d:%d", n, res.Pos+1)] = res.ID
+				if res.Number > 0 {
+					out.Results[fmt.Sprintf("%d-%d", n, res.Number)] = res.ID
+				}
 			}
 			out.Linked++
 		}
@@ -332,12 +404,14 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 		batch := &pgx.Batch{}
 		// The old row of the same test in the same browser goes first, for a
 		// job that runs again. The rows of other browsers and shards stay.
-		for _, t := range unlinked {
+		for _, u := range unlinked {
+			t := u.test
 			batch.Queue(`delete from run_unlinked where run_id = $1 and title = $2 and file = $3 and browser = $4`, runID, t.Title, t.File, t.Browser)
 		}
-		for _, t := range unlinked {
-			batch.Queue(`insert into run_unlinked (run_id, title, file, line, status, duration_ms, error, browser) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				runID, t.Title, t.File, t.Line, t.Status, t.DurationMS, t.Error, t.Browser)
+		for _, u := range unlinked {
+			t := u.test
+			batch.Queue(`insert into run_unlinked (run_id, title, file, line, status, duration_ms, error, browser, reason) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				runID, t.Title, t.File, t.Line, t.Status, t.DurationMS, t.Error, t.Browser, strings.Join(u.reasons, " "))
 		}
 		out.Unlinked = len(unlinked)
 		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
@@ -483,7 +557,7 @@ func (s *Server) getAutomation(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		out.LastRun = &last
-		rows, err := s.pool.Query(ctx, `select distinct title, file, line, status from run_unlinked where run_id = $1 order by file, line, title`, id)
+		rows, err := s.pool.Query(ctx, `select distinct title, file, line, status, reason from run_unlinked where run_id = $1 order by file, line, title`, id)
 		if err != nil {
 			fail(w, r, err)
 			return

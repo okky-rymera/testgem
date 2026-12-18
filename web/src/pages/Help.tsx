@@ -388,9 +388,12 @@ CHK-TC128             (a case by its ID; also TC128, 128 or the tag)`}</Block>
               <li>
                 To change the order of the columns or the rows, drag one by its handle (the six dots), or click the handle for the moves. Point at a column name to show
                 its handle on the top edge of the table, and its "…" menu (rename, change type, delete) at the right end. While you drag a column, the table shows it
-                at its new place; a drop outside the table puts it back. A row has its handle before its number. A row keeps its last result when
-                it moves. A Playwright tag with a row number, such as <Code>@CHK-TC128:2</Code>, means the row at place 2: after a move, it reports for the row that is at
-                that place now.
+                at its new place; a drop outside the table puts it back. A row has its handle before its ID. A row keeps its last result and its ID when
+                it moves.
+              </li>
+              <li>
+                Each row of a saved case has an ID, such as <Code>CHK-TC128-2</Code>, in the first column, "ID", in place of its place number. A click copies it. A new row gets its ID when you save the case.
+                No other row of the case gets that ID again, also after a delete. A test reports for the row with the tag <Code>@CHK-TC128-2</Code>.
               </li>
               <li>
                 A wide or long table scrolls; its header and the row numbers stay in place. "Expand" opens the test data in a large view. Edit it there as in the page; a
@@ -734,10 +737,20 @@ J  K           next and previous case
 })`}</Block>
             <ul>
               <li>
-                <Code>@CHK-TC128:2</Code> reports for data row 2 of the case. <Code>@CHK-TC128</Code> reports for each row.
+                <Code>@CHK-TC128-2</Code> reports for the data row with the ID <Code>CHK-TC128-2</Code> (the column "ID" of the test data). <Code>@CHK-TC128</Code> reports
+                for each row.
               </li>
               <li>
-                The letter case does not count: <Code>@chk-tc128</Code> works too. The old form <Code>@CHK-128</Code>, from before the IDs had "TC", still works. So does a tag with an old key of the project.
+                In a loop over the rows, put the number of the row in the tag: <Code>{'{ tag: `@CHK-TC128-${row.id}` }'}</Code>.
+              </li>
+              <li>When a test has the tag of the case and a row tag of the same case, the row tag wins: the test reports for that row only.</li>
+              <li>
+                A row tag for a row that the case does not have reports for no row. The test shows on the Automation page under "In code, no case", with the reason.
+              </li>
+              <li>The letter case does not count: <Code>@chk-tc128</Code> works too. So does a tag with an old key of the project.</li>
+              <li>
+                testgem does not read the old forms <Code>@CHK-128</Code> (from before the IDs had "TC") and <Code>@CHK-TC128:2</Code> (the place of a row). Such a test
+                gets no result. The Automation page shows it under "In code, no case" with the tag to write, and the case shows a warning.
               </li>
               <li>
                 A tag needs a space or a sign before the <Code>@</Code>. An email address such as <Code>qa@chk-tc3.test</Code> is not a tag.
@@ -753,7 +766,7 @@ J  K           next and previous case
               </li>
               <li>
                 Keep the tag of a case in one test. When it is in more than one test, the case shows a warning, and testgem uses the first test by file name and line. Tags for
-                data rows (<Code>@CHK-TC128:1</Code>, <Code>@CHK-TC128:2</Code>) are no problem.
+                data rows (<Code>@CHK-TC128-1</Code>, <Code>@CHK-TC128-2</Code>) are no problem.
               </li>
               <li>A test with no tag shows on the Automation page as "a test with no case". The AI drafts a case for it when it has a key.</li>
               <li>A case is "flaky" when, in its last 10 runs, a test passed only after a retry, or the result changed between passed and failed 3 times or more.</li>

@@ -170,7 +170,9 @@ class TestgemReporter {
       if (this.options.attachments !== 'off') await this.sendFiles(tests, body, key)
       console.log(
         `testgem: ${body.linked} cases updated in ${this.url}/p/${key}/runs/${body.run}` +
-          (body.unlinked ? ` · ${body.unlinked} tests have no @${key}-TCn tag` : ''),
+          // A test links no case when it has no tag, a tag in an old form, or a tag of a row that the case does not have.
+          // The Automation page of testgem gives the reason of each.
+          (body.unlinked ? ` · ${body.unlinked} tests link no case, see why in ${this.url}/p/${key}/automation` : ''),
       )
     } catch (err) {
       console.log(`testgem: the results were not sent: ${err.message}`)
@@ -179,19 +181,27 @@ class TestgemReporter {
 }
 
 /**
- * The cases that the tags and the title of a test name: "128" for "@CHK-TC128", "128:2" for "@CHK-TC128:2" (data row 2).
- * The old form "@CHK-128" works too, and the letter case does not count, as in testgem. `keys` are the key of the
- * project and its old keys. A letter, a digit or "_" before the "@" makes it part of another word, such as the email
- * address qa@chk-2.test, so it is no tag.
+ * The cases that the tags and the title of a test name: "128" for "@CHK-TC128", "128-2" for "@CHK-TC128-2" (the data row
+ * with the number 2). The letter case does not count, and a tag with an old key of the project works too, as in testgem.
+ * A row tag wins over the tag of the whole case: a test with "@CHK-TC128" and "@CHK-TC128-2" is for row 2. The old forms
+ * "@CHK-128" and "@CHK-TC128:2" name nothing: testgem gives them no result. A letter, a digit or "_" just before or after
+ * the tag makes it part of another word, such as the email address qa@chk-tc2.test, so it is no tag.
  */
 function casesOf(test, keys) {
-  const found = new Set()
+  const whole = new Set()
+  const rows = new Set()
   for (const text of [...test.tags, test.title]) {
-    for (const m of text.matchAll(/(?<![A-Z0-9_])@([A-Z][A-Z0-9]{1,5})-(?:TC)?(\d+)(?::(\d+))?/gi)) {
-      if (keys.includes(m[1].toUpperCase())) found.add(m[3] ? `${m[2]}:${m[3]}` : m[2])
+    for (const m of text.matchAll(/(?<![A-Z0-9_])@([A-Z][A-Z0-9]{1,5})-(TC)?(\d+)(?:([-:])(\d+))?/gi)) {
+      if (/[A-Z0-9_]/i.test(text[m.index + m[0].length] || '')) continue
+      if (!keys.includes(m[1].toUpperCase())) continue
+      if (!m[2] || m[4] === ':') continue // an old form
+      const n = String(Number(m[3]))
+      if (m[5] && Number(m[5]) > 0) rows.add(`${n}-${Number(m[5])}`)
+      else whole.add(n)
     }
   }
-  return [...found]
+  const withRow = new Set([...rows].map((r) => r.split('-')[0]))
+  return [...[...whole].filter((n) => !withRow.has(n)), ...rows]
 }
 
 /** Adds the files of the failed tests to their results in testgem. 100 MB for each file is the limit. */
@@ -201,8 +211,8 @@ TestgemReporter.prototype.sendFiles = async function (tests, receipt, key) {
   const keys = Array.isArray(receipt.keys) && receipt.keys.length ? receipt.keys.map((k) => String(k).toUpperCase()) : [key]
   for (const test of tests) {
     for (const n of casesOf(test, keys)) {
-      // The result of the data row, or of the case when the tag has no row or the case has no such row.
-      const result = receipt.results && (receipt.results[n] || receipt.results[n.split(':')[0]])
+      // The result of the data row, or of the case for a tag with no row. A row that the case does not have gets no result.
+      const result = receipt.results && receipt.results[n]
       if (!result) continue
       for (const file of test.files) {
         try {

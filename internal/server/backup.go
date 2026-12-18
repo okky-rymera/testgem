@@ -67,6 +67,7 @@ type backupShared struct {
 
 type backupResult struct {
 	RowPosition  int               `json:"row_position"`
+	RowNumber    int               `json:"row_number"`
 	RowValues    map[string]string `json:"row_values"`
 	Status       string            `json:"status"`
 	Actual       string            `json:"actual"`
@@ -317,7 +318,7 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		rows, err = tx.Query(ctx, `
-			select rr.run_item_id, rr.row_position, rr.row_values, rr.status, rr.actual, coalesce(rr.failure_label, ''), rr.source, rr.executed_at, rr.issue_url,
+			select rr.run_item_id, rr.row_position, rr.row_number, rr.row_values, rr.status, rr.actual, coalesce(rr.failure_label, ''), rr.source, rr.executed_at, rr.issue_url,
 			       coalesce((select jsonb_agg(jsonb_build_object('name', a.name, 'content_type', a.content_type, 'size', a.size, 'step', a.step) order by a.created_at)
 			                 from run_attachments a where a.result_id = rr.id), '[]')
 			from run_results rr join run_items i on i.id = rr.run_item_id join runs x on x.id = i.run_id
@@ -326,7 +327,7 @@ func (s *Server) backupProject(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var res backupResult
-		_, err = pgx.ForEachRow(rows, []any{&itemID, &res.RowPosition, &res.RowValues, &res.Status, &res.Actual, &res.FailureLabel, &res.Source, &res.ExecutedAt, &res.IssueURL, &res.Files}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&itemID, &res.RowPosition, &res.RowNumber, &res.RowValues, &res.Status, &res.Actual, &res.FailureLabel, &res.Source, &res.ExecutedAt, &res.IssueURL, &res.Files}, func() error {
 			maskRunValues(contents[itemID], res.RowValues)
 			where := items[itemID]
 			item := &out.Runs[where.run].Items[where.item]

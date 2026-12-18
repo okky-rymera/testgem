@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Bar, SaveStatus, SkeletonBlock, SkeletonLines, SkeletonList } from '@/components/Loading'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, rowSummary, useSaveState } from '@/lib/helpers'
+import { afterColon, ago, caseId, formatSize, passRate, pictureFiles, pictureProblem, pictureTypes, priorityName, resultColor, resultName, resultPill, ruleText, showError, stepImageURL, rowId, rowSummary, useSaveState } from '@/lib/helpers'
 import { AddShotsButton, RunShotDialog, RunStepShots } from '@/components/StepImages'
 import { Filled, RunCaseHead, RunPreconditions, RunStepList } from '@/components/RunCase'
 import { CopyId, CopyIdButton } from '@/components/CopyId'
@@ -955,6 +955,9 @@ function ItemPane(props: {
                   <span className="flex items-center gap-2 text-[13px] font-semibold">
                     Row {r.row_position + 1}
                     <Pill className={resultPill[r.status]}>{resultName[r.status]}</Pill>
+                    {r.row_number > 0 && (
+                      <span className="font-mono text-xs font-normal text-muted-foreground">{rowId(props.projectKey, item.case_number, r.row_number)}</span>
+                    )}
                   </span>
                   <span className="line-clamp-3 max-w-72 text-xs whitespace-pre-line text-muted-foreground" title={rowSummary(item, r) || undefined}>
                     {rowSummary(item, r) || 'No values'}

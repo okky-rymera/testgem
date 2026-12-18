@@ -278,6 +278,14 @@ export function caseId(key: string, n: number) {
   return `${key}-TC${n}`
 }
 
+/**
+ * The ID of a data row: CHK-TC128-2 is the row with the number 2 of CHK-TC128. The number stays when the row moves,
+ * and no other row of the case gets it again. The tag of the row in test code is this ID with an "@".
+ */
+export function rowId(key: string, n: number, row: number) {
+  return `${caseId(key, n)}-${row}`
+}
+
 /** The ID of a folder that people see: CHK-F12. */
 export function folderId(key: string, id: number) {
   return `${key}-F${id}`

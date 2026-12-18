@@ -121,22 +121,25 @@ func firstTestIn(file string, line int) int {
 }
 
 // hasTag says if the text holds the tag (for example @CHK-TC1), in any letter
-// case. @CHK-TC1 is not in "@CHK-TC12", but it is in "@CHK-TC1:2" (a tag for
-// data row 2). It is not in the email address "qa@chk-tc1.test": a letter, a
-// digit or "_" before the tag makes it part of another word. A tag is ASCII,
-// so a byte compare is enough.
+// case. @CHK-TC1 is not in "@CHK-TC12", but it is in "@CHK-TC1-2" (a tag for
+// data row 2). It is not in "@CHK-TC1:2", an old form that links nothing (see
+// caseTagRe). It is not in the email address "qa@chk-tc1.test": a letter, a
+// digit or "_" before or after the tag makes it part of another word. A tag is
+// ASCII, so a byte compare is enough.
 func hasTag(text, tag string) bool {
 	for at := 0; at+len(tag) <= len(text); at++ {
 		if !strings.EqualFold(text[at:at+len(tag)], tag) || (at > 0 && isWordByte(text[at-1])) {
 			continue
 		}
 		rest := text[at+len(tag):]
-		if rest == "" || rest[0] < '0' || rest[0] > '9' {
+		if rest == "" || (!isWordByte(rest[0]) && !(rest[0] == ':' && len(rest) > 1 && (isDigit(rest[1]) || rest[1] == '$'))) {
 			return true
 		}
 	}
 	return false
 }
+
+func isDigit(b byte) bool { return b >= '0' && b <= '9' }
 
 // isWordByte says if the byte is an ASCII letter, a digit or "_".
 func isWordByte(b byte) bool {
@@ -535,6 +538,9 @@ func (s *Server) draftUnlinked(ctx context.Context, projectID int64, runNumber i
 	rows, err := s.pool.Query(ctx, `
 		select distinct u.title, u.file, coalesce(u.line, 0) from run_unlinked u join runs r on r.id = u.run_id
 		where r.project_id = $1 and r.number = $2 and u.file <> ''
+			-- A test with a reason has a tag that names a case: the person
+			-- fixes the tag, the AI drafts no second case for it.
+			and u.reason = ''
 		order by u.file, 3, u.title`, projectID, runNumber)
 	if err != nil {
 		return

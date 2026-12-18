@@ -212,9 +212,9 @@ func TestFailureLabelsAutoAcceptAndUndo(t *testing.T) {
 	var tok api.Token
 	a.must(201, "POST", "/api/tokens", api.TokenCreate{Name: "CI"}, &tok)
 	report := api.PlaywrightReport{RunKey: "gh-1", RunType: "smoke", Tests: []api.PlaywrightTest{
-		{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"},
-		{Title: "email", File: "tests/mail.spec.ts", Line: 9, Tags: []string{"@CHK-2"}, Status: "failed", Error: "connect ECONNREFUSED mailhog:8025"},
-		{Title: "refund", File: "tests/refund.spec.ts", Line: 4, Tags: []string{"@CHK-3"}, Status: "failed", Error: "unclear error"},
+		{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"},
+		{Title: "email", File: "tests/mail.spec.ts", Line: 9, Tags: []string{"@CHK-TC2"}, Status: "failed", Error: "connect ECONNREFUSED mailhog:8025"},
+		{Title: "refund", File: "tests/refund.spec.ts", Line: 4, Tags: []string{"@CHK-TC3"}, Status: "failed", Error: "unclear error"},
 	}}
 	var buf bytes.Buffer
 	json.NewEncoder(&buf).Encode(report)
@@ -481,7 +481,7 @@ func issue(n int, title, body, label string) map[string]any {
 
 const specV1 = `import { test } from '@playwright/test'
 
-test('pays with a saved card', { tag: '@CHK-1' }, async ({ page }) => {
+test('pays with a saved card', { tag: '@CHK-TC1' }, async ({ page }) => {
   await page.getByRole('button', { name: 'Pay now' }).click()
 })
 
@@ -549,7 +549,7 @@ func TestGitHub(t *testing.T) {
 		}
 	}
 	post("gh-1",
-		api.PlaywrightTest{Title: "pays with a saved card", File: "tests/checkout.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"},
+		api.PlaywrightTest{Title: "pays with a saved card", File: "tests/checkout.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"},
 		api.PlaywrightTest{Title: "other", File: "tests/checkout.spec.ts", Line: 7, Status: "passed"})
 	a.srv.WorkAll(ctx)
 	// The test with no tag gets a draft case. The AI saw its code.
@@ -873,7 +873,7 @@ func TestAIOffAddsNoJobs(t *testing.T) {
 	a.must(201, "POST", "/api/tokens", api.TokenCreate{Name: "CI"}, &tok)
 	var buf bytes.Buffer
 	json.NewEncoder(&buf).Encode(api.PlaywrightReport{RunKey: "gh-1", Tests: []api.PlaywrightTest{
-		{Title: "e2e.spec.ts › pays", File: "tests/e2e.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "failed", Error: "boom"},
+		{Title: "e2e.spec.ts › pays", File: "tests/e2e.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "failed", Error: "boom"},
 		{Title: "e2e.spec.ts › no tag", File: "tests/e2e.spec.ts", Line: 9, Status: "passed"},
 	}})
 	req, _ := http.NewRequest("POST", a.base+"/api/projects/CHK/playwright", &buf)
@@ -931,9 +931,9 @@ func TestAttachmentsDataRowsAndDefaults(t *testing.T) {
 	a.must(201, "POST", "/api/tokens", api.TokenCreate{Name: "CI"}, &tok)
 	var buf bytes.Buffer
 	json.NewEncoder(&buf).Encode(api.PlaywrightReport{RunKey: "gh-1", Tests: []api.PlaywrightTest{
-		{Title: "pay.spec.ts › opens the payment step", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"},
-		{Title: "pay.spec.ts › pays with Amex", File: "tests/pay.spec.ts", Line: 9, Tags: []string{"@CHK-1:2"}, Status: "failed", Error: "timeout"},
-		{Title: "pay.spec.ts › pays with Mastercard", File: "tests/pay.spec.ts", Line: 15, Tags: []string{"@CHK-1:3"}, Status: "passed"},
+		{Title: "pay.spec.ts › opens the payment step", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"},
+		{Title: "pay.spec.ts › pays with Amex", File: "tests/pay.spec.ts", Line: 9, Tags: []string{"@CHK-TC1-2"}, Status: "failed", Error: "timeout"},
+		{Title: "pay.spec.ts › pays with Mastercard", File: "tests/pay.spec.ts", Line: 15, Tags: []string{"@CHK-TC1-3"}, Status: "passed"},
 	}})
 	req, _ := http.NewRequest("POST", a.base+"/api/projects/CHK/playwright", &buf)
 	req.Header.Set("Authorization", "Bearer "+tok.Secret)
@@ -950,7 +950,7 @@ func TestAttachmentsDataRowsAndDefaults(t *testing.T) {
 	if len(it.Results) != 3 || it.Results[0].Status != "passed" || it.Results[1].Status != "failed" || it.Results[2].Status != "passed" || it.Status != "failed" {
 		t.Fatalf("results for each data row: %+v", it.Results)
 	}
-	if len(it.Results[0].Tests) != 1 || len(it.Results[1].Tests) != 2 || receipt.Results["1"] != it.Results[0].ID || receipt.Results["1:2"] != it.Results[1].ID {
+	if len(it.Results[0].Tests) != 1 || len(it.Results[1].Tests) != 2 || receipt.Results["1"] != it.Results[0].ID || receipt.Results["1-2"] != it.Results[1].ID {
 		t.Fatalf("tests of each row: %d, %d; receipt %+v", len(it.Results[0].Tests), len(it.Results[1].Tests), receipt.Results)
 	}
 	if it.Defaults["base_url"] != "https://staging.acme.dev" || it.Defaults["password"] != "s3cret" {
@@ -1095,7 +1095,7 @@ func TestLargePlaywrightReport(t *testing.T) {
 	for i := range tests {
 		tests[i] = api.PlaywrightTest{Title: fmt.Sprintf("spec › test %d", i), File: "tests/a.spec.ts", Line: i + 1, Status: "failed", Error: strings.Repeat("x", 5000)}
 	}
-	tests[0].Tags = []string{"@CHK-1"}
+	tests[0].Tags = []string{"@CHK-TC1"}
 	var buf bytes.Buffer
 	json.NewEncoder(&buf).Encode(api.PlaywrightReport{RunKey: "big", Tests: tests})
 	if buf.Len() < 9<<20 {

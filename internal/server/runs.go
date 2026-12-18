@@ -458,8 +458,8 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 				batch.Queue(`insert into run_results (run_item_id) values ($1)`, itemID)
 			}
 			for i, row := range rows {
-				batch.Queue(`insert into run_results (run_item_id, row_position, row_key, row_values) values ($1, $2, $3, $4)`,
-					itemID, i, row.RowKey, row.Values)
+				batch.Queue(`insert into run_results (run_item_id, row_position, row_number, row_key, row_values) values ($1, $2, $3, $4, $5)`,
+					itemID, i, row.Number, row.RowKey, row.Values)
 			}
 		}
 		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
@@ -592,7 +592,7 @@ func (s *Server) runItems(ctx context.Context, runID, itemID int64, role api.Rol
 	}
 
 	rows, err = s.pool.Query(ctx, `
-		select rr.run_item_id, rr.id, rr.row_position, rr.row_key::text, rr.row_values, rr.status, rr.actual, rr.step_marks,
+		select rr.run_item_id, rr.id, rr.row_position, rr.row_number, rr.row_key::text, rr.row_values, rr.status, rr.actual, rr.step_marks,
 		       rr.pre_marks, rr.source, rr.failure_label, rr.flaky, rr.tests, rr.issue_url, rr.executed_by, rr.executed_at
 		from run_results rr join run_items i on i.id = rr.run_item_id
 		where `+where+` order by rr.run_item_id, rr.row_position`, args...)
@@ -626,7 +626,7 @@ func (s *Server) runItems(ctx context.Context, runID, itemID int64, role api.Rol
 	var ofItem int64
 	var res api.RunResult
 	var by *int64
-	_, err = pgx.ForEachRow(rows, []any{&ofItem, &res.ID, &res.RowPosition, &res.RowKey, &res.Values, &res.Status, &res.Actual,
+	_, err = pgx.ForEachRow(rows, []any{&ofItem, &res.ID, &res.RowPosition, &res.RowNumber, &res.RowKey, &res.Values, &res.Status, &res.Actual,
 		&res.StepMarks, &res.PreMarks, &res.Source, &res.FailureLabel, &res.Flaky, &res.Tests, &res.IssueURL, &by, &res.ExecutedAt}, func() error {
 		it := &items[index[ofItem]]
 		x := res
@@ -932,7 +932,8 @@ func addRunItem(ctx context.Context, tx pgx.Tx, projectID, runID, caseID, versio
 // the case editor).
 func runCopy(ctx context.Context, q querier, projectID int64, folderID *int64, versionID int64, draft *draftLinks, content api.CaseContent, override *api.DataSet) (runContent, []api.DataRow, error) {
 	if override != nil {
-		content.Params, content.Rows = useDataSet(content.Params, content.Rows, *override)
+		uses := content.DataSetID != nil && *content.DataSetID == override.ID
+		content.Params, content.Rows = useDataSet(content.Params, content.Rows, *override, uses)
 	}
 	if err := attachShared(ctx, q, projectID, content.Steps); err != nil {
 		return runContent{}, nil, err
@@ -1096,7 +1097,11 @@ func dataSetName(d *api.DataSet) string {
 // has its own data set. The case takes the rows of the data set when the data
 // set has each parameter of the case. A case with no parameters, or with a
 // parameter that the data set does not have, keeps its own rows.
-func useDataSet(params []api.Param, rows []api.DataRow, set api.DataSet) ([]api.Param, []api.DataRow) {
+//
+// The rows of the data set have no row ID of the case (number 0), so a row tag
+// @KEY-TCn-2 of a test does not report for another row with the number 2. When
+// the case itself uses that data set (keepNumbers), the numbers are its row IDs.
+func useDataSet(params []api.Param, rows []api.DataRow, set api.DataSet, keepNumbers bool) ([]api.Param, []api.DataRow) {
 	inSet := map[string]api.Param{}
 	for _, p := range set.Params {
 		inSet[p.Key] = p
@@ -1120,7 +1125,11 @@ func useDataSet(params []api.Param, rows []api.DataRow, set api.DataSet) ([]api.
 				vals[p.Key] = v
 			}
 		}
-		outRows = append(outRows, api.DataRow{RowKey: row.RowKey, Values: vals})
+		number := 0
+		if keepNumbers {
+			number = row.Number
+		}
+		outRows = append(outRows, api.DataRow{RowKey: row.RowKey, Number: number, Values: vals})
 	}
 	return outParams, outRows
 }

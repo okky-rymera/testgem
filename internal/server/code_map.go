@@ -104,9 +104,11 @@ func githubLinesURL(repoURL, commit, file, lines string) string {
 var (
 	gitHashRe  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 	unitHashRe = regexp.MustCompile(`^[A-Za-z0-9:_+/=.-]{1,128}$`)
-	// caseRefRe is a case ID or tag in a save: CHK-TC12, @CHK-TC12, CHK-12,
-	// @chk-tc12:2. A data row part is dropped.
-	caseRefRe = regexp.MustCompile(`(?i)^@?([A-Z][A-Z0-9]{1,5})-(?:TC)?(\d+)(?::\d+)?$`)
+	// caseRefRe is a case ID or tag in a save: CHK-TC12, @CHK-TC12, the old
+	// ID CHK-12, @chk-tc12-2. A data row part is dropped. A tag follows the
+	// rules of a tag in test code: @CHK-12 and @CHK-TC12:2 are old forms that
+	// testgem refuses (see caseTagRe).
+	caseRefRe = regexp.MustCompile(`(?i)^(@?)([A-Z][A-Z0-9]{1,5})-(TC)?(\d+)(?:([-:])\d+)?$`)
 )
 
 // problems collects the problems of an input, for one message.
@@ -200,12 +202,23 @@ func newCaseResolver(ctx context.Context, q querier, p api.Project) (*caseResolv
 
 // ref gives the case of a case ID or tag, or nil when it gets no link.
 func (cr *caseResolver) ref(errs *problems, where, ref string) *mapCase {
-	m := caseRefRe.FindStringSubmatch(strings.TrimSpace(ref))
-	if m == nil || !slices.Contains(cr.keys, strings.ToUpper(m[1])) {
+	ref = strings.TrimSpace(ref)
+	m := caseRefRe.FindStringSubmatch(ref)
+	if m == nil || !slices.Contains(cr.keys, strings.ToUpper(m[2])) {
 		errs.add("%s: %q is not a case ID of this project (for example %s).", where, ref, caseKey(cr.keys[0], 12))
 		return nil
 	}
-	n, _ := strconv.Atoi(m[2])
+	n, _ := strconv.Atoi(m[4])
+	if m[5] == ":" || (m[1] == "@" && m[3] == "") {
+		tag := ref
+		if m[1] == "" {
+			tag = "@" + ref
+		}
+		if hits := findCaseTags(tag, cr.keys); len(hits) == 1 && hits[0].Old {
+			errs.add("%s: %s", where, oldTagReason(cr.keys[0], hits[0], nil, false))
+			return nil
+		}
+	}
 	c := cr.byNum[n]
 	if c == nil {
 		errs.add("%s: the case %s does not exist.", where, caseKey(cr.keys[0], n))

@@ -263,6 +263,9 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 	if c.DataSetID != nil {
 		c.Params, c.Rows = nil, nil // the data set holds them
 	}
+	if err := numberCaseRows(ctx, tx, caseID, c.Rows); err != nil {
+		return err
+	}
 	b := &pgx.Batch{}
 	for i, st := range c.Steps {
 		b.Queue(`insert into case_version_steps (version_id, position, kind, action, expected, shared_step_id, image_id)
@@ -274,8 +277,8 @@ func insertVersion(ctx context.Context, tx pgx.Tx, caseID int64, version int, c 
 			vid, i, p.Key, p.Type, p.Options)
 	}
 	for i, row := range c.Rows {
-		b.Queue(`insert into case_version_rows (version_id, position, row_key, vals) values ($1, $2, $3, $4)`,
-			vid, i, row.RowKey, row.Values)
+		b.Queue(`insert into case_version_rows (version_id, position, row_key, number, vals) values ($1, $2, $3, $4, $5)`,
+			vid, i, row.RowKey, row.Number, row.Values)
 	}
 	b.Queue(`update test_cases set current_version_id = $2 where id = $1`, caseID, vid)
 	if err := tx.SendBatch(ctx, b).Close(); err != nil {
@@ -331,7 +334,7 @@ func loadContent(ctx context.Context, q querier, versionID int64) (api.CaseConte
 	if c.Params, err = pgx.CollectRows(rows, pgx.RowToStructByPos[api.Param]); err != nil {
 		return c, err
 	}
-	rows, err = q.Query(ctx, `select row_key::text, vals from case_version_rows where version_id = $1 order by position`, versionID)
+	rows, err = q.Query(ctx, `select row_key::text, number, vals from case_version_rows where version_id = $1 order by position`, versionID)
 	if err != nil {
 		return c, err
 	}
@@ -554,7 +557,55 @@ func diffContent(key string, old, cur api.CaseContent, userName func(*int64) str
 			out = append(out, api.FieldChange{Field: fmt.Sprintf("Removed row %d", i+1), Old: rowText(old.Params, row)})
 		}
 	}
+	// A move of rows or of columns is a change: the table and the run follow
+	// the order. A row shows as its number (its ID), a column as its key.
+	oldOrder, curOrder := []string{}, []string{}
+	for _, row := range old.Rows {
+		oldOrder = append(oldOrder, row.RowKey)
+	}
+	for _, row := range cur.Rows {
+		curOrder = append(curOrder, row.RowKey)
+	}
+	if o, n, moved := keptOrder(oldOrder, curOrder); moved {
+		number := func(key string) string { return strconv.Itoa(oldR[key].Number) }
+		out = append(out, api.FieldChange{Field: "Row order", Old: mapJoin(o, number), New: mapJoin(n, number)})
+	}
+	oldOrder, curOrder = []string{}, []string{}
+	for _, p := range old.Params {
+		oldOrder = append(oldOrder, p.Key)
+	}
+	for _, p := range cur.Params {
+		curOrder = append(curOrder, p.Key)
+	}
+	if o, n, moved := keptOrder(oldOrder, curOrder); moved {
+		same := func(k string) string { return k }
+		out = append(out, api.FieldChange{Field: "Parameter order", Old: mapJoin(o, same), New: mapJoin(n, same)})
+	}
 	return out
+}
+
+// keptOrder gives the items that are in both lists, in the order of each
+// list, and says if that order changed. A new or a removed item is no move.
+func keptOrder(old, cur []string) (o, n []string, moved bool) {
+	for _, x := range old {
+		if slices.Contains(cur, x) {
+			o = append(o, x)
+		}
+	}
+	for _, x := range cur {
+		if slices.Contains(old, x) {
+			n = append(n, x)
+		}
+	}
+	return o, n, !slices.Equal(o, n)
+}
+
+func mapJoin(list []string, f func(string) string) string {
+	out := make([]string, len(list))
+	for i, x := range list {
+		out[i] = f(x)
+	}
+	return strings.Join(out, ", ")
 }
 
 func sameID(a, b *int64) bool {

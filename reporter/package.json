@@ -1,6 +1,6 @@
 {
   "name": "@testgem/playwright",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Playwright reporter that sends test results to testgem",
   "main": "index.js",
   "scripts": { "test": "node --test" },

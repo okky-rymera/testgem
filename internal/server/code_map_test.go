@@ -105,7 +105,7 @@ func TestCodeMapSave(t *testing.T) {
 	lib := api.CodeUnitIn{File: 0, Hash: "h-lib", Range: "1-5", Decision: "library"}
 	gap := api.CodeUnitIn{File: 0, Hash: "h-export", Range: "32-40", Symbol: "Lead::export", Note: "Exports the leads as CSV."}
 	got = a.saveMap(t, api.CodeMapSave{Replace: "files", Files: []api.CodeMapFileIn{leadFile()},
-		Units: []api.CodeUnitIn{unit(0, "h-save", "10-20", "CHK-TC1"), unit(0, "h-mail", "22,23-30", "@chk-tc2", "CHK-3", "CHK-TC3:2"), lib, gap}})
+		Units: []api.CodeUnitIn{unit(0, "h-save", "10-20", "CHK-TC1"), unit(0, "h-mail", "22,23-30", "@chk-tc2", "CHK-3", "CHK-TC3-2"), lib, gap}})
 	if got.Units != 4 || got.Links != 3 || len(got.Skipped) != 0 {
 		t.Fatalf("files: %+v", got)
 	}
@@ -129,9 +129,12 @@ func TestCodeMapSave(t *testing.T) {
 	var e api.Error
 	bad := api.CodeMapSave{Replace: "files", Commit: commitA, Files: []api.CodeMapFileIn{leadFile(), {Path: "../x", SHA: "abc"}},
 		Units: []api.CodeUnitIn{unit(0, "h1", "20-10"), unit(0, "h2", "1", "CHK-TC99"), unit(0, "h2", "2"), unit(0, "bad hash!", "3"),
-			{File: 0, Hash: "h3", Range: "4", Cases: []string{"CHK-TC1"}, Decision: "library"}, unit(0, "h4", "5", "SHOP-TC1")}}
+			{File: 0, Hash: "h3", Range: "4", Cases: []string{"CHK-TC1"}, Decision: "library"}, unit(0, "h4", "5", "SHOP-TC1"),
+			// A tag follows the rules of a tag in test code: the old forms are refused.
+			unit(0, "h5", "6", "@CHK-3"), unit(0, "h6", "7", "CHK-TC3:2")}}
 	a.must(422, "POST", "/api/projects/CHK/code-map", bad, &e)
-	for _, want := range []string{"../x", "full git hash", "20-10", "CHK-TC99 does not exist", "two units with the hash h2", "bad hash", "not both", "SHOP-TC1"} {
+	for _, want := range []string{"../x", "full git hash", "20-10", "CHK-TC99 does not exist", "two units with the hash h2", "bad hash", "not both", "SHOP-TC1",
+		"Old tag form @CHK-3. Write @CHK-TC3.", `Old tag form @CHK-TC3:2. Write @CHK-TC3-m, with the row ID of the column "ID" of the test data.`} {
 		if !strings.Contains(e.Error, want) {
 			t.Errorf("the message must name %q: %s", want, e.Error)
 		}

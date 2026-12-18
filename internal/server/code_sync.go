@@ -12,9 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -74,34 +72,51 @@ func cleanDirs(dirs []string) ([]string, error) {
 	return out, nil
 }
 
-// codeTagRe finds the tags of the cases: @KEY-TCn and @KEY-TCn:row, and the
-// old form @KEY-n, in any letter case, for the key of the project and its old
-// keys. A tag starts the line or comes after a character that is not a letter,
-// a digit or "_", so an email address such as qa@chk-2.test is no tag. The
-// number takes all its digits (\d+ is greedy), so @KEY-1 is not in @KEY-12.
-func codeTagRe(key string, oldKeys []string) *regexp.Regexp {
-	keys := []string{regexp.QuoteMeta(key)}
-	for _, k := range oldKeys {
-		keys = append(keys, regexp.QuoteMeta(k))
-	}
-	return regexp.MustCompile(`(?i)(?:^|[^A-Z0-9_])@(?:` + strings.Join(keys, "|") + `)-(?:TC)?(\d+)(:\d+)?`)
-}
-
 // codeHit is one test with the tag of a case.
 type codeHit struct {
 	Kind, Path string
 	Line       int // where the test starts (1-based)
 	Title      string
-	Row        bool // the tag has a data row (@KEY-TCn:2)
+	Valid      bool         // a tag in a form that testgem reads links the test
+	Row        bool         // a tag names a data row (@KEY-TCn-2, or a row that the code computes)
+	AnyRow     bool         // a tag names a row that the code computes (@KEY-TCn-${row})
+	Rows       []int        // the numbers of the data rows that the tags name
+	Old        []caseTagHit // the tags in an old form (@KEY-n, @KEY-TCn:2)
 }
 
-// findHits gives the tests with a tag of a case, for each case number.
-func findHits(kind, file, text string, re *regexp.Regexp) map[int][]codeHit {
+// findHits gives the tests with a tag of a case, for each case number. keys
+// are the key of the project and its old keys (upper case); the first is the
+// key now.
+func findHits(kind, file, text string, keys []string) map[int][]codeHit {
 	out := map[int][]codeHit{}
-	add := func(n int, h codeHit) {
+	add := func(n int, h codeHit, t caseTagHit) {
+		if t.Old {
+			h.Old = []caseTagHit{t}
+		} else {
+			h.Valid = true
+			h.Row = t.Row > 0 || t.AnyRow
+			h.AnyRow = t.AnyRow
+			if t.Row > 0 {
+				h.Rows = []int{t.Row}
+			}
+		}
 		for i := range out[n] {
-			if out[n][i].Path == h.Path && out[n][i].Line == h.Line {
-				out[n][i].Row = out[n][i].Row && h.Row // a tag with no row makes it a test for the whole case
+			o := &out[n][i]
+			if o.Path == h.Path && o.Line == h.Line {
+				// A row tag wins over the tag of the whole case, as in a report.
+				o.Valid = o.Valid || h.Valid
+				o.Row = o.Row || h.Row
+				o.AnyRow = o.AnyRow || h.AnyRow
+				for _, r := range h.Rows {
+					if !slices.Contains(o.Rows, r) {
+						o.Rows = append(o.Rows, r)
+					}
+				}
+				for _, t := range h.Old {
+					if !slices.Contains(o.Old, t) {
+						o.Old = append(o.Old, t)
+					}
+				}
 				return
 			}
 		}
@@ -110,9 +125,8 @@ func findHits(kind, file, text string, re *regexp.Regexp) map[int][]codeHit {
 	if kind == "gherkin" {
 		for _, sc := range parseGherkin(text) {
 			for _, tag := range sc.Tags {
-				for _, m := range re.FindAllStringSubmatch(tag+" ", -1) {
-					n, _ := strconv.Atoi(m[1])
-					add(n, codeHit{Kind: kind, Path: file, Line: sc.Line, Title: sc.Title, Row: m[2] != ""})
+				for _, t := range findCaseTags(tag, keys) {
+					add(t.Number, codeHit{Kind: kind, Path: file, Line: sc.Line, Title: sc.Title}, t)
 				}
 			}
 		}
@@ -120,7 +134,7 @@ func findHits(kind, file, text string, re *regexp.Regexp) map[int][]codeHit {
 	}
 	lines := strings.Split(text, "\n")
 	for i, l := range lines {
-		for _, m := range re.FindAllStringSubmatch(l, -1) {
+		for _, t := range findCaseTags(l, keys) {
 			start := 0
 			for j := i; j >= 0 && j >= i-6; j-- {
 				if testStartRe.MatchString(lines[j]) {
@@ -132,11 +146,73 @@ func findHits(kind, file, text string, re *regexp.Regexp) map[int][]codeHit {
 				continue // a tag that is not at a test, for example in a comment at the top
 			}
 			start = firstTestIn(text, start) // a tag on a group links its first test
-			n, _ := strconv.Atoi(m[1])
-			add(n, codeHit{Kind: kind, Path: file, Line: start, Title: testTitle(text, start), Row: m[2] != ""})
+			add(t.Number, codeHit{Kind: kind, Path: file, Line: start, Title: testTitle(text, start)}, t)
 		}
 	}
 	return out
+}
+
+// tagWarnings are the warnings of the tags of a case that link nothing: a tag
+// in an old form, and a tag for a data row that the case does not have
+// (rows: the numbers of its rows now, in their order).
+func tagWarnings(key string, n int, hs []codeHit, rows []int) []string {
+	out := []string{}
+	for _, h := range hs {
+		for _, t := range h.Old {
+			out = append(out, fmt.Sprintf("%s (%s:%d)", oldTagReason(key, t, rows, true), h.Path, h.Line))
+		}
+		for _, row := range h.Rows {
+			if !slices.Contains(rows, row) {
+				out = append(out, fmt.Sprintf("%s (%s:%d)", missingRowReason(key, n, row), h.Path, h.Line))
+			}
+		}
+	}
+	return out
+}
+
+// rowsThere says if a test with a valid tag links the case: a tag of the whole
+// case, a row that the code computes, or a row tag of a row that the case has
+// (rows). A test whose row tags name only rows that are not there reports for
+// no row, so it links nothing, as in a report.
+func rowsThere(h codeHit, rows []int) bool {
+	return !h.Row || h.AnyRow || slices.ContainsFunc(h.Rows, func(r int) bool { return slices.Contains(rows, r) })
+}
+
+// currentRowNumbers gives the numbers of the data rows of each case of the
+// project now, by case number, in the order of the rows: its own rows, or the
+// rows of its data set.
+func currentRowNumbers(ctx context.Context, q querier, projectID int64) (map[int][]int, error) {
+	out := map[int][]int{}
+	rows, err := q.Query(ctx, `
+		select c.number, r.number from test_cases c join case_version_rows r on r.version_id = c.current_version_id
+		where c.project_id = $1 order by c.number, r.position`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var n, row int
+	if _, err := pgx.ForEachRow(rows, []any{&n, &row}, func() error {
+		out[n] = append(out[n], row)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `
+		select c.number, d.rows from test_cases c join case_versions v on v.id = c.current_version_id
+		join data_sets d on d.id = v.data_set_id
+		where c.project_id = $1`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var set []api.DataRow
+	if _, err := pgx.ForEachRow(rows, []any{&n, &set}, func() error {
+		for _, r := range set {
+			out[n] = append(out[n], r.Number)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // findScenario gives the scenario of a case in a .feature file: by its tag,
@@ -310,25 +386,42 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 	msgs = append(msgs, readMsgs...)
 
 	// 1. Link each case to the test with its tag.
-	re := codeTagRe(key, oldKeys)
+	keys := []string{strings.ToUpper(key)}
+	for _, k := range oldKeys {
+		keys = append(keys, strings.ToUpper(k))
+	}
 	hits := map[int][]codeHit{}
 	for p := range want {
 		if files[p] == "" {
 			continue
 		}
-		for n, hs := range findHits(want[p], p, files[p], re) {
+		for n, hs := range findHits(want[p], p, files[p], keys) {
 			hits[n] = append(hits[n], hs...)
 		}
+	}
+	rowNumbers, err := currentRowNumbers(ctx, s.pool, projectID)
+	if err != nil {
+		return nil, 0, err
 	}
 	nowAutomated := 0
 	for i := range cases {
 		c := &cases[i]
-		hs := hits[c.Number]
+		all := hits[c.Number]
+		// The tags that link nothing (an old form, a row that is not there)
+		// give a warning on the case. They do not link a test.
+		warnings := tagWarnings(key, c.Number, all, rowNumbers[c.Number])
+		hs := []codeHit{}
+		for _, h := range all {
+			if h.Valid && rowsThere(h, rowNumbers[c.Number]) {
+				hs = append(hs, h)
+			}
+		}
 		if len(hs) == 0 {
-			if c.Warning != "" {
-				if _, err := s.pool.Exec(ctx, `update test_cases set code_warning = '' where id = $1`, c.ID); err != nil {
+			if warning := strings.Join(warnings, " "); c.Warning != warning {
+				if _, err := s.pool.Exec(ctx, `update test_cases set code_warning = $2 where id = $1`, c.ID, warning); err != nil {
 					return nil, 0, err
 				}
+				c.Warning = warning
 			}
 			continue
 		}
@@ -347,7 +440,6 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 				break
 			}
 		}
-		warning := ""
 		allRows := !slices.ContainsFunc(hs, func(h codeHit) bool { return !h.Row })
 		if len(hs) > 1 && !allRows {
 			places := []string{}
@@ -358,9 +450,10 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 				}
 				places = append(places, fmt.Sprintf("%s:%d", h.Path, h.Line))
 			}
-			warning = fmt.Sprintf("The tag of %s is in %d tests: %s. testgem shows the test in %s:%d. Keep the tag in one test.",
-				caseKey(key, c.Number), len(hs), strings.Join(places, ", "), pick.Path, pick.Line)
+			warnings = append([]string{fmt.Sprintf("The tag of %s is in %d tests: %s. testgem shows the test in %s:%d. Keep the tag in one test.",
+				caseKey(key, c.Number), len(hs), strings.Join(places, ", "), pick.Path, pick.Line)}, warnings...)
 		}
+		warning := strings.Join(warnings, " ")
 		if c.Automation == "automated" && c.File == pick.Path && c.Line == pick.Line && c.Title == pick.Title && c.Kind == pick.Kind && c.Warning == warning {
 			continue
 		}
@@ -445,7 +538,19 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 			steps = playwrightSteps(code)
 		}
 		if !ok {
-			waits, err := s.testGone(ctx, projectID, key, c, fmt.Sprintf("testgem cannot find a test with the tag %s or the title \"%s\" in %s.", tags[0], c.Title, c.File))
+			why := fmt.Sprintf("testgem cannot find a test with the tag %s or the title \"%s\" in %s.", tags[0], c.Title, c.File)
+			// A tag of the case in that file that links nothing (an old form,
+			// a row that is not there) is often the cause: say how to fix it.
+			inFile := []codeHit{}
+			for _, h := range hits[c.Number] {
+				if h.Path == c.File {
+					inFile = append(inFile, h)
+				}
+			}
+			if w := tagWarnings(key, c.Number, inFile, rowNumbers[c.Number]); len(w) > 0 {
+				why += " " + strings.Join(w, " ")
+			}
+			waits, err := s.testGone(ctx, projectID, key, c, why)
 			if err != nil {
 				return nil, 0, err
 			}

@@ -47,38 +47,133 @@ func TestCaseNumbers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		test api.PlaywrightTest
 		want map[int][]int
+		old  []string
 	}{
-		"no tag":                  {api.PlaywrightTest{Title: "pays"}, map[int][]int{}},
-		"tag in the tags":         {api.PlaywrightTest{Tags: []string{"@PAY-12"}}, map[int][]int{12: {0}}},
-		"tag in the title":        {api.PlaywrightTest{Title: "pays @PAY-12"}, map[int][]int{12: {0}}},
-		"old key":                 {api.PlaywrightTest{Tags: []string{"@CHK-3"}}, map[int][]int{3: {0}}},
-		"key of another project":  {api.PlaywrightTest{Tags: []string{"@WEB-3"}}, map[int][]int{}},
-		"lower case old form":     {api.PlaywrightTest{Tags: []string{"@pay-3"}}, map[int][]int{3: {0}}},
-		"new form":                {api.PlaywrightTest{Tags: []string{"@PAY-TC12"}}, map[int][]int{12: {0}}},
-		"new form in the title":   {api.PlaywrightTest{Title: "pays @PAY-TC12"}, map[int][]int{12: {0}}},
-		"new form lower case":     {api.PlaywrightTest{Tags: []string{"@pay-tc12"}}, map[int][]int{12: {0}}},
-		"new form mixed case":     {api.PlaywrightTest{Tags: []string{"@Pay-Tc12"}}, map[int][]int{12: {0}}},
-		"new form old key":        {api.PlaywrightTest{Tags: []string{"@CHK-TC3"}}, map[int][]int{3: {0}}},
-		"new form data row":       {api.PlaywrightTest{Tags: []string{"@PAY-TC5:2"}}, map[int][]int{5: {2}}},
-		"new form other project":  {api.PlaywrightTest{Tags: []string{"@WEB-TC3"}}, map[int][]int{}},
-		"new and old form":        {api.PlaywrightTest{Tags: []string{"@PAY-TC5:1", "@PAY-5:2"}}, map[int][]int{5: {1, 2}}},
-		"TC with no number":       {api.PlaywrightTest{Tags: []string{"@PAY-TC"}}, map[int][]int{}},
-		"email in the title":      {api.PlaywrightTest{Title: "signs in as admin@pay-3.test"}, map[int][]int{}},
-		"email upper case":        {api.PlaywrightTest{Title: "signs in as QA@PAY-TC3"}, map[int][]int{}},
-		"tag after a bracket":     {api.PlaywrightTest{Title: "pays (@PAY-TC3)"}, map[int][]int{3: {0}}},
-		"tag after _":             {api.PlaywrightTest{Title: "x_@PAY-TC3"}, map[int][]int{}},
-		"two tags, one space":     {api.PlaywrightTest{Title: "@PAY-TC1 @PAY-TC2"}, map[int][]int{1: {0}, 2: {0}}},
-		"two cases":               {api.PlaywrightTest{Tags: []string{"@PAY-1", "@PAY-2"}}, map[int][]int{1: {0}, 2: {0}}},
-		"one data row":            {api.PlaywrightTest{Tags: []string{"@PAY-5:2"}}, map[int][]int{5: {2}}},
-		"two data rows":           {api.PlaywrightTest{Tags: []string{"@PAY-5:1", "@PAY-5:2"}}, map[int][]int{5: {1, 2}}},
-		"same tag two times":      {api.PlaywrightTest{Title: "pays @PAY-5:1", Tags: []string{"@PAY-5:1"}}, map[int][]int{5: {1}}},
-		"a row wins over no row":  {api.PlaywrightTest{Tags: []string{"@PAY-5", "@PAY-5:2"}}, map[int][]int{5: {2}}},
-		"row 0 is the whole case": {api.PlaywrightTest{Tags: []string{"@PAY-5:0"}}, map[int][]int{5: {0}}},
-		"two tags in one text":    {api.PlaywrightTest{Title: "@PAY-1 and @PAY-2:3"}, map[int][]int{1: {0}, 2: {3}}},
+		"no tag":                    {api.PlaywrightTest{Title: "pays"}, map[int][]int{}, nil},
+		"tag in the tags":           {api.PlaywrightTest{Tags: []string{"@PAY-TC12"}}, map[int][]int{12: {0}}, nil},
+		"tag in the title":          {api.PlaywrightTest{Title: "pays @PAY-TC12"}, map[int][]int{12: {0}}, nil},
+		"lower case":                {api.PlaywrightTest{Tags: []string{"@pay-tc12"}}, map[int][]int{12: {0}}, nil},
+		"mixed case":                {api.PlaywrightTest{Tags: []string{"@Pay-Tc12"}}, map[int][]int{12: {0}}, nil},
+		"old key":                   {api.PlaywrightTest{Tags: []string{"@CHK-TC3"}}, map[int][]int{3: {0}}, nil},
+		"key of another project":    {api.PlaywrightTest{Tags: []string{"@WEB-TC3"}}, map[int][]int{}, nil},
+		"data row":                  {api.PlaywrightTest{Tags: []string{"@PAY-TC5-2"}}, map[int][]int{5: {2}}, nil},
+		"data row in the title":     {api.PlaywrightTest{Title: "pays @pay-tc5-12 now"}, map[int][]int{5: {12}}, nil},
+		"two data rows":             {api.PlaywrightTest{Tags: []string{"@PAY-TC5-1", "@PAY-TC5-3"}}, map[int][]int{5: {1, 3}}, nil},
+		"same tag two times":        {api.PlaywrightTest{Title: "pays @PAY-TC5-1", Tags: []string{"@PAY-TC5-1"}}, map[int][]int{5: {1}}, nil},
+		"a row wins over no row":    {api.PlaywrightTest{Tags: []string{"@PAY-TC5", "@PAY-TC5-2"}}, map[int][]int{5: {2}}, nil},
+		"a row wins, either order":  {api.PlaywrightTest{Tags: []string{"@PAY-TC5-2", "@PAY-TC5"}}, map[int][]int{5: {2}}, nil},
+		"row 0 is the whole case":   {api.PlaywrightTest{Tags: []string{"@PAY-TC5-0"}}, map[int][]int{5: {0}}, nil},
+		"two tags in one text":      {api.PlaywrightTest{Title: "@PAY-TC1 and @PAY-TC2-3"}, map[int][]int{1: {0}, 2: {3}}, nil},
+		"a word after the dash":     {api.PlaywrightTest{Title: "@PAY-TC5-checkout"}, map[int][]int{5: {0}}, nil},
+		"TC with no number":         {api.PlaywrightTest{Tags: []string{"@PAY-TC"}}, map[int][]int{}, nil},
+		"a letter after the number": {api.PlaywrightTest{Title: "@PAY-TC70x"}, map[int][]int{}, nil},
+		"email in the title":        {api.PlaywrightTest{Title: "signs in as admin@pay-tc3.test"}, map[int][]int{}, nil},
+		"email upper case":          {api.PlaywrightTest{Title: "signs in as QA@PAY-TC3"}, map[int][]int{}, nil},
+		"tag after a bracket":       {api.PlaywrightTest{Title: "pays (@PAY-TC3)"}, map[int][]int{3: {0}}, nil},
+		"tag after _":               {api.PlaywrightTest{Title: "x_@PAY-TC3"}, map[int][]int{}, nil},
+		"two tags, one space":       {api.PlaywrightTest{Title: "@PAY-TC1 @PAY-TC2"}, map[int][]int{1: {0}, 2: {0}}, nil},
+		"a colon and a word":        {api.PlaywrightTest{Title: "@PAY-TC5: pays"}, map[int][]int{5: {0}}, nil},
+		// The old forms link nothing, and say what to write.
+		"old form":       {api.PlaywrightTest{Tags: []string{"@PAY-12"}}, map[int][]int{}, []string{"Old tag form @PAY-12. Write @PAY-TC12."}},
+		"old form lower": {api.PlaywrightTest{Tags: []string{"@pay-3"}}, map[int][]int{}, []string{"Old tag form @pay-3. Write @PAY-TC3."}},
+		// The rows of PAY-TC5 moved: the row at place 2 has the number 1.
+		"old row form":      {api.PlaywrightTest{Tags: []string{"@PAY-TC5:2"}}, map[int][]int{}, []string{"Old tag form @PAY-TC5:2. Write @PAY-TC5-1, the ID of the row at place 2 now."}},
+		"old row, no row":   {api.PlaywrightTest{Tags: []string{"@PAY-TC5:4"}}, map[int][]int{}, []string{"Old tag form @PAY-TC5:4. PAY-TC5 has no data row at place 4."}},
+		"old key, old form": {api.PlaywrightTest{Tags: []string{"@CHK-5:2"}}, map[int][]int{}, []string{"Old tag form @CHK-5:2. Write @PAY-TC5-1, the ID of the row at place 2 now."}},
+		"old and new":       {api.PlaywrightTest{Tags: []string{"@PAY-TC5", "@PAY-TC5:2"}}, map[int][]int{5: {0}}, []string{"Old tag form @PAY-TC5:2. Write @PAY-TC5-1, the ID of the row at place 2 now."}},
+		"old form, a row":   {api.PlaywrightTest{Tags: []string{"@PAY-5-3"}}, map[int][]int{}, []string{"Old tag form @PAY-5-3. Write @PAY-TC5-3."}},
+		"old form two times": {api.PlaywrightTest{Title: "@PAY-5", Tags: []string{"@PAY-5"}}, map[int][]int{},
+			[]string{"Old tag form @PAY-5. Write @PAY-TC5."}},
 	} {
-		if got := caseNumbers(tc.test, keys); !reflect.DeepEqual(got, tc.want) {
+		got, hits := caseNumbers(tc.test, keys)
+		if !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
+		old := []string{}
+		for _, h := range hits {
+			old = append(old, oldTagReason("PAY", h, map[int][]int{5: {3, 1, 2}}[h.Number], true))
+		}
+		if tc.old == nil {
+			tc.old = []string{}
+		}
+		if !reflect.DeepEqual(old, tc.old) {
+			t.Errorf("%s: old forms %q, want %q", name, old, tc.old)
+		}
+	}
+}
+
+func TestFindCaseTags(t *testing.T) {
+	keys := []string{"PAY"}
+	// A row that the code computes: a template string in a loop.
+	got := findCaseTags("{ tag: [`@PAY-TC5-${row.id}`] }", keys)
+	if len(got) != 1 || got[0].Number != 5 || !got[0].AnyRow || got[0].Row != 0 || got[0].Old {
+		t.Errorf("a computed row: %+v", got)
+	}
+	got = findCaseTags("`@PAY-TC5:${row}`", keys)
+	if len(got) != 1 || !got[0].Old || !got[0].AnyRow {
+		t.Errorf("a computed row in the old form: %+v", got)
+	}
+	if r := oldTagReason("PAY", got[0], []int{1}, true); r != `Old tag form @PAY-TC5:${. Write @PAY-TC5-${…} with the number of the row ID (column "ID"), not the place of the row.` {
+		t.Errorf("the reason of a computed old row: %q", r)
+	}
+	// With no rows known (the code map), the reason points to the column "ID".
+	got = findCaseTags("@PAY-TC5:2", keys)
+	if r := oldTagReason("PAY", got[0], nil, false); r != `Old tag form @PAY-TC5:2. Write @PAY-TC5-m, with the row ID of the column "ID" of the test data.` {
+		t.Errorf("the reason of an old row with no rows known: %q", r)
+	}
+	if r := missingRowReason("PAY", 5, 7); r != "The tag @PAY-TC5-7 names a data row that PAY-TC5 does not have." {
+		t.Errorf("missingRowReason = %q", r)
+	}
+	if got := caseRowKey("PAY", 5, 7); got != "PAY-TC5-7" {
+		t.Errorf("caseRowKey = %q", got)
+	}
+}
+
+func TestNumberRows(t *testing.T) {
+	row := func(key string, n int) api.DataRow { return api.DataRow{RowKey: key, Number: n} }
+	numbers := func(rows []api.DataRow) []int {
+		out := []int{}
+		for _, r := range rows {
+			out = append(out, r.Number)
+		}
+		return out
+	}
+	none := func(int) bool { return false }
+	for name, tc := range map[string]struct {
+		rows    []api.DataRow
+		known   map[string]int
+		used    func(int) bool
+		top     int
+		want    []int
+		wantTop int
+	}{
+		"new rows of a new case": {[]api.DataRow{row("a", 0), row("b", 0)}, nil, none, 0, []int{1, 2}, 2},
+		// A moved row keeps its number; the number that the screen sends does not count.
+		"known rows keep their number": {[]api.DataRow{row("b", 1), row("a", 2)}, map[string]int{"a": 1, "b": 2}, func(n int) bool { return n <= 2 }, 2, []int{2, 1}, 2},
+		// Row c (number 3) was deleted: a new row gets 4, not 3.
+		"a deleted number is not given again": {[]api.DataRow{row("a", 1), row("d", 0)}, map[string]int{"a": 1}, func(n int) bool { return n <= 3 }, 3, []int{1, 4}, 4},
+		// A row that a new case gets from a copy keeps its number.
+		"a copy keeps its numbers": {[]api.DataRow{row("x", 3), row("y", 5)}, nil, none, 0, []int{3, 5}, 5},
+		// A number that another row had before is not taken from a copy.
+		"a used number is not taken": {[]api.DataRow{row("x", 1)}, map[string]int{"a": 1}, func(n int) bool { return n == 1 }, 1, []int{2}, 2},
+		// Two rows with the same number: the first keeps it.
+		"the same number two times": {[]api.DataRow{row("x", 2), row("y", 2)}, nil, none, 0, []int{2, 3}, 3},
+		// A known row wins over a copy that brings its number.
+		"a known row wins": {[]api.DataRow{row("x", 1), row("a", 0)}, map[string]int{"a": 1}, func(n int) bool { return n == 1 }, 1, []int{2, 1}, 2},
+		"a number below 0": {[]api.DataRow{row("x", -4)}, nil, none, 0, []int{1}, 1},
+		// A number above the limit is not kept: the next new row must fit the database.
+		"a number above the limit": {[]api.DataRow{row("x", 2147483647), row("y", 1_000_000_000)}, nil, none, 0, []int{1_000_000_001, 1_000_000_000}, 1_000_000_001},
+	} {
+		rows := slices.Clone(tc.rows)
+		top := numberRows(rows, tc.known, tc.used, tc.top)
+		if got := numbers(rows); !reflect.DeepEqual(got, tc.want) || top != tc.wantTop {
+			t.Errorf("%s: numbers %v, top %d; want %v, top %d", name, got, top, tc.want, tc.wantTop)
+		}
+	}
+	// A data set: its row_seq stands for the numbers that it gave.
+	rows := []api.DataRow{row("a", 9), row("n", 0)}
+	if seq := numberDataSetRows(rows, []api.DataRow{row("a", 1)}, 4); seq != 5 || rows[0].Number != 1 || rows[1].Number != 5 {
+		t.Errorf("data set rows: %+v, row_seq %d", rows, seq)
 	}
 }
 
@@ -455,12 +550,22 @@ func TestUseDataSet(t *testing.T) {
 	own := []api.DataRow{{RowKey: "x", Values: map[string]string{"cvc": "9"}}}
 
 	// The parameter of the case is in the data set: its rows, with the type of the data set.
-	params, rows := useDataSet([]api.Param{{Key: "cvc", Type: api.ParamText}}, own, set)
+	params, rows := useDataSet([]api.Param{{Key: "cvc", Type: api.ParamText}}, own, set, false)
 	if len(params) != 1 || params[0].Type != api.ParamSecret {
 		t.Errorf("the secret of the data set must stay a secret: %+v", params)
 	}
 	if want := []api.DataRow{{RowKey: "a", Values: map[string]string{"cvc": "111"}}, {RowKey: "b", Values: map[string]string{}}}; !reflect.DeepEqual(rows, want) {
 		t.Errorf("rows: %+v, want %+v", rows, want)
+	}
+	// The rows of a data set of the run have no row ID of the case, so a row tag
+	// does not report for another row. A case that uses that data set keeps them.
+	numbered := set
+	numbered.Rows = []api.DataRow{{RowKey: "a", Number: 4, Values: map[string]string{"cvc": "111"}}}
+	if _, rows := useDataSet([]api.Param{{Key: "cvc"}}, own, numbered, false); rows[0].Number != 0 {
+		t.Errorf("a row of a data set of the run has a row ID of the case: %+v", rows)
+	}
+	if _, rows := useDataSet([]api.Param{{Key: "cvc"}}, own, numbered, true); rows[0].Number != 4 {
+		t.Errorf("a case that uses the data set must keep its row IDs: %+v", rows)
 	}
 	// A parameter that the data set does not have, no parameters, or a data set with no rows: the own rows stay.
 	for name, tc := range map[string]struct {
@@ -471,7 +576,7 @@ func TestUseDataSet(t *testing.T) {
 		"no parameters":   {nil, set},
 		"empty data set":  {[]api.Param{{Key: "cvc"}}, api.DataSet{Params: set.Params}},
 	} {
-		if _, rows := useDataSet(tc.params, own, tc.set); !reflect.DeepEqual(rows, own) {
+		if _, rows := useDataSet(tc.params, own, tc.set, false); !reflect.DeepEqual(rows, own) {
 			t.Errorf("%s: the case must keep its own rows: %+v", name, rows)
 		}
 	}
@@ -858,25 +963,18 @@ func TestPlaywrightSteps(t *testing.T) {
 }
 
 func TestHasTag(t *testing.T) {
-	for text, want := range map[string]bool{
-		"@WWP-1":         true,
-		"'@WWP-1'":       true,
-		"@WWP-12":        false,
-		"@WWP-12 @WWP-1": true,
-		"@WWP-1:2":       true,
-		"no tag":         false,
-	} {
-		if got := hasTag(text, "@WWP-1"); got != want {
-			t.Errorf("hasTag(%q) = %v", text, got)
-		}
-	}
-	// The new form, in any letter case.
+	// In any letter case.
 	for text, want := range map[string]bool{
 		"@WWP-TC1":            true,
 		"@wwp-tc1":            true,
 		"{ tag: '@Wwp-Tc1' }": true,
 		"@WWP-TC12":           false,
-		"@WWP-TC1:2":          true,
+		"@WWP-TC1-2":          true,
+		"`@WWP-TC1-${row}`":   true,
+		"@WWP-TC1:2":          false, // an old form links nothing
+		"`@WWP-TC1:${row}`":   false,
+		"@WWP-TC1: pays":      true,
+		"@WWP-TC1x":           false,
 		"@WWP-1":              false,
 		"я @wwp-tc1":          true,
 		"qa@wwp-tc1.test":     false,
@@ -898,7 +996,7 @@ func TestCaseKey(t *testing.T) {
 	if got := caseTag("WWP", 12); got != "@WWP-TC12" {
 		t.Errorf("caseTag = %q", got)
 	}
-	want := []string{"@PAY-TC3", "@PAY-3", "@CHK-TC3", "@CHK-3"}
+	want := []string{"@PAY-TC3", "@CHK-TC3"}
 	if got := caseTags("PAY", []string{"CHK"}, 3); !reflect.DeepEqual(got, want) {
 		t.Errorf("caseTags = %v, want %v", got, want)
 	}
@@ -1295,7 +1393,7 @@ func TestPlaywrightStepsWithRegex(t *testing.T) {
 func TestTagOnAGroup(t *testing.T) {
 	file := `import { test } from '@playwright/test'
 
-test.describe('Checkout @CHK-1', () => {
+test.describe('Checkout @CHK-TC1', () => {
   test.beforeEach(async () => {})
   test('a', async () => {
     await test.step('Step A', async () => {})
@@ -1305,25 +1403,57 @@ test.describe('Checkout @CHK-1', () => {
   })
 })
 `
-	line, ok := findTest(file, []string{"@CHK-1"}, "", 0)
+	line, ok := findTest(file, []string{"@CHK-TC1"}, "", 0)
 	if !ok || line != 5 {
 		t.Fatalf("the first test of the group is at line 5, got %d %v", line, ok)
 	}
 	if got := playwrightSteps(testCode(file, line)); !reflect.DeepEqual(got, []api.CodeStep{{Action: "Step A"}}) {
 		t.Errorf("steps of the linked test: %+v", got)
 	}
-	hits := findHits("playwright", "x.spec.ts", file, codeTagRe("CHK", nil))
+	hits := findHits("playwright", "x.spec.ts", file, []string{"CHK"})
 	if len(hits[1]) != 1 || hits[1][0].Line != 5 || hits[1][0].Title != "a" {
 		t.Errorf("the hit of the tag on the group: %+v", hits[1])
 	}
-	// The new form and the old form, in any letter case, for the key and an old key.
-	// An email address is no tag; tags with one space between are all tags; @CHK-TC12 is not @CHK-TC1.
-	tagged := "test('a @chk-tc4', async () => {})\ntest('b', { tag: '@OLD-TC5:2' }, async () => {})\ntest('c @CHK-6', async () => {})\ntest('d @CHK-TC70x', async () => {})\n" +
-		"test('e', async ({ page }) => {\n  await page.fill('#email', 'qa@chk-tc9.test')\n})\ntest('f @CHK-TC7 @CHK-TC8 @CHK-TC12', async () => {})\n"
-	hits = findHits("playwright", "y.spec.ts", tagged, codeTagRe("CHK", []string{"OLD"}))
-	if len(hits[4]) != 1 || hits[4][0].Line != 1 || len(hits[5]) != 1 || !hits[5][0].Row || len(hits[6]) != 1 || len(hits[70]) != 1 ||
-		len(hits[7]) != 1 || len(hits[8]) != 1 || len(hits[12]) != 1 || len(hits) != 7 {
-		t.Errorf("hits of the new form: %+v", hits)
+	// In any letter case, for the key and an old key. An email address is no tag; tags with one space between are
+	// all tags; @CHK-TC12 is not @CHK-TC1; a letter right after the number makes another word.
+	tagged := "test('a @chk-tc4', async () => {})\ntest('b', { tag: '@OLD-TC5-2' }, async () => {})\ntest('c @CHK-6', async () => {})\ntest('d @CHK-TC70x', async () => {})\n" +
+		"test('e', async ({ page }) => {\n  await page.fill('#email', 'qa@chk-tc9.test')\n})\ntest('f @CHK-TC7 @CHK-TC8 @CHK-TC12', async () => {})\n" +
+		"test('g', { tag: ['@CHK-TC13', '@CHK-TC13-2'] }, async () => {})\ntest('h', { tag: `@CHK-TC14-${row}` }, async () => {})\ntest('i @CHK-TC15:2', async () => {})\n"
+	hits = findHits("playwright", "y.spec.ts", tagged, []string{"CHK", "OLD"})
+	if len(hits[4]) != 1 || hits[4][0].Line != 1 || !hits[4][0].Valid || hits[4][0].Row || len(hits[7]) != 1 || len(hits[8]) != 1 || len(hits[12]) != 1 {
+		t.Errorf("hits of the tags of a case: %+v", hits)
+	}
+	if h := hits[5]; len(h) != 1 || !h[0].Row || !reflect.DeepEqual(h[0].Rows, []int{2}) {
+		t.Errorf("a row tag with an old key: %+v", h)
+	}
+	if len(hits[70]) != 0 || len(hits[9]) != 0 {
+		t.Errorf("no tag in @CHK-TC70x or in an email address: %+v %+v", hits[70], hits[9])
+	}
+	// A row tag wins over the tag of the case in the same test; a computed row is a row tag.
+	if h := hits[13]; len(h) != 1 || !h[0].Row || !reflect.DeepEqual(h[0].Rows, []int{2}) {
+		t.Errorf("a row tag and the tag of the case in one test: %+v", h)
+	}
+	if h := hits[14]; len(h) != 1 || !h[0].Valid || !h[0].Row || len(h[0].Rows) != 0 {
+		t.Errorf("a computed row: %+v", h)
+	}
+	// An old form links nothing, and gives a warning.
+	for _, n := range []int{6, 15} {
+		if h := hits[n]; len(h) != 1 || h[0].Valid || len(h[0].Old) != 1 {
+			t.Errorf("the old form of case %d: %+v", n, h)
+		}
+	}
+	// The old form named the row at place 2: the warning gives the ID of the row at that place now.
+	if got := tagWarnings("CHK", 15, hits[15], []int{4, 1}); !reflect.DeepEqual(got, []string{"Old tag form @CHK-TC15:2. Write @CHK-TC15-1, the ID of the row at place 2 now. (y.spec.ts:11)"}) {
+		t.Errorf("the warning of an old form: %q", got)
+	}
+	if got := tagWarnings("CHK", 15, hits[15], nil); !reflect.DeepEqual(got, []string{"Old tag form @CHK-TC15:2. CHK-TC15 has no data row at place 2. (y.spec.ts:11)"}) {
+		t.Errorf("the warning of an old form, for a case with no rows: %q", got)
+	}
+	if got := tagWarnings("CHK", 13, hits[13], []int{1, 3}); !reflect.DeepEqual(got, []string{"The tag @CHK-TC13-2 names a data row that CHK-TC13 does not have. (y.spec.ts:9)"}) {
+		t.Errorf("the warning of a row that is not there: %q", got)
+	}
+	if got := tagWarnings("CHK", 13, hits[13], []int{2}); len(got) != 0 {
+		t.Errorf("a row that is there gives no warning: %q", got)
 	}
 	// A plain test stays where it is.
 	if got := firstTestIn(file, 8); got != 8 {
@@ -2073,5 +2203,38 @@ func TestSortFolderTree(t *testing.T) {
 	}
 	if want := []int64{7, 5, 6, 2, 1, 4, 3, 10, 9, 8}; !reflect.DeepEqual(ids, want) {
 		t.Errorf("got %v, want %v", ids, want)
+	}
+}
+
+// A move of data rows or of columns, and nothing else, is a change, so the
+// save makes a version (before 2026-12-18 such a move was lost).
+func TestDiffContentMoves(t *testing.T) {
+	params := []api.Param{{Key: "card", Type: api.ParamText}, {Key: "country", Type: api.ParamText}}
+	rows := []api.DataRow{{RowKey: "a", Number: 1, Values: map[string]string{"card": "Visa"}}, {RowKey: "b", Number: 2, Values: map[string]string{"card": "Amex"}}}
+	old := api.CaseContent{Title: "Pay", Params: params, Rows: rows}
+	cur := old
+	cur.Rows = []api.DataRow{rows[1], rows[0]}
+	cur.Rows[0].Number = 9 // the number that the screen sends does not count
+	got := diffContent("CHK", old, cur, func(*int64) string { return "" })
+	if len(got) != 1 || got[0].Field != "Row order" || got[0].Old != "1, 2" || got[0].New != "2, 1" {
+		t.Errorf("a move of rows: %+v", got)
+	}
+	if s := summarize(got); s != "Changed test data" {
+		t.Errorf("the summary of a move of rows: %q", s)
+	}
+	cur = old
+	cur.Params = []api.Param{params[1], params[0]}
+	got = diffContent("CHK", old, cur, func(*int64) string { return "" })
+	if len(got) != 1 || got[0].Field != "Parameter order" || got[0].Old != "card, country" || got[0].New != "country, card" {
+		t.Errorf("a move of columns: %+v", got)
+	}
+	// A new row at the end is no move.
+	cur = old
+	cur.Rows = append(slices.Clone(rows), api.DataRow{RowKey: "c", Values: map[string]string{"card": "JCB"}})
+	if got := diffContent("CHK", old, cur, func(*int64) string { return "" }); len(got) != 1 || got[0].Field != "New row 3" {
+		t.Errorf("a new row: %+v", got)
+	}
+	if o, n, moved := keptOrder([]string{"a", "b", "c"}, []string{"c", "a"}); !moved || !slices.Equal(o, []string{"a", "c"}) || !slices.Equal(n, []string{"c", "a"}) {
+		t.Errorf("keptOrder: %v %v %v", o, n, moved)
 	}
 }

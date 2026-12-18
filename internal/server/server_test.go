@@ -819,8 +819,8 @@ func TestPlaywrightReport(t *testing.T) {
 		return api.PlaywrightReport{RunKey: "gh-991", RunType: "smoke", Branch: "main", Commit: "a3f9c21d0e", Shard: n, ShardTotal: 2, Tests: tests}
 	}
 	st, rec := post(tok.Secret, shard(1,
-		api.PlaywrightTest{Title: "checkout.spec.ts › pays with a saved card", File: "tests/checkout.spec.ts", Line: 42, Tags: []string{"@CHK-1"}, Browser: "chromium", Status: "passed", DurationMS: 4100},
-		api.PlaywrightTest{Title: "checkout.spec.ts › pays with a saved card", File: "tests/checkout.spec.ts", Line: 42, Tags: []string{"@CHK-1"}, Browser: "webkit", Status: "timedOut", Error: "Timeout 30000ms exceeded."},
+		api.PlaywrightTest{Title: "checkout.spec.ts › pays with a saved card", File: "tests/checkout.spec.ts", Line: 42, Tags: []string{"@CHK-TC1"}, Browser: "chromium", Status: "passed", DurationMS: 4100},
+		api.PlaywrightTest{Title: "checkout.spec.ts › pays with a saved card", File: "tests/checkout.spec.ts", Line: 42, Tags: []string{"@CHK-TC1"}, Browser: "webkit", Status: "timedOut", Error: "Timeout 30000ms exceeded."},
 		api.PlaywrightTest{Title: "giftcard.spec.ts › gift card balance check", File: "tests/giftcard.spec.ts", Line: 5, Status: "passed"},
 	))
 	if st != 200 || rec.Run != 1 || rec.Linked != 1 || rec.Unlinked != 1 || rec.Closed {
@@ -834,7 +834,7 @@ func TestPlaywrightReport(t *testing.T) {
 	// The tag of case 2 has the new form (@PAY-TC2) in lower case: it counts.
 	st, rec = post(tok.Secret, shard(2,
 		api.PlaywrightTest{Title: "apple pay @pay-tc2", File: "tests/applepay.spec.ts", Line: 9, Browser: "chromium", Status: "flaky", Retries: 1},
-		api.PlaywrightTest{Title: "missing case", Tags: []string{"@PAY-99"}, Status: "passed"},
+		api.PlaywrightTest{Title: "missing case", Tags: []string{"@PAY-TC99"}, Status: "passed"},
 	))
 	if st != 200 || rec.Run != 1 || rec.Linked != 1 || rec.Unlinked != 1 || !rec.Closed {
 		t.Fatalf("shard 2: status %d, %+v", st, rec)

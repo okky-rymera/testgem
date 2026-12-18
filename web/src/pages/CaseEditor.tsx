@@ -533,7 +533,7 @@ function Editor(props: {
       onAddRow={(values) =>
         // The row goes in when the server answers, on the newest test data. A case that uses a data set now gets no row of its own.
         setDraft((d) =>
-          d.data_set_id !== null ? d : { ...d, rows: [...d.rows, { row_key: '', values: suggestedValues(d.params, values) }] },
+          d.data_set_id !== null ? d : { ...d, rows: [...d.rows, { row_key: '', number: 0, values: suggestedValues(d.params, values) }] },
         )
       }
       addRequest={addParam}
@@ -553,13 +553,20 @@ function Editor(props: {
       lastRun={saved ? lastRun : undefined}
       lastRunLoading={!!saved && results.isLoading}
       projectKey={key}
+      caseNumber={saved?.number}
       fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
       dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
       onDataSet={(d) =>
         d
           ? set({ data_set_id: d.id, data_set_name: d.name, params: d.params, rows: d.rows })
-          : // The case gets its own copy of the rows. They are new rows, with new keys.
-            set({ data_set_id: null, data_set_name: '', rows: draft.rows.map((row) => ({ ...row, row_key: '' })) })
+          : // The case gets its own copy of the rows: new rows, with new keys. They keep their numbers (IDs) when the saved
+            // case uses a data set, as the save keeps them. A data set that was only in this draft gave no IDs to the case:
+            // its rows are "New" until the save.
+            set({
+              data_set_id: null,
+              data_set_name: '',
+              rows: draft.rows.map((row) => ({ ...row, row_key: '', number: saved?.data_set_id != null ? row.number : 0 })),
+            })
       }
       large={large}
     />

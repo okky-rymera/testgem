@@ -143,7 +143,7 @@ func (s *Server) caseResults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err = s.pool.Query(ctx, `
-		select run_item_id, row_position, coalesce(row_key::text, ''), status, coalesce(failure_label, ''), duration_ms
+		select run_item_id, row_position, row_number, coalesce(row_key::text, ''), status, coalesce(failure_label, ''), duration_ms
 		from run_results where run_item_id = any($1) order by run_item_id, row_position`, ids)
 	if err != nil {
 		fail(w, r, err)
@@ -153,7 +153,7 @@ func (s *Server) caseResults(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item int64
 		var rr api.CaseRowResult
-		if err := rows.Scan(&item, &rr.Position, &rr.RowKey, &rr.Status, &rr.FailureLabel, &rr.DurationMS); err != nil {
+		if err := rows.Scan(&item, &rr.Position, &rr.RowNumber, &rr.RowKey, &rr.Status, &rr.FailureLabel, &rr.DurationMS); err != nil {
 			fail(w, r, err)
 			return
 		}

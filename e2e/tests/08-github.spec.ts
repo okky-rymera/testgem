@@ -381,7 +381,7 @@ test('update from the code with the rule of a new install: the update is done at
   const token = await api.token('drift-auto')
   // No test folders: the report of CI links the test of the case.
   await fakeGitHub.files({ 'tests/gha.spec.ts': stepSpec('GHA', 'Select Pay now and wait for the payment frame') })
-  await sendReport('GHA', token, [{ title: 'gha.spec.ts › pays with a saved card', tags: ['@GHA-1'], status: 'passed', file: 'tests/gha.spec.ts', line: 3 }])
+  await sendReport('GHA', token, [{ title: 'gha.spec.ts › pays with a saved card', tags: ['@GHA-TC1'], status: 'passed', file: 'tests/gha.spec.ts', line: 3 }])
   await syncNow(page, 'GHA')
 
   await page.goto('/p/GHA/cases/1')

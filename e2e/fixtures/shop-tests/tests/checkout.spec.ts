@@ -9,7 +9,7 @@ test('pays with a saved card', { tag: `@${KEY}-TC1` }, async () => {
   expect(1 + 1).toBe(2)
 })
 
-test('pays with a gift card', { tag: `@${KEY}-2` }, async ({}, testInfo) => {
+test('pays with a gift card', { tag: `@${KEY}-TC2` }, async ({}, testInfo) => {
   // A file for the failed test. The reporter must send it to testgem.
   const file = testInfo.outputPath('evidence.txt')
   fs.writeFileSync(file, 'The balance field is empty.')
@@ -18,11 +18,11 @@ test('pays with a gift card', { tag: `@${KEY}-2` }, async ({}, testInfo) => {
 })
 
 test.describe('pays with a card', () => {
-  // One test for each data row of the case.
-  test('Visa', { tag: `@${KEY}-TC3:1` }, async () => {
+  // One test for each data row of the case: the tag holds the ID of the row.
+  test('Visa', { tag: `@${KEY}-TC3-1` }, async () => {
     expect(true).toBe(true)
   })
-  test('Mastercard', { tag: `@${KEY}-TC3:2` }, async () => {
+  test('Mastercard', { tag: `@${KEY}-TC3-2` }, async () => {
     throw new Error('connect ECONNREFUSED 10.0.0.5:443')
   })
 })

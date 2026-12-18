@@ -10,7 +10,7 @@ import { Filled, RunCaseHead, RunPreconditions, RunStepList } from '@/components
 import { RunShotDialog } from '@/components/StepImages'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { caseId, priorityName, rowSummary, stepImageURL } from '@/lib/helpers'
+import { caseId, priorityName, rowId, rowSummary, stepImageURL } from '@/lib/helpers'
 import { CopyIdButton } from '@/components/CopyId'
 import { RunDefsContext } from '@/lib/mentions'
 
@@ -135,6 +135,9 @@ export function PreviewRunDialog(props: {
             <span aria-live="polite" className="text-sm font-medium whitespace-nowrap">
               Row {row + 1} of {count}
             </span>
+            {props.number !== null && result && result.row_number > 0 && (
+              <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{rowId(key, props.number, result.row_number)}</span>
+            )}
             <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground" title={rowSummary(item, result!) || undefined}>
               {rowSummary(item, result!) || 'No values'}
             </span>

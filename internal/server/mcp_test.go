@@ -128,7 +128,7 @@ func TestMCPTextsFit(t *testing.T) {
 		}
 	}
 	// The rules that an AI tool cannot find out by itself.
-	for _, want := range []string{"•••", "[secret]", "base_version", "description_rev", "[[name]]", "@CHK-TC12:2"} {
+	for _, want := range []string{"•••", "[secret]", "base_version", "description_rev", "[[name]]", "@CHK-TC12-2"} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("the instructions do not have %q", want)
 		}

@@ -138,7 +138,7 @@ test('the report has one entry for each test, with the path from the top folder 
   const red = '\u001b[31m'
   const report = await run(
     [
-      fakeTest({ title: 'pays with a saved card', describes: ['checkout'], tags: ['@CHK-1'], line: 42 }),
+      fakeTest({ title: 'pays with a saved card', describes: ['checkout'], tags: ['@CHK-TC1'], line: 42 }),
       fakeTest({
         title: 'refunds', browser: 'webkit', outcome: 'unexpected',
         results: [
@@ -160,7 +160,7 @@ test('the report has one entry for each test, with the path from the top folder 
   )
   assert.deepEqual(report.tests, [
     // The title is "file › group › test". The file path starts at the folder with .git, not at the Playwright folder.
-    { title: 'checkout.spec.ts › checkout › pays with a saved card', file: 'e2e/tests/checkout.spec.ts', line: 42, tags: ['@CHK-1'], browser: 'chromium', status: 'passed', duration_ms: 1000, error: '', retries: 0 },
+    { title: 'checkout.spec.ts › checkout › pays with a saved card', file: 'e2e/tests/checkout.spec.ts', line: 42, tags: ['@CHK-TC1'], browser: 'chromium', status: 'passed', duration_ms: 1000, error: '', retries: 0 },
     // The duration is the sum of all tries. The error is the first one, without color codes.
     { title: 'checkout.spec.ts › refunds', file: 'e2e/tests/checkout.spec.ts', line: 3, tags: [], browser: 'webkit', status: 'failed', duration_ms: 3501, error: 'Timeout 30000ms exceeded.', retries: 1 },
     { title: 'checkout.spec.ts › apple pay', file: 'e2e/tests/checkout.spec.ts', line: 3, tags: [], browser: 'chromium', status: 'flaky', duration_ms: 20, error: 'first try', retries: 1 },
@@ -246,17 +246,17 @@ test('with shards on a CI system that is not known, each shard is its own run an
   assert.match(logs[0], /Set TESTGEM_RUN_KEY/)
 })
 
-test('the last line says how many tests have no tag', async () => {
+test('the last line says how many tests link no case, and where testgem says why', async () => {
   process.env.CI = 'true'
   answer.body = { run: 9, linked: 3, unlinked: 2, results: {} }
   await run([fakeTest()])
-  assert.deepEqual(logs, [`testgem: 3 cases updated in ${url()}/p/CHK/runs/9 · 2 tests have no @CHK-TCn tag`])
+  assert.deepEqual(logs, [`testgem: 3 cases updated in ${url()}/p/CHK/runs/9 · 2 tests link no case, see why in ${url()}/p/CHK/automation`])
 })
 
 test('when testgem saved the report but could not answer with the run, the reporter says so and sends no files', async () => {
   process.env.CI = 'true'
   answer.body = { saved: true, message: 'The change is saved, but testgem cannot give its answer now.' }
-  await run([failedWithFile(['@CHK-1'])])
+  await run([failedWithFile(['@CHK-TC1'])])
   assert.deepEqual(logs, ['testgem: the results are saved, but testgem did not answer with the run. The files of failed tests were not added.'])
   assert.equal(requests.length, 1) // the report only: no file, and no second send
 })
@@ -319,19 +319,21 @@ function failedWithFile(tags, { name = 'screenshot', fileName = 'test-failed-1.p
 
 test('the files of a failed test go to the result of its case, or of its data row', async () => {
   process.env.CI = 'true'
-  answer.body = { run: 7, linked: 2, unlinked: 0, results: { 1: 11, '1:1': 11, '1:2': 12, 5: 50 } }
+  answer.body = { run: 7, linked: 2, unlinked: 0, results: { 1: 11, '1-1': 11, '1-2': 12, 5: 50, 6: 60, '6-1': 60, '6-3': 63 } }
   await run([
-    failedWithFile(['@CHK-TC1:2'], { fileName: 'a.png' }), // data row 2 of CHK-TC1
-    failedWithFile(['@chk-tc5:9'], { fileName: 'b.png', title: 'row that is not there' }), // CHK-TC5 has no row 9: the case gets the file; any letter case
+    failedWithFile(['@CHK-TC1-2'], { fileName: 'a.png' }), // the data row with the number 2 of CHK-TC1
+    failedWithFile(['@chk-tc5-9'], { fileName: 'b.png', title: 'row that is not there' }), // CHK-TC5 has no row 9: no result, no file
     failedWithFile(['@WEB-TC1'], { fileName: 'c.png', title: 'other project' }), // the tag of another project
-    failedWithFile(['@CHK-77'], { fileName: 'd.png', title: 'no such case' }), // testgem gave no result for it
-    failedWithFile([], { fileName: 'e.png', title: 'tag in the title @CHK-1' }), // the old form
+    failedWithFile(['@CHK-TC77'], { fileName: 'd.png', title: 'no such case' }), // testgem gave no result for it
+    failedWithFile([], { fileName: 'e.png', title: 'tag in the title @chk-tc5' }), // any letter case
+    failedWithFile(['@CHK-TC6', '@CHK-TC6-3'], { fileName: 'f.png', title: 'both tags' }), // the row tag wins: row 3 only, not row 1
+    failedWithFile(['@CHK-1', '@CHK-TC1:2'], { fileName: 'g.png', title: 'old forms' }), // testgem gives the old forms no result
   ])
   const uploads = requests.filter((r) => r.url.includes('/attachments'))
   assert.deepEqual(uploads.map((r) => r.url), [
     '/api/projects/CHK/runs/7/results/12/attachments',
     '/api/projects/CHK/runs/7/results/50/attachments',
-    '/api/projects/CHK/runs/7/results/11/attachments',
+    '/api/projects/CHK/runs/7/results/63/attachments',
   ])
   for (const up of uploads) {
     assert.equal(up.headers.authorization, 'Bearer tgm_test')
@@ -346,7 +348,7 @@ test('the files of a failed test go to the result of its case, or of its data ro
 test('a file keeps its own name when the test gave none, and a name with the extension stays as it is', async () => {
   process.env.CI = 'true'
   answer.body = { run: 7, linked: 1, unlinked: 0, results: { 1: 11 } }
-  await run([failedWithFile(['@CHK-1'], { name: '', fileName: 'generated-name.png' }), failedWithFile(['@CHK-1'], { name: 'trace.png', fileName: 'x.png', title: 'second' })])
+  await run([failedWithFile(['@CHK-TC1'], { name: '', fileName: 'generated-name.png' }), failedWithFile(['@CHK-TC1'], { name: 'trace.png', fileName: 'x.png', title: 'second' })])
   const bodies = requests.filter((r) => r.url.includes('/attachments')).map((r) => r.body)
   assert.ok(bodies[0].includes('filename="generated-name.png"'))
   assert.ok(bodies[1].includes('filename="trace.png"'))
@@ -356,13 +358,13 @@ test('a file keeps its own name when the test gave none, and a name with the ext
 test('the files of a passed test are not sent, and "attachments: off" sends no files', async () => {
   process.env.CI = 'true'
   answer.body = { run: 7, linked: 1, unlinked: 0, results: { 1: 11 } }
-  const passed = failedWithFile(['@CHK-1'])
+  const passed = failedWithFile(['@CHK-TC1'])
   passed.outcome = () => 'expected'
   await run([passed])
   assert.equal(requests.filter((r) => r.url.includes('/attachments')).length, 0)
 
   requests.length = 0
-  await run([failedWithFile(['@CHK-1'])], { options: { attachments: 'off' } })
+  await run([failedWithFile(['@CHK-TC1'])], { options: { attachments: 'off' } })
   assert.equal(requests.length, 1) // the report only
 })
 
@@ -386,7 +388,7 @@ test('an email address in a title or a tag is not the tag of a case', async () =
   answer.body = { run: 7, linked: 1, unlinked: 0, results: { 3: 30 } }
   await run([
     failedWithFile([], { fileName: 'a.png', title: 'signs in as qa@chk-tc3.test' }),
-    failedWithFile([], { fileName: 'b.png', title: 'signs in as QA@CHK-3' }),
+    failedWithFile([], { fileName: 'b.png', title: 'signs in as QA@CHK-TC3' }),
     failedWithFile([], { fileName: 'c.png', title: 'pays (@CHK-TC3)' }), // a bracket before the "@" is fine
   ])
   assert.deepEqual(requests.filter((r) => r.url.includes('/attachments')).map((r) => r.url), [

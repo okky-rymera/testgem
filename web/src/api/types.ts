@@ -477,6 +477,14 @@ export interface DataRow {
    * RowKey stays the same when the row is saved again. Empty for a new row.
    */
   row_key: string;
+  /**
+   * Number is the ID of the row in its case or data set: the 2 in
+   * CHK-TC12-2 and in the tag @CHK-TC12-2. It does not change when the row
+   * moves, and no other row gets it again. The server gives it: 0 for a new
+   * row. A row that comes from a copy (a data set, "Use own rows", a
+   * duplicate) keeps its number when the case did not use it before.
+   */
+  number: number /* int */;
   values: { [key: string]: string};
 }
 /**
@@ -899,6 +907,11 @@ export interface CaseRowResult {
    * Position is the place of the data row in the run, from 0.
    */
   position: number /* int */;
+  /**
+   * RowNumber is the ID of the data row (DataRow.Number), 0 for a case
+   * with no data rows.
+   */
+  row_number: number /* int */;
   /**
    * RowKey is the data row. It is empty for a case with no data rows.
    */
@@ -1334,6 +1347,7 @@ export interface RunStep {
 export interface RunResult {
   id: number /* int64 */;
   row_position: number /* int */;
+  row_number: number /* int */; // the ID of the row (DataRow.Number), 0 for a case with no rows
   row_key: string | null;
   values: { [key: string]: string};
   status: string; // untested | passed | failed | blocked | skipped
@@ -1473,6 +1487,7 @@ export interface RunListItem {
 export interface RunListResult {
   id: number /* int64 */;
   row_position: number /* int */;
+  row_number: number /* int */;
   status: string;
   source: string;
   flaky: boolean;
@@ -1569,8 +1584,8 @@ export interface PlaywrightTest {
 export interface PlaywrightReceipt {
   /**
    * Results gives the result ID for each case number, so that the reporter
-   * can add screenshots and videos. The key "128" is the case (its first
-   * data row), and "128:2" is data row 2 of the case.
+   * can add screenshots and videos. The key "128" is the case with no data
+   * rows, and "128-2" is the data row with the number 2 (@CHK-TC128-2).
    */
   results: { [key: string]: number /* int64 */};
   run: number /* int */; // the n in RUN-n
@@ -1696,6 +1711,12 @@ export interface UnlinkedTest {
   file: string;
   line: number /* int */ | null;
   status: string;
+  /**
+   * Reason says why a test with a tag counts as a test with no case: an old
+   * form of the tag, or a data row that the case does not have. Empty for a
+   * test with no tag.
+   */
+  reason: string;
 }
 /**
  * CodeMapSave is a save of the map (POST …/code-map).

@@ -35,24 +35,28 @@ function CopyIcon({ copied, className }: { copied: boolean; className?: string }
 /** The ID of a case, folder, shared step or run, as a button that copies the ID: gray text with no fill at rest, a fill
  * and the copy icon on hover and focus. The padding holds the fill, so the text does not move; the place that puts it
  * at the start of a line lines its text up with a negative margin (FolderPath, run page). */
-export function CopyId({ id, className }: { id: string; className?: string }) {
+export function CopyId({ id, className, hint = true }: { id: string; className?: string; hint?: boolean }) {
   const { copied, copy } = useCopy(id)
+  const button = (
+    <button
+      type="button"
+      onClick={copy}
+      aria-label={`Copy ID ${id}`}
+      className={cn(
+        'group inline-flex w-fit items-center gap-1 rounded px-2 py-0.5 font-mono text-xs text-ink-soft outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+        className,
+      )}
+    >
+      {id}
+      <CopyIcon copied={copied} className={copied ? undefined : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'} />
+    </button>
+  )
+  // hint false: no "Copy ID" tooltip, for a dense table where it would cover the control of the row above. The copy
+  // icon on hover still says what a click does.
+  if (!hint) return button
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          onClick={copy}
-          aria-label={`Copy ID ${id}`}
-          className={cn(
-            'group inline-flex w-fit items-center gap-1 rounded px-2 py-0.5 font-mono text-xs text-ink-soft outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
-            className,
-          )}
-        >
-          {id}
-          <CopyIcon copied={copied} className={copied ? undefined : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'} />
-        </button>
-      </TooltipTrigger>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
       <TooltipContent side="top">Copy ID</TooltipContent>
     </Tooltip>
   )

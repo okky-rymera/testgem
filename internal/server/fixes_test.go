@@ -120,8 +120,8 @@ func TestPlaywrightSkipsADraftCase(t *testing.T) {
 	report := func(key string) api.PlaywrightReceipt {
 		t.Helper()
 		st, out := a.report(t, "CHK", api.PlaywrightReport{RunKey: key, Tests: []api.PlaywrightTest{
-			{Title: "klarna shows", File: "tests/klarna.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "failed", Error: "no Klarna"},
-			{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1", "@CHK-3"}, Status: "passed"},
+			{Title: "klarna shows", File: "tests/klarna.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "failed", Error: "no Klarna"},
+			{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1", "@CHK-TC3"}, Status: "passed"},
 		}})
 		if st != 200 {
 			t.Fatalf("report %s: status %d", key, st)

@@ -17,13 +17,12 @@ import (
 
 // A Playwright file with step names, for CHK-1 (step names that follow the
 // case) and for CHK-2 (a manual case, linked by its tag only). CHK-1 has the
-// old form of the tag (@CHK-1), CHK-2 the new form in lower case (@chk-tc2).
-// Both link.
+// tag in upper case (@CHK-TC1), CHK-2 in lower case (@chk-tc2). Both link.
 const stepsSpec = `import { test } from '@playwright/test'
 
 test(
   'pays with a saved card',
-  { tag: ['@smoke', '@CHK-1'] },
+  { tag: ['@smoke', '@CHK-TC1'] },
   async ({ page }) => {
     await test.step('Open the cart', async () => {})
     await test.step('Select "Pay now"', async () => {})
@@ -56,9 +55,9 @@ func codeApp(t *testing.T) (*app, *fakeGitHub) {
 	t.Helper()
 	gh := &fakeGitHub{issues: map[int]map[string]any{}, files: map[string]string{
 		"e2e/pay.spec.ts":           stepsSpec,
-		"e2e/helpers/util.ts":       "export const x = 1 // @CHK-9 is not at a test\n",
+		"e2e/helpers/util.ts":       "export const x = 1 // @CHK-TC9 is not at a test\n",
 		"features/Pay & go.feature": payFeature,
-		"src/app.ts":                "test('not in a test folder', { tag: '@CHK-4' }, () => {})\n",
+		"src/app.ts":                "test('not in a test folder', { tag: '@CHK-TC4' }, () => {})\n",
 	}}
 	ghServer := httptest.NewServer(gh.handler())
 	t.Cleanup(ghServer.Close)
@@ -229,27 +228,44 @@ func TestCodeSteps(t *testing.T) {
 	}
 
 	// The tag of CHK-3 is in a second scenario: a warning, and the first test
-	// stays. Tags for data rows (@CHK-2:1, @CHK-2:2) are no warning.
-	gh.set("features/Pay & go.feature", strings.Replace(payFeature, "  Scenario: No tag", "  @CHK-3\n  Scenario: No tag", 1))
-	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-1:1' }, () => {})\ntest('row 2', { tag: '@CHK-1:2' }, () => {})\n")
+	// stays. Tags for data rows (@CHK-TC2-1, @CHK-TC2-2) are no warning.
+	gh.set("features/Pay & go.feature", strings.Replace(payFeature, "  Scenario: No tag", "  @CHK-TC3\n  Scenario: No tag", 1))
+	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-TC1-1' }, () => {})\ntest('row 2', { tag: '@CHK-TC1-2' }, () => {})\n")
 	a.sync(t)
 	if _, code = a.caseState(t, 3); !strings.Contains(code.Warning, "The tag of CHK-TC3 is in 2 tests") || *code.Line != 8 {
 		t.Fatalf("the warning: %+v", code)
 	}
 	gh.set("e2e/rows.spec.ts", "")
 	gh.set("e2e/pay.spec.ts", "")
-	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-2:1' }, () => {})\ntest('row 2', { tag: '@CHK-2:2' }, () => {})\n")
+	// CHK-2 gets two data rows: the numbers 1 and 2.
+	c2 := a.getCase(t, 2)
+	c2.Params = []api.Param{{Key: "card", Type: api.ParamText}}
+	c2.Rows = []api.DataRow{{Values: map[string]string{"card": "Visa"}}, {Values: map[string]string{"card": "Amex"}}}
+	a.must(200, "PUT", "/api/projects/CHK/cases/2", api.CaseSave{BaseVersion: c2.Version, CaseContent: c2.CaseContent}, nil)
+	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-TC2-1' }, () => {})\ntest('row 2', { tag: '@CHK-TC2-2' }, () => {})\n")
 	a.sync(t)
 	if _, code = a.caseState(t, 2); code.Warning != "" || code.File != "e2e/rows.spec.ts" {
 		t.Fatalf("tags for data rows: %+v", code)
 	}
-	// A test with a row tag and the tag of the whole case is a test for the whole case.
-	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: ['@CHK-2:1', '@CHK-2'] }, () => {})\ntest('row 2', { tag: '@CHK-2:2' }, () => {})\n")
+	// A test with a row tag and the tag of the whole case is a test for its row: no warning.
+	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: ['@CHK-TC2-1', '@CHK-TC2'] }, () => {})\ntest('row 2', { tag: '@CHK-TC2-2' }, () => {})\n")
+	a.sync(t)
+	if _, code = a.caseState(t, 2); code.Warning != "" {
+		t.Fatalf("a row tag wins over the tag of the case: %+v", code)
+	}
+	// A test with only the tag of the whole case and a test for a row: two tests for the case.
+	gh.set("e2e/rows.spec.ts", "test('all rows', { tag: '@CHK-TC2' }, () => {})\ntest('row 2', { tag: '@CHK-TC2-2' }, () => {})\n")
 	a.sync(t)
 	if _, code = a.caseState(t, 2); !strings.Contains(code.Warning, "is in 2 tests") {
 		t.Fatalf("a test for the whole case and a test for a row: %+v", code)
 	}
-	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-2:1' }, () => {})\ntest('row 2', { tag: '@CHK-2:2' }, () => {})\n")
+	// A row that the case does not have, and an old form: warnings that name the tag.
+	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-TC2-1' }, () => {})\ntest('row 7', { tag: '@CHK-TC2-7' }, () => {})\ntest('old', { tag: '@CHK-TC2:2' }, () => {})\n")
+	a.sync(t)
+	if _, code = a.caseState(t, 2); code.Warning != "The tag @CHK-TC2-7 names a data row that CHK-TC2 does not have. (e2e/rows.spec.ts:2) Old tag form @CHK-TC2:2. Write @CHK-TC2-2, the ID of the row at place 2 now. (e2e/rows.spec.ts:3)" {
+		t.Fatalf("the warnings of a missing row and an old form: %q", code.Warning)
+	}
+	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-TC2-1' }, () => {})\ntest('row 2', { tag: '@CHK-TC2-2' }, () => {})\n")
 	a.sync(t)
 
 	// A test that the sync cannot find: "the test is gone" waits for a person,
@@ -305,9 +321,9 @@ func TestReportKeepsTheLinkOfTheSync(t *testing.T) {
 	a, gh := codeApp(t)
 	// A report links CHK-1 to its test in e2e/pay.spec.ts. No folders are set yet.
 	a.mustReport(t, "CHK", "gh-1",
-		api.PlaywrightTest{Title: "pays with a saved card", File: "e2e/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"})
+		api.PlaywrightTest{Title: "pays with a saved card", File: "e2e/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"})
 	// A second test with the tag, in a file that comes first by name.
-	gh.set("e2e/other.spec.ts", "test('pays again', { tag: '@CHK-1' }, async () => {})\n")
+	gh.set("e2e/other.spec.ts", "test('pays again', { tag: '@CHK-TC1' }, async () => {})\n")
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{PlaywrightDirs: &[]string{"e2e"}}, nil)
 	a.sync(t)
 	if _, code := a.caseState(t, 1); code.File != "e2e/pay.spec.ts" || !strings.Contains(code.Warning, "is in 2 tests") {
@@ -315,8 +331,8 @@ func TestReportKeepsTheLinkOfTheSync(t *testing.T) {
 	}
 	// The report names both tests.
 	a.mustReport(t, "CHK", "gh-2",
-		api.PlaywrightTest{Title: "pays again", File: "e2e/other.spec.ts", Line: 1, Tags: []string{"@CHK-1"}, Status: "passed"},
-		api.PlaywrightTest{Title: "pays with a saved card", File: "e2e/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"})
+		api.PlaywrightTest{Title: "pays again", File: "e2e/other.spec.ts", Line: 1, Tags: []string{"@CHK-TC1"}, Status: "passed"},
+		api.PlaywrightTest{Title: "pays with a saved card", File: "e2e/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"})
 	if _, code := a.caseState(t, 1); code.File != "e2e/pay.spec.ts" {
 		t.Fatalf("the report changed the link: %+v", code)
 	}
@@ -325,8 +341,8 @@ func TestReportKeepsTheLinkOfTheSync(t *testing.T) {
 		t.Fatalf("the sync changed the link: %+v", code)
 	}
 	// With no test in the file of the case, the first by file and line.
-	gh.set("e2e/pay.spec.ts", strings.Replace(stepsSpec, "'@CHK-1'", "'@CHK-7'", 1))
-	gh.set("e2e/zzz.spec.ts", "test('pays last', { tag: '@CHK-1' }, async () => {})\n")
+	gh.set("e2e/pay.spec.ts", strings.Replace(stepsSpec, "'@CHK-TC1'", "'@CHK-TC7'", 1))
+	gh.set("e2e/zzz.spec.ts", "test('pays last', { tag: '@CHK-TC1' }, async () => {})\n")
 	a.sync(t)
 	if _, code := a.caseState(t, 1); code.File != "e2e/other.spec.ts" {
 		t.Fatalf("the first by name: %+v", code)
@@ -369,6 +385,35 @@ func TestCodeSyncWithNothingToRead(t *testing.T) {
 	a.sync(t)
 	if gh.treeReads != 1 {
 		t.Fatalf("with a folder the sync reads the list of files: %d", gh.treeReads)
+	}
+}
+
+// A test whose row tag names a row that the case does not have links no case:
+// it reports for no row, so the case does not become automated. A test that
+// the sync cannot find says so with the reason of the tag that links nothing.
+func TestCodeTagsThatLinkNothing(t *testing.T) {
+	a, gh := codeApp(t)
+	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{PlaywrightDirs: &[]string{"e2e"}}, nil)
+	gh.set("e2e/refund.spec.ts", "test('refund row 3', { tag: '@CHK-TC4-3' }, () => {})\n")
+	a.sync(t)
+	c, code := a.caseState(t, 4)
+	if c.Automation != "manual" || code.File != "" || code.Warning != "The tag @CHK-TC4-3 names a data row that CHK-TC4 does not have. (e2e/refund.spec.ts:1)" {
+		t.Fatalf("a tag of a row that is not there must link nothing: %s, %+v", c.Automation, code)
+	}
+
+	// The case is linked, then its test gets an old tag and a new title: the
+	// test is gone, and the message says what to write.
+	gh.set("e2e/refund.spec.ts", "test('refund', { tag: '@CHK-TC4' }, () => {})\n")
+	a.sync(t)
+	if c, _ = a.caseState(t, 4); c.Automation != "automated" {
+		t.Fatalf("CHK-4 with its tag: %s", c.Automation)
+	}
+	gh.set("e2e/refund.spec.ts", "test('refund again', { tag: '@CHK-4' }, () => {})\n")
+	a.sync(t)
+	in := a.inbox(t, "CHK", "")
+	i := slices.IndexFunc(in.Items, func(s api.Suggestion) bool { return s.Title == "The test of CHK-TC4 is not in the code any more" })
+	if i < 0 || !strings.Contains(in.Items[i].Why, "Old tag form @CHK-4. Write @CHK-TC4. (e2e/refund.spec.ts:1)") {
+		t.Fatalf("the message of a test that is gone must name the old tag: %+v", in.Items)
 	}
 }
 
@@ -481,7 +526,7 @@ func TestCodeReviewFixes(t *testing.T) {
 
 	// A Playwright report that names a .feature file (playwright-bdd) keeps the kind Gherkin.
 	a.mustReport(t, "CHK", "bdd-1",
-		api.PlaywrightTest{Title: "Pay with a gift card", File: "features/Pay & go.feature", Line: 8, Tags: []string{"@CHK-3"}, Status: "passed"})
+		api.PlaywrightTest{Title: "Pay with a gift card", File: "features/Pay & go.feature", Line: 8, Tags: []string{"@CHK-TC3"}, Status: "passed"})
 	if _, code := a.caseState(t, 3); code.Kind != "gherkin" {
 		t.Fatalf("the kind of a reported .feature file: %q", code.Kind)
 	}

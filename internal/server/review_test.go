@@ -70,7 +70,7 @@ func driftApp(t *testing.T) (*app, *fakeGitHub) {
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay with a saved card",
 		Steps: []api.Step{{Kind: api.StepInline, Action: "Select Pay now.", Expected: "The order is confirmed."}}}}, nil)
 	a.mustReport(t, "CHK", "gh-1",
-		api.PlaywrightTest{Title: "pays with a saved card", File: "tests/checkout.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"})
+		api.PlaywrightTest{Title: "pays with a saved card", File: "tests/checkout.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"})
 	a.sync(t) // the code of the test is the base now
 	return a, gh
 }
@@ -116,7 +116,7 @@ func TestRejectedProposalsStayRejected(t *testing.T) {
 	// A newer Playwright result says that the test is there again. When it
 	// goes away after that, the proposal comes again.
 	a.mustReport(t, "CHK", "gh-2",
-		api.PlaywrightTest{Title: "pays with a saved card", File: "tests/checkout.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"})
+		api.PlaywrightTest{Title: "pays with a saved card", File: "tests/checkout.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"})
 	a.sync(t)
 	if in = a.inbox(t, "CHK", ""); len(in.Items) != 1 || in.Items[0].AcceptLabel != "Mark manual" {
 		t.Fatalf("after a newer report the proposal must come again: %+v", in.Items)
@@ -202,7 +202,7 @@ func TestLongTextWithWideCharacters(t *testing.T) {
 		long := strings.Repeat("a", pad) + strings.Repeat("›", 400)
 		st, _ := a.report(t, "CHK", api.PlaywrightReport{RunKey: fmt.Sprint("ci-", pad), Branch: strings.Repeat("ветка", 3), Commit: "ааааааааа", Tests: []api.PlaywrightTest{
 			{Title: "no case", File: "tests/a.spec.ts", Line: 3, Status: "failed", Error: long},
-			{Title: "with case", File: "tests/b.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "failed", Error: long},
+			{Title: "with case", File: "tests/b.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "failed", Error: long},
 		}})
 		if st != 200 {
 			t.Fatalf("report with a long error text (cut inside a character, %d): status %d", pad, st)
@@ -232,8 +232,8 @@ func TestPlaywrightRetryReplacesResults(t *testing.T) {
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay"}}, nil)
 	tests := func(status string) []api.PlaywrightTest {
 		return []api.PlaywrightTest{
-			{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Browser: "chromium", Status: status, DurationMS: 1000, Error: "timeout"},
-			{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Browser: "webkit", Status: "passed", DurationMS: 1000},
+			{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Browser: "chromium", Status: status, DurationMS: 1000, Error: "timeout"},
+			{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Browser: "webkit", Status: "passed", DurationMS: 1000},
 			{Title: "no case", File: "tests/other.spec.ts", Line: 5, Browser: "chromium", Status: status},
 			{Title: "no case", File: "tests/other.spec.ts", Line: 5, Browser: "webkit", Status: "passed"},
 		}
@@ -283,7 +283,7 @@ func TestPlaywrightRetryDropsOldTriage(t *testing.T) {
 	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{Rules: map[string]api.AIRule{"label": {Mode: "ask"}}}, nil)
 	a.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Web", Key: "CHK"}, nil)
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay"}}, nil)
-	pays := api.PlaywrightTest{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "failed", Error: "timeout"}
+	pays := api.PlaywrightTest{Title: "pays", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "failed", Error: "timeout"}
 	a.mustReport(t, "CHK", "gitlab-7", pays)
 	a.srv.WorkAll(ctx)
 	var run api.Run
@@ -340,9 +340,9 @@ func TestOneTestForTwoDataRows(t *testing.T) {
 	}}, nil)
 	st, rec := a.report(t, "CHK", api.PlaywrightReport{RunKey: "ci-1", Tests: []api.PlaywrightTest{
 		// The tag for row 1 is in the tags and in the title: it counts one time.
-		{Title: "pays with Visa and Amex @CHK-1:1", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1:1", "@CHK-1:2"}, Status: "passed"},
+		{Title: "pays with Visa and Amex @CHK-TC1-1", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1-1", "@CHK-TC1-2"}, Status: "passed"},
 		// The tags name a case that is not there: one "no case" entry.
-		{Title: "gone", File: "tests/gone.spec.ts", Line: 3, Tags: []string{"@CHK-9:1", "@CHK-9:2"}, Status: "passed"},
+		{Title: "gone", File: "tests/gone.spec.ts", Line: 3, Tags: []string{"@CHK-TC9-1", "@CHK-TC9-2"}, Status: "passed"},
 	}})
 	if st != 200 || rec.Unlinked != 1 {
 		t.Fatalf("report: status %d, %+v", st, rec)

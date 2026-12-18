@@ -1596,7 +1596,7 @@ func TestPipelines(t *testing.T) {
 	send := func(key, runType, branch, status string) {
 		t.Helper()
 		if code, _ := a.report(t, "CHK", api.PlaywrightReport{RunKey: key, RunType: runType, Branch: branch, Shard: 1, ShardTotal: 1,
-			Tests: []api.PlaywrightTest{{Title: "pays", File: "pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: status}}}); code != 200 {
+			Tests: []api.PlaywrightTest{{Title: "pays", File: "pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: status}}}); code != 200 {
 			t.Fatalf("report %s: status %d", key, code)
 		}
 	}
@@ -1818,7 +1818,7 @@ func TestSetupAndSample(t *testing.T) {
 	only("ai_key")
 	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay"}}, nil)
 	only("ai_key", "cases")
-	a.mustReport(t, "CHK", "gh-1", api.PlaywrightTest{Title: "pays", File: "pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Status: "passed"})
+	a.mustReport(t, "CHK", "gh-1", api.PlaywrightTest{Title: "pays", File: "pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"})
 	only("ai_key", "cases", "playwright")
 	repo := "acme/shop"
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{RepoURL: &repo}, nil)
@@ -1947,7 +1947,7 @@ func TestRunTypeStartAndAlwaysTags(t *testing.T) {
 	send := func(key, runType, branch string) api.RunSummary {
 		t.Helper()
 		if code, _ := a.report(t, "CHK", api.PlaywrightReport{RunKey: key, RunType: runType, Branch: branch, Shard: 1, ShardTotal: 1,
-			Tests: []api.PlaywrightTest{{Title: "smoke", File: "s.spec.ts", Line: 1, Tags: []string{"@CHK-1"}, Status: "passed"}}}); code != 200 {
+			Tests: []api.PlaywrightTest{{Title: "smoke", File: "s.spec.ts", Line: 1, Tags: []string{"@CHK-TC1"}, Status: "passed"}}}); code != 200 {
 			t.Fatalf("report %s: status %d", key, code)
 		}
 		var runs []api.RunSummary

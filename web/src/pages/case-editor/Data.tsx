@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { errorText } from '@/api/client'
 import { canManage, useDataSetActions, useDataSets, useDefinitions, useMe, useRowSuggestionActions, useRowSuggestions } from '@/api/hooks'
 import type { DataRow, DataSet, Param, ParamType } from '@/api/types'
+import { CopyId } from '@/components/CopyId'
 import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
 import { Field } from '@/components/Field'
 import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
@@ -18,7 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { findMention, mentionsIn, paramKey, parseCSV, resultColor, resultName, showError } from '@/lib/helpers'
+import { findMention, mentionsIn, paramKey, parseCSV, resultColor, resultName, rowId, showError } from '@/lib/helpers'
 import { MentionContext, type MentionOption, mentionOptions } from '@/lib/mentions'
 import { moveItem, useReorder } from '@/lib/reorder'
 
@@ -60,6 +61,8 @@ export function DataEditor(props: {
   /** The results of this case load for the first time: a row with no result yet is not "Not run". */
   lastRunLoading?: boolean
   projectKey?: string
+  /** The number of a saved case: the table shows the ID of each row (CHK-TC12-2). */
+  caseNumber?: number
   /** The data set that the case uses, or null. Without onDataSet the table has no data set actions. */
   dataSet?: { id: number; name: string } | null
   /** The case starts to use a data set, or (null) goes back to its own rows. */
@@ -84,6 +87,19 @@ export function DataEditor(props: {
   const [editing, setEditing] = useState<Param | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const showLast = props.lastRun !== undefined && rows.some((r) => r.row_key !== '')
+  // The ID of each row, for its tag in test code. A row gets its number when the case is saved.
+  const showId = props.caseNumber !== undefined && props.projectKey !== undefined
+  // The first cell of a row: its ID (a click copies it), "New" until the save, or its place where rows have no ID.
+  const rowLabel = (row: DataRow, r: number) =>
+    !showId ? (
+      r + 1
+    ) : row.number > 0 ? (
+      <CopyId id={rowId(props.projectKey ?? '', props.caseNumber ?? 0, row.number)} hint={false} />
+    ) : (
+      <span className="px-2 text-xs" title="The row gets its ID when you save the case.">
+        New
+      </span>
+    )
   // The results of the case load for the first time: a row with no result yet is not "Not run".
 
   // The columns and the rows take a new order by the handle of each. A row keeps its key, so its last result goes with it.
@@ -169,7 +185,7 @@ export function DataEditor(props: {
         if (p.type === 'list' && !p.options.includes(v)) dropped++
         else values[name] = v
       })
-      return { row_key: '', values }
+      return { row_key: '', number: 0, values }
     })
     onChange(all, [...rows, ...newRows])
     const parts = [`${newRows.length} ${newRows.length === 1 ? 'row' : 'rows'}`]
@@ -265,7 +281,18 @@ export function DataEditor(props: {
           <table className="w-full min-w-max border-collapse text-sm">
             <thead>
               <tr className="text-left text-xs text-muted-foreground">
-                <th className={cn(headCell, 'left-0 z-20 py-2.5 font-semibold', rowGrips ? 'w-16 pr-3 pl-9' : 'w-11 px-3')}>#</th>
+                {/* The ID of each row (its text lines up with the header: the copy button has its own padding), or its place
+                    where the rows have no ID: a case that is not saved yet, a data set. w-px with no wrap: the column is as
+                    wide as its longest ID, and the other columns get the rest. */}
+                <th
+                  className={cn(
+                    headCell,
+                    'left-0 z-20 py-2.5 font-semibold whitespace-nowrap',
+                    showId ? (rowGrips ? 'w-px pr-3 pl-11' : 'w-px pr-3 pl-5') : rowGrips ? 'w-16 pr-3 pl-9' : 'w-11 px-3',
+                  )}
+                >
+                  {showId ? 'ID' : '#'}
+                </th>
                 {shown.map((p, i) => (
                   <th
                     key={p.key}
@@ -343,7 +370,7 @@ export function DataEditor(props: {
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={params.length + (showLast ? 3 : 2)} className="px-3 py-5 text-center text-muted-foreground">
+                  <td colSpan={params.length + 2 + (showLast ? 1 : 0)} className="px-3 py-5 text-center text-muted-foreground">
                     No rows yet. Add a row to give the parameters values.
                   </td>
                 </tr>
@@ -355,7 +382,7 @@ export function DataEditor(props: {
                   className={cn('group/row relative border-b border-line-soft last:border-b-0', rowOrder.dragging === r && 'opacity-50')}
                 >
                   {rowGrips ? (
-                    <td className={cn(firstCell, 'pt-1.5 pr-3 pl-1 align-top text-[13px] text-muted-foreground')}>
+                    <td className={cn(firstCell, 'pr-3 pl-1 align-top text-[13px] whitespace-nowrap text-muted-foreground', showId ? 'pt-2' : 'pt-1.5')}>
                       <span className="flex items-center gap-1">
                         <DragHandle
                           reorder={rowOrder}
@@ -363,11 +390,13 @@ export function DataEditor(props: {
                           label={`Move row ${r + 1}`}
                           className="opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 [@media(hover:none)]:opacity-100"
                         />
-                        {r + 1}
+                        {rowLabel(row, r)}
                       </span>
                     </td>
                   ) : (
-                    <td className={cn(firstCell, 'px-3 pt-3 align-top text-[13px] text-muted-foreground')}>{r + 1}</td>
+                    <td className={cn(firstCell, 'px-3 align-top text-[13px] whitespace-nowrap text-muted-foreground', showId ? 'pt-[11px]' : 'pt-3')}>
+                      {rowLabel(row, r)}
+                    </td>
                   )}
                   {shown.map((p, c) => (
                     <td key={p.key} className={cn('p-1.5 align-top', columns.dragging === c && 'opacity-50')}>
@@ -433,7 +462,7 @@ export function DataEditor(props: {
 
       {params.length > 0 && !readOnly && (
         <div>
-          <Button type="button" variant="outline" size="sm" onClick={() => onChange(params, [...rows, { row_key: '', values: {} }])}>
+          <Button type="button" variant="outline" size="sm" onClick={() => onChange(params, [...rows, { row_key: '', number: 0, values: {} }])}>
             + Add row
           </Button>
         </div>

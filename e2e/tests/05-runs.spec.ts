@@ -882,7 +882,7 @@ test('a run type says how it starts, takes the reports of its branch, and always
 
   // A report of CI from the branch "main" names no run type. It gets the run type of the branch.
   const token = await api.token('run-start')
-  await sendReport('RST', token, [{ title: 'smoke', tags: ['@RST-1'], status: 'passed' }])
+  await sendReport('RST', token, [{ title: 'smoke', tags: ['@RST-TC1'], status: 'passed' }])
   await page.goto('/p/RST/runs')
   await page.getByRole('tab', { name: 'Completed' }).click()
   await expect(page.getByRole('link', { name: /Nightly · main/ })).toBeVisible()

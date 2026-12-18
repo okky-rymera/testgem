@@ -100,8 +100,8 @@ func (s *Server) runListItems(ctx context.Context, runID int64, report bool) ([]
 
 	var itemID int64
 	var res api.RunListResult
-	columns := `rr.run_item_id, rr.id, rr.row_position, rr.status, rr.source, rr.flaky, rr.failure_label, rr.issue_url`
-	into := []any{&itemID, &res.ID, &res.RowPosition, &res.Status, &res.Source, &res.Flaky, &res.FailureLabel, &res.IssueURL}
+	columns := `rr.run_item_id, rr.id, rr.row_position, rr.row_number, rr.status, rr.source, rr.flaky, rr.failure_label, rr.issue_url`
+	into := []any{&itemID, &res.ID, &res.RowPosition, &res.RowNumber, &res.Status, &res.Source, &res.Flaky, &res.FailureLabel, &res.IssueURL}
 	if report {
 		columns += `, rr.actual, rr.tests`
 		into = append(into, &res.Actual, &res.Tests)

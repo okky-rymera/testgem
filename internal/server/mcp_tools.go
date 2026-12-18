@@ -23,7 +23,7 @@ const mcpInstructions = `testgem is a test management app: test cases, shared st
 IDs:
 - Give the key of the project, for example CHK, as "project".
 - A case is CHK-TC12 and a shared step is CHK-S3: the tools take the number. An old case ID (CHK-12) is the same case.
-- A Playwright test or a Gherkin scenario names its case with the tag @CHK-TC12, or @CHK-TC12:2 for data row 2.
+- A Playwright test or a Gherkin scenario names its case with the tag @CHK-TC12, or one data row with @CHK-TC12-2: 2 is the "number" of the row, which stays when the row moves.
 
 Changes:
 - save_case and save_shared_step replace the full content, and a new folder description replaces all of the old one. Read the item with its get tool, change that, and send all of it. Lists and searches can give only a part of a text.
@@ -190,7 +190,7 @@ var mcpTools = []mcpTool{
 	{name: "save_case", method: mPut, unscrubs: true, path: "/projects/{key}/cases/{number}", body: api.CaseSave{},
 		bodyDesc: "The full content of the case, as get_case gives it, with your changes. base_version is the version that get_case gave.",
 		desc: "Save a case: this replaces its content and makes a new version. Send all fields; a field that you leave out becomes empty, except definitions: no definitions keeps them. A save with no change makes no version. " + caseParts +
-			"Keep the row_key of each row that exists, and the id of each definition that exists, so that the mentions stay linked to it. A definition that you send with no category loses its category. " +
+			"Keep the row_key of each row that exists, and the id of each definition that exists, so that the mentions stay linked to it. Send 0 as the number of a new row: testgem gives it its number. A definition that you send with no category loses its category. " +
 			"A step with no image keeps the screenshot of the old step with the same action. Tester, lead or admin."},
 	{name: "get_screenshot_upload_link", method: mPost, path: "/projects/{key}/step-images/links",
 		desc: "Get a one-time link to upload one picture: the screenshot of the expected screen of a step (a step of a case, a line of a shared step, or a setup step). " +

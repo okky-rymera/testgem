@@ -447,12 +447,14 @@ test('the test data opens in a large view, and an edit there stays in the case',
   await box.evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
   await expect(view.getByLabel('Row 30 card_number')).toBeInViewport()
   await expect(view.getByRole('columnheader', { name: /card_number/ })).toBeInViewport()
-  await expect(view.getByRole('columnheader', { name: '#', exact: true })).toBeInViewport()
-  // The wide table scrolls right inside the popup, and the "#" header stays in view.
+  await expect(view.getByRole('columnheader', { name: 'ID', exact: true })).toBeInViewport()
+  // The wide table scrolls right inside the popup, and the "ID" column stays in view, with the ID of each row.
+  await expect(view.getByRole('button', { name: 'Copy ID WIDE-TC1-30' })).toBeInViewport()
   expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
   await box.evaluate((el) => el.scrollTo({ left: el.scrollWidth }))
   await expect(view.getByRole('columnheader', { name: /delivery_note/ })).toBeInViewport()
-  await expect(view.getByRole('columnheader', { name: '#', exact: true })).toBeInViewport()
+  await expect(view.getByRole('columnheader', { name: 'ID', exact: true })).toBeInViewport()
+  await expect(view.getByRole('button', { name: 'Copy ID WIDE-TC1-30' })).toBeInViewport()
 
   // An edit in the popup changes the case draft.
   await view.getByLabel('Row 1 delivery_note').fill('Leave at the door')
@@ -2015,7 +2017,7 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await expect(nav).toContainText('2 of 3')
   // The arrows are in the row with the case ID: below the top bar, above the title.
   const navBox = (await nav.boundingBox())!
-  const idBox = (await page.getByRole('button', { name: 'Copy ID TABS-TC2' }).boundingBox())!
+  const idBox = (await page.getByRole('button', { name: 'Copy ID TABS-TC2', exact: true }).boundingBox())!
   const titleBox = (await page.getByLabel('Title').boundingBox())!
   expect(Math.abs(navBox.y + navBox.height / 2 - (idBox.y + idBox.height / 2))).toBeLessThan(2)
   expect(navBox.y + navBox.height).toBeLessThanOrEqual(titleBox.y)
@@ -2069,7 +2071,7 @@ test('a case has links to the previous and the next case, and tabs for its code 
   await expect(row).toContainText('Failed')
   await expect(row).toContainText('staging')
   await expect(row).toContainText('v1')
-  await expect(row.getByRole('img', { name: 'row 1: passed, row 2: failed' })).toBeVisible()
+  await expect(row.getByRole('img', { name: 'Row 1 (TABS-TC2-1): passed, Row 2 (TABS-TC2-2): failed' })).toBeVisible()
   await row.getByRole('link', { name: /RUN-1 First round/ }).click()
   await expect(page).toHaveURL(/\/p\/TABS\/runs\/1$/)
 })
@@ -2353,6 +2355,41 @@ test('test data becomes a data set that a second case uses, and a change shows i
   page.once('dialog', (d) => d.accept())
   await page.getByRole('button', { name: 'Delete the data set Saved cards' }).click()
   await expect(page.getByText('This project has no data sets yet.')).toBeVisible()
+})
+
+test('rows from a data set that is only in the draft get their IDs when the case is saved', async ({ page }) => {
+  await api.project('Data Set IDs', 'DSID')
+  await api.newCase('DSID', 'Pay with a card', [['Pay with {card}.', 'The order is confirmed.']], {
+    params: [{ key: 'card', type: 'text', options: [] }],
+    rows: [
+      { row_key: '', values: { card: 'Visa' } },
+      { row_key: '', values: { card: 'Amex' } },
+    ],
+  })
+  await api.call('POST', '/projects/DSID/data-sets', {
+    name: 'Gift cards',
+    params: [{ key: 'card', type: 'text', options: [] }],
+    rows: [
+      { row_key: '', number: 0, values: { card: 'Gift 10' } },
+      { row_key: '', number: 0, values: { card: 'Gift 25' } },
+    ],
+  })
+
+  await page.goto('/p/DSID/cases/1')
+  await page.getByRole('button', { name: 'Use a data set' }).click()
+  await page.getByRole('button', { name: 'Use the data set Gift cards' }).click()
+  await expect(page.getByLabel('Row 2 card')).toHaveValue('Gift 25')
+  // Back to own rows before a save: the case never used the data set, so its row IDs are not the ones of the case.
+  await page.getByRole('button', { name: 'Use own rows' }).click()
+  await expect(page.getByLabel('Row 1 card')).toBeEnabled()
+  const table = page.getByRole('table').filter({ hasText: 'card' })
+  await expect(table.getByRole('button', { name: /^Copy ID/ })).toHaveCount(0)
+  await expect(table.getByText('New', { exact: true })).toHaveCount(2)
+  await page.getByRole('button', { name: 'Save as version 2' }).click()
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  // The save gives them new IDs: 1 and 2 were the rows Visa and Amex.
+  await expect(table.getByRole('button', { name: 'Copy ID DSID-TC1-3' })).toBeVisible()
+  await expect(table.getByRole('button', { name: 'Copy ID DSID-TC1-4' })).toBeVisible()
 })
 
 test('a long case list shows 50 cases for each page', async ({ page }) => {

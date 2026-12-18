@@ -71,7 +71,7 @@ A unit with no case is feature code with no case. This is the case gap. So a too
 
 Other rules:
 
-- A link names the case only. A data row part of a tag (`@KEY-TC12:2`) is accepted and dropped.
+- A link names the case only. A data row part of a tag (`@KEY-TC12-2`) is accepted and dropped. Since 2026-12-18 the old forms of a tag (`@KEY-12`, `@KEY-TC12:2`) are refused, as in test code.
 - Draft cases and archived cases get no links. The links of a case that is archived later stay, and the screens do not count them.
 
 ## 4. Save: the tool sends units and their cases

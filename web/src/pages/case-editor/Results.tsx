@@ -6,7 +6,7 @@ import type { CaseRunResult } from '@/api/types'
 import { Pill } from '@/components/case-bits'
 import { Bar, Late, SkeletonRows } from '@/components/Loading'
 import { cn } from '@/lib/utils'
-import { ago, duration, resultColor, resultName, resultPill } from '@/lib/helpers'
+import { ago, duration, resultColor, resultName, resultPill, rowId } from '@/lib/helpers'
 
 const labelName: Record<string, string> = { product_bug: 'Product bug', test_issue: 'Test issue', environment: 'Environment' }
 
@@ -52,7 +52,7 @@ export function Results(props: { projectKey: string; number: number }) {
               <Label result={r} />
             </td>
             <td>
-              <Rows result={r} />
+              <Rows result={r} projectKey={props.projectKey} number={props.number} />
             </td>
             <td className="text-ink-soft">
               {r.type_name || '—'}
@@ -98,8 +98,10 @@ function Label({ result }: { result: CaseRunResult }) {
   return <span className="ml-2 text-xs text-muted-foreground">{labels.map((l) => labelName[l] ?? l).join(', ')}</span>
 }
 
-function Rows({ result }: { result: CaseRunResult }) {
+function Rows({ result, projectKey, number }: { result: CaseRunResult; projectKey: string; number: number }) {
   const rows = result.rows
+  // "Row 2 (CHK-TC12-1)": the place of the row in that run, and its ID.
+  const name = (x: CaseRunResult['rows'][number]) => `Row ${x.position + 1}${x.row_number > 0 ? ` (${rowId(projectKey, number, x.row_number)})` : ''}`
   if (rows.length === 1 && rows[0].row_key === '') {
     const ms = rows[0].duration_ms
     return <span className="text-muted-foreground">{ms != null ? duration(ms) : '—'}</span>
@@ -107,11 +109,11 @@ function Rows({ result }: { result: CaseRunResult }) {
   return (
     <span
       role="img"
-      aria-label={rows.map((x) => `row ${x.position + 1}: ${resultName[x.status].toLowerCase()}`).join(', ')}
+      aria-label={rows.map((x) => `${name(x)}: ${resultName[x.status].toLowerCase()}`).join(', ')}
       className="flex items-center gap-[3px]"
     >
       {rows.map((x) => (
-        <span key={x.position} title={`Row ${x.position + 1}: ${resultName[x.status]}`} className={cn('h-3.5 w-2 rounded-sm', resultColor[x.status])} />
+        <span key={x.position} title={`${name(x)}: ${resultName[x.status]}`} className={cn('h-3.5 w-2 rounded-sm', resultColor[x.status])} />
       ))}
     </span>
   )

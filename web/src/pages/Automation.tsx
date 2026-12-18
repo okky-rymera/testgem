@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
@@ -206,7 +207,8 @@ export function AutomationPage() {
               <div className="flex flex-col gap-1">
                 <h2 className="font-display text-xl font-semibold">In code, no case</h2>
                 <p className="text-[13px] text-muted-foreground">
-                  Playwright ran these tests, but they have no <span className="font-mono">@{key}-TCn</span> tag. Add the tag of a test case, and the next run links them.
+                  Playwright ran these tests, but no <span className="font-mono">@{key}-TCn</span> tag links them to a case. Add the tag of a test case, or fix the tag
+                  that a line names, and the next run links them.
                 </p>
               </div>
               <ul className="flex flex-col overflow-hidden rounded-xl border">
@@ -218,6 +220,13 @@ export function AutomationPage() {
                       {t.file}
                       {t.line !== null && `:${t.line}`}
                     </span>
+                    {t.reason && (
+                      // Why the tag links nothing: an old form, or a data row that the case does not have.
+                      <p className="flex basis-full items-start gap-1.5 text-[13px] text-ink-soft">
+                        <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber" aria-hidden />
+                        {t.reason}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>

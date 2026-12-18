@@ -109,17 +109,17 @@ func (s *Server) previewCase(w http.ResponseWriter, r *http.Request) {
 		it.Defaults = map[string]string{}
 	}
 	it.Definitions = snap.Definitions
-	result := func(pos int, key *string, values map[string]string) api.RunResult {
-		return api.RunResult{RowPosition: pos, RowKey: key, Values: values, Status: "untested", StepMarks: map[string]string{},
+	result := func(pos, number int, key *string, values map[string]string) api.RunResult {
+		return api.RunResult{RowPosition: pos, RowNumber: number, RowKey: key, Values: values, Status: "untested", StepMarks: map[string]string{},
 			PreMarks: map[string]string{}, Source: "manual", Attachments: []api.Attachment{}, Tests: []api.PlaywrightTest{}}
 	}
 	it.Results = []api.RunResult{}
 	for i, row := range rows {
 		key := row.RowKey
-		it.Results = append(it.Results, result(i, &key, row.Values))
+		it.Results = append(it.Results, result(i, row.Number, &key, row.Values))
 	}
 	if len(it.Results) == 0 {
-		it.Results = append(it.Results, result(0, nil, map[string]string{}))
+		it.Results = append(it.Results, result(0, 0, nil, map[string]string{}))
 	}
 	if hideSecrets(ctx, currentUser(r).Role) {
 		maskItemSecrets(&it, snap.SecretDefaults)

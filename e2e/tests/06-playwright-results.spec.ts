@@ -95,7 +95,7 @@ test('the Automation page says how to connect Playwright before the first report
 test('the reporter sends a CI run, and testgem shows its results on each case', async ({ page }) => {
   const out = await runFixture({ TESTGEM_TOKEN: token, TESTGEM_PROJECT: 'PW', TESTGEM_RUN_KEY: 'ci-job-1', TESTGEM_RUN_TYPE: 'smoke', TESTGEM_BRANCH: 'main', TESTGEM_COMMIT: '9c41e07' })
   // The reporter prints one line with the link to the run, and one line for the files.
-  expect(out).toContain(`testgem: 4 cases updated in ${baseURL}/p/PW/runs/1 · 1 tests have no @PW-TCn tag`)
+  expect(out).toContain(`testgem: 4 cases updated in ${baseURL}/p/PW/runs/1 · 1 tests link no case, see why in ${baseURL}/p/PW/automation`)
   // Each try of a failed test has its own files (the file of the test, and the error notes of Playwright).
   expect(out).toMatch(/testgem: \d+ files of failed tests added/)
 
@@ -149,6 +149,9 @@ test('the reporter sends a CI run, and testgem shows its results on each case', 
   const rows = page.getByRole('tablist', { name: 'Data rows' })
   await expect(rows.getByRole('tab', { name: /Row 1/ })).toContainText('Passed')
   await expect(rows.getByRole('tab', { name: /Row 2/ })).toContainText('Failed')
+  // Each tab shows the ID of its row: the tag of its test.
+  await expect(rows.getByRole('tab', { name: /Row 1/ })).toContainText('PW-TC3-1')
+  await expect(rows.getByRole('tab', { name: /Row 2/ })).toContainText('PW-TC3-2')
   await rows.getByRole('tab', { name: /Row 2/ }).click()
   await expect(page.getByText('connect ECONNREFUSED 10.0.0.5:443')).toBeVisible()
 
@@ -232,7 +235,7 @@ test('a tag with the old key of a project still reports for its case', async ({ 
   await api.call('PATCH', '/projects/OLDT', { key: 'NEWT' })
 
   // The tests in the repository still have the tag with the old key.
-  const receipt = await sendReport('NEWT', token, [{ title: 'checkout.spec.ts › pays with a saved card', tags: ['@OLDT-1'], status: 'passed' }])
+  const receipt = await sendReport('NEWT', token, [{ title: 'checkout.spec.ts › pays with a saved card', tags: ['@OLDT-TC1'], status: 'passed' }])
   expect(receipt.linked).toBe(1)
   expect(receipt.unlinked).toBe(0)
 
@@ -241,6 +244,66 @@ test('a tag with the old key of a project still reports for its case', async ({ 
   await expect(openCase(page)).toHaveText('Pay with a saved card')
   await page.goto('/p/NEWT/cases')
   await expect(page.getByRole('link', { name: /^NEWT-TC1\b/ })).toContainText('Automated')
+})
+
+test('a row tag reports for the row with its ID after a move, and a tag in an old form shows why it links nothing', async ({ page }) => {
+  await api.project('Playwright Row IDs', 'ROWT')
+  await api.newCase('ROWT', 'Pay with a card', [['Pay with {card}.', 'The order is confirmed.']], {
+    params: [{ key: 'card', type: 'text', options: [] }],
+    rows: [
+      { row_key: '', values: { card: 'Visa' } },
+      { row_key: '', values: { card: 'Amex' } },
+    ],
+  })
+  // Amex goes first. Visa keeps its ID ROWT-TC1-1.
+  const c = await api.call<T.Case>('GET', '/projects/ROWT/cases/1')
+  await api.call('PUT', '/projects/ROWT/cases/1', {
+    base_version: c.version,
+    title: c.title,
+    preconditions: [],
+    priority: c.priority,
+    owner_id: c.owner_id,
+    tags: c.tags,
+    steps: [{ kind: 'inline', action: 'Pay with {card}.', expected: 'The order is confirmed.' }],
+    params: c.params,
+    rows: [c.rows[1], c.rows[0]],
+  })
+
+  const receipt = await sendReport('ROWT', token, [
+    { title: 'pays with Visa', tags: ['@ROWT-TC1-1'], status: 'passed', file: 'tests/pay.spec.ts', line: 3 },
+    { title: 'pays the old way', tags: ['@ROWT-TC1:2'], status: 'passed', file: 'tests/pay.spec.ts', line: 9 },
+    { title: 'pays with a gone card', tags: ['@ROWT-TC1-9'], status: 'passed', file: 'tests/pay.spec.ts', line: 15 },
+  ])
+  expect(receipt.unlinked).toBe(2)
+
+  // The run: the result is on Visa (row 2 now), not on the row at place 1.
+  await page.goto(`/p/ROWT/runs/${receipt.run}`)
+  const rows = page.getByRole('tablist', { name: 'Data rows' })
+  await expect(rows.getByRole('tab', { name: /Row 1/ })).toContainText('ROWT-TC1-2')
+  await expect(rows.getByRole('tab', { name: /Row 1/ })).toContainText('To do')
+  await expect(rows.getByRole('tab', { name: /Row 2/ })).toContainText('ROWT-TC1-1')
+  await expect(rows.getByRole('tab', { name: /Row 2/ })).toContainText('Passed')
+
+  // The case editor shows the ID of each row, and a click copies it. A new row has no ID until the save.
+  await page.goto('/p/ROWT/cases/1')
+  await expect(page.getByRole('button', { name: 'Copy ID ROWT-TC1-2' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy ID ROWT-TC1-1' })).toBeVisible()
+  await page.getByRole('button', { name: '+ Add row' }).click()
+  await expect(page.getByRole('row').last()).toContainText('New')
+  await page.getByLabel('Row 3 card').fill('Diners')
+  await page.getByRole('button', { name: 'Save as version 3' }).click()
+  await expect(page.getByText('Saved as version 3')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy ID ROWT-TC1-3' })).toBeVisible()
+
+  // The Automation page says why the two tags link nothing.
+  await page.goto('/p/ROWT/automation')
+  const unlinked = page.locator('section').filter({ has: page.getByRole('heading', { name: 'In code, no case' }) })
+  await expect(unlinked.getByRole('listitem').filter({ hasText: 'pays the old way' })).toContainText(
+    'Old tag form @ROWT-TC1:2. Write @ROWT-TC1-1, the ID of the row at place 2 now.',
+  )
+  await expect(unlinked.getByRole('listitem').filter({ hasText: 'pays with a gone card' })).toContainText(
+    'The tag @ROWT-TC1-9 names a data row that ROWT-TC1 does not have.',
+  )
 })
 
 test('a revoked token stops to work, and the test run of the team still ends normally', async ({ page }) => {

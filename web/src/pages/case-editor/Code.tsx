@@ -289,6 +289,12 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
     return (
       <div className="flex max-w-2xl flex-col gap-3 text-sm">
         <p className="font-semibold">No automated test is linked to this case.</p>
+        {/* A tag that links nothing: an old form, or a data row that the case does not have. */}
+        {c.warning && (
+          <p role="status" className="rounded-lg border border-amber/40 bg-amber-soft px-3 py-2 text-[13px] text-amber">
+            {c.warning}
+          </p>
+        )}
         <p className="text-ink-soft">
           Give a test the tag of this case. testgem finds the tag at the next sync, in the test folders of the project settings, and shows the code here. A
           Playwright report links the test too.

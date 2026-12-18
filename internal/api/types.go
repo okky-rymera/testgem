@@ -424,7 +424,13 @@ type Param struct {
 
 type DataRow struct {
 	// RowKey stays the same when the row is saved again. Empty for a new row.
-	RowKey string            `json:"row_key"`
+	RowKey string `json:"row_key"`
+	// Number is the ID of the row in its case or data set: the 2 in
+	// CHK-TC12-2 and in the tag @CHK-TC12-2. It does not change when the row
+	// moves, and no other row gets it again. The server gives it: 0 for a new
+	// row. A row that comes from a copy (a data set, "Use own rows", a
+	// duplicate) keeps its number when the case did not use it before.
+	Number int               `json:"number"`
 	Values map[string]string `json:"values"`
 }
 
@@ -779,6 +785,9 @@ type CaseRunResult struct {
 type CaseRowResult struct {
 	// Position is the place of the data row in the run, from 0.
 	Position int `json:"position"`
+	// RowNumber is the ID of the data row (DataRow.Number), 0 for a case
+	// with no data rows.
+	RowNumber int `json:"row_number"`
 	// RowKey is the data row. It is empty for a case with no data rows.
 	RowKey       string `json:"row_key"`
 	Status       string `json:"status"`
@@ -1169,6 +1178,7 @@ type RunStep struct {
 type RunResult struct {
 	ID          int64             `json:"id"`
 	RowPosition int               `json:"row_position"`
+	RowNumber   int               `json:"row_number"` // the ID of the row (DataRow.Number), 0 for a case with no rows
 	RowKey      *string           `json:"row_key"`
 	Values      map[string]string `json:"values"`
 	Status      string            `json:"status"` // untested | passed | failed | blocked | skipped
@@ -1284,6 +1294,7 @@ type RunListItem struct {
 type RunListResult struct {
 	ID           int64   `json:"id"`
 	RowPosition  int     `json:"row_position"`
+	RowNumber    int     `json:"row_number"`
 	Status       string  `json:"status"`
 	Source       string  `json:"source"`
 	Flaky        bool    `json:"flaky"`
@@ -1361,7 +1372,7 @@ type PlaywrightTest struct {
 	Title      string   `json:"title"` // "checkout.spec.ts › pays with a saved card"
 	File       string   `json:"file"`
 	Line       int      `json:"line"`
-	Tags       []string `json:"tags"`    // "@CHK-TC128", or "@CHK-TC128:2" for data row 2 of the case (the old form "@CHK-128" works too)
+	Tags       []string `json:"tags"`    // "@CHK-TC128", or "@CHK-TC128-2" for the data row with the number 2 of the case
 	Browser    string   `json:"browser"` // the Playwright project name
 	Status     string   `json:"status"`  // passed | failed | skipped | flaky
 	DurationMS int      `json:"duration_ms"`
@@ -1371,8 +1382,8 @@ type PlaywrightTest struct {
 
 type PlaywrightReceipt struct {
 	// Results gives the result ID for each case number, so that the reporter
-	// can add screenshots and videos. The key "128" is the case (its first
-	// data row), and "128:2" is data row 2 of the case.
+	// can add screenshots and videos. The key "128" is the case with no data
+	// rows, and "128-2" is the data row with the number 2 (@CHK-TC128-2).
 	Results  map[string]int64 `json:"results"`
 	Run      int              `json:"run"` // the n in RUN-n
 	Linked   int              `json:"linked"`
@@ -1473,6 +1484,10 @@ type UnlinkedTest struct {
 	File   string `json:"file"`
 	Line   *int   `json:"line"`
 	Status string `json:"status"`
+	// Reason says why a test with a tag counts as a test with no case: an old
+	// form of the tag, or a data row that the case does not have. Empty for a
+	// test with no tag.
+	Reason string `json:"reason"`
 }
 
 // ---- Code map --------------------------------------------------------------

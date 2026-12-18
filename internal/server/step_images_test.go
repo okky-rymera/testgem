@@ -278,7 +278,7 @@ func TestStepScreenshotsInARun(t *testing.T) {
 
 	// A Playwright result takes no step screenshot of a person. The run stays open: one shard of two reported.
 	if st, _ := a.report(t, "CHK", api.PlaywrightReport{RunKey: "gh-77", Shard: 1, ShardTotal: 2, Tests: []api.PlaywrightTest{
-		{Title: "pay", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-1"}, Browser: "chromium", Status: "failed"}}}); st != 200 {
+		{Title: "pay", File: "tests/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Browser: "chromium", Status: "failed"}}}); st != 200 {
 		t.Fatalf("the report: status %d", st)
 	}
 	var ci api.Run

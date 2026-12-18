@@ -38,6 +38,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 30. Folder history (2026-12-17): "History" in the menu of a folder shows each change of its name, description and preconditions, with a restore of an old name or description. Over MCP and with an API token, a save of a description needs the code of the full text (`description_rev`), so a program cannot save a part over it. The owner approved it in words (no canvas), and it is built.
 31. Folder tree in the case editor (2026-12-18): a case and a new case show the folder tree of the case list at the left (from 1024 px up), with the folder of the case selected; a click opens the list at that folder, and "Hide folders" hides it. It is built.
 32. Move a folder (2026-12-18): "Move to folder…" in the menu of a folder of cases, `parent_id` or `no_parent` in the folder update of the API, and `update_folder` over MCP. A folder cannot go into itself or into a folder inside it. The owner approved the plan in words (no canvas), and it is built.
+33. Row IDs (2026-12-18): each data row has a permanent number; its ID is `KEY-TCn-m` and its tag `@KEY-TCn-m` (the row tag wins over the case tag). The old tag forms `@KEY-n` and `@KEY-TCn:2` link nothing, and a test with one shows the reason. The owner approved the plan in words (no canvas), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
@@ -216,7 +217,7 @@ The detailed decisions of each build are in `docs/decisions/`, word for word as 
 - `test-code.md`: the test code sync, the compare of code steps with case steps, the Gherkin Background, the Automation tab, a shared step in the compare, the rules for expected results.
 - `databases-embeddings.md`: SQLite and PostgreSQL, the embeddings and the search for similar cases.
 - `step-screenshots.md`: the step screenshots of cases, and the screenshots of testers in a run.
-- `case-ids.md`: case IDs (`KEY-TCn`), tags, the key suggestion.
+- `case-ids.md`: case IDs (`KEY-TCn`), tags, the key suggestion, row IDs (`KEY-TCn-m`).
 - `shared-steps.md`: the shared step picker, the shared step row.
 - `github.md`: the GitHub connection state.
 - `code-map.md`: the code map (code to case), its save and check, the Overview parts and the Code tab.
