@@ -214,3 +214,14 @@ Build decisions (the owner has not reviewed these):
 - A `cursor-*` class in a component always wins over the base rule (cascade layers), so a control that needs another cursor sets its class: the grab of a drag handle, the text cursor of an editable text, `zoom-in` of a step screenshot, and `cursor-default` of a busy button or the current folder.
 - `cursor-default` was removed from the shadcn menu items and select items, and the `cursor-pointer` classes that the rule now gives were removed.
 - A new clickable element that is not a button, a link or one of these roles needs a role (better for access) or `cursor-pointer`.
+
+## The folder tree in the case editor (2026-12-18, build decisions, the owner has not reviewed these)
+
+- The case editor (`/cases/N` and `/cases/new`) shows the folder pane of the case list at the left, from 1024 px up. One component, `CaseFolderPane`, draws the pane for both pages ("All test cases", the tree, "No folder"). The case list passes its folder menu and "New folder"; the editor passes none.
+- In the editor the tree only moves around: a click on a folder (or "All test cases", "No folder") opens the case list at it. The folder menu and "New folder" stay on the list, so no folder dialog opens above a form with changes that are not saved.
+- The click keeps the sort of the list that the case was opened from (`caseListOf` and `caseListQuery`).
+- The leave question of the editor (`useBlocker`) asks before the click when there are changes. No new guard.
+- The selected folder is the folder of the case, and it follows "Move to folder…". A case with no folder (and a new case with no `?folder=`) selects "No folder". While the case loads, the folder of the address.
+- "Hide folders" in the heading of the tree makes the pane a 40 px rail with "Show folders" (a tooltip). Only in the editor; the case list keeps its tree. This browser keeps the choice for all projects (`testgem:case-editor-folders`). The focus goes to the other button after each click.
+- When the case does not load (404, no access), the pane hides the error of the folders, as the case list does: the page says it one time.
+- Below 1024 px the editor has no pane (`SplitPage paneWideOnly`): the path above the title moves around in its place, and the form starts right below the bar. The usual pattern: the file tree next to a file in the GitHub code view.

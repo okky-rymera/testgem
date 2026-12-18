@@ -244,17 +244,18 @@ function Item(props: { to: string; end?: boolean; icon: ReactNode; count?: numbe
  * left edge of the panel from top to bottom, and the bar and the content use the space to its right, each in
  * its own centered column (page-col). Below 1024 px: the bar, the list, then the content. The page gives the
  * list its width (lg:w-…), never a width that follows the content: that would move the page when a folder
- * opens or closes. The list does not print.
+ * opens or closes. The list does not print. paneWideOnly: no list below 1024 px (the case editor, where the path
+ * above the title moves around in its place).
  *
  * Tab order: the list comes first in the page, as on a wide screen (the list on the left, then the bar).
  * reading-flow makes the Tab key and a screen reader follow the order on the screen at each width
  * (Chrome and Edge since 137). Firefox and Safari follow the page order, so below 1024 px they reach the
  * list before the bar.
  */
-export function SplitPage({ bar, pane, children }: { bar: ReactNode; pane: ReactNode; children: ReactNode }) {
+export function SplitPage({ bar, pane, paneWideOnly, children }: { bar: ReactNode; pane: ReactNode; paneWideOnly?: boolean; children: ReactNode }) {
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_1fr] [grid-template-areas:'bar'_'pane'_'main'] lg:grid-cols-[auto_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:[grid-template-areas:'pane_bar'_'pane_main'] [reading-flow:grid-rows] print:block">
-      <div className="flex min-w-0 flex-col border-b [grid-area:pane] lg:border-r lg:border-b-0 print:hidden">{pane}</div>
+      <div className={cn('min-w-0 flex-col border-b [grid-area:pane] lg:border-r lg:border-b-0 print:hidden', paneWideOnly ? 'hidden lg:flex' : 'flex')}>{pane}</div>
       <div className="min-w-0 [grid-area:bar]">{bar}</div>
       <div className="flex min-w-0 flex-col [grid-area:main]">{children}</div>
     </div>

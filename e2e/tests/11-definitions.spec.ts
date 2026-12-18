@@ -52,7 +52,7 @@ test('a definition is made, mentioned with [[, renamed everywhere, and shown in 
   await page.goto('/p/DEF/cases/1')
   const action = page.getByLabel('Step 1 action')
   await action.click()
-  await action.press('End')
+  await action.press('ControlOrMeta+End')
   await action.pressSequentially(' Find [[sim')
   const list = page.getByRole('listbox', { name: 'Definitions' })
   await expect(list.getByRole('option')).toHaveText([/Simple product\s*Project/])
@@ -501,7 +501,7 @@ test('a category groups the definitions, shows in each step that mentions one, a
   await expect(action).toHaveValue('Add the [[Product: Simple – wholesale]] to the cart.')
   // The middle of the field is the tag of the mention, which takes a click itself.
   await action.focus()
-  await action.press('End')
+  await action.press('ControlOrMeta+End')
   await action.pressSequentially(' Apply the [[save')
   await expect(page.getByRole('listbox', { name: 'Definitions' }).getByRole('option')).toHaveText([/Coupon: save10\s*Project/])
   await action.press('Enter')

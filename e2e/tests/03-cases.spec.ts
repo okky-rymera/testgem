@@ -782,7 +782,9 @@ test('the path above a case names its folders, folds a deep tree, and follows a 
   await page.unroute('**/api/projects/FPTH/folders*')
   // A long name is cut, with the full name in its title. A shorter row shows fewer folders, down to the last one.
   expect(shown[0]).toBeGreaterThanOrEqual(3)
-  expect(shown).toEqual([...shown].sort((x, y) => y - x))
+  // From 1024 px up the folder tree takes room at the left; below it the case has no tree. So each of the two
+  // groups of widths shows fewer folders as the row gets shorter.
+  for (const group of [shown.slice(0, 3), shown.slice(3)]) expect(group).toEqual([...group].sort((x, y) => y - x))
   expect(shown.at(-1)).toBe(1)
   await page.setViewportSize({ width: 1150, height: 800 })
   await expect.poll(async () => (await form()).parts.at(-shown[1] - 1)).toBe(`…${names.length - shown[1]}`)
@@ -1773,6 +1775,67 @@ test('the folder tree opens and closes with the mouse and the keyboard', async (
   await expect(item('Cards')).toBeVisible()
   await page.getByRole('button', { name: 'Expand all folders' }).click()
   await expect(item('Saved cards')).toBeVisible()
+})
+
+test('the case editor keeps the folder tree at the left, with the folder of the case open', async ({ page }) => {
+  await api.project('Editor Tree', 'EDTR')
+  const top = await api.call<T.Folder>('POST', '/projects/EDTR/folders', { name: 'Checkout', description: null, parent_id: null, kind: 'case' })
+  const mid = await api.call<T.Folder>('POST', '/projects/EDTR/folders', { name: 'Cards', description: null, parent_id: top.id, kind: 'case' })
+  await api.newCase('EDTR', 'Pay with a saved card', [], { folder_id: mid.id })
+
+  // The tree is at the left of the case, with its folder selected and the folders above it open.
+  await page.goto('/p/EDTR/cases/1')
+  const tree = page.getByRole('tree', { name: 'Folders' })
+  const item = (name: string) => tree.getByRole('treeitem', { name, exact: true })
+  await expect(item('Cards')).toHaveAttribute('aria-selected', 'true')
+  await expect(item('Checkout')).toHaveAttribute('aria-expanded', 'true')
+  // The tree only moves around: no folder menu and no "New folder".
+  await expect(page.getByRole('button', { name: 'New folder' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Actions for folder Cards' })).toHaveCount(0)
+
+  // With changes that are not saved, a click on a folder asks first. Cancel keeps the text.
+  await page.getByLabel('Title').fill('Changed title')
+  let question = ''
+  page.once('dialog', (d) => {
+    question = d.message()
+    void d.dismiss()
+  })
+  await item('Checkout').click()
+  await expect.poll(() => question).toContain('You have changes that are not saved.')
+  await expect(page).toHaveURL(/\/cases\/1$/)
+  await expect(page.getByLabel('Title')).toHaveValue('Changed title')
+  // OK opens the case list at the folder.
+  page.once('dialog', (d) => d.accept())
+  await item('Checkout').click()
+  await expect(page).toHaveURL(new RegExp(`/p/EDTR/cases\\?folder=${top.id}$`))
+  await expect(page.getByRole('heading', { name: 'Checkout', level: 1 })).toBeVisible()
+
+  // A new case from a folder has that folder selected.
+  await page.getByRole('link', { name: 'New case' }).click()
+  await expect(page).toHaveURL(/\/cases\/new/)
+  await expect(item('Checkout')).toHaveAttribute('aria-selected', 'true')
+  // With no changes, "All test cases" opens the whole list with no question.
+  await page.getByRole('button', { name: 'All test cases' }).click()
+  await expect(page).toHaveURL(/\/p\/EDTR\/cases$/)
+
+  // "Hide folders" keeps the tree hidden in this browser, and "Show folders" brings it back.
+  await page.goto('/p/EDTR/cases/1')
+  await page.getByRole('button', { name: 'Hide folders' }).click()
+  await expect(tree).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Show folders' })).toBeFocused()
+  await page.reload()
+  await expect(page.getByLabel('Title')).toHaveValue('Pay with a saved card')
+  await expect(tree).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show folders' }).click()
+  await expect(item('Cards')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Hide folders' })).toBeFocused()
+
+  // A narrow screen has no tree in the case, and the case list still has it.
+  await page.setViewportSize({ width: 800, height: 900 })
+  await expect(page.getByLabel('Title')).toBeVisible()
+  await expect(tree).toBeHidden()
+  await page.goto(`/p/EDTR/cases?folder=${mid.id}`)
+  await expect(item('Cards')).toBeVisible()
 })
 
 test('a member changes many cases at one time from the case list', async ({ page }) => {

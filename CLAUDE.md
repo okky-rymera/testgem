@@ -36,6 +36,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 28. One header rule (2026-12-17): the top bar looks the same on each page: the name of the section in the main menu, and the actions. On the page of an item the name links to the section, and the path and the ID are above the title of the item, not in the bar. The project is not in the bar. The owner chose it in words (no canvas), and it is built.
 29. Long folder descriptions (2026-12-17): a folder description has 10,000 characters at most, a long one shows 8 lines and "Show more", and the MCP tool `list_folders` gives the start of each one (`get_folder` gives all). The owner approved it in words (no canvas), and it is built.
 30. Folder history (2026-12-17): "History" in the menu of a folder shows each change of its name, description and preconditions, with a restore of an old name or description. Over MCP and with an API token, a save of a description needs the code of the full text (`description_rev`), so a program cannot save a part over it. The owner approved it in words (no canvas), and it is built.
+31. Folder tree in the case editor (2026-12-18): a case and a new case show the folder tree of the case list at the left (from 1024 px up), with the folder of the case selected; a click opens the list at that folder, and "Hide folders" hides it. It is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
