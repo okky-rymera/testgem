@@ -121,7 +121,7 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
 
 // ---- Project keys ----------------------------------------------------------
 
-var keyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,5}$`)
+var keyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,15}$`)
 
 // keyOwner gives the name of the project that has the key, as its current key
 // or as an old key. ok is false when the key is free.
@@ -160,7 +160,8 @@ func keyCandidates(name string) []string {
 		base = consonantKey(words[0])
 	}
 	out := []string{base}
-	// A key has 6 characters at most, so a long base gives room to the number.
+	// A suggestion stays short, 6 characters at most, so a long base gives
+	// room to the number. A key that a person types can have 16.
 	short := base[:min(len(base), 5)]
 	for _, n := range "23456789" {
 		out = append(out, short+string(n))
@@ -500,7 +501,7 @@ func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
-const keyRule = "Use 2 to 6 letters or digits, starting with a letter."
+const keyRule = "Use 2 to 16 letters or digits, starting with a letter."
 
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	var in api.ProjectCreate

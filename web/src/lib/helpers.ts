@@ -286,6 +286,15 @@ export function rowId(key: string, n: number, row: number) {
   return `${caseId(key, n)}-${row}`
 }
 
+/**
+ * The width in px of an ID of `chars` characters in the mono font at 12 px (`font-mono text-xs`): each character of
+ * JetBrains Mono is 0.6 em wide. A list with a column of IDs uses it, so that the ID of a project key of 16 characters
+ * stays on one line and a short key keeps the column as it was.
+ */
+export function idTextWidth(chars: number) {
+  return Math.ceil(chars * 12 * 0.6)
+}
+
 /** The ID of a folder that people see: CHK-F12. */
 export function folderId(key: string, id: number) {
   return `${key}-F${id}`
@@ -447,7 +456,7 @@ export function definitionPreview(text: string) {
 /** The key field text below the input, as in the design. */
 export function keyStatus(key: string, check: KeyCheck | undefined, suggested: boolean) {
   if (key === '') return { ok: false, text: 'Enter a key, or type a name to get a suggestion.' }
-  if (!/^[A-Z][A-Z0-9]{1,5}$/.test(key)) return { ok: false, text: 'Use 2–6 letters or digits, starting with a letter.' }
+  if (!/^[A-Z][A-Z0-9]{1,15}$/.test(key)) return { ok: false, text: 'Use 2–16 letters or digits, starting with a letter.' }
   if (!check || check.key !== key) return { ok: false, text: 'Checking…' }
   if (!check.available) return { ok: false, text: `${key} is already used by ${check.used_by}.` }
   return { ok: true, text: suggested ? 'Suggested from the name. You can change it.' : 'Available' }

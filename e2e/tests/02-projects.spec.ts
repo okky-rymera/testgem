@@ -22,8 +22,13 @@ test('a new project gets a suggested key, a group, and opens on its case list', 
 
   // A key that does not follow the rule is refused before the save.
   await dialog.getByLabel('Key').fill('1A')
-  await expect(dialog.getByText('Use 2–6 letters or digits, starting with a letter.')).toBeVisible()
+  await expect(dialog.getByText('Use 2–16 letters or digits, starting with a letter.')).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Create project' })).toBeDisabled()
+
+  // A key has 16 characters at most: the field keeps the first 16 of a longer one, and that key is valid.
+  await dialog.getByLabel('Key').fill('WCVBOOKINGSYSTEMX')
+  await expect(dialog.getByLabel('Key')).toHaveValue('WCVBOOKINGSYSTEM')
+  await expect(dialog.getByText('Available')).toBeVisible()
 
   // The person types a key. Lower case becomes upper case.
   await dialog.getByLabel('Key').fill('shop')

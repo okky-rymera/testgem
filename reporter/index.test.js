@@ -383,6 +383,19 @@ test('after a key change, the files of a test with the tag of the new key or the
   ])
 })
 
+test('a project key of 16 characters works in a tag', async () => {
+  process.env.CI = 'true'
+  answer.body = { run: 7, linked: 2, unlinked: 0, keys: ['WCVBOOKINGSYSTEM'], results: { 4: 40, '5-2': 52 } }
+  await run([
+    failedWithFile(['@WCVBOOKINGSYSTEM-TC4'], { fileName: 'a.png' }),
+    failedWithFile(['@wcvbookingsystem-tc5-2'], { fileName: 'b.png', title: 'row 2' }),
+  ])
+  assert.deepEqual(requests.filter((r) => r.url.includes('/attachments')).map((r) => r.url), [
+    '/api/projects/CHK/runs/7/results/40/attachments',
+    '/api/projects/CHK/runs/7/results/52/attachments',
+  ])
+})
+
 test('an email address in a title or a tag is not the tag of a case', async () => {
   process.env.CI = 'true'
   answer.body = { run: 7, linked: 1, unlinked: 0, results: { 3: 30 } }

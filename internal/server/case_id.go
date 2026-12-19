@@ -45,7 +45,7 @@ func caseTags(key string, oldKeys []string, n int) []string {
 // count. A tag starts the text or comes after a character that is not a
 // letter, a digit or "_" (a space, a quote, a bracket), so an email address
 // such as qa@shop-2.test is no tag.
-var caseTagRe = regexp.MustCompile(`(?i)(?:^|[^A-Z0-9_])(@([A-Z][A-Z0-9]{1,5})-(TC)?(\d+)(?:([-:])(\d+|\$\{))?)`)
+var caseTagRe = regexp.MustCompile(`(?i)(?:^|[^A-Z0-9_])(@([A-Z][A-Z0-9]{1,15})-(TC)?(\d+)(?:([-:])(\d+|\$\{))?)`)
 
 // caseTagHit is one tag of a case in a text.
 type caseTagHit struct {

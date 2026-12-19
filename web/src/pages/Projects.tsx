@@ -429,8 +429,8 @@ function NewProjectDialog({ groups, onClose }: { groups: Group[]; onClose: () =>
           >
             <Input
               id="pkey"
-              className="w-32 font-mono uppercase"
-              maxLength={6}
+              className="w-48 font-mono uppercase"
+              maxLength={16}
               value={key}
               onChange={(e) => setTypedKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
             />

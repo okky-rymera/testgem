@@ -1,5 +1,5 @@
 import { Folder as FolderIcon, Loader2, MoreHorizontal, Plus, Repeat2 } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
@@ -14,9 +14,10 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { formatDate, showError } from '@/lib/helpers'
+import { formatDate, idTextWidth, showError } from '@/lib/helpers'
 
-const cols = 'grid grid-cols-[96px_minmax(200px,3fr)_80px_96px_minmax(150px,1.5fr)_150px]'
+// The ID column is 96 px, or wider for a long project key (--id-col, set by the list).
+const cols = 'grid grid-cols-[var(--id-col,96px)_minmax(200px,3fr)_80px_96px_minmax(150px,1.5fr)_150px]'
 
 /** The list of the shared steps of a project, by folder. A row opens the editor page. */
 export function SharedSteps() {
@@ -123,8 +124,8 @@ export function SharedSteps() {
             (shown.length === 0 ? (
               <p className="px-6 py-5 text-[13px] text-muted-foreground">{text ? 'No shared steps match the search.' : 'No shared steps in this folder.'}</p>
             ) : (
-              <div className="overflow-x-auto">
-                <div className="min-w-[760px] text-[13px]">
+              <div className="overflow-x-auto" style={{ '--id-col': `${Math.max(96, idTextWidth(key.length + 6) + 36)}px` } as CSSProperties}>
+                <div className="min-w-[calc(664px+var(--id-col))] text-[13px]">
                   <TableHead />
                   {shown.map((x) => (
                     <Link

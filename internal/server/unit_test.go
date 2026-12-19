@@ -127,6 +127,20 @@ func TestFindCaseTags(t *testing.T) {
 	if got := caseRowKey("PAY", 5, 7); got != "PAY-TC5-7" {
 		t.Errorf("caseRowKey = %q", got)
 	}
+	// A key of 16 characters, the most: the tag of the case and of a row.
+	long := []string{"WCVBOOKINGSYSTEM"}
+	got = findCaseTags("{ tag: ['@WCVBOOKINGSYSTEM-TC12', '@wcvbookingsystem-tc12-3'] }", long)
+	if len(got) != 2 || got[0].Number != 12 || got[0].Row != 0 || got[1].Number != 12 || got[1].Row != 3 || got[0].Old || got[1].Old {
+		t.Errorf("the tags of a key of 16 characters: %+v", got)
+	}
+	// The code map reads a case ID with a key of 16 characters too.
+	if !caseRefRe.MatchString("WCVBOOKINGSYSTEM-TC12") || caseRefRe.MatchString("WCVBOOKINGSYSTEMS-TC12") {
+		t.Errorf("the code map reads a case ID with a key of 16 characters, and no longer key")
+	}
+	// A key of 17 characters is no key: its tag names no case.
+	if got := findCaseTags("@WCVBOOKINGSYSTEMS-TC12", []string{"WCVBOOKINGSYSTEMS"}); len(got) != 0 {
+		t.Errorf("the tag of a key of 17 characters: %+v", got)
+	}
 }
 
 func TestNumberRows(t *testing.T) {

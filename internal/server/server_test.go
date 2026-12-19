@@ -404,6 +404,14 @@ func TestProjectKeys(t *testing.T) {
 	c.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Wholesale", Key: "WWP"}, nil)
 	c.must(422, "POST", "/api/projects", api.ProjectCreate{Name: "Checkout Mobile", Key: "CHK"}, nil)
 	c.must(422, "POST", "/api/projects", api.ProjectCreate{Name: "Bad", Key: "1AB"}, nil)
+	// A key has 16 letters or digits at most, and no "-" (it splits a case ID).
+	c.must(201, "POST", "/api/projects", api.ProjectCreate{Name: "Bookings", Key: "WCVBOOKINGSYSTEM"}, nil)
+	c.must(422, "POST", "/api/projects", api.ProjectCreate{Name: "Bad", Key: "WCVBOOKINGSYSTEMS"}, nil)
+	c.must(422, "POST", "/api/projects", api.ProjectCreate{Name: "Bad", Key: "WCV-BOOKING"}, nil)
+	c.must(200, "GET", "/api/key-check?key=WCVBOOKINGSYSTEMS", nil, &kc)
+	if kc.Valid || kc.Available {
+		t.Fatalf("key check of a key of 17 characters: %+v, want not valid", kc)
+	}
 	c.must(200, "GET", "/api/key-check?name=Checkout&key=CHK", nil, &kc)
 	if kc.Available || kc.UsedBy != "Checkout Web" || kc.Suggestion != "CHK2" {
 		t.Fatalf("key check with CHK taken: %+v, want suggestion CHK2", kc)
@@ -435,6 +443,20 @@ func TestProjectKeys(t *testing.T) {
 	if p.Key != "CHK" || len(p.OldKeys) != 1 || p.OldKeys[0] != "PAY" {
 		t.Fatalf("after key change back: %+v", p)
 	}
+
+	// A long key as the new key, and as an old key: the old key still opens the case.
+	long := "CHECKOUTWEBSHOP1"
+	c.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{Key: &long}, &p)
+	c.must(200, "PATCH", "/api/projects/CHECKOUTWEBSHOP1", api.ProjectUpdate{Key: &old}, &p)
+	if p.Key != "CHK" || !slices.Contains(p.OldKeys, "CHECKOUTWEBSHOP1") {
+		t.Fatalf("after a change to a long key and back: %+v", p)
+	}
+	c.must(200, "GET", "/api/projects/checkoutwebshop1/cases/1", nil, &got)
+	if got.ProjectKey != "CHK" {
+		t.Fatalf("case by the long old key: %+v", got)
+	}
+	tooLong := "CHECKOUTWEBSHOP12"
+	c.must(422, "PATCH", "/api/projects/CHK", api.ProjectUpdate{Key: &tooLong}, nil)
 
 	c.must(422, "DELETE", "/api/projects/CHK?confirm=wrong", nil, nil)
 	c.must(204, "DELETE", "/api/projects/CHK?confirm=Checkout+Web", nil, nil)

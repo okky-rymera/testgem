@@ -39,6 +39,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 31. Folder tree in the case editor (2026-12-18): a case and a new case show the folder tree of the case list at the left (from 1024 px up), with the folder of the case selected; a click opens the list at that folder, and "Hide folders" hides it. It is built.
 32. Move a folder (2026-12-18): "Move to folder…" in the menu of a folder of cases, `parent_id` or `no_parent` in the folder update of the API, and `update_folder` over MCP. A folder cannot go into itself or into a folder inside it. The owner approved the plan in words (no canvas), and it is built.
 33. Row IDs (2026-12-18): each data row has a permanent number; its ID is `KEY-TCn-m` and its tag `@KEY-TCn-m` (the row tag wins over the case tag). The old tag forms `@KEY-n` and `@KEY-TCn:2` link nothing, and a test with one shows the reason. The owner approved the plan in words (no canvas), and it is built.
+34. Long project keys (2026-12-18): a project key has 2 to 16 letters or digits (before: 2 to 6), and no `-`. The owner chose it in words (no canvas), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
@@ -198,7 +199,7 @@ For each change to a screen:
 
 These rules affect the data model across many screens.
 
-- **IDs:** each project has a short key (2 to 6 characters, unique). Cases are `KEY-TCn`, shared steps are `KEY-Sn`, the Playwright tag is `@KEY-TCn` (since 2026-12-07, see below). When a key changes, the old IDs must keep working.
+- **IDs:** each project has a short key (2 to 16 letters or digits, unique; 2 to 6 before 2026-12-18). Cases are `KEY-TCn`, shared steps are `KEY-Sn`, the Playwright tag is `@KEY-TCn` (since 2026-12-07, see below). When a key changes, the old IDs must keep working.
 - **Versions:** each save of a case or shared step makes a new version. A restore adds a new version. A result stays attached to the case version it ran on.
 - **Data rows:** a case can have parameters (text, list, secret) and rows. The case runs one time per row. The result of the case is its worst row (fail, then blocked, then skip, then pass). Secret values are never sent to the AI model.
 - **Shared steps:** a change to a shared step changes every case that uses it. Open runs keep the old version until they close.

@@ -191,7 +191,7 @@ function casesOf(test, keys) {
   const whole = new Set()
   const rows = new Set()
   for (const text of [...test.tags, test.title]) {
-    for (const m of text.matchAll(/(?<![A-Z0-9_])@([A-Z][A-Z0-9]{1,5})-(TC)?(\d+)(?:([-:])(\d+))?/gi)) {
+    for (const m of text.matchAll(/(?<![A-Z0-9_])@([A-Z][A-Z0-9]{1,15})-(TC)?(\d+)(?:([-:])(\d+))?/gi)) {
       if (/[A-Z0-9_]/i.test(text[m.index + m[0].length] || '')) continue
       if (!keys.includes(m[1].toUpperCase())) continue
       if (!m[2] || m[4] === ':') continue // an old form

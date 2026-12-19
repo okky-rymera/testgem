@@ -108,7 +108,7 @@ var (
 	// ID CHK-12, @chk-tc12-2. A data row part is dropped. A tag follows the
 	// rules of a tag in test code: @CHK-12 and @CHK-TC12:2 are old forms that
 	// testgem refuses (see caseTagRe).
-	caseRefRe = regexp.MustCompile(`(?i)^(@?)([A-Z][A-Z0-9]{1,5})-(TC)?(\d+)(?:([-:])\d+)?$`)
+	caseRefRe = regexp.MustCompile(`(?i)^(@?)([A-Z][A-Z0-9]{1,15})-(TC)?(\d+)(?:([-:])\d+)?$`)
 )
 
 // problems collects the problems of an input, for one message.

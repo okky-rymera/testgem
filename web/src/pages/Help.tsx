@@ -76,7 +76,7 @@ const sections: { title: string; topics: Topic[] }[] = [
         body: (
           <>
             <p>
-              A project holds the cases and runs of one product or one code repository. Each project has a key of 2 to 6 characters, for example <Code>CHK</Code>. The key is in each
+              A project holds the cases and runs of one product or one code repository. Each project has a key of 2 to 16 letters or digits, for example <Code>CHK</Code>. The key is in each
               ID: the case <Code>CHK-TC12</Code>, the shared step <Code>CHK-S3</Code> and the Playwright tag <Code>@CHK-TC12</Code>. "TC" (test case) tells a case apart from an
               issue with the same key, such as <Code>CHK-12</Code> in Jira.
             </p>

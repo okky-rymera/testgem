@@ -124,7 +124,7 @@ function Settings({ project }: { project: Project }) {
             }
           >
             <div className="flex gap-2">
-              <Input id="skey" className="w-32 font-mono" value={project.key} readOnly />
+              <Input id="skey" className="w-48 font-mono" value={project.key} readOnly />
               {!installOnly && (
                 <Button type="button" variant="outline" onClick={() => setChangeKey(true)}>
                   Change key
@@ -504,7 +504,7 @@ function ChangeKeyDialog(props: { project: Project; onClose: () => void; onChang
             </DialogDescription>
           </DialogHeader>
           <Field id="newkey" label="New key" error={error} hint={<span className={status.ok ? 'text-green' : undefined}>{status.text}</span>}>
-            <Input id="newkey" className="w-32 font-mono" maxLength={6} value={key} autoFocus onChange={(e) => setKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+            <Input id="newkey" className="w-48 font-mono" maxLength={16} value={key} autoFocus onChange={(e) => setKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
           </Field>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={props.onClose}>

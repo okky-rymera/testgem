@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, ListChecks, Loader2, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useRef, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 
@@ -30,11 +30,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { mentionOptions, projectOptions } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 import { ClampedTitle } from '@/components/ClampedTitle'
-import { caseId, caseListQuery, caseSortOf, folderPath, folderTotals, preconditionsAbove, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
+import { caseId, caseListQuery, idTextWidth, caseSortOf, folderPath, folderTotals, preconditionsAbove, priorityName, resultColor, resultName, showError, useDelayed, useSearchChange, type CaseSort } from '@/lib/helpers'
 
 
 const PAGE = 50
-const cols = 'grid grid-cols-[136px_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
+// The ID column is 136 px, or wider for a long project key (--id-col, set by the list).
+const cols = 'grid grid-cols-[var(--id-col,136px)_minmax(220px,1fr)_104px_88px_minmax(120px,200px)_96px_150px]'
 
 type FolderDialog = { mode: 'new'; parent: number | null } | { mode: 'history'; id: number } | { mode: 'move'; id: number } | null
 
@@ -373,8 +374,8 @@ export function Cases() {
               )}
             </Empty>
           ) : (
-            <div className="overflow-x-auto">
-              <div className="min-w-[944px]">
+            <div className="overflow-x-auto" style={{ '--id-col': `${caseIdColumn(key)}px` } as CSSProperties}>
+              <div className="min-w-[calc(808px+var(--id-col))]">
                 <div className="flex items-center border-b bg-surface-soft">
                   {editable && (
                     <span className="flex w-10 shrink-0 justify-end">
@@ -454,10 +455,14 @@ export function Cases() {
                       )}
                     </span>
                   </Link>
-                  {/* The copy button sits over the right end of the ID cell, outside the link (no button inside a link). */}
+                  {/* The copy button sits over the right end of the ID cell, outside the link (no button inside a link). The ID
+                      cell is --id-col wide, after the checkbox column (40 px) of an editable list. */}
                   <CopyIdButton
                     id={caseId(key, c.number)}
-                    className={cn('absolute opacity-0 group-hover:opacity-100 focus-visible:opacity-100', editable ? 'left-[148px]' : 'left-[112px]')}
+                    className={cn(
+                      'absolute opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                      editable ? 'left-[calc(var(--id-col)+12px)]' : 'left-[calc(var(--id-col)-24px)]',
+                    )}
                   />
                   </div>
                 ))}
@@ -536,6 +541,11 @@ function SortHeading({ name, dir, busy, onClick }: { name: string; dir: 'ascendi
       </button>
     </span>
   )
+}
+
+/** The width of the ID column: KEY-TC and 5 digits, with the padding of the first cell (24 px left, 12 px right). */
+function caseIdColumn(key: string) {
+  return Math.max(136, idTextWidth(key.length + 8) + 36)
 }
 
 /** The rows of the case list while it loads for the first time: gray bars in the columns of a case. */

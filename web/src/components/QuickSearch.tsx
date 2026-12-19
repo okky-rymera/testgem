@@ -6,7 +6,7 @@ import { errorText } from '@/api/client'
 import { useFolders, useSearch } from '@/api/hooks'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
-import { caseId, modKey, useDebounced } from '@/lib/helpers'
+import { caseId, idTextWidth, modKey, useDebounced } from '@/lib/helpers'
 
 import { Highlight } from './Highlight'
 
@@ -98,7 +98,9 @@ function Body(props: { projectKey: string; projectName: string; onOpenChange: (o
             {o.kind === 'folder' ? (
               <FolderIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             ) : (
-              <span className="w-[82px] shrink-0 font-mono text-xs whitespace-nowrap text-muted-foreground">{caseId(key, o.number!)}</span>
+              <span className="shrink-0 font-mono text-xs whitespace-nowrap text-muted-foreground" style={{ width: Math.max(82, idTextWidth(key.length + 8)) }}>
+                {caseId(key, o.number!)}
+              </span>
             )}
             <span className="min-w-0 flex-1 truncate text-sm">
               <Highlight text={o.name} words={words} />

@@ -54,3 +54,16 @@ Decisions about case IDs (KEY-TCn), tags and the key suggestion. Moved word for 
 - "Use own rows" in the case editor keeps the row IDs only when the saved case uses a data set. A data set that was only in the draft gave no IDs: its rows show "New" until the save, because the save gives them new numbers.
 - When the code scan cannot find the linked test of a case, the message adds the reason of each tag of the case in that file that links nothing (an old form, a missing row).
 - A row number above 1,000,000,000 from a client is not kept (`maxRowNumber`): the next new row must fit the int column.
+
+## Long project keys (2026-12-18, owner confirmed)
+
+- A project key has 2 to 16 letters or digits, and starts with a letter (before: 2 to 6). The owner asked for keys such as `WCV-BOOKING`, and chose letters and digits only (`WCVBOOKING`) over `_` or `-`, with 16 characters at most.
+
+## Decisions made in the long key build (the owner has not reviewed these)
+
+- No `-` in a key: the `-` splits a case ID (`KEY-TC12-3`), so `@WCV-BOOKING-TC12-3` has two readings. Jira does not take a `-` in a key for the same reason.
+- The key suggestion from a name stays at 6 characters at most. A person can type a longer key.
+- The migration `0041_long_project_keys` changes the check of `projects.key` and `project_key_aliases.key`. On SQLite it makes the two tables again (a check cannot change), with the foreign keys off and the counter of the project IDs copied (`TestLongKeysMigrationSQLite`).
+- The key fields of "New project" and "Change the key" are 192 px wide (`w-48`), so 16 characters show whole.
+- The ID column of the case list (136 px), of the shared step list (96 px) and of the quick search (82 px) gets wider for a long key (`idTextWidth` in `helpers.ts`: 7.2 px for each character of `font-mono text-xs`). A short key keeps the old width. The other places that show an ID let it take its own width.
+- A reporter that a team installed before this change does not read a tag with a key of more than 6 characters. Such a team needs the new `reporter/index.js`.

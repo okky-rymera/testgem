@@ -104,7 +104,7 @@ var mcpTools = []mcpTool{
 	{name: "list_projects", method: mGet, path: "/projects",
 		desc: "List the projects that you can open, with their key, counts and health."},
 	{name: "create_project", method: mPost, path: "/projects", body: api.ProjectCreate{},
-		desc: "Make a project. The key has 2 to 6 letters or digits. Lead or admin."},
+		desc: "Make a project. The key has 2 to 16 letters or digits. Lead or admin."},
 
 	// ---- project -----------------------------------------------------------
 	{name: "get_project", method: mGet, path: "/projects/{key}",
