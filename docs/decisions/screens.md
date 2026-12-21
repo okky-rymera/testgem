@@ -225,3 +225,8 @@ Build decisions (the owner has not reviewed these):
 - "Hide folders" in the heading of the tree makes the pane a 40 px rail with "Show folders" (a tooltip). Only in the editor; the case list keeps its tree. This browser keeps the choice for all projects (`testgem:case-editor-folders`). The focus goes to the other button after each click.
 - When the case does not load (404, no access), the pane hides the error of the folders, as the case list does: the page says it one time.
 - Below 1024 px the editor has no pane (`SplitPage paneWideOnly`): the path above the title moves around in its place, and the form starts right below the bar. The usual pattern: the file tree next to a file in the GitHub code view.
+
+## The save of a shared step and its tab (2026-12-21, the owner asked for the fix)
+
+- The router changes the address in a React transition (`startTransition`), so a tab that lives in the address changes a moment after the click. Enter in the title of a shared step right after a click on another tab read the old tab: the save did not switch to "Steps", and its error stayed in a hidden tab. The save of a saved shared step now always asks for "Steps".
+- After a save, the shared step page takes the saved version at once (`setQueryData` in `useSaveShared`), as the case editor does. Before, the page went back to the old version in edit mode until the reload came.

@@ -21,7 +21,7 @@ func (s *Server) previewCase(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	it := api.RunItem{Automation: "manual", Status: "untested"}
+	it := api.RunItem{Automation: "manual", Status: "untested", LeftOutRows: []int{}}
 	var caseID, versionID int64
 	place := "new case"
 	if in.Number != nil {

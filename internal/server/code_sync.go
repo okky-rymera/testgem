@@ -312,13 +312,7 @@ type linkedCase struct {
 	ID         int64
 	Number     int
 	Automation string
-	File       string
-	Line       int
-	Title      string
-	Kind       string
-	Compare    string
 	Warning    string
-	Hash       string // the code hash of the last read; set also by versions before 0026
 }
 
 func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Client, repo, key string, oldKeys []string,
@@ -356,7 +350,7 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		select id, number, automation, code_file, coalesce(code_line, 0), code_title, code_kind, code_compare, code_warning, code_hash
+		select id, number, automation, code_warning
 		from test_cases
 		where project_id = $1 and review_state = 'accepted' and archived_at is null
 		order by number`, projectID)
@@ -369,15 +363,17 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 	}
 
 	// The files that testgem reads: the files in the folders, and the file of
-	// each linked case (a Playwright report can link a file outside them).
+	// each linked test (a Playwright report can link a file outside them).
 	want := map[string]string{}
 	for p, k := range scan {
 		want[p] = k
 	}
-	for _, c := range cases {
-		if c.File != "" && c.Automation == "automated" {
-			want[c.File] = codeKind(c.File)
-		}
+	known, err := s.linkedTests(ctx, projectID)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, t := range known {
+		want[t.File] = codeKind(t.File)
 	}
 	files, missing, readMsgs, err := s.readCodeFiles(ctx, projectID, gh, repo, want, inTree)
 	if err != nil {
@@ -385,7 +381,8 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 	}
 	msgs = append(msgs, readMsgs...)
 
-	// 1. Link each case to the test with its tag.
+	// 1. Link each case to the tests with its tags. A case can have more
+	// than one test, for example one for each data row.
 	keys := []string{strings.ToUpper(key)}
 	for _, k := range oldKeys {
 		keys = append(keys, strings.ToUpper(k))
@@ -403,6 +400,9 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 	if err != nil {
 		return nil, 0, err
 	}
+	// The line of each test that a tag found in this sync, by its ID: its
+	// code starts there.
+	foundAt := map[int64]codeHit{}
 	nowAutomated := 0
 	for i := range cases {
 		c := &cases[i]
@@ -410,6 +410,12 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		// The tags that link nothing (an old form, a row that is not there)
 		// give a warning on the case. They do not link a test.
 		warnings := tagWarnings(key, c.Number, all, rowNumbers[c.Number])
+		if warning := strings.Join(warnings, " "); c.Warning != warning {
+			if _, err := s.pool.Exec(ctx, `update test_cases set code_warning = $2 where id = $1`, c.ID, warning); err != nil {
+				return nil, 0, err
+			}
+			c.Warning = warning
+		}
 		hs := []codeHit{}
 		for _, h := range all {
 			if h.Valid && rowsThere(h, rowNumbers[c.Number]) {
@@ -417,80 +423,72 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 			}
 		}
 		if len(hs) == 0 {
-			if warning := strings.Join(warnings, " "); c.Warning != warning {
-				if _, err := s.pool.Exec(ctx, `update test_cases set code_warning = $2 where id = $1`, c.ID, warning); err != nil {
-					return nil, 0, err
-				}
-				c.Warning = warning
-			}
 			continue
 		}
-		// A fixed order, so that the sync and a Playwright report choose the
-		// same test: the file that the case has now, then by file and line.
+		// A fixed order, so that each sync pairs the same tests.
 		slices.SortFunc(hs, func(a, b codeHit) int {
 			if a.Path != b.Path {
 				return strings.Compare(a.Path, b.Path)
 			}
 			return a.Line - b.Line
 		})
-		pick := hs[0]
-		for _, h := range hs {
-			if h.Path == c.File {
-				pick = h
-				break
-			}
+		stored, err := loadCaseTests(ctx, s.pool, c.ID)
+		if err != nil {
+			return nil, 0, err
 		}
-		allRows := !slices.ContainsFunc(hs, func(h codeHit) bool { return !h.Row })
-		if len(hs) > 1 && !allRows {
-			places := []string{}
-			for i, h := range hs {
-				if i == 5 {
-					places = append(places, fmt.Sprintf("and %d more", len(hs)-5))
-					break
+		for i, at := range matchTests(stored, hs) {
+			h := hs[i]
+			rowsJSON, err := json.Marshal(orEmpty(h.Rows))
+			if err != nil {
+				return nil, 0, err
+			}
+			var id int64
+			if at < 0 {
+				if err := s.pool.QueryRow(ctx, `
+					insert into case_tests (project_id, case_id, file, line, title, kind, tag_all, tag_any, tag_rows)
+					values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+					projectID, c.ID, h.Path, h.Line, h.Title, h.Kind, !h.Row, h.AnyRow, rowsJSON).Scan(&id); err != nil {
+					return nil, 0, err
 				}
-				places = append(places, fmt.Sprintf("%s:%d", h.Path, h.Line))
+			} else {
+				id = stored[at].ID
+				if _, err := s.pool.Exec(ctx, `
+					update case_tests set file = $2, line = $3, title = $4, kind = $5, found_by = 'tag', tag_all = $6, tag_any = $7, tag_rows = $8,
+						-- A test in another file is read from new. The approved copy
+						-- (ok_*) stays: a test that moves must not lose checks unseen.
+						code_hash = case when file = $2 then code_hash else '' end
+					where id = $1`, id, h.Path, h.Line, h.Title, h.Kind, !h.Row, h.AnyRow, rowsJSON); err != nil {
+					return nil, 0, err
+				}
 			}
-			warnings = append([]string{fmt.Sprintf("The tag of %s is in %d tests: %s. testgem shows the test in %s:%d. Keep the tag in one test.",
-				caseKey(key, c.Number), len(hs), strings.Join(places, ", "), pick.Path, pick.Line)}, warnings...)
-		}
-		warning := strings.Join(warnings, " ")
-		if c.Automation == "automated" && c.File == pick.Path && c.Line == pick.Line && c.Title == pick.Title && c.Kind == pick.Kind && c.Warning == warning {
-			continue
+			foundAt[id] = h
 		}
 		if c.Automation != "automated" {
 			nowAutomated++
+			if _, err := s.pool.Exec(ctx, `update test_cases set automation = 'automated' where id = $1`, c.ID); err != nil {
+				return nil, 0, err
+			}
 		}
-		if _, err := s.pool.Exec(ctx, `
-			update test_cases set automation = 'automated', code_file = $2, code_line = $3, code_title = $4, code_kind = $5, code_warning = $6,
-				-- A test in another file is read from new. The approved copy
-				-- (ok_*) stays: a test that moves must not lose checks unseen.
-				code_hash = case when code_file = $2 then code_hash else '' end
-			where id = $1`, c.ID, pick.Path, pick.Line, pick.Title, pick.Kind, warning); err != nil {
-			return nil, 0, err
-		}
-		c.Automation, c.File, c.Line, c.Title, c.Kind, c.Warning = "automated", pick.Path, pick.Line, pick.Title, pick.Kind, warning
 	}
 	if nowAutomated > 0 {
 		msgs = append(msgs, fmt.Sprintf("%d %s automated now: testgem found %s tags in the code.", nowAutomated, plural(nowAutomated, "case is", "cases are"), plural(nowAutomated, "its", "their")))
 	}
 
-	// 2. Read the test of each automated case, and compare it.
-	linked := []linkedCase{}
-	for _, c := range cases {
-		if c.Automation == "automated" && c.File != "" {
-			linked = append(linked, c)
-		}
+	// 2. Read the code of each test, and check it.
+	linked, err := s.linkedTests(ctx, projectID)
+	if err != nil {
+		return nil, 0, err
 	}
 	// When no test file at all is in the repository, the cause is the setup
 	// (a wrong repository, branch or paths), not that every test was removed.
 	found, everFound := 0, false
-	for _, c := range linked {
-		if files[c.File] != "" {
+	for _, t := range linked {
+		if files[t.File] != "" {
 			found++
 		}
 		// code_hash: the migration to the compare set code_compare to '', but
-		// a case with a hash was read before.
-		everFound = everFound || c.Compare != "" || c.Hash != ""
+		// a test with a hash was read before.
+		everFound = everFound || t.Compare != "" || t.Hash != ""
 	}
 	setupFault := truncated || (found == 0 && len(missing) > 0 && !everFound)
 	if truncated {
@@ -505,10 +503,14 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 	}
 
 	removed, differs, waits := 0, 0, 0
-	for _, c := range linked {
-		if missing[c.File] {
+	checked := []int64{}
+	for _, t := range linked {
+		if !slices.Contains(checked, t.CaseID) {
+			checked = append(checked, t.CaseID)
+		}
+		if missing[t.File] {
 			if !setupFault {
-				waits, err := s.testGone(ctx, projectID, key, c, "The file "+c.File+" is not in the repository.")
+				waits, err := s.testGone(ctx, projectID, key, t, "The file "+t.File+" is not in the repository.")
 				if err != nil {
 					return nil, 0, err
 				}
@@ -518,40 +520,52 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 			}
 			continue
 		}
-		text := files[c.File]
+		text := files[t.File]
 		if text == "" {
 			continue // GitHub did not answer for this file; try at the next sync
 		}
-		tags := caseTags(key, oldKeys, c.Number)
-		kind := codeKind(c.File)
+		kind := codeKind(t.File)
 		var line int
 		var code string
 		var steps []api.CodeStep
 		background := []string{}
-		var ok bool
+		ok := false
+		// A test that a tag found starts at that line. Another test (a
+		// report linked it, or its tag went away) is found by its title.
+		h, tagged := foundAt[t.ID]
 		if kind == "gherkin" {
-			var sc gherkinScenario
-			if sc, ok = findScenario(text, tags, c.Title); ok {
-				line, code, steps, background = sc.Line, sc.Code, sc.Steps, sc.Background
+			for _, sc := range parseGherkin(text) {
+				if (tagged && sc.Line == h.Line) || (!tagged && t.Title != "" && sc.Title == t.Title) {
+					line, code, steps, background, ok = sc.Line, sc.Code, sc.Steps, sc.Background, true
+					break
+				}
 			}
-		} else if line, ok = findTest(text, tags, c.Title, c.Line); ok {
-			code = testCode(text, line)
-			steps = playwrightSteps(code)
+		} else {
+			if tagged {
+				line, ok = h.Line, true
+			} else {
+				line, ok = findTest(text, nil, t.Title, t.Line)
+			}
+			if ok {
+				code = testCode(text, line)
+				steps = playwrightSteps(code)
+			}
 		}
 		if !ok {
-			why := fmt.Sprintf("testgem cannot find a test with the tag %s or the title \"%s\" in %s.", tags[0], c.Title, c.File)
+			tag := caseTag(key, t.Number)
+			why := fmt.Sprintf("testgem cannot find a test with the tag %s or the title \"%s\" in %s.", tag, t.Title, t.File)
 			// A tag of the case in that file that links nothing (an old form,
 			// a row that is not there) is often the cause: say how to fix it.
 			inFile := []codeHit{}
-			for _, h := range hits[c.Number] {
-				if h.Path == c.File {
+			for _, h := range hits[t.Number] {
+				if h.Path == t.File {
 					inFile = append(inFile, h)
 				}
 			}
-			if w := tagWarnings(key, c.Number, inFile, rowNumbers[c.Number]); len(w) > 0 {
+			if w := tagWarnings(key, t.Number, inFile, rowNumbers[t.Number]); len(w) > 0 {
 				why += " " + strings.Join(w, " ")
 			}
-			waits, err := s.testGone(ctx, projectID, key, c, why)
+			waits, err := s.testGone(ctx, projectID, key, t, why)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -566,8 +580,9 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		if _, err := s.pool.Exec(ctx, `
 			update ai_suggestions set status = 'rejected', decided_at = now(),
 				why = why || ' (Dropped: testgem found the test in the code again.)'
-			where project_id = $1 and status = 'pending' and payload->>'type' = 'deleted' and (payload->>'case_number')::int = $2`,
-			projectID, c.Number); err != nil {
+			where project_id = $1 and status = 'pending' and payload->>'type' = 'deleted' and (payload->>'case_number')::int = $2
+			  and coalesce((payload->>'test_id')::bigint, 0) in (0, $3)`,
+			projectID, t.Number, t.ID); err != nil {
 			return nil, 0, err
 		}
 		stepsJSON, err := json.Marshal(steps)
@@ -579,26 +594,36 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 			return nil, 0, err
 		}
 		if _, err := s.pool.Exec(ctx, `
-			update test_cases set code_line = $2, code_text = $3, code_hash = $4, code_steps = $5, code_kind = $6, code_background = $7,
+			update case_tests set line = $2, code_text = $3, code_hash = $4, code_steps = $5, kind = $6, code_background = $7,
 				code_compare = case when code_compare = 'gone' then '' else code_compare end,
 				-- An issue asked to change the test as it was. The test changed: the link is not for the test now.
-				code_issue_url = case when code_hash = $4 then code_issue_url else '' end
-			where id = $1`, c.ID, line, code, hashOf(code), stepsJSON, kind, bgJSON); err != nil {
+				code_issue_url = case when code_hash = $4 then code_issue_url else '' end,
+				-- The rows of the reports were for the old code: its tags can be
+				-- others now (a tag of the whole case that became a row tag). The
+				-- sync reads the tags of a test that it found by tag; for a test
+				-- that only a report links, the reports are the one source.
+				report_rows = case when code_hash = $4 or found_by <> 'tag' then report_rows else '[]' end
+			where id = $1`, t.ID, line, code, hashOf(code), stepsJSON, kind, bgJSON); err != nil {
 			return nil, 0, err
 		}
-		before := c.Compare
-		if err := recheckCode(ctx, s.pool, c.ID); err != nil {
+		before := t.Compare
+		if err := recheckTest(ctx, s.pool, t.ID); err != nil {
 			return nil, 0, err
 		}
 		var after string
-		if err := s.pool.QueryRow(ctx, `select code_compare from test_cases where id = $1`, c.ID).Scan(&after); err != nil {
+		if err := s.pool.QueryRow(ctx, `select code_compare from case_tests where id = $1`, t.ID).Scan(&after); err != nil {
 			return nil, 0, err
 		}
 		if after == "differs" && before != "differs" {
 			differs++
 		}
-		if after == "" && (before != "" || c.Hash != hashOf(code)) {
+		if after == "" && (before != "" || t.Hash != hashOf(code)) {
 			waits++
+		}
+	}
+	for _, id := range checked {
+		if err := refreshCase(ctx, s.pool, id); err != nil {
+			return nil, 0, err
 		}
 	}
 	if waits > 0 {
@@ -614,7 +639,32 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		msgs = append(msgs, fmt.Sprintf("%d %s for a person: %s fewer checks or steps, or a skip. See the AI inbox and the cases with the status \"Drifted\".",
 			differs, plural(differs, "test waits", "tests wait"), plural(differs, "it has", "they have")))
 	}
-	return msgs, len(linked), nil
+	return msgs, len(checked), nil
+}
+
+// linkedTest is a test of an automated case, as the sync reads it.
+type linkedTest struct {
+	ID, CaseID int64
+	Number     int
+	File       string
+	Line       int
+	Title      string
+	Compare    string
+	Hash       string
+}
+
+// linkedTests gives the tests of the automated cases of the project that the
+// sync reads, by case number, file and line.
+func (s *Server) linkedTests(ctx context.Context, projectID int64) ([]linkedTest, error) {
+	rows, err := s.pool.Query(ctx, `
+		select t.id, c.id, c.number, t.file, coalesce(t.line, 0), t.title, t.code_compare, t.code_hash
+		from case_tests t join test_cases c on c.id = t.case_id
+		where c.project_id = $1 and c.automation = 'automated' and c.review_state = 'accepted' and c.archived_at is null and t.file <> ''
+		order by c.number, t.file, t.line, t.id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[linkedTest])
 }
 
 // readCodeFiles gives the text of each wanted file. A file with the same
@@ -696,24 +746,28 @@ func (s *Server) readCodeFiles(ctx context.Context, projectID int64, gh *github.
 	return files, missing, msgs, nil
 }
 
-// testGone proposes to make the case manual. It gives true when a proposal
-// waits in the inbox after the call.
-func (s *Server) testGone(ctx context.Context, projectID int64, key string, c linkedCase, why string) (bool, error) {
-	// The case shows that its test is gone, also when no proposal comes (one
-	// waits already, or a person rejected it): an old "same" must not stay.
-	if _, err := s.pool.Exec(ctx, `update test_cases set sync_state = 'drifted', code_compare = 'gone' where id = $1`, c.ID); err != nil {
+// testGone says that testgem cannot find a test of a case in the code, and
+// proposes to take it out of the case (the case becomes manual when it has no
+// other test). It gives true when a proposal waits in the inbox after the call.
+func (s *Server) testGone(ctx context.Context, projectID int64, key string, t linkedTest, why string) (bool, error) {
+	// The test shows that it is gone, also when no proposal comes (one waits
+	// already, or a person rejected it): an old "same" must not stay.
+	if _, err := s.pool.Exec(ctx, `update case_tests set code_compare = 'gone' where id = $1`, t.ID); err != nil {
+		return false, err
+	}
+	if err := refreshCase(ctx, s.pool, t.CaseID); err != nil {
 		return false, err
 	}
 	// A warning about the code of the test is out of date: there is no test.
 	// The approved copy stays, for a test that comes back.
-	if _, err := s.pool.Exec(ctx, `
-		update ai_suggestions set status = 'rejected', decided_at = now(), why = why || ' (Dropped: the test is not in the code any more.)'
-		where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'case_number')::int = $2`,
-		projectID, c.Number); err != nil {
+	if err := dropReview(ctx, s.pool, codeCase{ProjectID: projectID, TestID: t.ID}, "the test is not in the code any more"); err != nil {
 		return false, err
 	}
-	busy, err := s.hasOpenWork(ctx, projectID, "-", "-", "", `payload->>'type' = 'deleted' and (payload->>'case_number')::int = $5`, c.Number)
-	if err != nil || busy {
+	var busy bool
+	if err := s.pool.QueryRow(ctx, `
+		select exists(select 1 from ai_suggestions where project_id = $1 and status = 'pending' and payload->>'type' = 'deleted'
+		              and (payload->>'case_number')::int = $2 and coalesce((payload->>'test_id')::bigint, 0) in (0, $3))`,
+		projectID, t.Number, t.ID).Scan(&busy); err != nil || busy {
 		return busy, err
 	}
 	// A person rejected this proposal for this file (the test moved, or the
@@ -725,11 +779,11 @@ func (s *Server) testGone(ctx context.Context, projectID int64, key string, c li
 		              and g.payload->>'type' = 'deleted' and (g.payload->>'case_number')::int = $2 and g.payload->>'file' = $3
 		              and not exists (select 1 from run_results rr join run_items i on i.id = rr.run_item_id
 		                              where i.case_id = $4 and rr.source = 'playwright' and rr.executed_at > g.decided_at))`,
-		projectID, c.Number, c.File, c.ID).Scan(&rejected); err != nil || rejected {
+		projectID, t.Number, t.File, t.CaseID).Scan(&rejected); err != nil || rejected {
 		return false, err
 	}
-	title := fmt.Sprintf("The test of %s is not in the code any more", caseKey(key, c.Number))
-	return true, s.addSuggestion(ctx, projectID, "drift", title, why, c.File, "", "", nil, sugPayload{Type: "deleted", CaseNumber: c.Number, File: c.File})
+	title := fmt.Sprintf("The test of %s is not in the code any more", caseKey(key, t.Number))
+	return true, s.addSuggestion(ctx, projectID, "drift", title, why, t.File, "", "", nil, sugPayload{Type: "deleted", CaseNumber: t.Number, TestID: t.ID, File: t.File})
 }
 
 // dbtx is a pool or a transaction.
@@ -747,7 +801,10 @@ type dbtx interface {
 // 5 (2026-12-21): the check of code_check.go: an approved copy of each test, the
 // rules for fewer checks and steps, and the AI for each other change. Other
 // words than the case are no drift by themselves any more.
-const compareRule = 5
+// 6 (2026-12-21): each test of a case has its own check (case_tests), and the
+// case counts its rows with no test. Each case is checked again one time, so
+// that the count is there after the upgrade.
+const compareRule = 6
 
 type compareRuleSetting struct {
 	Version int `json:"version"`
@@ -782,7 +839,7 @@ func (s *Server) RecheckCompareRule(ctx context.Context) error {
 
 // recheckProject compares each automated case of the project again.
 func recheckProject(ctx context.Context, q dbtx, projectID int64) error {
-	rows, err := q.Query(ctx, `select id from test_cases where project_id = $1 and automation = 'automated' and code_kind <> ''`, projectID)
+	rows, err := q.Query(ctx, `select c.id from test_cases c where c.project_id = $1 and c.automation = 'automated' and exists (select 1 from case_tests t where t.case_id = c.id)`, projectID)
 	if err != nil {
 		return err
 	}
@@ -799,12 +856,12 @@ func recheckShared(ctx context.Context, q dbtx, sharedID int64) error {
 	// text of such a precondition is the title of the shared step.
 	rows, err := q.Query(ctx, `
 		select c.id from test_cases c join case_version_steps s on s.version_id = c.current_version_id
-		where s.shared_step_id = $1 and c.automation = 'automated' and c.code_kind <> ''
+		where s.shared_step_id = $1 and c.automation = 'automated' and exists (select 1 from case_tests t where t.case_id = c.id)
 		union
 		select c.id from test_cases c
 		join case_version_preconds p on p.version_id = c.current_version_id and p.shared_step
 		join case_version_setup_steps s on s.version_id = p.version_id and s.precond = p.position
-		where s.shared_step_id = $1 and c.automation = 'automated' and c.code_kind <> ''`, sharedID)
+		where s.shared_step_id = $1 and c.automation = 'automated' and exists (select 1 from case_tests t where t.case_id = c.id)`, sharedID)
 	if err != nil {
 		return err
 	}

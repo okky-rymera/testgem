@@ -44,6 +44,9 @@ type jobPayload struct {
 	// check_code (NewHash is the pair of code and guide that the task was
 	// made for)
 	CaseID int64 `json:"case_id,omitempty"`
+	// TestID is the test of the case (drift_case, check_code). 0 in a task
+	// from before a case had more than one test: its first test.
+	TestID int64 `json:"test_id,omitempty"`
 	// OldCode is for old tasks only: testgem does not write it any more.
 	OldCode string `json:"old_code,omitempty"`
 	NewHash string `json:"new_hash,omitempty"`
@@ -542,6 +545,15 @@ func (s *Server) addDraftCase(ctx context.Context, projectID int64, folderID *in
 			values ($1, $2, $3, 'draft', $4, $5, $6, $7) returning id`, projectID, number, folderID, automation, file, codeLine, codeTitle).Scan(&id); err != nil {
 			return err
 		}
+		if file != "" {
+			// The test of a report with no case: the code has no tag of the
+			// case yet, so a report links it, for each row.
+			if _, err := tx.Exec(ctx, `
+				insert into case_tests (project_id, case_id, file, line, title, kind, found_by, tag_all) values ($1, $2, $3, $4, $5, $6, 'report', true)`,
+				projectID, id, file, codeLine, codeTitle, codeKind(file)); err != nil {
+				return err
+			}
+		}
 		m := versionMeta{AuthorKind: "ai", Source: "case_draft", Acceptance: "pending", Summary: "Drafted by AI"}
 		return insertVersion(ctx, tx, id, 1, c, sharedIDs, m)
 	})
@@ -629,7 +641,9 @@ CODE>>>`, p.TestTitle, p.File, modelCode(code))
 		return err
 	}
 	if p.NewHash != "" {
-		if _, err := s.pool.Exec(ctx, `update test_cases set code_hash = $3, code_text = $4 where project_id = $1 and number = $2`, j.ProjectID, n, p.NewHash, p.Code); err != nil {
+		if _, err := s.pool.Exec(ctx, `
+			update case_tests set code_hash = $3, code_text = $4
+			where case_id = (select id from test_cases where project_id = $1 and number = $2)`, j.ProjectID, n, p.NewHash, p.Code); err != nil {
 			return err
 		}
 	}
@@ -859,10 +873,24 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 	var key, file, code, codeKind, compare, automation string
 	var codeSteps []api.CodeStep
 	var background []string
+	if j.Kind == "drift_case" && p.TestID == 0 {
+		// A task from before a case had more than one test: its first test.
+		ids, err := caseTestIDs(ctx, s.pool, p.CaseID)
+		if err != nil {
+			return err
+		}
+		if len(ids) > 0 {
+			p.TestID = ids[0]
+		}
+	}
+	// The test of a drift_case task. A stale_case task reads no code: no test
+	// matches, and the fields of the code stay empty.
 	err := s.pool.QueryRow(ctx, `
-		select c.number, v.version, v.id, pr.key, c.code_file, c.code_text, c.code_kind, c.code_steps, c.code_background, c.code_compare, c.automation
+		select c.number, v.version, v.id, pr.key, coalesce(t.file, ''), coalesce(t.code_text, ''), coalesce(t.kind, ''),
+		       coalesce(t.code_steps, '[]'), coalesce(t.code_background, '[]'), coalesce(t.code_compare, 'gone'), c.automation
 		from test_cases c join case_versions v on v.id = c.current_version_id join projects pr on pr.id = c.project_id
-		where c.id = $1 and c.archived_at is null`, p.CaseID).Scan(&number, &version, &vid, &key, &file, &code, &codeKind, &codeSteps, &background, &compare, &automation)
+		left join case_tests t on t.case_id = c.id and t.id = $2
+		where c.id = $1 and c.archived_at is null`, p.CaseID, p.TestID).Scan(&number, &version, &vid, &key, &file, &code, &codeKind, &codeSteps, &background, &compare, &automation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the case was removed
 	}
@@ -1021,7 +1049,7 @@ ISSUE>>>`, now.String(), p.Text)
 	next = withoutSharedContent(next)
 	title := fmt.Sprintf("Update %s: %s", caseKey(key, number), strings.TrimSuffix(out.Summary, "."))
 	return s.addSuggestion(ctx, j.ProjectID, kind, title, out.Why, source, url, model, nil,
-		sugPayload{Type: "update", CaseNumber: number, BaseVersion: version, Content: &next, CodeHash: p.NewHash, VerSource: verSource, Issue: p.Issue,
+		sugPayload{Type: "update", CaseNumber: number, TestID: p.TestID, BaseVersion: version, Content: &next, CodeHash: p.NewHash, VerSource: verSource, Issue: p.Issue,
 			RedoKind: j.Kind, Redo: &p})
 }
 

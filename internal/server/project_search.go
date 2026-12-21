@@ -27,7 +27,7 @@ import (
 // searchStatuses are the options of the status filter, in the order of the screen.
 var searchStatuses = []struct{ value, label string }{
 	{"manual", "Manual"}, {"automated", "Automated"}, {"draft", "AI draft"}, {"drifted", "Drifted"},
-	{"flaky", "Flaky"}, {"quarantined", "Quarantined"}, {"ready", "Ready to automate"},
+	{"flaky", "Flaky"}, {"quarantined", "Quarantined"}, {"ready", "Ready to automate"}, {"partly", "Partly automated"},
 }
 
 // searchCase is a case with the facts that the filters read.
@@ -45,6 +45,9 @@ func (c searchCase) hasStatus(v string) bool {
 	switch v {
 	case "manual", "automated":
 		return c.Automation == v
+	case "partly":
+		// Some data rows have no test (an automated case is also "automated").
+		return c.Automation == "automated" && c.UntestedRows > 0
 	case "draft":
 		return c.ReviewState == "draft"
 	case "drifted":
@@ -377,7 +380,7 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := s.pool.Query(ctx, `
 		select c.number, v.title, c.folder_id, v.priority, v.tags, c.automation, c.review_state, c.sync_state,
-		       `+compareCol+`, c.quarantined_at is not null, v.created_at, u.id, u.name,
+		       `+compareCol+`, c.untested_rows, c.quarantined_at is not null, v.created_at, u.id, u.name,
 		       (c.automation = 'manual' and c.review_state = 'accepted' and `+rated+` and c.automation_rating = 'ready'),
 		       `+flakyCase+`
 		from test_cases c join case_versions v on v.id = c.current_version_id
@@ -393,7 +396,7 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 		var ownerName *string
 		var updated time.Time
 		err := row.Scan(&c.Number, &c.Title, &c.FolderID, &c.Priority, &c.Tags, &c.Automation, &c.ReviewState,
-			&c.SyncState, &c.CodeCompare, &c.Quarantined, &updated, &ownerID, &ownerName, &c.ready, &c.flaky)
+			&c.SyncState, &c.CodeCompare, &c.UntestedRows, &c.Quarantined, &updated, &ownerID, &ownerName, &c.ready, &c.flaky)
 		c.UpdatedAt = updated
 		if ownerID != nil {
 			c.Owner = &api.UserRef{ID: *ownerID, Name: *ownerName}

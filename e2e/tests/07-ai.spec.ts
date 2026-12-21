@@ -736,7 +736,7 @@ test('a lead asks the AI which manual cases are ready to automate', async ({ pag
   await page.getByRole('link', { name: '1 manual case is ready to automate' }).click()
   await expect(page).toHaveURL(/\/p\/AIRAT\/automation#ready$/)
   await page.goto('/p/AIRAT/search')
-  await page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Show 2 more' }).click()
+  await page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Show 3 more' }).click()
   await page.getByRole('group', { name: 'Status' }).getByRole('checkbox', { name: /^Ready to automate/ }).click()
   await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/AIRAT-TC1/])
 })

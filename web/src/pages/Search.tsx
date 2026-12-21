@@ -34,6 +34,7 @@ const statusNames: [string, string][] = [
   ['flaky', 'Flaky'],
   ['quarantined', 'Quarantined'],
   ['ready', 'Ready to automate'],
+  ['partly', 'Partly automated'],
 ]
 const sorts: [string, string][] = [
   ['best', 'Best match'],

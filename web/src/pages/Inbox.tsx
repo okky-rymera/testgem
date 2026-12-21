@@ -232,7 +232,7 @@ function Card({ projectKey: key, s, mayDecide, onEdit }: { projectKey: string; s
       )}
 
       {review ? (
-        <ReviewPart projectKey={key} number={s.case_number!} />
+        <ReviewPart projectKey={key} number={s.case_number!} test={s.test_id} />
       ) : s.notice ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-[1_1_240px] text-[13px] text-muted-foreground">A rule accepted this change {s.decided_at && ago(s.decided_at)}. It is done. You can undo it for 7 days.</span>
@@ -297,8 +297,8 @@ function Card({ projectKey: key, s, mayDecide, onEdit }: { projectKey: string; s
 }
 
 /** The body of a warning about a changed test: why a person must look, the change, and what the person can do. */
-function ReviewPart({ projectKey, number }: { projectKey: string; number: number }) {
-  const code = useCaseCode(projectKey, number)
+function ReviewPart({ projectKey, number, test }: { projectKey: string; number: number; test: number | null }) {
+  const code = useCaseCode(projectKey, number, true, test)
   if (code.isPending) return <SkeletonLines lines={2} className="max-w-xl" label="Loading the findings" />
   if (code.isError) return <p className="text-[13px] text-red">{errorText(code.error)}</p>
   const c = code.data
@@ -309,7 +309,7 @@ function ReviewPart({ projectKey, number }: { projectKey: string; number: number
       <CodeFindings findings={c.findings} />
       <CodeChange oldCode={c.approved_code} newCode={c.code} />
       <ReviewActions projectKey={projectKey} number={number} c={c} />
-      <Link to={`/p/${projectKey}/cases/${number}`} className="w-fit text-[13px] font-medium text-blue hover:underline">
+      <Link to={`/p/${projectKey}/cases/${number}?tab=code${test ? `&test=${test}` : ''}`} className="w-fit text-[13px] font-medium text-blue hover:underline">
         Open {caseId(projectKey, number)}
       </Link>
     </>

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"io/fs"
 	"net/url"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -441,4 +443,145 @@ func TestWhere(t *testing.T) {
 			t.Errorf("%s: %q", in, got)
 		}
 	}
+}
+
+// Migration 43 moves the test of each case and its check to case_tests: one
+// row for each automated case with a test, with all of its check state, so no
+// case loses its approval. The warnings, the tasks and the log of checks name
+// that test. The Down part puts the test back on the case.
+func TestCaseTestsMigrationOnOldData(t *testing.T) {
+	ctx := context.Background()
+	seed := []string{
+		`insert into projects (key, name) values ('CHK', 'Checkout')`,
+		`insert into test_cases (project_id, number, automation, sync_state, code_file, code_line, code_title, code_kind, code_text, code_hash,
+			code_compare, ok_hash, ok_text, review_pair, code_findings, code_issue_url) values
+			(1, 1, 'automated', 'drifted', 'tests/a.spec.ts', 3, 'pays', 'playwright', 'code a', 'h1', 'differs', 'h0', 'old a', 'h1:g', '[{"kind":"rule","text":"x"}]', 'https://x/1'),
+			(1, 2, 'automated', 'in_sync', 'tests/b.spec.ts', 5, 'ships', 'playwright', 'code b', 'h2', 'same', 'h2', 'code b', '', '[]', ''),
+			(1, 3, 'manual', 'none', '', null, '', '', '', '', '', '', '', '', '[]', '')`,
+		`insert into code_checks (project_id, case_id, result) values (1, 1, 'review')`,
+		`insert into ai_suggestions (project_id, kind, title, payload) values
+			(1, 'drift', 'Check the test of CHK-TC1', '{"type": "review", "case_number": 1, "code_hash": "h1:g"}')`,
+		`insert into ai_jobs (kind, project_id, payload) values ('check_code', 1, '{"case_id": 2}')`,
+	}
+	type testRow struct {
+		Case               int
+		File, Text, OkText string
+		Compare            string
+		All                bool
+	}
+	wantTests := []testRow{{1, "tests/a.spec.ts", "code a", "old a", "differs", true}, {2, "tests/b.spec.ts", "code b", "code b", "same", true}}
+	check := func(t *testing.T, q interface {
+		Query(context.Context, string, ...any) (pgx.Rows, error)
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) {
+		t.Helper()
+		rows, err := q.Query(ctx, `select c.number, t.file, t.code_text, t.ok_text, t.code_compare, t.tag_all
+			from case_tests t join test_cases c on c.id = t.case_id order by c.number`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[testRow])
+		if err != nil || !slices.Equal(got, wantTests) {
+			t.Fatalf("the tests after the migration:\n got %+v %v\nwant %+v", got, err, wantTests)
+		}
+		var sugTest, jobTest, checkTest, test1, test2 int64
+		if err := q.QueryRow(ctx, `select (select t.id from case_tests t join test_cases c on c.id = t.case_id where c.number = 1),
+			(select t.id from case_tests t join test_cases c on c.id = t.case_id where c.number = 2),
+			(select test_id from code_checks), (select cast(payload->>'test_id' as bigint) from ai_suggestions),
+			(select cast(payload->>'test_id' as bigint) from ai_jobs)`).Scan(&test1, &test2, &checkTest, &sugTest, &jobTest); err != nil {
+			t.Fatal(err)
+		}
+		if checkTest != test1 || sugTest != test1 || jobTest != test2 {
+			t.Errorf("the check, the warning and the task must name the test: %d %d %d, want %d %d %d", checkTest, sugTest, jobTest, test1, test1, test2)
+		}
+	}
+	down := func(t *testing.T, q interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) {
+		t.Helper()
+		var text, ok, url string
+		if err := q.QueryRow(ctx, `select code_text, ok_text, code_issue_url from test_cases where number = 1`).Scan(&text, &ok, &url); err != nil ||
+			text != "code a" || ok != "old a" || url != "https://x/1" {
+			t.Errorf("the Down part must put the test back on the case: %q %q %q %v", text, ok, url, err)
+		}
+	}
+
+	t.Run("postgres", func(t *testing.T) {
+		const name = "testgem_db_unit_0043"
+		admin, err := pgx.Connect(ctx, adminURL())
+		if err != nil {
+			t.Skipf("no test database (%v). Run `make db`.", err)
+		}
+		drop := func() {
+			if _, err := admin.Exec(ctx, `drop database if exists `+name+` with (force)`); err != nil {
+				t.Error(err)
+			}
+		}
+		t.Cleanup(func() { drop(); admin.Close(ctx) })
+		drop()
+		if _, err := admin.Exec(ctx, `create database `+name); err != nil {
+			t.Skipf("the database user cannot make a database for this test: %v", err)
+		}
+		u, _ := url.Parse(adminURL())
+		u.Path = "/" + name
+		pool, err := pgxpool.New(ctx, u.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		sqlDB := stdlib.OpenDBFromPool(pool)
+		defer sqlDB.Close()
+		provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(Postgres))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provider.UpTo(ctx, 42); err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range seed {
+			if _, err := pool.Exec(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := provider.UpTo(ctx, 43); err != nil {
+			t.Fatalf("the migration on old data: %v", err)
+		}
+		check(t, pool)
+		if _, err := provider.Down(ctx); err != nil {
+			t.Fatalf("the Down part: %v", err)
+		}
+		down(t, pool)
+	})
+
+	t.Run("sqlite", func(t *testing.T) {
+		registerFunctions()
+		d, err := sql.Open("sqlite", sqliteDSN(filepath.Join(t.TempDir(), "m.db"), false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		d.SetMaxOpenConns(1)
+		provider, err := goose.NewProvider(goose.DialectSQLite3, d, Migrations(SQLite))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provider.UpTo(ctx, 42); err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range seed {
+			if _, err := d.ExecContext(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := provider.UpTo(ctx, 43); err != nil {
+			t.Fatalf("the migration on old data: %v", err)
+		}
+		// The same reads as the server: the SQL of PostgreSQL, rewritten.
+		q := &sqliteDB{writer: d, reader: d, locks: map[string]*sync.Mutex{}}
+		check(t, q)
+		if _, err := provider.Down(ctx); err != nil {
+			t.Fatalf("the Down part: %v", err)
+		}
+		down(t, q)
+	})
 }

@@ -189,8 +189,8 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>A save with no change makes no version.</li>
               <li>When another member saved a newer version, testgem refuses your save and asks you to load the new version first.</li>
               <li>
-                The Automation tab shows the steps of the automated test of the case (Playwright or Gherkin), and if they follow the steps of the case. The Results tab
-                shows the case in its last 50 runs.
+                The Automation tab shows which data rows have a test, the tests of the case (Playwright or Gherkin), and for each test its steps and if they follow
+                the steps of the case. The Results tab shows the case in its last 50 runs.
               </li>
               <li>
                 The path above the title of a case names its folders, the top folder first, and ends with the case ID. Click a folder to open it in the list. "Test cases" in the top bar
@@ -283,7 +283,7 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>
                 The list is sorted by title, A to Z. Click the heading ID, Title, Status, Priority or Owner to sort it another way; click it again for the other
                 direction. The arrow shows the sorted column. Status
-                sorts AI draft, Drifted, Not checked, Follows steps, Automated, Manual; Priority sorts High, Medium, Low; Title and Owner sort A to Z in any letter case, and cases with
+                sorts AI draft, Drifted, Not checked, Partly automated, Follows steps, Automated, Manual; Priority sorts High, Medium, Low; Title and Owner sort A to Z in any letter case, and cases with
                 no owner come last. The order stays in the address, also for the next page and another folder.
               </li>
               <li>
@@ -741,7 +741,14 @@ J  K           next and previous case
                 for each row.
               </li>
               <li>
-                In a loop over the rows, put the number of the row in the tag: <Code>{'{ tag: `@CHK-TC128-${row.id}` }'}</Code>.
+                In a loop over the rows, put the number of the row in the tag: <Code>{'{ tag: `@CHK-TC128-${row.id}` }'}</Code>. Such a test does not say its
+                rows in the code: testgem learns them from the CI reports, and the case shows "Rows: known after the next CI run" until the first one. Until then,
+                each row with no other test is "not known yet": a gray gear with an empty centre, and the case is not "Partly automated". The next CI run holds
+                the rows that its report names. A change of the code of the test forgets them until the next report.
+              </li>
+              <li>
+                Write the tag in the <Code>test(</Code> call, on its line or up to 6 lines below it. The sync does not see a tag in a variable (
+                <Code>{'{ tag: caseTag }'}</Code>); only a report links such a test.
               </li>
               <li>When a test has the tag of the case and a row tag of the same case, the row tag wins: the test reports for that row only.</li>
               <li>
@@ -765,8 +772,13 @@ J  K           next and previous case
                 <Code>Feature:</Code> line counts for each scenario of the file.
               </li>
               <li>
-                Keep the tag of a case in one test. When it is in more than one test, the case shows a warning, and testgem uses the first test by file name and line. Tags for
-                data rows (<Code>@CHK-TC128-1</Code>, <Code>@CHK-TC128-2</Code>) are no problem.
+                A case can have more than one test, for example one for each data row. The Automation tab lists them, and testgem checks each one against the
+                case on its own.
+              </li>
+              <li>
+                A data row with no test is "not automated": a gray gear before its ID in the test data. A CI run leaves it out, and its note names it: a person
+                tests it in a manual run. An automated case with such rows is "Partly automated", and the Automation page lists it. A row with a test has a blue
+                gear, which opens its test.
               </li>
               <li>A test with no tag shows on the Automation page as "a test with no case". The AI drafts a case for it when it has a key.</li>
               <li>A case is "flaky" when, in its last 10 runs, a test passed only after a retry, or the result changed between passed and failed 3 times or more.</li>
@@ -822,6 +834,10 @@ J  K           next and previous case
               </li>
               <li>
                 "Follows steps" (green): the test follows the case. The Automation tab says who checked it: the words of the steps are the same, the AI, or a person.
+              </li>
+              <li>
+                A case with more than one test has the state of the test that most needs a person: "Drifted" when one of its tests is drifted. Each test has its own
+                approved copy and its own check, and a change of one test asks the AI about that test only. A warning in the AI inbox names the file of its test.
               </li>
               <li>
                 "Not checked" (gray): the test or the case changed, and the AI did not check it yet. With no AI key, or while the AI is paused, the case stays "Not

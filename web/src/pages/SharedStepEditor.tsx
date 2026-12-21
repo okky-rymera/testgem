@@ -208,7 +208,9 @@ function SharedForm(props: SharedFormProps) {
     e.preventDefault()
     // Enter in the title saves from each tab. The save button, its spinner and the error are in the tab "Steps".
     if (!editing || cannotSave || save.isPending) return
-    if (tab !== 'steps') setTab('steps')
+    // The router changes the address (and so the tab) in a transition: a click on a tab just before the key press can
+    // still be on its way, so `tab` can be the tab before it. Ask for "Steps" each time, so the error is in view.
+    if (saved) setTab('steps')
     save.mutate(saved ? { number: saved.number, base_version: saved.version, ...draft } : { number: null, folder_id: folderId, ...draft }, {
       onSuccess: (x) => {
         toast.success(saved ? `Saved as version ${x.version}` : `Created ${key}-S${x.number}`)

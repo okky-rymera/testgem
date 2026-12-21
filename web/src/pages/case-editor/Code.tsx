@@ -1,14 +1,15 @@
 import { Check, ChevronRight, CircleDashed, ExternalLink, Loader2, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
 import { useCaseCode, useInstallRole } from '@/api/hooks'
-import type { CaseCode, CodeStep } from '@/api/types'
-import { Pill } from '@/components/case-bits'
+import type { CaseCode, CaseTest, CodeStep } from '@/api/types'
+import { RowGear } from '@/components/case-bits'
+import { CopyTag } from '@/components/CopyId'
 import { CodeChange, CodeFindings, ReviewActions } from '@/components/CodeReview'
 import { SkeletonLines } from '@/components/Loading'
-import { ago, caseId } from '@/lib/helpers'
+import { ago, caseId, rowId } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 const kindName: Record<string, string> = { playwright: 'Playwright', gherkin: 'Gherkin' }
@@ -31,36 +32,6 @@ function plural(n: number, one: string, many: string) {
 }
 
 const pillBase = 'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold whitespace-nowrap'
-
-/** The flag that says if the test follows the case. */
-function CompareFlag({ c }: { c: CaseCode }) {
-  switch (c.compare) {
-    case 'same':
-      return (
-        <span className={cn(pillBase, 'bg-green-soft text-green')}>
-          <Check className="size-3.5" aria-hidden /> Follows the case
-        </span>
-      )
-    case 'differs':
-      return (
-        <span className={cn(pillBase, 'bg-amber-soft text-amber')}>
-          <TriangleAlert className="size-3.5" aria-hidden /> Drifted
-        </span>
-      )
-    case 'waiting':
-      return (
-        <span className={cn(pillBase, 'bg-accent text-ink-soft')}>
-          {c.wait === 'ai' ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <CircleDashed className="size-3.5" aria-hidden />} Not checked
-        </span>
-      )
-    case 'gone':
-      return <Pill className="bg-amber-soft text-amber">Test not found</Pill>
-    case 'off':
-      return <Pill className="bg-accent text-ink-soft">Check is off</Pill>
-    default:
-      return <Pill className="bg-accent text-ink-soft">Not read yet</Pill>
-  }
-}
 
 /** Who said that the test follows the case, and why. */
 function CheckedBy({ c }: { c: CaseCode }) {
@@ -223,18 +194,215 @@ export function CodeSteps({ c }: { c: CaseCode }) {
   )
 }
 
-/** The automated test of the case, as testgem read it at the last sync: its steps, and if it follows the steps of the case. */
+/** The pill of a test in the list: does it follow the case. The selected test says more below the list. */
+function TestFlag({ compare }: { compare: string }) {
+  switch (compare) {
+    case 'same':
+      return (
+        <span className={cn(pillBase, 'bg-green-soft text-green')}>
+          <Check className="size-3.5" aria-hidden /> Follows the case
+        </span>
+      )
+    case 'differs':
+      return (
+        <span className={cn(pillBase, 'bg-amber-soft text-amber')}>
+          <TriangleAlert className="size-3.5" aria-hidden /> Drifted
+        </span>
+      )
+    case 'waiting':
+      return (
+        <span className={cn(pillBase, 'bg-accent text-ink-soft')}>
+          <CircleDashed className="size-3.5" aria-hidden /> Not checked
+        </span>
+      )
+    case 'gone':
+      return <span className={cn(pillBase, 'bg-amber-soft text-amber')}>Test not found</span>
+    case 'off':
+      return <span className={cn(pillBase, 'bg-accent text-ink-soft')}>Check is off</span>
+    default:
+      return <span className={cn(pillBase, 'bg-accent text-ink-soft')}>Not read yet</span>
+  }
+}
+
+/** "How to automate a row": a closed line that opens the example of row tags in a loop. */
+function HowToAutomateRow({ id }: { id: string }) {
+  return (
+    <details className="group text-[13px]">
+      <summary className="-ml-1.5 flex h-7 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md px-1.5 text-ink-soft transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden />
+        How to automate a row
+      </summary>
+      <div className="flex max-w-2xl flex-col gap-2 pt-1.5">
+        <p className="text-ink-soft">
+          Put the tag of the row in its test. In a loop over the rows, write the ID of the case and compute only the number of the row. testgem learns
+          the rows of such a test from the next CI report.
+        </p>
+        <pre aria-label="Example of row tags in a loop" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
+          {`for (const { row, name } of rows) {\n  test(\`\${name} …\`, { tag: \`@${id}-\${row}\` }, async ({ page }) => {\n    …\n  })\n}`}
+        </pre>
+      </div>
+    </details>
+  )
+}
+
+/**
+ * How many data rows have a test: the count, a bar with one part for each row, and the rows with no test.
+ * While a test computes its row and no CI report named its rows, the rows with no known test are "not known yet".
+ */
+function RowCover({ projectKey, number, c }: { projectKey: string; number: number; c: CaseCode }) {
+  const { numbers, untested, unknown } = c.rows
+  const done = numbers.length - untested.length
+  const id = caseId(projectKey, number)
+  const list = (ns: number[]) => (ns.length === 1 ? `Row ${ns[0]}` : `Rows ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]}`)
+  const tested = numbers.filter((n) => !untested.includes(n))
+  const rest = unknown ? 'not known yet' : 'not automated'
+  const barLabel =
+    untested.length === 0
+      ? 'Each row is automated.'
+      : tested.length === 0
+        ? unknown
+          ? 'Not known yet which rows are automated.'
+          : 'No row is automated.'
+        : `${list(tested)} ${tested.length === 1 ? 'is' : 'are'} automated. ${list(untested)}: ${rest}.`
+  return (
+    <section aria-labelledby="cover-h" className="flex flex-col gap-2.5">
+      <h2 id="cover-h" className="text-[15px] leading-6 font-semibold">
+        {done} of {plural(numbers.length, 'row is', 'rows are')} automated
+        {unknown && untested.length > 0 && <span className="font-normal text-ink-soft"> · {untested.length} not known yet</span>}
+      </h2>
+      <div role="img" aria-label={barLabel} className="flex w-80 max-w-full gap-[3px]">
+        {numbers.map((n) => (
+          <span key={n} className={cn('h-1.5 flex-1 rounded-full', untested.includes(n) ? 'bg-track' : 'bg-green')} />
+        ))}
+      </div>
+      {untested.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <span className="inline-flex items-center gap-1.5 text-ink-soft">
+            {unknown ? <RowGear unknown /> : <RowGear automated={false} />}
+            {unknown ? 'Not known yet:' : 'Not automated:'}
+          </span>
+          {untested.map((n) => (
+            <CopyTag key={n} id={rowId(projectKey, number, n)} />
+          ))}
+          {!unknown && (
+            <span className="text-muted-foreground">
+              {untested.length === 1 ? 'This row is not in CI runs. A person tests it in a manual run.' : 'These rows are not in CI runs. A person tests them in a manual run.'}
+            </span>
+          )}
+        </div>
+      )}
+      {unknown && (
+        <p className="text-[13px] text-ink-soft">
+          A test computes the tag of its row in the code, so testgem learns its rows from the next CI run. That run holds the rows that its report names.
+        </p>
+      )}
+      <HowToAutomateRow id={id} />
+    </section>
+  )
+}
+
+/** The rows of one test in the list: all rows, the IDs of its rows, or "known after the next CI run". */
+function TestRows({ projectKey, number, t, hasRows }: { projectKey: string; number: number; t: CaseTest; hasRows: boolean }) {
+  if (!hasRows) return null
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      Rows
+      {t.all_rows ? (
+        <span className="text-ink-soft">All rows</span>
+      ) : t.rows.length > 0 ? (
+        t.rows.map((n) => (
+          <span key={n} className="rounded-md bg-green-soft px-1.5 py-px font-mono text-green">
+            {rowId(projectKey, number, n)}
+          </span>
+        ))
+      ) : t.rows_unknown ? (
+        <span className="text-ink-soft">Known after the next CI run</span>
+      ) : (
+        <span className="text-ink-soft">None</span>
+      )}
+    </span>
+  )
+}
+
+/** The tests of the case. A click shows the steps and the check of that test below the list. */
+function TestList(props: { projectKey: string; number: number; c: CaseCode; selected: number | null; busy: boolean; onPick: (test: number) => void }) {
+  const { c } = props
+  return (
+    <section aria-labelledby="tests-h" className="flex flex-col gap-2">
+      <h2 id="tests-h" className={sectionLabel}>
+        Tests · {c.tests.length}
+      </h2>
+      <ul className="flex flex-col gap-2">
+        {c.tests.map((t) => {
+          const selected = t.id === props.selected
+          return (
+            <li key={t.id}>
+              <button
+                type="button"
+                aria-pressed={selected}
+                onClick={() => props.onPick(t.id)}
+                className={cn(
+                  'grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5 rounded-[10px] border px-3.5 py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  selected ? 'border-blue-line bg-blue-faint' : 'bg-card hover:bg-surface-soft',
+                )}
+              >
+                <span className="flex min-w-0 flex-col gap-1.5">
+                  <span className="flex flex-wrap items-center gap-2.5 text-[13px]">
+                    {t.kind && <span className={sectionLabel}>{kindName[t.kind] ?? t.kind}</span>}
+                    <span className="font-mono break-all">
+                      {t.file}
+                      {t.line !== null && `:${t.line}`}
+                    </span>
+                  </span>
+                  {t.title && <span className="text-sm break-words">{t.title}</span>}
+                  <TestRows projectKey={props.projectKey} number={props.number} t={t} hasRows={c.rows.total > 0} />
+                </span>
+                <span className="flex items-start gap-2 self-start">
+                  {/* The test that loads after a click. The space stays, so the pill does not move. */}
+                  <Loader2 aria-hidden className={cn('mt-1 size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none', !(selected && props.busy) && 'invisible')} />
+                  <TestFlag compare={t.compare} />
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+/** The tests of the case, as testgem read them at the last sync: which data rows they cover, and for one test its steps and if it follows the steps of the case. */
 export function Code(props: { projectKey: string; number: number; dirty: boolean }) {
-  const code = useCaseCode(props.projectKey, props.number)
+  const [search, setSearch] = useSearchParams()
+  const want = Number(search.get('test')) || null
+  const code = useCaseCode(props.projectKey, props.number, true, want)
   // null: the default (closed when the test has steps to show).
   const [codeOpen, setCodeOpen] = useState<boolean | null>(null)
   const tag = `@${caseId(props.projectKey, props.number)}`
+  const pick = (test: number | null) => {
+    const next = new URLSearchParams(search)
+    if (test) next.set('test', String(test))
+    else next.delete('test')
+    setSearch(next, { replace: true })
+    setCodeOpen(null)
+  }
 
   if (code.isPending) return <SkeletonLines lines={5} className="max-w-2xl" label="Loading the test code" />
-  if (code.isError) return <p className="text-sm text-red">{errorText(code.error)}</p>
+  if (code.isError)
+    return (
+      <div className="flex flex-col gap-2 text-sm">
+        <p className="text-red">{errorText(code.error)}</p>
+        {want !== null && (
+          <button type="button" onClick={() => pick(null)} className="w-fit text-[13px] font-medium text-blue hover:underline">
+            Show the tests of this case
+          </button>
+        )}
+      </div>
+    )
   const c = code.data
+  const hasRows = c.rows.total > 0
 
-  if (c.file === '')
+  if (c.tests.length === 0)
     return (
       <div className="flex max-w-2xl flex-col gap-3 text-sm">
         <p className="font-semibold">No automated test is linked to this case.</p>
@@ -254,6 +422,7 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
         <pre aria-label="Example of a Gherkin scenario with the tag" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
           {`${tag}\nScenario: …\n  When the first step of the case\n  Then its expected result`}
         </pre>
+        {hasRows && <HowToAutomateRow id={caseId(props.projectKey, props.number)} />}
       </div>
     )
 
@@ -263,52 +432,76 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
   const codeLines = c.code.replace(/\n+$/, '').split('\n').length
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
-        {c.kind && <span className={sectionLabel}>{kindName[c.kind] ?? c.kind}</span>}
-        {c.url ? (
-          <a href={c.url} target="_blank" rel="noreferrer" className="font-mono text-blue hover:underline">
-            {where}
-          </a>
-        ) : (
-          <span className="font-mono">{where}</span>
-        )}
-        <CompareFlag c={c} />
-        {c.title && <span className="text-muted-foreground">Test: {c.title}</span>}
-      </div>
-      {c.compare === 'same' && <CheckedBy c={c} />}
-      {c.compare === 'waiting' && <WaitNote c={c} />}
-      {c.compare !== 'same' && c.compare !== 'differs' && c.compare !== 'waiting' && <p className="text-[13px] text-ink-soft">{compareNote(c)}</p>}
+    <div className="flex max-w-[900px] flex-col gap-7">
       {c.warning && (
         <p role="status" className="rounded-lg border border-amber/40 bg-amber-soft px-3 py-2 text-[13px] text-amber">
           {c.warning}
         </p>
       )}
-      {c.compare === 'differs' && <Review projectKey={props.projectKey} number={props.number} c={c} dirty={props.dirty} />}
-      <CodeSteps c={c} />
-      {c.code ? (
-        <>
-          <button
-            type="button"
-            aria-expanded={showCode}
-            onClick={() => setCodeOpen(!showCode)}
-            className="-ml-1.5 flex h-7 w-fit items-center gap-1.5 rounded-md px-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            <ChevronRight className={cn('size-3.5 transition-transform', showCode && 'rotate-90')} aria-hidden />
-            {showCode ? 'Hide the code' : 'Show the code'} · {plural(codeLines, 'line', 'lines')}
-          </button>
-          {showCode && (
-            <pre aria-label="Code of the test" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
-              {c.code}
-            </pre>
+      {hasRows && <RowCover projectKey={props.projectKey} number={props.number} c={c} />}
+      {/* While a clicked test loads, the list marks it, with its spinner; the rest shows the test before it. */}
+      <TestList
+        projectKey={props.projectKey}
+        number={props.number}
+        c={c}
+        selected={code.isPlaceholderData && want ? want : c.test_id}
+        busy={code.isPlaceholderData}
+        onPick={pick}
+      />
+      <section aria-labelledby="sel-h" className="flex flex-col gap-3">
+        <h2 id="sel-h" className={cn(sectionLabel, 'flex flex-wrap items-center gap-x-1.5')}>
+          Steps of the test
+          {c.tests.length > 1 && (
+            <>
+              <span aria-hidden>·</span>
+              <span className="font-mono tracking-normal normal-case">{where}</span>
+            </>
           )}
-          <p className="text-xs text-muted-foreground">testgem reads the repository at each sync, and does not write to it.</p>
-        </>
-      ) : (
-        <p className="text-[13px] text-muted-foreground">
-          testgem did not read the code of this test yet. It reads the code at the next sync, when the project has a repository and an admin set the GitHub token.
-        </p>
-      )}
+        </h2>
+        {c.compare === 'same' && <CheckedBy c={c} />}
+        {c.compare === 'waiting' && <WaitNote c={c} />}
+        {c.compare !== 'same' && c.compare !== 'differs' && c.compare !== 'waiting' && <p className="text-[13px] text-ink-soft">{compareNote(c)}</p>}
+        {c.compare === 'differs' && <Review projectKey={props.projectKey} number={props.number} c={c} dirty={props.dirty} />}
+        <CodeSteps c={c} />
+        {c.code ? (
+          <>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <button
+                type="button"
+                aria-expanded={showCode}
+                onClick={() => setCodeOpen(!showCode)}
+                className="-ml-1.5 flex h-7 w-fit items-center gap-1.5 rounded-md px-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <ChevronRight className={cn('size-3.5 transition-transform', showCode && 'rotate-90')} aria-hidden />
+                {showCode ? 'Hide the code' : 'Show the code'} · {plural(codeLines, 'line', 'lines')}
+              </button>
+              {c.url && (
+                <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[13px] font-medium text-blue hover:underline">
+                  Open on GitHub <ExternalLink className="size-3" aria-hidden />
+                </a>
+              )}
+            </div>
+            {showCode && (
+              <pre aria-label="Code of the test" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
+                {c.code}
+              </pre>
+            )}
+            <p className="text-xs text-muted-foreground">testgem reads the repository at each sync, and does not write to it.</p>
+          </>
+        ) : (
+          <p className="text-[13px] text-muted-foreground">
+            testgem did not read the code of this test yet. It reads the code at the next sync, when the project has a repository and an admin set the GitHub token.
+            {c.url && (
+              <>
+                {' '}
+                <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-blue hover:underline">
+                  Open on GitHub <ExternalLink className="size-3" aria-hidden />
+                </a>
+              </>
+            )}
+          </p>
+        )}
+      </section>
     </div>
   )
 }

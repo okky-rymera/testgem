@@ -549,6 +549,11 @@ export interface Case extends CaseContent {
   code_compare: string;
   code_file: string;
   code_line: number /* int */ | null;
+  /**
+   * UntestedRows is the number of data rows that no linked test covers.
+   * An automated case with such rows is "Partly automated".
+   */
+  untested_rows: number /* int */;
   archived: boolean;
   /**
    * Quarantined: the case does not count for the pass rule of a run.
@@ -583,6 +588,10 @@ export interface CaseSummary {
   review_state: string;
   sync_state: string;
   code_compare: string; // as Case.CodeCompare
+  /**
+   * UntestedRows as Case.UntestedRows.
+   */
+  untested_rows: number /* int */;
   owner: UserRef | null;
   step_count: number /* int */;
   row_count: number /* int */;
@@ -639,6 +648,10 @@ export interface SearchCase {
   review_state: string;
   sync_state: string;
   code_compare: string;
+  /**
+   * UntestedRows as Case.UntestedRows.
+   */
+  untested_rows: number /* int */;
   quarantined: boolean;
   owner: UserRef | null;
   updated_at: string;
@@ -799,8 +812,26 @@ export interface CaseNeighbors {
 /**
  * CaseCode is the Playwright test of an automated case, as testgem read it
  * from the repository at the last sync.
+ * CaseCode is the Automation tab of a case: its tests, the rows that they
+ * cover, and one test with its steps and its check (the fields from File
+ * on). A case can have more than one test, for example one for each data row.
  */
 export interface CaseCode {
+  /**
+   * Tests are all tests that link the case, by file and line. Empty when
+   * no test is linked.
+   */
+  tests: CaseTest[];
+  /**
+   * Rows says which data rows of the case have a test.
+   */
+  rows: CaseTestRows;
+  /**
+   * TestID is the test that the fields below are about: the one of the
+   * request ("?test="), else the one that most needs a person. 0 when no
+   * test is linked.
+   */
+  test_id: number /* int64 */;
   file: string;
   line: number /* int */ | null;
   title: string; // the title of the test in the code
@@ -894,6 +925,60 @@ export interface CaseCode {
   url: string;
 }
 /**
+ * CaseTest is one test that links a case.
+ */
+export interface CaseTest {
+  id: number /* int64 */;
+  file: string;
+  line: number /* int */ | null;
+  title: string; // the title of the test in the code
+  kind: string; // playwright | gherkin | "" (not read yet)
+  /**
+   * Compare as CaseCode.Compare, for this test.
+   */
+  compare: string;
+  /**
+   * AllRows: the test covers each data row (a tag of the whole case).
+   */
+  all_rows: boolean;
+  /**
+   * Rows are the numbers of the data rows that the test covers, when not
+   * AllRows.
+   */
+  rows: number /* int */[];
+  /**
+   * RowsUnknown: the test computes its row in the code (@KEY-TCn-${row}),
+   * and no Playwright report named its rows yet.
+   */
+  rows_unknown: boolean;
+  /**
+   * URL is the test on GitHub, or empty when the project has no repository.
+   */
+  url: string;
+}
+/**
+ * CaseTestRows says which data rows of a case have a test.
+ */
+export interface CaseTestRows {
+  /**
+   * Total is the number of data rows of the case now (0: no rows).
+   */
+  total: number /* int */;
+  /**
+   * Numbers are the numbers of the rows, in their order.
+   */
+  numbers: number /* int */[];
+  /**
+   * Untested are the numbers of the rows that no test covers, in the order
+   * of the rows. A CI run leaves them out: a person tests them in a manual run.
+   */
+  untested: number /* int */[];
+  /**
+   * Unknown: a test computes its row, and no report named its rows yet.
+   */
+  unknown: boolean;
+}
+/**
  * CodeFinding is one reason why a person must look at the test of a case.
  */
 export interface CodeFinding {
@@ -930,6 +1015,11 @@ export interface CodeCheck {
   id: number /* int64 */;
   case_number: number /* int */;
   case_title: string;
+  /**
+   * File is the file of the test that was checked, or empty when the test
+   * is not linked to the case any more.
+   */
+  file: string;
   /**
    * Result: "ai_ok" (the AI said that the test still follows the case),
    * "review" (the change went to a person), "member_ok" (a person said that
@@ -1530,6 +1620,12 @@ export interface RunItem {
    */
   definitions: RunDefinition[];
   results: RunResult[];
+  /**
+   * LeftOutRows are the numbers of the data rows of the case that a CI run
+   * left out, because no test covers them. A person tests them in a manual
+   * run. Empty in other runs.
+   */
+  left_out_rows: number /* int */[];
 }
 /**
  * RunDefinition is a definition as a run shows it. Name is the name with its
@@ -1716,7 +1812,19 @@ export interface PlaywrightReceipt {
  * Automation is the Playwright view of a project.
  */
 export interface Automation {
-  automated: number /* int */; // cases that a Playwright test reports for
+  /**
+   * Automated: the cases with a test for each data row (and the cases with
+   * a test and no rows).
+   */
+  automated: number /* int */;
+  /**
+   * Partly: the cases with a test and data rows that no test covers.
+   */
+  partly: number /* int */;
+  /**
+   * PartlyCases are the first 200 of them, by case number.
+   */
+  partly_cases: PartlyCase[];
   manual: number /* int */;
   last_run: RunSummary | null; // the last run that CI reported
   unlinked: UnlinkedTest[]; // tests of that run with no case
@@ -1733,6 +1841,20 @@ export interface Automation {
    */
   auto_quarantine: boolean;
   quarantined: QuarantinedCase[];
+}
+/**
+ * PartlyCase is a case with a test and data rows that no test covers.
+ */
+export interface PartlyCase {
+  number: number /* int */;
+  title: string;
+  /**
+   * Tested and Untested are the numbers of its rows with a test and with
+   * none, in the order of the rows.
+   * A case with a test whose rows are not known yet is not in this list.
+   */
+  tested: number /* int */[];
+  untested: number /* int */[];
 }
 /**
  * PickState is what "New run" shows for a run type that lets the AI pick its cases.
@@ -2394,6 +2516,11 @@ export interface Suggestion {
   accept_label: string;
   after: string; // what the accept does, in words
   case_number: number /* int */ | null; // the case to open for "Edit first"
+  /**
+   * TestID is the test of the case that a warning about a changed or a gone
+   * test is about (the id of a CaseTest), or nil.
+   */
+  test_id: number /* int64 */ | null;
   run_number: number /* int */ | null;
   decided_by: UserRef | null;
   decided_at: string | null;

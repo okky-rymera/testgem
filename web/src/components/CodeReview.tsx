@@ -97,8 +97,8 @@ export function CodeChange({ oldCode, newCode, startOpen = false }: { oldCode: s
 export function ReviewActions({ projectKey, number, c, dirty = false }: { projectKey: string; number: number; c: CaseCode; dirty?: boolean }) {
   const me = useMe()
   const aiOn = useAIStatus().data?.state !== 'off'
-  const update = useCodeUpdate(projectKey, number)
-  const { accept } = useCodeReview(projectKey, number)
+  const update = useCodeUpdate(projectKey, number, c.test_id)
+  const { accept } = useCodeReview(projectKey, number, c.test_id)
   const [issue, setIssue] = useState(false)
   if (!canWrite(me)) return null
   const id = caseId(projectKey, number)
@@ -138,14 +138,14 @@ export function ReviewActions({ projectKey, number, c, dirty = false }: { projec
             ? 'The test is right: update the guide, or say that this is fine. The test is wrong: raise an issue to change it.'
             : 'The test is right: update the guide. The test is wrong: raise an issue to change it.'}
       </p>
-      {issue && <CodeIssueDialog projectKey={projectKey} number={number} onClose={() => setIssue(false)} />}
+      {issue && <CodeIssueDialog projectKey={projectKey} number={number} test={c.test_id} onClose={() => setIssue(false)} />}
     </div>
   )
 }
 
 /** Writes a GitHub issue that asks to change the test of a case, and files it. The person can change the text first. */
-function CodeIssueDialog(props: { projectKey: string; number: number; onClose: () => void }) {
-  const { draftIssue, fileIssue } = useCodeReview(props.projectKey, props.number)
+function CodeIssueDialog(props: { projectKey: string; number: number; test: number; onClose: () => void }) {
+  const { draftIssue, fileIssue } = useCodeReview(props.projectKey, props.number, props.test)
   const project = useProject(props.projectKey).data
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')

@@ -8,7 +8,7 @@ import { canWrite, type ResultSave, useAttachmentActions, useCreateRun, useFailu
 import type { Attachment, RunItem, RunList, RunListItem, RunResult, StepImage } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { BugDialog } from '@/components/BugDialog'
-import { Pill } from '@/components/case-bits'
+import { Pill, RowGear } from '@/components/case-bits'
 import { ResultBar, RunStatus } from '@/components/run-bits'
 import {
   AlertDialog,
@@ -753,6 +753,28 @@ const expectedOf = (projectKey: string, image: StepImage | null | undefined) => 
 const firstOf = (list: RunListItem[], open: boolean) => (open ? list.find(isToDo) : undefined) ?? list[0]
 
 /** The ID of a case as a link to the case, with its copy button. */
+/** A CI run leaves out the data rows that no test covers: which rows, and that a person tests them in a manual run. */
+function LeftOutRows({ projectKey, number, rows }: { projectKey: string; number: number; rows: number[] }) {
+  return (
+    <p role="note" className="flex items-start gap-2 text-[13px] text-ink-soft">
+      <RowGear automated={false} className="mt-px" />
+      <span>
+        {rows.length === 1 ? '1 row has no test, so it is not in this run: ' : `${rows.length} rows have no test, so they are not in this run: `}
+        {rows.map((n, i) => (
+          <span key={n}>
+            {i > 0 && ', '}
+            <span className="font-mono text-xs">{rowId(projectKey, number, n)}</span>
+          </span>
+        ))}
+        . Test {rows.length === 1 ? 'it' : 'them'} in a manual run.{' '}
+        <Link to={`/p/${projectKey}/cases/${number}?tab=code`} className="font-medium text-blue hover:underline">
+          See the tests of this case
+        </Link>
+      </span>
+    </p>
+  )
+}
+
 function CaseLink({ projectKey, number }: { projectKey: string; number: number }) {
   const id = caseId(projectKey, number)
   return (
@@ -966,6 +988,8 @@ function ItemPane(props: {
               ))}
             </div>
           )}
+
+          {item.left_out_rows.length > 0 && <LeftOutRows projectKey={props.projectKey} number={item.case_number} rows={item.left_out_rows} />}
 
           <RunStepList
             steps={item.steps}

@@ -609,12 +609,21 @@ export const useCaseNeighbors = (key: string, number: number | null, list: CaseL
     enabled: number !== null,
   })
 
-export function useCaseCode(key: string, number: number, enabled = true) {
+/** The query of one test of a case: "" for the test that most needs a person. */
+const testQuery = (test?: number | null) => (test ? `?test=${test}` : '')
+
+/**
+ * The tests of an automated case, with the details of one test: the test with the ID `test`, or with no ID the
+ * test that most needs a person.
+ */
+export function useCaseCode(key: string, number: number, enabled = true, test?: number | null) {
   const qc = useQueryClient()
   const code = useQuery({
     enabled,
-    queryKey: ['case-code', key, number],
-    queryFn: () => api<CaseCode>('GET', `/projects/${key}/cases/${number}/code`),
+    queryKey: ['case-code', key, number, test ?? 0],
+    queryFn: () => api<CaseCode>('GET', `/projects/${key}/cases/${number}/code${testQuery(test)}`),
+    // A click on another test of the same case keeps the tab on the screen while that test loads.
+    placeholderData: (prev, q) => (q?.queryKey[1] === key && q?.queryKey[2] === number ? prev : undefined),
     // While the AI checks the test, ask again until its answer is there.
     refetchInterval: (q) => (q.state.data?.compare === 'waiting' && q.state.data.wait === 'ai' ? 3000 : false),
   })
@@ -637,10 +646,10 @@ export const useCaseCodeMap = (key: string, number: number) =>
   useQuery({ queryKey: ['case-code-map', key, number], queryFn: () => api<CaseCodeMap>('GET', `/projects/${key}/cases/${number}/code-map`) })
 
 /** Asks the AI to change the case so that it says what its test code does. The proposal comes to the AI inbox. */
-export function useCodeUpdate(key: string, number: number) {
+export function useCodeUpdate(key: string, number: number, test?: number | null) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: () => api<Queued>('POST', `/projects/${key}/cases/${number}/code-update`),
+    mutationFn: () => api<Queued>('POST', `/projects/${key}/cases/${number}/code-update${testQuery(test)}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['ai-status'] })
       qc.invalidateQueries({ queryKey: ['inbox', key] })
@@ -652,23 +661,25 @@ export function useCodeUpdate(key: string, number: number) {
  * What a person does with a test that does not follow its case: "This is fine", the draft of an issue, and the
  * issue on GitHub. Each changes the state of the case, the AI inbox and the list of checks.
  */
-export function useCodeReview(key: string, number: number) {
+export function useCodeReview(key: string, number: number, test?: number | null) {
   const qc = useQueryClient()
   const done = (code: CaseCode) => {
-    qc.setQueryData(['case-code', key, number], code)
+    qc.setQueryData(['case-code', key, number, test ?? 0], code)
+    // The other tests of the case show the new state of the case too.
+    qc.invalidateQueries({ queryKey: ['case-code', key, number], predicate: (q) => q.queryKey[3] !== (test ?? 0) })
     for (const k of ['case', 'cases', 'inbox', 'code-checks', 'overview', 'case-versions']) qc.invalidateQueries({ queryKey: [k, key] })
   }
   return {
     /** "This is fine". review_rev names the code and the case that the person saw. */
     accept: useMutation({
-      mutationFn: (reviewRev: string) => api<CaseCode>('POST', `/projects/${key}/cases/${number}/code-ok`, { review_rev: reviewRev }),
+      mutationFn: (reviewRev: string) => api<CaseCode>('POST', `/projects/${key}/cases/${number}/code-ok${testQuery(test)}`, { review_rev: reviewRev }),
       onSuccess: done,
       // A refusal means that the test or the case changed: show what it is now.
       onError: () => qc.invalidateQueries({ queryKey: ['case-code', key, number] }),
     }),
-    draftIssue: useMutation({ mutationFn: () => api<CodeIssue>('POST', `/projects/${key}/cases/${number}/code-issue-draft`) }),
+    draftIssue: useMutation({ mutationFn: () => api<CodeIssue>('POST', `/projects/${key}/cases/${number}/code-issue-draft${testQuery(test)}`) }),
     fileIssue: useMutation({
-      mutationFn: (in_: CodeIssue) => api<CaseCode>('POST', `/projects/${key}/cases/${number}/code-issue`, in_),
+      mutationFn: (in_: CodeIssue) => api<CaseCode>('POST', `/projects/${key}/cases/${number}/code-issue${testQuery(test)}`, in_),
       onSuccess: done,
     }),
   }
@@ -810,7 +821,10 @@ export function useSaveShared(key: string) {
       number === null
         ? api<SharedStep>('POST', `/projects/${key}/shared-steps`, in_)
         : api<SharedStep>('PUT', `/projects/${key}/shared-steps/${number}`, in_),
-    onSuccess: () => {
+    onSuccess: (x) => {
+      // The page takes the saved version at once, as the case editor does. Until the reload came, the old
+      // version in the cache looked like a newer version of another member, and the page went back to it.
+      qc.setQueryData(['shared', key, x.number], x)
       // A shared step shows inside cases, so the open cases must reload too.
       // Its lines count in the compare of the cases with their code.
       for (const k of ['shared', 'case', 'cases', 'case-code', 'case-versions', 'folders']) qc.invalidateQueries({ queryKey: [k, key] })

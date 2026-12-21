@@ -187,6 +187,23 @@ func (s *Server) saveDataSet(w http.ResponseWriter, r *http.Request) {
 		if err := saveMentions(ctx, tx, ownerDataSet, id, ids); err != nil {
 			return err
 		}
+		// Other rows: the count of the rows with no test of each automated
+		// case that uses the data set changes.
+		rows, err := tx.Query(ctx, `
+			select c.id from test_cases c join case_versions v on v.id = c.current_version_id
+			where v.data_set_id = $1 and c.automation = 'automated'`, id)
+		if err != nil {
+			return err
+		}
+		cases, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		for _, c := range cases {
+			if err := refreshCase(ctx, tx, c); err != nil {
+				return err
+			}
+		}
 		logActivity(ctx, tx, &p.ID, &currentUser(r).ID, fmt.Sprintf("Changed the data set %q", in.Name))
 		return nil
 	})

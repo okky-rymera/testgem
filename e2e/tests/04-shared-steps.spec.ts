@@ -320,12 +320,27 @@ test('Enter in the title of a shared step saves from each tab, with the checks o
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await title.fill('My title')
   await page.getByRole('tab', { name: 'History' }).click()
+  let refused = 2
   await page.route('**/api/projects/SEN/shared-steps/1', (route) =>
-    route.request().method() === 'PUT' ? route.fulfill({ status: 409, json: { error: 'This shared step has a newer version (v3).' } }) : route.fallback(),
+    route.request().method() === 'PUT'
+      ? route.fulfill({ status: 409, json: { error: `This shared step has a newer version (v${++refused}).` } })
+      : route.fallback(),
   )
   await title.press('Enter')
   await expect(page.getByRole('alert').filter({ hasText: 'This shared step has a newer version (v3).' })).toBeVisible()
   await expect(title).toHaveValue('My title')
+
+  // Enter right after a click on another tab: the router shows that tab a moment later, and the save must still
+  // show its message in the tab "Steps". The click (a mouse press: Radix opens a tab on it) and the key are one task.
+  await page.getByRole('tab', { name: 'History' }).click()
+  await page.evaluate(() => {
+    const used = Array.from(document.querySelectorAll('[role="tab"]')).find((t) => t.textContent?.startsWith('Used in'))!
+    used.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    const field = document.querySelector('textarea[aria-label="Title"]')!
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByRole('alert').filter({ hasText: 'This shared step has a newer version (v4).' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Steps' })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('the lines of a shared step take a new order by their handles', async ({ page }) => {
@@ -410,6 +425,25 @@ test('the history of a case says when the shared step changes did not load, and 
   await expect(panel.getByText('SGN-S1 was deleted or converted back to steps later, so it has no history to open.')).toBeVisible()
   await expect(panel.getByRole('link', { name: 'Open the history of SGN-S1' })).toHaveCount(0)
   expect(saves).toBe(0)
+})
+
+test('after a save, the page shows the saved version while the shared step loads again', async ({ page }) => {
+  await api.project('Shared Reload', 'SRV')
+  await api.call('POST', '/projects/SRV/shared-steps', { folder_id: null, title: 'Sign in', owner_id: null, steps: [{ action: 'Open the sign-in page.', expected: 'The form shows.' }], params: [] })
+  await page.goto('/p/SRV/shared/1')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByLabel('Title').fill('Sign in with a password')
+  // The shared step loads again after the save. Here that takes 3 s.
+  await page.route('**/api/projects/SRV/shared-steps/1', async (route) => {
+    if (route.request().method() === 'GET') await new Promise((r) => setTimeout(r, 3000))
+    await route.fallback()
+  })
+  await page.getByLabel('Title').press('Enter')
+  await expect(page.getByText('Saved as version 2')).toBeVisible()
+  // In that time the page shows version 2, read-only: not version 1 with the save button on.
+  await expect(page.getByRole('tab', { name: /^History/ })).toHaveText('History · 2', { timeout: 1000 })
+  await expect(page.getByRole('heading', { name: 'Sign in with a password' })).toBeVisible({ timeout: 1000 })
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible({ timeout: 1000 })
 })
 
 test('a failed move of a shared step puts its folder back', async ({ page }) => {

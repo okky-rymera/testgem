@@ -273,13 +273,13 @@ func TestCodeSteps(t *testing.T) {
 		t.Fatalf("Gherkin compare off: %s", code.Compare)
 	}
 
-	// The tag of CHK-3 is in a second scenario: a warning, and the first test
-	// stays. Tags for data rows (@CHK-TC2-1, @CHK-TC2-2) are no warning.
+	// The tag of CHK-3 is in a second scenario: the case has two tests, with
+	// no warning. The first one shows first.
 	gh.set("features/Pay & go.feature", strings.Replace(payFeature, "  Scenario: No tag", "  @CHK-TC3\n  Scenario: No tag", 1))
 	gh.set("e2e/rows.spec.ts", "test('row 1', { tag: '@CHK-TC1-1' }, () => {})\ntest('row 2', { tag: '@CHK-TC1-2' }, () => {})\n")
 	a.sync(t)
-	if _, code = a.caseState(t, 3); !strings.Contains(code.Warning, "The tag of CHK-TC3 is in 2 tests") || *code.Line != 8 {
-		t.Fatalf("the warning: %+v", code)
+	if _, code = a.caseState(t, 3); code.Warning != "" || len(code.Tests) != 2 || *code.Line != 8 || *code.Tests[1].Line != 15 {
+		t.Fatalf("a tag in two scenarios: %+v", code)
 	}
 	gh.set("e2e/rows.spec.ts", "")
 	gh.set("e2e/pay.spec.ts", "")
@@ -299,10 +299,11 @@ func TestCodeSteps(t *testing.T) {
 	if _, code = a.caseState(t, 2); code.Warning != "" {
 		t.Fatalf("a row tag wins over the tag of the case: %+v", code)
 	}
-	// A test with only the tag of the whole case and a test for a row: two tests for the case.
+	// A test with only the tag of the whole case and a test for a row: two
+	// tests for the case, with no warning.
 	gh.set("e2e/rows.spec.ts", "test('all rows', { tag: '@CHK-TC2' }, () => {})\ntest('row 2', { tag: '@CHK-TC2-2' }, () => {})\n")
 	a.sync(t)
-	if _, code = a.caseState(t, 2); !strings.Contains(code.Warning, "is in 2 tests") {
+	if _, code = a.caseState(t, 2); code.Warning != "" || len(code.Tests) != 2 || !code.Tests[0].AllRows || !slices.Equal(code.Tests[1].Rows, []int{2}) {
 		t.Fatalf("a test for the whole case and a test for a row: %+v", code)
 	}
 	// A row that the case does not have, and an old form: warnings that name the tag.
@@ -361,38 +362,53 @@ func TestCodeSteps(t *testing.T) {
 	lead.must(403, "PATCH", "/api/projects/CHK", api.ProjectUpdate{CompareGherkin: ptr(true)}, nil)
 }
 
-// A Playwright report and the sync choose the same test of a case: the test
-// in the file that the case has now. So the link does not change at each
-// report or sync.
-func TestReportKeepsTheLinkOfTheSync(t *testing.T) {
+// A report and the sync link each test with the tag of a case: the case has
+// one test for each, with no copy when both name the same test.
+func TestReportAndSyncLinkEachTest(t *testing.T) {
 	a, gh := codeApp(t)
+	files := func() []string {
+		t.Helper()
+		_, code := a.caseState(t, 1)
+		out := []string{}
+		for _, ct := range code.Tests {
+			out = append(out, ct.File)
+		}
+		return out
+	}
 	// A report links CHK-1 to its test in e2e/pay.spec.ts. No folders are set yet.
 	a.mustReport(t, "CHK", "gh-1",
 		api.PlaywrightTest{Title: "pays with a saved card", File: "e2e/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"})
+	if got := files(); !slices.Equal(got, []string{"e2e/pay.spec.ts"}) {
+		t.Fatalf("the report: %v", got)
+	}
 	// A second test with the tag, in a file that comes first by name.
 	gh.set("e2e/other.spec.ts", "test('pays again', { tag: '@CHK-TC1' }, async () => {})\n")
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{PlaywrightDirs: &[]string{"e2e"}}, nil)
 	a.sync(t)
-	if _, code := a.caseState(t, 1); code.File != "e2e/pay.spec.ts" || !strings.Contains(code.Warning, "is in 2 tests") {
-		t.Fatalf("the sync must keep the file of the case: %+v", code)
+	if _, code := a.caseState(t, 1); !slices.Equal(files(), []string{"e2e/other.spec.ts", "e2e/pay.spec.ts"}) || code.Warning != "" {
+		t.Fatalf("the sync links both tests: %+v", code)
 	}
-	// The report names both tests.
+	// The report names both tests: no copy.
 	a.mustReport(t, "CHK", "gh-2",
 		api.PlaywrightTest{Title: "pays again", File: "e2e/other.spec.ts", Line: 1, Tags: []string{"@CHK-TC1"}, Status: "passed"},
 		api.PlaywrightTest{Title: "pays with a saved card", File: "e2e/pay.spec.ts", Line: 3, Tags: []string{"@CHK-TC1"}, Status: "passed"})
-	if _, code := a.caseState(t, 1); code.File != "e2e/pay.spec.ts" {
-		t.Fatalf("the report changed the link: %+v", code)
-	}
 	a.sync(t)
-	if _, code := a.caseState(t, 1); code.File != "e2e/pay.spec.ts" {
-		t.Fatalf("the sync changed the link: %+v", code)
+	if got := files(); !slices.Equal(got, []string{"e2e/other.spec.ts", "e2e/pay.spec.ts"}) {
+		t.Fatalf("after the report and the sync: %v", got)
 	}
-	// With no test in the file of the case, the first by file and line.
+	// The tag leaves e2e/pay.spec.ts, and a new test has it: testgem takes
+	// it as the same test in another file, so it keeps its approved copy.
+	// The file has a test of another case too: name the test of CHK-TC1.
+	idIn := func(file string) int {
+		return a.count(t, `select t.id from case_tests t join test_cases c on c.id = t.case_id
+			where t.file = $1 and c.number = 1 and c.project_id = (select id from projects where key = 'CHK')`, file)
+	}
+	before := idIn("e2e/pay.spec.ts")
 	gh.set("e2e/pay.spec.ts", strings.Replace(stepsSpec, "'@CHK-TC1'", "'@CHK-TC7'", 1))
 	gh.set("e2e/zzz.spec.ts", "test('pays last', { tag: '@CHK-TC1' }, async () => {})\n")
 	a.sync(t)
-	if _, code := a.caseState(t, 1); code.File != "e2e/other.spec.ts" {
-		t.Fatalf("the first by name: %+v", code)
+	if got := files(); !slices.Equal(got, []string{"e2e/other.spec.ts", "e2e/zzz.spec.ts"}) || idIn("e2e/zzz.spec.ts") != before {
+		t.Fatalf("a test that moved: %v", got)
 	}
 }
 
@@ -649,7 +665,7 @@ func TestCodeBackground(t *testing.T) {
 	}
 	// After the upgrade (migration 0029) a scenario is not read yet: a save
 	// does not compare it, the update waits, and the next sync compares it.
-	if _, err := a.pool.Exec(ctx, `update test_cases set code_kind = '', code_compare = '', sync_state = 'in_sync' where number = 3`); err != nil {
+	if _, err := a.pool.Exec(ctx, `update case_tests set kind = '', code_compare = '' where case_id = (select id from test_cases where number = 3)`); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := a.caseState(t, 3)

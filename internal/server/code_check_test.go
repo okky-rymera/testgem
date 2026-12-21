@@ -88,7 +88,7 @@ func TestCodeCheckRulesNeedNoAI(t *testing.T) {
 		t.Fatalf("the rule must decide with no AI call: %d calls, %v", a.ai.calls-calls, msgs)
 	}
 	rv := a.reviews(t)
-	if len(rv) != 1 || rv[0].Title != "Check the test of CHK-TC1: it has fewer checks" || rv[0].AcceptLabel != "This is fine" ||
+	if len(rv) != 1 || rv[0].Title != "Check the test of CHK-TC1 in e2e/pay.spec.ts: it has fewer checks" || rv[0].AcceptLabel != "This is fine" ||
 		len(rv[0].Change) != 1 || !strings.Contains(rv[0].Change[0].Text, "1 check is gone") || rv[0].Kind != "drift" {
 		t.Fatalf("the warning in the inbox: %+v", rv)
 	}
@@ -136,7 +136,7 @@ func TestCodeCheckRulesNeedNoAI(t *testing.T) {
 			t.Fatalf("%s: %+v", call, code.Findings)
 		}
 	}
-	if rv = a.reviews(t); len(rv) != 1 || rv[0].Title != "Check the test of CHK-TC1: it is skipped or marked as failing now" || a.ai.calls != calls {
+	if rv = a.reviews(t); len(rv) != 1 || rv[0].Title != "Check the test of CHK-TC1 in e2e/pay.spec.ts: it is skipped or marked as failing now" || a.ai.calls != calls {
 		t.Fatalf("one warning for the case, and no AI call: %+v, %d calls", rv, a.ai.calls-calls)
 	}
 
@@ -246,7 +246,7 @@ func TestCodeCheckByAI(t *testing.T) {
 	rv := a.reviews(t)
 	if code.Compare != "differs" || code.CheckedHow != "ai" || len(code.Findings) != 1 || code.Findings[0].Kind != "ai" ||
 		code.Findings[0].Text != "Step 1 of the guide is not in the test." || code.Note != "The test does not do what the case says." ||
-		!strings.Contains(code.ApprovedCode, "Go to the cart") || len(rv) != 1 || rv[0].Title != "Check the test of CHK-TC1: it does not follow the case" || rv[0].Model == "" {
+		!strings.Contains(code.ApprovedCode, "Go to the cart") || len(rv) != 1 || rv[0].Title != "Check the test of CHK-TC1 in e2e/pay.spec.ts: it does not follow the case" || rv[0].Model == "" {
 		t.Fatalf("after the AI said no: %+v, %+v", code, rv)
 	}
 	// The warning in the inbox: no reject (the case would stay drifted), and
@@ -378,7 +378,7 @@ func TestCodeCheckKeepsTheApprovedCopy(t *testing.T) {
 	for _, it := range a.proposals(t) {
 		a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", it.ID), nil, nil)
 	}
-	if n := a.count(t, `select count(*) from test_cases where number = 1 and automation = 'manual' and ok_hash = '' and ok_text = '' and review_pair = ''`); n != 1 {
+	if n := a.count(t, `select count(*) from test_cases c where number = 1 and automation = 'manual' and not exists (select 1 from case_tests t where t.case_id = c.id)`); n != 1 {
 		t.Fatal("a manual case must have no approved copy")
 	}
 	// A new test for it starts with no approved copy: its words decide.
@@ -600,7 +600,7 @@ func TestCodeCheckAfterTheUpgrade(t *testing.T) {
 	a.sync(t)
 	// The state of an install from before: results of the old compare, no approved copy, no warning.
 	for _, sql := range []string{
-		`update test_cases set ok_hash = '', ok_text = '', ok_steps = '[]', ok_guide = '', review_pair = '', code_findings = '[]', code_checked_how = ''`,
+		`update case_tests set ok_hash = '', ok_text = '', ok_steps = '[]', ok_guide = '', review_pair = '', code_findings = '[]', code_checked_how = ''`,
 		`update test_cases set code_compare = 'same', sync_state = 'in_sync' where number = 1`,
 		`update test_cases set code_compare = 'differs', sync_state = 'drifted' where number = 2`,
 		`delete from ai_suggestions`, `delete from ai_jobs`, `delete from code_checks`,
@@ -713,10 +713,10 @@ func TestCodeCheckGherkinDataTable(t *testing.T) {
 	}
 }
 
-// A report of CI links the case to a test in another file. The code, the
-// findings and the warning were for the test of the old file: they go, and
-// nothing is checked before the sync reads the new file.
-func TestCodeCheckAfterAReportLinksAnotherFile(t *testing.T) {
+// A report of CI names a test of the case in another file. It is one more
+// test of the case: the first test keeps its code, its findings and its
+// warning, and the new test is not checked before the sync reads it.
+func TestCodeCheckOfATestThatAReportAdds(t *testing.T) {
 	a, gh := checkApp(t)
 	gh.set(checksFile, oneCheckSpec)
 	a.sync(t)
@@ -734,22 +734,25 @@ func TestCodeCheckAfterAReportLinksAnotherFile(t *testing.T) {
 		t.Fatalf("report: %v %v", res, err)
 	}
 	c, code := a.caseState(t, 1)
-	if code.File != "other/new.spec.ts" || code.Compare != "" || c.CodeCompare != "" || code.Code != "" || len(code.Findings) != 0 || len(a.reviews(t)) != 0 {
+	if len(code.Tests) != 2 || code.Tests[1].File != "other/new.spec.ts" || code.Tests[1].Compare != "" ||
+		code.File != checksFile || code.Compare != "differs" || c.CodeCompare != "differs" || len(code.Findings) != 1 || len(a.reviews(t)) != 1 {
 		t.Fatalf("after the report: %+v, %+v", code, a.reviews(t))
 	}
-	// A save of the case before the next sync checks nothing: testgem did not read the new test yet.
+	// A save of the case before the next sync checks nothing new: testgem did not read the new test yet.
 	calls := a.ai.calls
 	edit := c.CaseContent
 	edit.Steps = append([]api.Step{}, c.Steps...)
 	edit.Steps[0].Action = "Open the basket."
 	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: edit}, &c)
 	a.srv.WorkAll(ctx)
-	if c.CodeCompare != "" || len(a.reviews(t)) != 0 || a.ai.calls != calls {
-		t.Fatalf("a save before the sync read the new file: %s, %+v, %d calls", c.CodeCompare, a.reviews(t), a.ai.calls-calls)
+	var other api.CaseCode
+	a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/cases/1/code?test=%d", code.Tests[1].ID), nil, &other)
+	if other.Compare != "" || other.Code != "" || other.TestID != code.Tests[1].ID || a.ai.calls != calls {
+		t.Fatalf("a save before the sync read the new file: %+v, %d calls", other, a.ai.calls-calls)
 	}
-	// The approved copy stays, for the compare with the test of the new file.
-	if n := a.count(t, `select count(*) from test_cases where number = 1 and ok_hash <> '' and ok_text <> '' and review_pair = '' and code_text = ''`); n != 1 {
-		t.Fatal("the approved copy must stay, and the code of the old file must go")
+	// The approved copy of the first test stays.
+	if n := a.count(t, `select count(*) from case_tests where file = 'e2e/pay.spec.ts' and ok_hash <> '' and ok_text <> ''`); n != 1 {
+		t.Fatal("the approved copy of the first test must stay")
 	}
 }
 

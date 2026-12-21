@@ -7,6 +7,7 @@ import { errorText } from '@/api/client'
 import { canManage, useDataSetActions, useDataSets, useDefinitions, useMe, useRowSuggestionActions, useRowSuggestions } from '@/api/hooks'
 import type { DataRow, DataSet, Param, ParamType } from '@/api/types'
 import { CopyId } from '@/components/CopyId'
+import { RowGear } from '@/components/case-bits'
 import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
 import { Field } from '@/components/Field'
 import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
@@ -63,6 +64,13 @@ export function DataEditor(props: {
   projectKey?: string
   /** The number of a saved case: the table shows the ID of each row (CHK-TC12-2). */
   caseNumber?: number
+  /**
+   * The test of a row of an automated case, by the number of the row: its ID, null when no test covers the row, or
+   * undefined for a row that the saved case does not have yet. Without it, the rows show no gear.
+   */
+  rowTest?: (row: number) => number | null | 'unknown' | undefined
+  /** The address of the Automation tab at a test. */
+  testHref?: (test: number) => string
   /** The data set that the case uses, or null. Without onDataSet the table has no data set actions. */
   dataSet?: { id: number; name: string } | null
   /** The case starts to use a data set, or (null) goes back to its own rows. */
@@ -94,7 +102,10 @@ export function DataEditor(props: {
     !showId ? (
       r + 1
     ) : row.number > 0 ? (
-      <CopyId id={rowId(props.projectKey ?? '', props.caseNumber ?? 0, row.number)} hint={false} />
+      <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+        <RowAutomation id={rowId(props.projectKey ?? '', props.caseNumber ?? 0, row.number)} test={props.rowTest?.(row.number)} href={props.testHref} />
+        <CopyId id={rowId(props.projectKey ?? '', props.caseNumber ?? 0, row.number)} hint={false} />
+      </span>
     ) : (
       <span className="px-2 text-xs" title="The row gets its ID when you save the case.">
         New
@@ -549,6 +560,36 @@ const headCell = 'sticky top-0 z-10 bg-surface-soft shadow-[inset_0_-1px_0_var(-
 const firstCell = 'sticky left-0 z-[1] bg-card'
 
 /** "Expand" opens the test data in a large view; "Shrink" makes it small again. */
+/**
+ * The gear before the ID of a row of an automated case: blue with a check, a link to the test of the row; or gray
+ * with an X when no test covers the row. Nothing for a row that the saved case does not have yet.
+ */
+function RowAutomation({ id, test, href }: { id: string; test: number | null | 'unknown' | undefined; href?: (test: number) => string }) {
+  if (test === undefined) return null
+  if (test === 'unknown')
+    return (
+      <span role="img" aria-label={`${id}: not known yet if a test covers it`} title="Known after the next CI run" className="inline-flex size-6 shrink-0 items-center justify-center">
+        <RowGear unknown />
+      </span>
+    )
+  if (test === null)
+    return (
+      <span role="img" aria-label={`${id} is not automated`} title="Not automated" className="inline-flex size-6 shrink-0 items-center justify-center">
+        <RowGear automated={false} />
+      </span>
+    )
+  return (
+    <Link
+      to={href?.(test) ?? '?tab=code'}
+      aria-label={`${id} is automated. Open its test`}
+      title="Automated"
+      className="inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none hover:bg-blue-soft focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <RowGear automated />
+    </Link>
+  )
+}
+
 export function ExpandButton(props: { ref?: Ref<HTMLButtonElement>; open: boolean; onClick: () => void }) {
   const Icon = props.open ? Minimize2 : Maximize2
   return (

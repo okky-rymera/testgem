@@ -2184,9 +2184,9 @@ func TestCaseListOrder(t *testing.T) {
 			t.Errorf("%q %q: got %q (%q), want %q", c.sort, c.dir, got, problem, c.want)
 		}
 	}
-	// The order of caseStatus (helpers.ts): AI draft, Drifted, Not checked, Follows steps, Automated, Manual.
+	// The order of caseStatus (helpers.ts): AI draft, Drifted, Not checked, Partly automated, Follows steps, Automated, Manual.
 	if got, _ := caseListOrder("status", ""); !strings.Contains(got, "c.sync_state = 'drifted' then 1") || !strings.Contains(got, "= 'waiting' then 2") ||
-		!strings.Contains(got, "c.code_compare = 'same' then 3") || !strings.Contains(got, "then 4 else 5 end") {
+		!strings.Contains(got, "c.untested_rows > 0 then 3") || !strings.Contains(got, "c.code_compare = 'same' then 4") || !strings.Contains(got, "then 5 else 6 end") {
 		t.Errorf("status: %q", got)
 	}
 	if got, _ := caseListOrder("status", "desc"); !strings.HasPrefix(got, "case when c.review_state = 'draft' then 0") || !strings.HasSuffix(got, "end desc, c.number") {
@@ -2343,5 +2343,114 @@ func TestRuleFindings(t *testing.T) {
 	skipped := strings.Replace(ok, "{\n", "{\n  test.skip()\n", 1)
 	if got := ruleFindings("playwright", skipped, nil, skipped+"\n// later", nil); len(got) != 0 {
 		t.Errorf("a skip of the approved copy is not new: %+v", got)
+	}
+}
+
+// A template string ends at its backtick also when "${...}" is just before it.
+func TestTemplateStringEnd(t *testing.T) {
+	code := "test(`pays, row ${row}`, { tag: `@CHK-TC2-${row}` }, async () => {})"
+	if got := testTitle(code, 1); got != "pays, row ${row}" {
+		t.Errorf("the title: %q", got)
+	}
+	if got := skipString(code, 5); code[got-1:got+1] != "`," {
+		t.Errorf("the end of the string: %q", code[got:])
+	}
+}
+
+// The rows that the tests of a case cover together.
+func TestCoverOf(t *testing.T) {
+	cases := []struct {
+		name  string
+		tests []testCover
+		want  rowCover
+	}{
+		{"no test", nil, rowCover{Rows: []int{}}},
+		{"a tag of the whole case", []testCover{{TagRows: []int{2}}, {All: true}}, rowCover{All: true, Rows: []int{}}},
+		{"row tags of two tests", []testCover{{TagRows: []int{3, 1}}, {TagRows: []int{1}}}, rowCover{Rows: []int{1, 3}}},
+		{"a computed tag before a report", []testCover{{Any: true}, {TagRows: []int{2}}}, rowCover{Rows: []int{2}, Unknown: true}},
+		{"a computed tag after a report", []testCover{{Any: true, ReportRows: []int{4, 2}}}, rowCover{Rows: []int{2, 4}}},
+		{"a report for the whole case", []testCover{{Any: true, ReportRows: []int{0}}}, rowCover{All: true, Rows: []int{}}},
+		{"a gone test covers nothing", []testCover{{All: true, Gone: true}, {TagRows: []int{1}}}, rowCover{Rows: []int{1}}},
+	}
+	for _, c := range cases {
+		if got := coverOf(c.tests); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+	cover := rowCover{Rows: []int{1, 3}}
+	if got := cover.untested([]int{3, 2, 1, 5}); !slices.Equal(got, []int{2, 5}) {
+		t.Errorf("untested: %v", got)
+	}
+	if got := (testCover{TagRows: []int{3}, ReportRows: []int{1, 3}}).rows(); !slices.Equal(got, []int{1, 3}) {
+		t.Errorf("rows of one test: %v", got)
+	}
+	if got := (testCover{Any: true, ReportRows: []int{0}}).rows(); got != nil {
+		t.Errorf("rows of a test for the whole case: %v", got)
+	}
+}
+
+// A stored test keeps its place (and its approved copy) when it moves.
+func TestMatchTests(t *testing.T) {
+	ln := func(n int) *int { return &n }
+	stored := []caseTest{
+		{File: "a.spec.ts", Line: ln(3), Title: "pays", FoundBy: "tag"},
+		{File: "a.spec.ts", Line: ln(9), Title: "refunds", FoundBy: "tag"},
+		{File: "b.spec.ts", Line: ln(1), Title: "computed", FoundBy: "report"},
+	}
+	cases := []struct {
+		name string
+		hits []codeHit
+		want []int
+	}{
+		{"the same lines", []codeHit{{Path: "a.spec.ts", Line: 9}, {Path: "a.spec.ts", Line: 3}}, []int{1, 0}},
+		{"a line changed: the title", []codeHit{{Path: "a.spec.ts", Line: 5, Title: "refunds"}, {Path: "a.spec.ts", Line: 3, Title: "pays"}}, []int{1, 0}},
+		{"two tests swap places: the titles", []codeHit{{Path: "a.spec.ts", Line: 4, Title: "refunds"}, {Path: "a.spec.ts", Line: 10, Title: "pays"}}, []int{1, 0}},
+		{"a title changed: the line", []codeHit{{Path: "a.spec.ts", Line: 3, Title: "pays now"}}, []int{0}},
+		{"both changed: the order in the file", []codeHit{{Path: "a.spec.ts", Line: 4, Title: "x"}, {Path: "a.spec.ts", Line: 12, Title: "y"}}, []int{0, 1}},
+		{"another file", []codeHit{{Path: "c.spec.ts", Line: 1, Title: "x"}}, []int{0}},
+		{"a test that a report found pairs by line", []codeHit{{Path: "b.spec.ts", Line: 1, Title: "z"}}, []int{2}},
+		{"a test that a report found is no guess", []codeHit{{Path: "a.spec.ts", Line: 3}, {Path: "a.spec.ts", Line: 9}, {Path: "b.spec.ts", Line: 7, Title: "z"}}, []int{0, 1, -1}},
+		{"a new test", []codeHit{{Path: "a.spec.ts", Line: 3}, {Path: "a.spec.ts", Line: 9}, {Path: "a.spec.ts", Line: 20}}, []int{0, 1, -1}},
+	}
+	for _, c := range cases {
+		if got := matchTests(stored, c.hits); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// matchReported finds the stored test of a reported test: line, title, a
+// test whose tags name the row, a test with unknown tags above it, else none.
+// A test whose known tags name other rows is never the reported test.
+func TestMatchReported(t *testing.T) {
+	ln := func(n int) *int { return &n }
+	stored := []caseTest{
+		{File: "a.spec.ts", Line: ln(10), Title: "pays with Visa", FoundBy: "tag", Cover: testCover{TagRows: []int{1}}},
+		{File: "a.spec.ts", Line: ln(20), Title: "pays, row ${row}", FoundBy: "tag", Cover: testCover{Any: true}},
+		{File: "b.spec.ts", Line: ln(5), Title: "refunds", FoundBy: "report", Cover: testCover{ReportRows: []int{2}}},
+		{File: "c.spec.ts", Line: ln(5), Title: "pays", FoundBy: "tag", Cover: testCover{All: true}},
+	}
+	cases := []struct {
+		name string
+		rep  api.PlaywrightTest
+		rows []int
+		want int
+	}{
+		{"the same line", api.PlaywrightTest{File: "a.spec.ts", Line: 10}, []int{3}, 0},
+		{"the same title on another line", api.PlaywrightTest{File: "a.spec.ts", Line: 4, Title: "pays with Visa"}, []int{1}, 0},
+		{"a known row tag on another line", api.PlaywrightTest{File: "a.spec.ts", Line: 12, Title: "pays"}, []int{1}, 0},
+		{"a computed tag takes the other rows", api.PlaywrightTest{File: "a.spec.ts", Line: 25, Title: "pays, row 2"}, []int{2}, 1},
+		{"the last part of a full title", api.PlaywrightTest{File: "a.spec.ts", Line: 25, Title: "a.spec.ts › checkout › pays with Visa"}, []int{1}, 0},
+		{"a test of a report, by the rows of its reports", api.PlaywrightTest{File: "b.spec.ts", Line: 1}, []int{2}, 2},
+		{"a test of a report, above the line", api.PlaywrightTest{File: "b.spec.ts", Line: 9}, []int{4}, 2},
+		{"not a test of a report below the line", api.PlaywrightTest{File: "b.spec.ts", Line: 2}, []int{4}, -1},
+		{"not a test with the tag of the whole case for a row", api.PlaywrightTest{File: "c.spec.ts", Line: 9}, []int{2}, -1},
+		{"a test with the tag of the whole case", api.PlaywrightTest{File: "c.spec.ts", Line: 9}, []int{0}, 3},
+		{"another file", api.PlaywrightTest{File: "d.spec.ts", Line: 10, Title: "pays with Visa"}, []int{1}, -1},
+	}
+	for _, c := range cases {
+		if got := matchReported(stored, c.rep, c.rows); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 }

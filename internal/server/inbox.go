@@ -42,8 +42,12 @@ type sugPayload struct {
 	// the warning is about, see code_check.go).
 	Type string `json:"type"`
 
-	CaseNumber int       `json:"case_number,omitempty"`
-	Issue      *issueRef `json:"issue,omitempty"`
+	CaseNumber int `json:"case_number,omitempty"`
+	// TestID is the test of the case that a review, a deleted or a
+	// code_drift update is about (case_tests). 0 in a proposal from before
+	// a case had more than one test: its first test.
+	TestID int64     `json:"test_id,omitempty"`
+	Issue  *issueRef `json:"issue,omitempty"`
 
 	RunNumber int      `json:"run_number,omitempty"`
 	Label     string   `json:"label,omitempty"`
@@ -75,6 +79,9 @@ type sugResult struct {
 	SharedNumber int    `json:"shared_number,omitempty"`
 	OldFile      string `json:"old_file,omitempty"`
 	OldLine      *int   `json:"old_line,omitempty"`
+	// Test is the test that the accept of "the test is gone" removed, for
+	// the undo. An accept from before 2026-12-21 has only OldFile and OldLine.
+	Test *removedTest `json:"test,omitempty"`
 	// CheckID is the row of the log of checks that the accept wrote, when it
 	// approved the code of a test. The undo takes that approval back.
 	CheckID int64 `json:"check_id,omitempty"`
@@ -338,8 +345,21 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		// the new steps is approved by that check already. The log of this
 		// accept must keep the old copy, so that an undo puts it back.
 		var before codeCase
+		var testID int64
 		if p.VerSource == "code_drift" && user != nil {
-			if before, _, err = loadCodeCase(ctx, tx, id, true); err != nil {
+			if testID, err = caseTestFor(ctx, tx, g.ProjectID, p.CaseNumber, 0); err == nil && p.TestID != 0 {
+				// The test that the proposal was written for, when it is
+				// still linked.
+				if _, err = caseTestFor(ctx, tx, g.ProjectID, p.CaseNumber, p.TestID); err == nil {
+					testID = p.TestID
+				} else if isStatus(err, http.StatusNotFound) {
+					testID, err = 0, nil
+				}
+			}
+			if err != nil {
+				return res, err
+			}
+			if before, _, err = loadCodeCase(ctx, tx, testID, true); err != nil {
 				return res, err
 			}
 		}
@@ -354,7 +374,7 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 			// The person took the code as the truth: the code that the
 			// proposal was written for is the approved copy now. Without
 			// this, the rules would find the same lost check again.
-			c, ok, err := loadCodeCase(ctx, tx, id, true)
+			c, ok, err := loadCodeCase(ctx, tx, testID, true)
 			if err != nil {
 				return res, err
 			}
@@ -372,7 +392,7 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		}
 
 	case "review":
-		c, err := lockCodeCase(ctx, tx, g.ProjectID, p.CaseNumber)
+		c, err := lockCodeCase(ctx, tx, g.ProjectID, p.CaseNumber, p.TestID)
 		if err != nil {
 			return res, err
 		}
@@ -384,22 +404,7 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		}
 
 	case "deleted":
-		var caseID int64
-		err := tx.QueryRow(ctx, `select id, code_file, code_line from test_cases where project_id = $1 and number = $2 for update`,
-			g.ProjectID, p.CaseNumber).Scan(&caseID, &res.OldFile, &res.OldLine)
-		if err == nil {
-			_, err = tx.Exec(ctx, `
-				update test_cases set automation = 'manual', sync_state = 'none', code_file = '', code_line = null, code_hash = '',
-					code_kind = '', code_compare = '', code_steps = '[]', code_background = '[]', code_warning = '',
-					-- A manual case has no approved copy of a test.
-					ok_hash = '', ok_text = '', ok_steps = '[]', ok_background = '[]', ok_guide = '', review_pair = '',
-					code_findings = '[]', code_note = '', code_checked_how = '', code_issue_url = ''
-				where id = $1`, caseID)
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			return res, errStatus(http.StatusConflict, "The case is not there any more. Reject this proposal.")
-		}
-		if err != nil {
+		if err := unlinkGoneTest(ctx, tx, g.ProjectID, p, &res); err != nil {
 			return res, err
 		}
 
@@ -572,10 +577,28 @@ func undoSuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, us
 		return nil
 	case "deleted":
 		// The test is still not in the code: the next sync says so again.
-		_, err := tx.Exec(ctx, `
-			update test_cases set automation = 'automated', code_file = $3, code_line = $4, code_kind = $5, code_compare = 'gone', sync_state = 'drifted'
-			where project_id = $1 and number = $2`, g.ProjectID, p.CaseNumber, g.Result.OldFile, g.Result.OldLine, codeKind(g.Result.OldFile))
-		return err
+		var caseID int64
+		err := tx.QueryRow(ctx, `select id from test_cases where project_id = $1 and number = $2 for update`, g.ProjectID, p.CaseNumber).Scan(&caseID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errStatus(http.StatusConflict, "The case is not there any more, so its test cannot come back.")
+		}
+		if err != nil {
+			return err
+		}
+		if g.Result.Test != nil {
+			err = g.Result.Test.restore(ctx, tx, g.ProjectID, caseID)
+		} else {
+			_, err = tx.Exec(ctx, `
+				insert into case_tests (project_id, case_id, file, line, kind, code_compare, tag_all) values ($1, $2, $3, $4, $5, 'gone', true)`,
+				g.ProjectID, caseID, g.Result.OldFile, g.Result.OldLine, codeKind(g.Result.OldFile))
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update test_cases set automation = 'automated' where id = $1`, caseID); err != nil {
+			return err
+		}
+		return refreshCase(ctx, tx, caseID)
 	case "review":
 		// The undo of "This is fine": the test waits for a person again.
 		name := "A rule"
@@ -737,11 +760,16 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 		}
 	case "review":
 		g.CaseNumber = &p.CaseNumber
+		if p.TestID != 0 {
+			g.TestID = &p.TestID
+		}
 		g.AcceptLabel = "This is fine"
 		var findings []api.CodeFinding
 		var pair string
-		err := s.pool.QueryRow(ctx, `select code_findings, review_pair from test_cases where project_id = $1 and number = $2`,
-			projectID, p.CaseNumber).Scan(&findings, &pair)
+		err := s.pool.QueryRow(ctx, `
+			select t.code_findings, t.review_pair from case_tests t join test_cases c on c.id = t.case_id
+			where c.project_id = $1 and c.number = $2 and ($3::bigint = 0 or t.id = $3) order by t.review_pair = $4 desc, t.id limit 1`,
+			projectID, p.CaseNumber, p.TestID, p.CodeHash).Scan(&findings, &pair)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -755,9 +783,24 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 		g.After = "Says that the test is right as it is. testgem takes this code as the approved test, and compares the next change with it. To change the case or the test in place of this, open the case."
 	case "deleted":
 		g.CaseNumber = &p.CaseNumber
+		if p.TestID != 0 {
+			g.TestID = &p.TestID
+		}
 		g.AcceptLabel = "Mark manual"
 		g.Change = append(g.Change, api.ChangeLine{Op: "del", Text: p.File})
 		g.After = "Marks the case as Manual. Reject if the test moved to another file; the next report links it again."
+		// A case with other tests keeps them: only this test goes.
+		var others bool
+		if err := s.pool.QueryRow(ctx, `
+			select exists(select 1 from case_tests t join test_cases c on c.id = t.case_id
+			              where c.project_id = $1 and c.number = $2 and t.id <> $3 and t.code_compare <> 'gone')`,
+			projectID, p.CaseNumber, p.TestID).Scan(&others); err != nil {
+			return err
+		}
+		if others && p.TestID != 0 {
+			g.AcceptLabel = "Remove the test"
+			g.After = "Takes this test out of the case. The case keeps its other tests, and the rows of this test show as not automated. Reject if the test moved; the next sync or report links it again."
+		}
 	case "shared":
 		g.AcceptLabel = "Create shared step"
 		g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: "New shared step: " + p.SharedTitle})

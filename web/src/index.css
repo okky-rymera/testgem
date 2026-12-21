@@ -30,6 +30,7 @@
     --color-purple-soft: var(--purple-soft);
     --color-orange: var(--orange);
     --color-skipped: var(--skipped);
+    --color-not-automated: var(--not-automated);
     --color-star: var(--star);
     --color-code: var(--code);
     --color-code-fg: var(--code-fg);
@@ -132,6 +133,8 @@
     --purple-soft: #F0EBFA;
     --orange: #C2570C;
     --skipped: #9A9BA1;
+    /* The gear of a data row that no test covers: light gray, with 3:1 on the page. */
+    --not-automated: #939499;
     --star: #C99A2E;
     /* A block of code is dark in the light and the dark appearance. */
     --code: #17181C;
@@ -199,6 +202,7 @@
     --purple-soft: #2A1F47;
     --orange: #E58B4A;
     --skipped: #70737D;
+    --not-automated: #7C7E87;
     --star: #D9AC45;
     --code: #0B0C0E;
     --code-fg: #E6E6E2;

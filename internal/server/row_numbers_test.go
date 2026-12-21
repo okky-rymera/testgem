@@ -182,10 +182,11 @@ func TestRowTagsInAReport(t *testing.T) {
 	for _, x := range r {
 		got = append(got, fmt.Sprintf("%d:%s:%d", x.RowNumber, x.Status, len(x.Tests)))
 	}
-	if want := []string{"2:untested:0", "1:passed:1", "3:failed:1"}; !slices.Equal(got, want) {
-		t.Fatalf("the results (row number:status:tests): %q, want %q", got, want)
+	// Amex (row 2) has no test: the CI run leaves it out.
+	if want := []string{"1:passed:1", "3:failed:1"}; !slices.Equal(got, want) || !slices.Equal(run.Items[0].LeftOutRows, []int{2}) {
+		t.Fatalf("the results (row number:status:tests): %q, want %q; left out %v", got, want, run.Items[0].LeftOutRows)
 	}
-	if rec.Results["1-1"] != r[1].ID || rec.Results["1-3"] != r[2].ID || rec.Results["1-2"] != r[0].ID || rec.Results["1:2"] != 0 {
+	if rec.Results["1-1"] != r[0].ID || rec.Results["1-3"] != r[1].ID || rec.Results["1-2"] != 0 || rec.Results["1:2"] != 0 {
 		t.Fatalf("the receipt: %+v", rec.Results)
 	}
 

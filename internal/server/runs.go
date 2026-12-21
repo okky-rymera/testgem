@@ -642,12 +642,74 @@ func (s *Server) runItems(ctx context.Context, runID, itemID int64, role api.Rol
 	if err != nil {
 		return nil, err
 	}
+	if err := leftOutRows(ctx, s.pool, runID, where, args, items, index); err != nil {
+		return nil, err
+	}
 	if hideSecrets(ctx, role) {
 		for i := range items {
 			maskItemSecrets(&items[i], secretDefaults[items[i].ID])
 		}
 	}
 	return items, nil
+}
+
+// leftOutRows sets RunItem.LeftOutRows: the rows of the version of an
+// automated case of a CI run that have no result. CI leaves out the rows that
+// no test covers (owner decision of 2026-12-21).
+func leftOutRows(ctx context.Context, q querier, runID int64, where string, args []any, items []api.RunItem, index map[int64]int) error {
+	for i := range items {
+		items[i].LeftOutRows = []int{}
+	}
+	var source string
+	if err := q.QueryRow(ctx, `select source from runs where id = $1`, runID).Scan(&source); err != nil || source != "ci" {
+		return err
+	}
+	all := map[int64][]int{}
+	rows, err := q.Query(ctx, `
+		select i.id, r.number from run_items i join case_version_rows r on r.version_id = i.case_version_id
+		where `+where+` and i.automation = 'automated' order by i.id, r.position`, args...)
+	if err != nil {
+		return err
+	}
+	var id int64
+	var n int
+	if _, err := pgx.ForEachRow(rows, []any{&id, &n}, func() error {
+		all[id] = append(all[id], n)
+		return nil
+	}); err != nil {
+		return err
+	}
+	rows, err = q.Query(ctx, `
+		select i.id, d.rows from run_items i join case_versions v on v.id = i.case_version_id join data_sets d on d.id = v.data_set_id
+		where `+where+` and i.automation = 'automated'`, args...)
+	if err != nil {
+		return err
+	}
+	var set []api.DataRow
+	if _, err := pgx.ForEachRow(rows, []any{&id, &set}, func() error {
+		if len(all[id]) == 0 {
+			for _, r := range set {
+				all[id] = append(all[id], r.Number)
+			}
+		}
+		set = nil
+		return nil
+	}); err != nil {
+		return err
+	}
+	for id, numbers := range all {
+		at, ok := index[id]
+		if !ok {
+			continue
+		}
+		it := &items[at]
+		for _, n := range numbers {
+			if !slices.ContainsFunc(it.Results, func(r api.RunResult) bool { return r.RowNumber == n }) {
+				it.LeftOutRows = append(it.LeftOutRows, n)
+			}
+		}
+	}
+	return nil
 }
 
 // maskItemSecrets hides the secret values of a run item: the values of the

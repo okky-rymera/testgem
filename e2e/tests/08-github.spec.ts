@@ -295,7 +295,8 @@ test('a changed test: the AI accepts a change that follows the case, a missing c
   await page.goto('/p/GHC/cases/1')
   await page.getByRole('tab', { name: 'Automation' }).click()
   await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Select Pay now')
-  await expect(page.getByRole('link', { name: 'tests/ghc.spec.ts:3' })).toHaveAttribute('href', 'https://github.com/acme/shop/blob/HEAD/tests/ghc.spec.ts#L3')
+  await expect(page.getByRole('button', { name: /tests\/ghc\.spec\.ts:3/, pressed: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', 'https://github.com/acme/shop/blob/HEAD/tests/ghc.spec.ts#L3')
   await expect(page.getByRole('tabpanel')).toContainText('Follows the case')
   await expect(page.getByRole('tabpanel')).toContainText('The steps of the test have the words of the steps of the case')
   // The code is closed, because the steps say what the test does.
@@ -379,7 +380,7 @@ test('a changed test: the AI accepts a change that follows the case, a missing c
   // The AI inbox has the warning. A tester can raise an issue or ask for an update, but cannot say "This is fine".
   const tester = await pageAs(browser, 'dee@example.test', 'tester pass 1')
   await tester.goto('/p/GHC/inbox')
-  const forTester = proposal(tester, 'Check the test of GHC-TC1: it has fewer checks')
+  const forTester = proposal(tester, 'Check the test of GHC-TC1 in tests/ghc.spec.ts: it has fewer checks')
   await expect(forTester).toContainText('1 check is gone: the approved test had 1, the test has 0 now.')
   await expect(forTester.getByRole('button', { name: 'Raise an issue for the test of GHC-TC1' })).toBeVisible()
   await expect(forTester.getByRole('button', { name: /^This is fine/ })).toHaveCount(0)
@@ -387,7 +388,7 @@ test('a changed test: the AI accepts a change that follows the case, a missing c
 
   // A lead raises an issue from the warning. testgem wrote the text, and the lead changes the title.
   await page.goto('/p/GHC/inbox')
-  const warning = proposal(page, 'Check the test of GHC-TC1: it has fewer checks')
+  const warning = proposal(page, 'Check the test of GHC-TC1 in tests/ghc.spec.ts: it has fewer checks')
   await expect(warning.getByRole('button', { name: 'Reject' })).toHaveCount(0)
   await warning.getByRole('button', { name: 'Raise an issue for the test of GHC-TC1' }).click()
   const issue = page.getByRole('dialog', { name: 'Raise an issue' })
@@ -614,6 +615,97 @@ test('a Gherkin scenario: the Background and the scenario show as the code has t
   await page.getByRole('tab', { name: 'Automation' }).click()
   await expect(review(page).getByRole('button', { name: 'Update the guide from the code: GHG-TC1' })).toBeDisabled()
   await expect(review(page)).toContainText('Save the case first: the AI reads the saved case.')
+})
+
+/** A Playwright file with one test in a loop over rows 1 and 2 of RWT-TC1: the tag computes the row. */
+const rowLoopSpec = `import { test } from '@playwright/test'
+
+for (const { row, card } of [{ row: 1, card: 'Visa' }, { row: 2, card: 'Amex' }]) {
+  test(\`pays with \${card}\`, { tag: \`@RWT-TC1-\${row}\` }, async ({ page }) => {
+    await test.step(\`Pay with \${card}\`, async () => {})
+  })
+}
+`
+
+test('a case with data rows: the rows with a test, a CI run that leaves out a row, and the partly automated list', async ({ page }) => {
+  await api.project('Row Tests', 'RWT', { repo_url: 'acme/shop' })
+  await api.call('PATCH', '/projects/RWT', { playwright_dirs: ['tests'] })
+  await api.newCase('RWT', 'Pay with a card', [['Pay with {card}.', 'The order is confirmed.']], {
+    params: [{ key: 'card', type: 'text' }],
+    rows: ['Visa', 'Amex', 'Diners'].map((card) => ({ row_key: '', values: { card } })),
+  })
+  await fakeGitHub.files({ 'tests/rwt.spec.ts': rowLoopSpec })
+  const done = await syncNow(page, 'RWT')
+  await expect(done).toContainText('1 case is automated now')
+
+  // The tag computes the row: testgem knows the rows of the test after a CI report only.
+  await page.goto('/p/RWT/cases/1?tab=code')
+  // Until then the rows are "not known yet", not "not automated", and the case is not partly automated.
+  await expect(page.getByRole('heading', { name: '0 of 3 rows are automated · 3 not known yet' })).toBeVisible()
+  await expect(page.getByText('testgem learns its rows from the next CI run.')).toBeVisible()
+  await expect(page.getByText('These rows are not in CI runs.')).toHaveCount(0)
+  await expect(page.getByText('Partly automated', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /tests\/rwt\.spec\.ts:4/ })).toContainText('Known after the next CI run')
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  await expect(page.getByRole('img', { name: 'RWT-TC1-3: not known yet if a test covers it' })).toBeVisible()
+  await expect(page.getByText(/^0 automated·3 not known yet·See the tests$/)).toBeVisible()
+
+  // CI reports rows 1 and 2. The run leaves out row 3, and says so.
+  const token = await api.token()
+  const receipt = await sendReport('RWT', token, [
+    { title: 'pays with Visa', tags: ['@RWT-TC1-1'], status: 'passed', file: 'tests/rwt.spec.ts', line: 4 },
+    { title: 'pays with Amex', tags: ['@RWT-TC1-2'], status: 'passed', file: 'tests/rwt.spec.ts', line: 4 },
+  ])
+  await page.goto(`/p/RWT/runs/${receipt.run}`)
+  await expect(page.getByRole('tablist', { name: 'Data rows' }).getByRole('tab')).toHaveCount(2)
+  await expect(page.getByRole('note')).toContainText('1 row has no test, so it is not in this run: RWT-TC1-3. Test it in a manual run.')
+  await page.getByRole('note').getByRole('link', { name: 'See the tests of this case' }).click()
+
+  // The Automation tab of the case: 2 of 3 rows, and the tag of row 3 to copy.
+  await expect(page).toHaveURL(/\/p\/RWT\/cases\/1\?tab=code$/)
+  await expect(page.getByRole('heading', { name: '2 of 3 rows are automated' })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'Rows 1 and 2 are automated. Row 3: not automated.' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy tag @RWT-TC1-3' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /tests\/rwt\.spec\.ts:4/, pressed: true })).toContainText('RWT-TC1-1RWT-TC1-2')
+  await expect(page.getByText('Partly automated', { exact: true })).toBeVisible()
+
+  // The test data: a gear before each row ID. The gear of a row with a test opens its test.
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  await expect(page.getByRole('img', { name: 'RWT-TC1-3 is not automated' })).toBeVisible()
+  await expect(page.getByText(/^2 automated·1 not automated·See the tests$/)).toBeVisible()
+  await page.getByRole('link', { name: 'RWT-TC1-2 is automated. Open its test' }).click()
+  await expect(page).toHaveURL(/\?tab=code&test=\d+$/)
+  await expect(page.getByRole('button', { name: /tests\/rwt\.spec\.ts:4/, pressed: true })).toBeVisible()
+
+  // The Automation page counts the case as partly automated, and lists its rows.
+  await page.goto('/p/RWT/automation')
+  await expect(page.getByRole('link', { name: /^1\s*Partly automated/ })).toBeVisible()
+  const partly = page.getByRole('table', { name: 'Partly automated' })
+  await expect(partly.getByRole('row', { name: /RWT-TC1/ })).toContainText('RWT-TC1-1RWT-TC1-2')
+  await expect(partly.getByRole('row', { name: /RWT-TC1/ })).toContainText('RWT-TC1-31 of 3')
+
+  // A second test covers row 3. A click on it keeps the tab on the screen while it loads, and marks it.
+  await fakeGitHub.files({
+    'tests/rwt.spec.ts': rowLoopSpec,
+    'tests/diners.spec.ts': "import { test } from '@playwright/test'\n\ntest('pays with Diners', { tag: '@RWT-TC1-3' }, async () => {})\n",
+  })
+  await syncNow(page, 'RWT')
+  await page.goto('/p/RWT/cases/1?tab=code')
+  await expect(page.getByRole('heading', { name: '3 of 3 rows are automated' })).toBeVisible()
+  // The answer for the clicked test waits until the checks below are done.
+  let release = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  await page.route(/\/api\/projects\/RWT\/cases\/1\/code\?test=\d+$/, async (route) => {
+    await held
+    await route.fallback()
+  })
+  const diners = page.getByRole('button', { name: /tests\/diners\.spec\.ts:3/ })
+  await diners.click()
+  await expect(diners).toHaveAttribute('aria-pressed', 'true', { timeout: 3000 })
+  await expect(page.getByRole('heading', { name: '3 of 3 rows are automated' })).toBeVisible({ timeout: 3000 })
+  await expect(page.getByLabel('Loading the test code')).toHaveCount(0)
+  release()
+  await expect(page.getByText(/Steps of the test\s*·\s*tests\/diners\.spec\.ts:3/)).toBeVisible()
 })
 
 test('when the test is gone from the code, a person decides if the case is manual again', async ({ page }) => {

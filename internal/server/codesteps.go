@@ -30,7 +30,7 @@ func skipString(s string, i int) int {
 		case s[j] == '\\':
 			j++
 		case q == '`' && s[j] == '$' && j+1 < len(s) && s[j+1] == '{':
-			j = skipCode(s, j+2, '}')
+			j = skipCode(s, j+2, '}') - 1 // the loop adds 1: the character after "}" is read next
 		case s[j] == q:
 			return j + 1
 		case s[j] == '\n' && q != '`':

@@ -56,7 +56,13 @@ func secretProject(t *testing.T) (a *app, run api.Run, result int64) {
 		Params: []api.Param{{Key: "password", Type: api.ParamSecret}, {Key: "browser", Type: api.ParamText}},
 		Rows:   []api.DataRow{{Values: map[string]string{"password": canary, "browser": "Firefox"}}}}}, nil)
 	if _, err := a.pool.Exec(context.Background(), `
-		update test_cases set automation = 'automated', code_file = 'tests/sign-in.spec.ts', code_title = $1, code_text = $2 where number = 1`,
+		update test_cases set automation = 'automated', code_file = 'tests/sign-in.spec.ts', code_title = $1 where number = 1`,
+		"signs in with "+canary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pool.Exec(context.Background(), `
+		insert into case_tests (project_id, case_id, file, title, code_text, tag_all)
+		select project_id, id, 'tests/sign-in.spec.ts', $1, $2, true from test_cases where number = 1`,
 		"signs in with "+canary, "test('signs in', async () => { await page.fill('#p', '"+canary+"') })"); err != nil {
 		t.Fatal(err)
 	}

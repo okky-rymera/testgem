@@ -413,7 +413,7 @@ func folderTreeCases(ctx context.Context, q querier, folderID int64) ([]int64, e
 		with recursive tree as (
 			select id from folders where id = $1
 			union all select f.id from folders f join tree on f.parent_id = tree.id)
-		select c.id from test_cases c where c.folder_id in (select id from tree) and c.automation = 'automated' and c.code_kind <> ''`, folderID)
+		select c.id from test_cases c where c.folder_id in (select id from tree) and c.automation = 'automated' and exists (select 1 from case_tests t where t.case_id = c.id)`, folderID)
 	if err != nil {
 		return nil, err
 	}

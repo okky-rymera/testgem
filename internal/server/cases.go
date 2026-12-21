@@ -890,7 +890,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := s.pool.Query(r.Context(), `
 		select c.number, v.title, c.folder_id, v.priority, v.tags, c.automation, c.review_state, c.sync_state, `+compareCol+`,
-		       u.id, u.name,
+		       c.untested_rows, u.id, u.name,
 		       (select count(*) from case_version_steps s where s.version_id = v.id),
 		       case when v.data_set_id is null then (select count(*) from case_version_rows x where x.version_id = v.id)
 		            else (select jsonb_array_length(d.rows) from data_sets d where d.id = v.data_set_id) end,
@@ -907,7 +907,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		var ownerID *int64
 		var ownerName *string
 		err := row.Scan(&c.Number, &c.Title, &c.FolderID, &c.Priority, &c.Tags, &c.Automation, &c.ReviewState,
-			&c.SyncState, &c.CodeCompare, &ownerID, &ownerName, &c.StepCount, &c.RowCount, &c.UpdatedAt, &c.Quarantined, &c.LastRuns)
+			&c.SyncState, &c.CodeCompare, &c.UntestedRows, &ownerID, &ownerName, &c.StepCount, &c.RowCount, &c.UpdatedAt, &c.Quarantined, &c.LastRuns)
 		if ownerID != nil {
 			c.Owner = &api.UserRef{ID: *ownerID, Name: *ownerName}
 		}
@@ -962,8 +962,9 @@ func caseListOrder(sort, dir string) (order, problem string) {
 		// The same order as caseStatus in web/src/lib/helpers.ts.
 		return `case when c.review_state = 'draft' then 0 when c.sync_state = 'drifted' then 1
 			when (` + compareCol + `) = 'waiting' then 2
-			when c.automation = 'automated' and c.code_compare = 'same' then 3
-			when c.automation = 'automated' then 4 else 5 end` + d + ", c.number", ""
+			when c.automation = 'automated' and c.untested_rows > 0 then 3
+			when c.automation = 'automated' and c.code_compare = 'same' then 4
+			when c.automation = 'automated' then 5 else 6 end` + d + ", c.number", ""
 	case "priority":
 		return "case v.priority when 'high' then 0 when 'medium' then 1 else 2 end" + d + ", c.number", ""
 	case "owner":
@@ -1091,13 +1092,13 @@ func (s *Server) readCase(ctx context.Context, p api.Project, number int, viewer
 	var vid int64
 	var ownerName *string
 	err := s.pool.QueryRow(ctx, `
-		select c.folder_id, c.automation, c.review_state, c.sync_state, `+compareCol+`, c.code_file, c.code_line,
+		select c.folder_id, c.automation, c.review_state, c.sync_state, `+compareCol+`, c.code_file, c.code_line, c.untested_rows,
 		       c.archived_at is not null, v.id, v.version, v.created_at, u.name,
 		       (select count(*) from case_versions x where x.case_id = c.id), c.quarantined_at is not null
 		from test_cases c join case_versions v on v.id = c.current_version_id
 		left join users u on u.id = v.owner_id
 		where c.project_id = $1 and c.number = $2`, p.ID, number).Scan(
-		&c.FolderID, &c.Automation, &c.ReviewState, &c.SyncState, &c.CodeCompare, &c.CodeFile, &c.CodeLine,
+		&c.FolderID, &c.Automation, &c.ReviewState, &c.SyncState, &c.CodeCompare, &c.CodeFile, &c.CodeLine, &c.UntestedRows,
 		&c.Archived, &vid, &c.Version, &c.UpdatedAt, &ownerName, &c.Versions, &c.Quarantined)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, errStatus(http.StatusNotFound, "No such test case.")
@@ -1435,14 +1436,8 @@ func moveCaseTx(ctx context.Context, tx pgx.Tx, projectID int64, number int, in 
 		// it leaves the AI inbox. A restore checks the test again, and the
 		// warning comes back when the test still does not follow the case.
 		if *in.Archived {
-			c, ok, err := loadCodeCase(ctx, tx, id, false)
-			if err != nil {
+			if err := dropCaseReviews(ctx, tx, projectID, number, "the case is archived"); err != nil {
 				return err
-			}
-			if ok {
-				if err := dropReview(ctx, tx, c, "the case is archived"); err != nil {
-					return err
-				}
 			}
 		} else if err := recheckCode(ctx, tx, id); err != nil {
 			return err

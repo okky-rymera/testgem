@@ -351,9 +351,12 @@ func TestOneTestForTwoDataRows(t *testing.T) {
 	}
 	var run api.Run
 	a.must(200, "GET", "/api/projects/CHK/runs/1", nil, &run)
+	// Row 3 has no test: the CI run leaves it out (owner decision of
+	// 2026-12-21), and a person tests it in a manual run.
 	r := run.Items[0].Results
-	if r[0].Status != "passed" || r[1].Status != "passed" || r[2].Status != "untested" || len(r[0].Tests) != 1 || len(r[1].Tests) != 1 {
-		t.Fatalf("rows 1 and 2 must have the result, row 3 not: %s (%d tests), %s (%d tests), %s", r[0].Status, len(r[0].Tests), r[1].Status, len(r[1].Tests), r[2].Status)
+	if len(r) != 2 || r[0].Status != "passed" || r[1].Status != "passed" || len(r[0].Tests) != 1 || len(r[1].Tests) != 1 ||
+		!slices.Equal(run.Items[0].LeftOutRows, []int{3}) || run.Items[0].Status != "passed" {
+		t.Fatalf("rows 1 and 2 must have the result, row 3 must be left out: %+v, left out %v", r, run.Items[0].LeftOutRows)
 	}
 }
 

@@ -10,7 +10,7 @@ import { errorText } from '@/api/client'
 import type { Folder, FolderPrecondition, KeyCheck, Param, Precondition, RunCounts, RunItem, RunResult, SharedPick, Step } from '@/api/types'
 import { placeholderPattern } from '@/lib/textParts'
 
-export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string }
+export type CaseState = { automation: string; review_state: string; sync_state: string; code_compare?: string; untested_rows?: number }
 
 const roleNames: Record<string, string> = { admin: 'Admin', lead: 'Lead', tester: 'Tester', viewer: 'Viewer' }
 
@@ -30,6 +30,8 @@ export function caseStatus(c: CaseState) {
   if (c.sync_state === 'drifted') return { text: 'Drifted', className: 'bg-amber-soft text-amber' }
   // The test or the case changed, and the AI did not check it yet: never green.
   if (c.automation === 'automated' && c.code_compare === 'waiting') return { text: 'Not checked', className: 'bg-accent text-ink-soft' }
+  // Some data rows have no test: CI runs leave them out, and a person tests them.
+  if (c.automation === 'automated' && (c.untested_rows ?? 0) > 0) return { text: 'Partly automated', className: 'bg-accent text-ink-soft' }
   // An automated case whose test code follows its steps.
   if (c.automation === 'automated' && c.code_compare === 'same') return { text: 'Follows steps', className: 'bg-green-soft text-green' }
   if (c.automation === 'automated') return { text: 'Automated', className: 'bg-green-soft text-green' }

@@ -54,24 +54,6 @@ func caseNumbers(t api.PlaywrightTest, keys []string) (cases map[int][]int, old 
 	return cases, old
 }
 
-// pickReported gives the test of a case that the report links: a test in the
-// file that the case has now, else the first by file and line.
-func pickReported(tests []api.PlaywrightTest, curFile string) api.PlaywrightTest {
-	tests = slices.Clone(tests)
-	slices.SortStableFunc(tests, func(a, b api.PlaywrightTest) int {
-		if a.File != b.File {
-			return strings.Compare(a.File, b.File)
-		}
-		return a.Line - b.Line
-	})
-	for _, t := range tests {
-		if t.File == curFile {
-			return t
-		}
-	}
-	return tests[0]
-}
-
 // sameTest says if two entries are the same Playwright test in the same
 // browser. A CI job that runs again reports the same tests again.
 func sameTest(a, b api.PlaywrightTest) bool {
@@ -247,26 +229,20 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 			// A tag for a row that the case does not have reports for no row:
 			// the result of another row would be a false pass or fail. Such a
 			// test does not link the case either. The rows are the ones of the
-			// case in this run, or, when the case is not in the run yet, the
-			// rows that it gets (its rows now).
+			// version of the case in this run, or, when the case is not in the
+			// run yet, the rows that it gets (its rows now).
+			var itemID, itemVersion int64
+			err = tx.QueryRow(ctx, `select id, case_version_id from run_items where run_id = $1 and case_id = $2`, runID, caseID).Scan(&itemID, &itemVersion)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 			if slices.ContainsFunc(hits, func(h hit) bool { return h.row > 0 }) {
 				var avail []int
-				rr, err := tx.Query(ctx, `
-					select r.row_number from run_results r join run_items i on i.id = r.run_item_id
-					where i.run_id = $1 and i.case_id = $2`, runID, caseID)
-				if err != nil {
-					return err
-				}
-				var inRun bool
-				var num int
-				if _, err := pgx.ForEachRow(rr, []any{&num}, func() error {
-					inRun = true
-					avail = append(avail, num)
-					return nil
-				}); err != nil {
-					return err
-				}
-				if !inRun {
+				if itemID != 0 {
+					if avail, err = versionRowNumbers(ctx, tx, itemVersion); err != nil {
+						return err
+					}
+				} else {
 					if rowNumbers == nil {
 						if rowNumbers, err = currentRowNumbers(ctx, tx, p.ID); err != nil {
 							return err
@@ -287,50 +263,25 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 				}
 				hits = kept
 			}
-			// The case has a Playwright test now. Remember where the test is.
-			// The order is the one of the code sync, so that the two do not
-			// change the link back and forth: the file that the case has now,
-			// then by file and line.
-			var curFile string
-			if err := tx.QueryRow(ctx, `select code_file from test_cases where id = $1`, caseID).Scan(&curFile); err != nil {
-				return err
-			}
-			reported := make([]api.PlaywrightTest, len(hits))
+			// The case has a Playwright test now. Remember each test with the
+			// rows that it reported for: a test that computes its row in the
+			// code says its rows only here.
+			tests := make([]reportedTest, len(hits))
 			for i, h := range hits {
-				reported[i] = h.test
+				tests[i] = reportedTest{Index: h.index, Test: h.test, Row: h.row}
 			}
-			first := pickReported(reported, curFile)
-			if _, err := tx.Exec(ctx, `
-				update test_cases set automation = 'automated', code_file = $2, code_line = $3, code_title = $4, code_kind = $5,
-					-- A test in another file is another test: compare from new.
-					sync_state = case when code_file = $2 then sync_state else 'in_sync' end,
-					code_compare = case when code_file = $2 then code_compare else '' end,
-					code_steps = case when code_file = $2 then code_steps else '[]' end,
-					code_background = case when code_file = $2 then code_background else '[]' end,
-					code_hash = case when code_file = $2 then code_hash else '' end,
-					-- The code, the warning and the issue were for the test of the old file.
-					-- The approved copy stays: a test that moves keeps it.
-					code_text = case when code_file = $2 then code_text else '' end,
-					review_pair = case when code_file = $2 then review_pair else '' end,
-					code_findings = case when code_file = $2 then code_findings else '[]' end,
-					code_note = case when code_file = $2 then code_note else '' end,
-					code_issue_url = case when code_file = $2 then code_issue_url else '' end
-				where id = $1`, caseID, first.File, first.Line, lastTitle(first.Title), codeKind(first.File)); err != nil {
+			cover, err := linkReported(ctx, tx, p.ID, caseID, tests)
+			if err != nil {
 				return err
-			}
-			if curFile != "" && curFile != first.File {
-				if _, err := tx.Exec(ctx, `
-					update ai_suggestions set status = 'rejected', decided_at = now(), why = why || ' (Dropped: a report linked the case to a test in another file.)'
-					where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'case_number')::int = $2`,
-					p.ID, n); err != nil {
-					return err
-				}
 			}
 
-			var itemID int64
-			err = tx.QueryRow(ctx, `select id from run_items where run_id = $1 and case_id = $2`, runID, caseID).Scan(&itemID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				// One result for each data row of the case, as in a manual run.
+			// Rows that no test covers are not in a CI run (owner decision
+			// of 2026-12-21): a person tests them in a manual run. A row
+			// that this report names is in the run.
+			wanted := func(row int) bool {
+				return cover.covers(row) || slices.ContainsFunc(hits, func(h hit) bool { return h.row == 0 || h.row == row })
+			}
+			if itemID == 0 {
 				var rows []api.DataRow
 				if itemID, rows, err = addRunItem(ctx, tx, p.ID, runID, caseID, versionID, "automated", pos, nil, nil); err != nil {
 					return err
@@ -343,9 +294,16 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 					if err != nil {
 						break
 					}
+					if !wanted(row.Number) {
+						continue
+					}
 					_, err = tx.Exec(ctx, `insert into run_results (run_item_id, row_position, row_number, row_key, row_values) values ($1, $2, $3, $4, $5)`,
 						itemID, i, row.Number, row.RowKey, row.Values)
 				}
+			} else {
+				// Another shard of the same job can report a row that the
+				// item does not have yet.
+				err = addReportedRows(ctx, tx, p.ID, itemID, caseID, itemVersion, wanted)
 			}
 			if err != nil {
 				return err
@@ -542,20 +500,27 @@ func startCIRun(ctx context.Context, tx pgx.Tx, projectID, userID int64, in api.
 func (s *Server) getAutomation(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	ctx := r.Context()
-	out := api.Automation{Unlinked: []api.UnlinkedTest{}, AutoQuarantine: p.AutoQuarantine}
+	out := api.Automation{Unlinked: []api.UnlinkedTest{}, PartlyCases: []api.PartlyCase{}, AutoQuarantine: p.AutoQuarantine}
 	if err := s.pool.QueryRow(ctx, `
-		select count(*) filter (where automation = 'automated'), count(*) filter (where automation = 'manual')
+		select count(*) filter (where automation = 'automated' and untested_rows = 0),
+		       count(*) filter (where automation = 'automated' and untested_rows > 0),
+		       count(*) filter (where automation = 'manual')
 		from test_cases where project_id = $1 and archived_at is null and review_state = 'accepted'`,
-		p.ID).Scan(&out.Automated, &out.Manual); err != nil {
+		p.ID).Scan(&out.Automated, &out.Partly, &out.Manual); err != nil {
 		fail(w, r, err)
 		return
 	}
+	partly, err := partlyCases(ctx, s.pool, p.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out.PartlyCases = partly
 	if err := s.pool.QueryRow(ctx, `select count(*) from test_cases c where c.project_id = $1 and c.archived_at is null and `+flakyCase,
 		p.ID).Scan(&out.Flaky); err != nil {
 		fail(w, r, err)
 		return
 	}
-	var err error
 	if out.Quarantined, err = s.quarantined(ctx, p.ID); err != nil {
 		fail(w, r, err)
 		return

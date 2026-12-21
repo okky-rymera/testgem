@@ -1,11 +1,14 @@
 package server
 
-// The check of the test of a case: does the test still do what the case says?
+// The check of the tests of a case: does each test still do what the case says?
 //
-// The case is the guide. testgem keeps the approved copy of the test: its code
-// at the last time that the AI or a person said that it follows the guide
-// (test_cases.ok_*). A sync writes the newest code to code_*. The approved
-// copy moves only with an OK.
+// The case is the guide. A case can have more than one test (case_tests), for
+// example one for each data row; each test has its own check (owner decision
+// of 2026-12-21). testgem keeps the approved copy of each test: its code at
+// the last time that the AI or a person said that it follows the guide
+// (case_tests.ok_*). A sync writes the newest code to code_*. The approved
+// copy moves only with an OK. The case holds a summary of its tests
+// (refreshCase).
 //
 // After each change of the code or of the guide (recheckCode):
 //
@@ -213,30 +216,36 @@ func ruleFindings(kind, okText string, okSteps []api.CodeStep, text string, step
 
 // ---- The state of a case -----------------------------------------------------
 
-// compareCol is test_cases.code_compare as the API gives it. The database
-// stores "" for a test whose check waits for the AI, as for a test that
-// testgem did not read yet (the list of values of the column is fixed). The
-// API says "waiting" for the first: a test that testgem read and can check.
-// A query that uses it names test_cases "c".
-const compareCol = `case when c.code_compare = '' and c.automation = 'automated' and c.code_kind <> '' and c.code_text <> '' then 'waiting' else c.code_compare end`
+// compareCol is test_cases.code_compare as the API gives it: the worst state of
+// the tests of the case. The database stores "" for a test whose check waits
+// for the AI, as for a test that testgem did not read yet (the list of values
+// of the column is fixed). The API says "waiting" for the first: a test that
+// testgem read and can check. A query that uses it names test_cases "c".
+const compareCol = `case when c.code_compare = '' and c.automation = 'automated' and exists (
+	select 1 from case_tests wt where wt.case_id = c.id and wt.code_compare = '' and wt.kind <> '' and wt.code_text <> '') then 'waiting' else c.code_compare end`
 
-// codeCase is a case with its test, as the check reads it.
+// testCompareCol is case_tests.code_compare as the API gives it (see
+// compareCol). A query that uses it names case_tests "t".
+const testCompareCol = `case when t.code_compare = '' and t.kind <> '' and t.code_text <> '' then 'waiting' else t.code_compare end`
+
+// codeCase is one test of a case, with its case, as the check reads it. ID is
+// the case, TestID the test.
 type codeCase struct {
-	ID, ProjectID, VersionID int64
-	Number                   int
-	Key, File                string
-	Kind, Compare            string
-	Automation               string
-	Hash, Text               string
-	Steps                    []api.CodeStep
-	Background               []string
-	OkHash, OkText, OkGuide  string
-	OkSteps                  []api.CodeStep
-	OkBackground             []string
-	ReviewPair               string
-	Findings                 []api.CodeFinding
-	On                       bool // the check is on for this kind of test
-	Archived                 bool
+	ID, TestID, ProjectID, VersionID int64
+	Number                           int
+	Key, File                        string
+	Kind, Compare                    string
+	Automation                       string
+	Hash, Text                       string
+	Steps                            []api.CodeStep
+	Background                       []string
+	OkHash, OkText, OkGuide          string
+	OkSteps                          []api.CodeStep
+	OkBackground                     []string
+	ReviewPair                       string
+	Findings                         []api.CodeFinding
+	On                               bool // the check is on for this kind of test
+	Archived                         bool
 }
 
 // checkable says if the case has a test that testgem can check: a test that
@@ -246,20 +255,21 @@ func (c codeCase) checkable() bool {
 	return c.Kind != "" && c.Compare != "gone" && c.Automation == "automated" && c.Text != "" && c.Hash != "" && !c.Archived
 }
 
-func loadCodeCase(ctx context.Context, q querier, id int64, lock bool) (codeCase, bool, error) {
-	c := codeCase{ID: id}
+// loadCodeCase gives the test with the ID testID, with its case.
+func loadCodeCase(ctx context.Context, q querier, testID int64, lock bool) (codeCase, bool, error) {
+	c := codeCase{TestID: testID}
 	var onPW, onGherkin bool
 	forUpdate := ""
 	if lock {
-		forUpdate = " for update of c"
+		forUpdate = " for update of t"
 	}
 	err := q.QueryRow(ctx, `
-		select c.project_id, c.current_version_id, c.number, p.key, c.code_file, c.code_kind, c.code_compare, c.automation,
-		       c.code_hash, c.code_text, c.code_steps, c.code_background,
-		       c.ok_hash, c.ok_text, c.ok_guide, c.ok_steps, c.ok_background, c.review_pair, c.code_findings,
+		select c.id, c.project_id, c.current_version_id, c.number, p.key, t.file, t.kind, t.code_compare, c.automation,
+		       t.code_hash, t.code_text, t.code_steps, t.code_background,
+		       t.ok_hash, t.ok_text, t.ok_guide, t.ok_steps, t.ok_background, t.review_pair, t.code_findings,
 		       p.compare_playwright, p.compare_gherkin, c.archived_at is not null
-		from test_cases c join projects p on p.id = c.project_id where c.id = $1`+forUpdate, id).
-		Scan(&c.ProjectID, &c.VersionID, &c.Number, &c.Key, &c.File, &c.Kind, &c.Compare, &c.Automation,
+		from case_tests t join test_cases c on c.id = t.case_id join projects p on p.id = c.project_id where t.id = $1`+forUpdate, testID).
+		Scan(&c.ID, &c.ProjectID, &c.VersionID, &c.Number, &c.Key, &c.File, &c.Kind, &c.Compare, &c.Automation,
 			&c.Hash, &c.Text, &c.Steps, &c.Background,
 			&c.OkHash, &c.OkText, &c.OkGuide, &c.OkSteps, &c.OkBackground, &c.ReviewPair, &c.Findings,
 			&onPW, &onGherkin, &c.Archived)
@@ -319,26 +329,52 @@ func loadGuide(ctx context.Context, q querier, c codeCase) (caseGuide, error) {
 	return g, nil
 }
 
-// recheckCode decides again if the test of each case follows the case, and
+// caseTestIDs gives the tests of a case, in their order (file, line).
+func caseTestIDs(ctx context.Context, q querier, caseID int64) ([]int64, error) {
+	rows, err := q.Query(ctx, `select id from case_tests where case_id = $1 order by file, line, id`, caseID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// recheckCode decides again if each test of each case follows the case, and
 // stores the result. It runs after each change of either side: a sync, a new
 // version of the case, a new version of a shared step that the case uses, a
 // change of the switches, and a change of the folders above the case.
 func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
 	for _, id := range caseIDs {
-		c, ok, err := loadCodeCase(ctx, q, id, false)
+		tests, err := caseTestIDs(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		for _, t := range tests {
+			if err := recheckTest(ctx, q, t); err != nil {
+				return err
+			}
+		}
+		// The rows of the case can have changed too.
+		if err := refreshCase(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recheckTest decides again if one test follows its case.
+func recheckTest(ctx context.Context, q dbtx, testID int64) error {
+	{
+		c, ok, err := loadCodeCase(ctx, q, testID, false)
 		if err != nil {
 			return err
 		}
 		// A test that testgem did not read yet, or cannot find, has nothing to
 		// check. The sync sets it.
 		if !ok || !c.checkable() {
-			continue
+			return nil
 		}
 		if !c.On {
-			if err := setCompare(ctx, q, c, "off"); err != nil {
-				return err
-			}
-			continue
+			return setCompare(ctx, q, c, "off")
 		}
 		g, err := loadGuide(ctx, q, c)
 		if err != nil {
@@ -382,11 +418,8 @@ func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
 				err = waitForAI(ctx, q, c, pair)
 			}
 		}
-		if err != nil {
-			return err
-		}
+		return err
 	}
-	return nil
 }
 
 // maxCheckLines is the longest test that the AI checks. A longer one goes to
@@ -415,15 +448,14 @@ func hasShared(steps []api.CodeStep) bool {
 	return slices.ContainsFunc(steps, func(st api.CodeStep) bool { return st.SharedNumber != 0 })
 }
 
-// setCompare stores "off", "same" or "differs" with no other change. The
-// state "same" or "off" leaves no warning behind.
+// setCompare stores "off", "same" or "differs" for the test with no other
+// change. The state "same" or "off" leaves no warning behind.
 func setCompare(ctx context.Context, q dbtx, c codeCase, state string) error {
-	sync := "in_sync"
-	if state == "differs" {
-		sync = "drifted"
-	}
 	if c.Compare != state {
-		if _, err := q.Exec(ctx, `update test_cases set code_compare = $2, sync_state = $3 where id = $1`, c.ID, state, sync); err != nil {
+		if _, err := q.Exec(ctx, `update case_tests set code_compare = $2 where id = $1`, c.TestID, state); err != nil {
+			return err
+		}
+		if err := refreshCase(ctx, q, c.ID); err != nil {
 			return err
 		}
 	}
@@ -431,7 +463,7 @@ func setCompare(ctx context.Context, q dbtx, c codeCase, state string) error {
 		return nil
 	}
 	if c.ReviewPair != "" || len(c.Findings) > 0 {
-		if _, err := q.Exec(ctx, `update test_cases set review_pair = '', code_findings = '[]' where id = $1`, c.ID); err != nil {
+		if _, err := q.Exec(ctx, `update case_tests set review_pair = '', code_findings = '[]' where id = $1`, c.TestID); err != nil {
 			return err
 		}
 	}
@@ -449,8 +481,18 @@ func dropReview(ctx context.Context, q dbtx, c codeCase, why string) error {
 func dropReviewBut(ctx context.Context, q dbtx, c codeCase, why string, keep int64) error {
 	_, err := q.Exec(ctx, `
 		update ai_suggestions set status = 'rejected', decided_at = now(), why = why || $3
-		where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'case_number')::int = $2 and id <> $4`,
-		c.ProjectID, c.Number, " (Dropped: "+why+".)", keep)
+		where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'test_id')::bigint = $2 and id <> $4`,
+		c.ProjectID, c.TestID, " (Dropped: "+why+".)", keep)
+	return err
+}
+
+// dropCaseReviews takes the warnings of each test of a case out of the AI
+// inbox, as dropReview does.
+func dropCaseReviews(ctx context.Context, q dbtx, projectID int64, number int, why string) error {
+	_, err := q.Exec(ctx, `
+		update ai_suggestions set status = 'rejected', decided_at = now(), why = why || $3
+		where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'case_number')::int = $2`,
+		projectID, number, " (Dropped: "+why+".)")
 	return err
 }
 
@@ -472,10 +514,13 @@ type approval struct {
 // words writes no row.
 func approveCode(ctx context.Context, q dbtx, c codeCase, guide string, a approval) (int64, error) {
 	if _, err := q.Exec(ctx, `
-		update test_cases set ok_hash = code_hash, ok_text = code_text, ok_steps = code_steps, ok_background = code_background, ok_guide = $2,
-			code_compare = 'same', sync_state = 'in_sync', review_pair = '', code_findings = '[]', code_note = $3,
+		update case_tests set ok_hash = code_hash, ok_text = code_text, ok_steps = code_steps, ok_background = code_background, ok_guide = $2,
+			code_compare = 'same', review_pair = '', code_findings = '[]', code_note = $3,
 			code_checked_at = now(), code_checked_by = $4, code_checked_how = $5, code_issue_url = ''
-		where id = $1`, c.ID, guide, a.Note, a.Member, a.How); err != nil {
+		where id = $1`, c.TestID, guide, a.Note, a.Member, a.How); err != nil {
+		return 0, err
+	}
+	if err := refreshCase(ctx, q, c.ID); err != nil {
 		return 0, err
 	}
 	if err := dropReviewBut(ctx, q, c, "the test is approved", a.Warning); err != nil {
@@ -508,10 +553,10 @@ func logCheck(ctx context.Context, q dbtx, c codeCase, result, source, note stri
 	}
 	var id int64
 	err = q.QueryRow(ctx, `
-		insert into code_checks (project_id, case_id, result, source, note, findings, old_hash, old_text, old_steps, old_background, old_guide,
+		insert into code_checks (project_id, case_id, test_id, result, source, note, findings, old_hash, old_text, old_steps, old_background, old_guide,
 		                         new_hash, new_text, member_id, model)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning id`,
-		c.ProjectID, c.ID, result, source, note, found, c.OkHash, c.OkText, okSteps, okBackground, c.OkGuide, c.Hash, c.Text, member, model).Scan(&id)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id`,
+		c.ProjectID, c.ID, c.TestID, result, source, note, found, c.OkHash, c.OkText, okSteps, okBackground, c.OkGuide, c.Hash, c.Text, member, model).Scan(&id)
 	return id, err
 }
 
@@ -537,7 +582,8 @@ func reviewTitle(c codeCase, findings []api.CodeFinding) string {
 			what = "a lead said that its change is not OK"
 		}
 	}
-	return fmt.Sprintf("Check the test of %s: %s", caseKey(c.Key, c.Number), what)
+	// The file says which test, as a case can have more than one.
+	return fmt.Sprintf("Check the test of %s in %s: %s", caseKey(c.Key, c.Number), c.File, what)
 }
 
 // sendToPerson stores that a person must look at this code and guide, with
@@ -551,16 +597,19 @@ func sendToPerson(ctx context.Context, q dbtx, c codeCase, pair string, findings
 	// only: the warning stays, with no second row in the log.
 	again := c.Compare == "differs" && source == "rule" && slices.Equal(c.Findings, findings) && strings.HasPrefix(c.ReviewPair, c.Hash+":")
 	if _, err := q.Exec(ctx, `
-		update test_cases set code_compare = 'differs', sync_state = 'drifted', review_pair = $2, code_findings = $3, code_note = $4,
+		update case_tests set code_compare = 'differs', review_pair = $2, code_findings = $3, code_note = $4,
 			code_checked_at = case when $6 then code_checked_at else now() end, code_checked_by = null, code_checked_how = $5
-		where id = $1`, c.ID, pair, found, note, source, again); err != nil {
+		where id = $1`, c.TestID, pair, found, note, source, again); err != nil {
+		return err
+	}
+	if err := refreshCase(ctx, q, c.ID); err != nil {
 		return err
 	}
 	if again {
 		_, err := q.Exec(ctx, `
 			update ai_suggestions set payload = $3
-			where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'case_number')::int = $2`,
-			c.ProjectID, c.Number, sugPayload{Type: "review", CaseNumber: c.Number, CodeHash: pair, File: c.File})
+			where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'test_id')::bigint = $2`,
+			c.ProjectID, c.TestID, sugPayload{Type: "review", CaseNumber: c.Number, TestID: c.TestID, CodeHash: pair, File: c.File})
 		return err
 	}
 	if _, err := logCheck(ctx, q, c, "review", source, note, findings, nil, model); err != nil {
@@ -586,7 +635,7 @@ func addReview(ctx context.Context, q dbtx, c codeCase, pair string, findings []
 		insert into ai_suggestions (project_id, kind, title, why, source, source_url, model, payload)
 		values ($1, 'drift', $2, $3, $4, '', $5, $6)`,
 		c.ProjectID, reviewTitle(c, findings), strings.Join(lines, " "), c.File, model,
-		sugPayload{Type: "review", CaseNumber: c.Number, CodeHash: pair, File: c.File})
+		sugPayload{Type: "review", CaseNumber: c.Number, TestID: c.TestID, CodeHash: pair, File: c.File})
 	return err
 }
 
@@ -596,8 +645,8 @@ func ensureReview(ctx context.Context, q dbtx, c codeCase, pair string) error {
 	var waits bool
 	if err := q.QueryRow(ctx, `
 		select exists(select 1 from ai_suggestions
-		              where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'case_number')::int = $2)`,
-		c.ProjectID, c.Number).Scan(&waits); err != nil || waits {
+		              where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'test_id')::bigint = $2)`,
+		c.ProjectID, c.TestID).Scan(&waits); err != nil || waits {
 		return err
 	}
 	return addReview(ctx, q, c, pair, c.Findings, "", "")
@@ -611,8 +660,11 @@ func ensureReview(ctx context.Context, q dbtx, c codeCase, pair string) error {
 func waitForAI(ctx context.Context, q dbtx, c codeCase, pair string) error {
 	if c.Compare != "" || c.ReviewPair != "" || len(c.Findings) > 0 {
 		if _, err := q.Exec(ctx, `
-			update test_cases set code_compare = '', sync_state = 'in_sync', review_pair = '', code_findings = '[]', code_note = ''
-			where id = $1`, c.ID); err != nil {
+			update case_tests set code_compare = '', review_pair = '', code_findings = '[]', code_note = ''
+			where id = $1`, c.TestID); err != nil {
+			return err
+		}
+		if err := refreshCase(ctx, q, c.ID); err != nil {
 			return err
 		}
 		if err := dropReview(ctx, q, c, "the test or the case changed again"); err != nil {
@@ -621,14 +673,14 @@ func waitForAI(ctx context.Context, q dbtx, c codeCase, pair string) error {
 	}
 	var busy bool
 	if err := q.QueryRow(ctx, `
-		select exists(select 1 from ai_jobs where project_id = $1 and kind = 'check_code' and payload->>'case_id' = $2::text
+		select exists(select 1 from ai_jobs where project_id = $1 and kind = 'check_code' and payload->>'test_id' = $2::text
 		              and (status in ('queued', 'running')
 		                   or (status = 'failed' and payload->>'new_hash' = $3 and finished_at > now() - interval '1 hour')))`,
-		c.ProjectID, fmt.Sprint(c.ID), pair).Scan(&busy); err != nil || busy {
+		c.ProjectID, fmt.Sprint(c.TestID), pair).Scan(&busy); err != nil || busy {
 		return err
 	}
 	_, err := q.Exec(ctx, `insert into ai_jobs (kind, project_id, payload) values ('check_code', $1, $2)`,
-		c.ProjectID, jobPayload{CaseID: c.ID, NewHash: pair})
+		c.ProjectID, jobPayload{CaseID: c.ID, TestID: c.TestID, NewHash: pair})
 	checkQueued.Store(true)
 	return err
 }
@@ -699,8 +751,17 @@ func checkText(c codeCase, g caseGuide) string {
 // stores the answer. The case or the code can change while the AI reads: the
 // answer counts only for the pair that the AI got, so the task asks again.
 func (s *Server) jobCheckCode(ctx context.Context, j job, call *aiCall) error {
+	testID := j.Payload.TestID
+	if testID == 0 {
+		// A task from before the tests of a case had IDs: the first test.
+		ids, err := caseTestIDs(ctx, s.pool, j.Payload.CaseID)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		testID = ids[0]
+	}
 	for try := 0; try < 3; try++ {
-		c, ok, err := loadCodeCase(ctx, s.pool, j.Payload.CaseID, false)
+		c, ok, err := loadCodeCase(ctx, s.pool, testID, false)
 		if err != nil {
 			return err
 		}
@@ -728,7 +789,7 @@ func (s *Server) jobCheckCode(ctx context.Context, j job, call *aiCall) error {
 		}
 		done := false
 		err = s.inTx(ctx, func(tx pgx.Tx) error {
-			now, ok, err := loadCodeCase(ctx, tx, c.ID, true)
+			now, ok, err := loadCodeCase(ctx, tx, c.TestID, true)
 			if err != nil || !ok || !now.checkable() || !now.On || now.Compare != "" {
 				done = true
 				return err
@@ -791,7 +852,18 @@ func (s *Server) postCodeOK(w http.ResponseWriter, r *http.Request) {
 		err = s.decide(ctx, p.ID, warning, &me, "accept", nil)
 	case errors.Is(err, pgx.ErrNoRows):
 		err = s.inTx(ctx, func(tx pgx.Tx) error {
-			c, err := lockCodeCase(ctx, tx, p.ID, caseNumber(r))
+			// The test that the person saw: the one of the request, else the
+			// one with this pair.
+			want := testParam(r)
+			if want == 0 {
+				if err := tx.QueryRow(ctx, `
+					select t.id from case_tests t join test_cases c on c.id = t.case_id
+					where c.project_id = $1 and c.number = $2 and t.review_pair = $3 order by t.id limit 1`,
+					p.ID, caseNumber(r), in.ReviewRev).Scan(&want); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+			}
+			c, err := lockCodeCase(ctx, tx, p.ID, caseNumber(r), want)
 			if err != nil {
 				return err
 			}
@@ -809,13 +881,73 @@ func (s *Server) postCodeOK(w http.ResponseWriter, r *http.Request) {
 	s.caseCode(w, r)
 }
 
-// lockCodeCase gives the case of a project with its test, locked for a change.
-func lockCodeCase(ctx context.Context, tx pgx.Tx, projectID int64, number int) (codeCase, error) {
-	var id int64
-	err := tx.QueryRow(ctx, `select id from test_cases where project_id = $1 and number = $2 and archived_at is null`, projectID, number).Scan(&id)
+// testParam gives the test of the request ("?test=12"), or 0.
+func testParam(r *http.Request) int64 {
+	n, _ := strconv.ParseInt(r.URL.Query().Get("test"), 10, 64)
+	return n
+}
+
+// caseTestFor gives the ID of the test of a case that a request is about
+// (pickTest). The case must not be in the archive. It gives 0 when the case
+// has no test.
+func caseTestFor(ctx context.Context, q querier, projectID int64, number int, want int64) (int64, error) {
+	var caseID int64
+	err := q.QueryRow(ctx, `select id from test_cases where project_id = $1 and number = $2 and archived_at is null`, projectID, number).Scan(&caseID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return codeCase{}, errStatus(http.StatusNotFound, "No such test case.")
+		return 0, errStatus(http.StatusNotFound, "No such test case.")
 	}
+	if err != nil {
+		return 0, err
+	}
+	tests, err := loadCaseTests(ctx, q, caseID)
+	if err != nil {
+		return 0, err
+	}
+	id := pickTest(tests, want)
+	if id == 0 && want != 0 {
+		return 0, errStatus(http.StatusNotFound, "This case has no such test. Reload the page.")
+	}
+	return id, nil
+}
+
+// pickTest gives the ID of the test that a request is about: the test want,
+// or with want 0 the test that most needs a person (one that waits for a
+// person, then one that testgem cannot find, then one whose check waits),
+// else the first in the order of the tests (file, line). 0: no such test.
+func pickTest(tests []caseTest, want int64) int64 {
+	rank := func(compare string) int {
+		switch compare {
+		case "differs":
+			return 0
+		case "gone":
+			return 1
+		case "":
+			return 2
+		}
+		return 3
+	}
+	best := -1
+	for i, t := range tests {
+		if want != 0 {
+			if t.ID == want {
+				return t.ID
+			}
+			continue
+		}
+		if best < 0 || rank(t.Compare) < rank(tests[best].Compare) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return 0
+	}
+	return tests[best].ID
+}
+
+// lockCodeCase gives a test of a case of a project (caseTestFor), locked for
+// a change.
+func lockCodeCase(ctx context.Context, tx pgx.Tx, projectID int64, number int, want int64) (codeCase, error) {
+	id, err := caseTestFor(ctx, tx, projectID, number, want)
 	if err != nil {
 		return codeCase{}, err
 	}
@@ -846,16 +978,16 @@ func acceptAsFine(ctx context.Context, tx pgx.Tx, c codeCase, member *int64, war
 // before the check, and the case waits for a person again. why is the text
 // of the finding.
 func revertCheck(ctx context.Context, tx pgx.Tx, projectID, checkID int64, member *int64, why string) error {
-	var caseID int64
+	var testID *int64
 	var result, note string
 	var reverted *time.Time
 	var old codeCase
 	var findings []api.CodeFinding
 	var newHash string
 	err := tx.QueryRow(ctx, `
-		select case_id, result, note, findings, reverted_at, old_hash, old_text, old_steps, old_background, old_guide, new_hash
+		select test_id, result, note, findings, reverted_at, old_hash, old_text, old_steps, old_background, old_guide, new_hash
 		from code_checks where id = $1 and project_id = $2 for update`, checkID, projectID).
-		Scan(&caseID, &result, &note, &findings, &reverted, &old.OkHash, &old.OkText, &old.OkSteps, &old.OkBackground, &old.OkGuide, &newHash)
+		Scan(&testID, &result, &note, &findings, &reverted, &old.OkHash, &old.OkText, &old.OkSteps, &old.OkBackground, &old.OkGuide, &newHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errStatus(http.StatusNotFound, "No such check.")
 	}
@@ -865,7 +997,10 @@ func revertCheck(ctx context.Context, tx pgx.Tx, projectID, checkID int64, membe
 	if result != "ai_ok" && result != "member_ok" {
 		return errStatus(http.StatusConflict, "Only an accepted change can be marked as not OK.")
 	}
-	c, ok, err := loadCodeCase(ctx, tx, caseID, true)
+	if testID == nil {
+		return errStatus(http.StatusConflict, "The test of this check is not linked to its case any more.")
+	}
+	c, ok, err := loadCodeCase(ctx, tx, *testID, true)
 	if err != nil {
 		return err
 	}
@@ -885,8 +1020,8 @@ func revertCheck(ctx context.Context, tx pgx.Tx, projectID, checkID int64, membe
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		update test_cases set ok_hash = $2, ok_text = $3, ok_steps = $4, ok_background = $5, ok_guide = $6 where id = $1`,
-		c.ID, old.OkHash, old.OkText, okSteps, okBackground, old.OkGuide); err != nil {
+		update case_tests set ok_hash = $2, ok_text = $3, ok_steps = $4, ok_background = $5, ok_guide = $6 where id = $1`,
+		c.TestID, old.OkHash, old.OkText, okSteps, okBackground, old.OkGuide); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `update code_checks set reverted_at = now() where id = $1`, checkID); err != nil {
@@ -900,9 +1035,12 @@ func revertCheck(ctx context.Context, tx pgx.Tx, projectID, checkID int64, membe
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		update test_cases set code_compare = 'differs', sync_state = 'drifted', review_pair = $2, code_findings = $3, code_note = $4,
+		update case_tests set code_compare = 'differs', review_pair = $2, code_findings = $3, code_note = $4,
 			code_checked_at = now(), code_checked_by = $5, code_checked_how = 'member'
-		where id = $1`, c.ID, pair, foundJSON, note, member); err != nil {
+		where id = $1`, c.TestID, pair, foundJSON, note, member); err != nil {
+		return err
+	}
+	if err := refreshCase(ctx, tx, c.ID); err != nil {
 		return err
 	}
 	if _, err := logCheck(ctx, tx, c, "not_ok", "", why, found, member, ""); err != nil {
@@ -916,13 +1054,13 @@ func revertCheck(ctx context.Context, tx pgx.Tx, projectID, checkID int64, membe
 }
 
 // unapprove puts back the approved copy from before a check, with no other
-// change, when the case still has the code of that check as its approved
+// change, when the test still has the code of that check as its approved
 // copy. The caller checks the case again after it.
 func unapprove(ctx context.Context, tx pgx.Tx, checkID, caseID int64) error {
 	tag, err := tx.Exec(ctx, `
-		update test_cases set ok_hash = k.old_hash, ok_text = k.old_text, ok_steps = k.old_steps, ok_background = k.old_background, ok_guide = k.old_guide
+		update case_tests set ok_hash = k.old_hash, ok_text = k.old_text, ok_steps = k.old_steps, ok_background = k.old_background, ok_guide = k.old_guide
 		from code_checks k
-		where k.id = $1 and k.case_id = test_cases.id and test_cases.id = $2 and k.reverted_at is null and test_cases.ok_hash = k.new_hash`,
+		where k.id = $1 and k.test_id = case_tests.id and case_tests.case_id = $2 and k.reverted_at is null and case_tests.ok_hash = k.new_hash`,
 		checkID, caseID)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
@@ -971,11 +1109,12 @@ func (s *Server) getCodeChecks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.pool.Query(ctx, `
-		select k.id, c.number, v.title, k.result, k.source, k.note, k.findings, k.old_text, k.new_text, u.id, u.name, k.model, k.created_at,
+		select k.id, c.number, v.title, coalesce(t.file, ''), k.result, k.source, k.note, k.findings, k.old_text, k.new_text, u.id, u.name, k.model, k.created_at,
 		       k.reverted_at is not null,
-		       k.result in ('ai_ok', 'member_ok') and k.reverted_at is null and c.ok_hash = k.new_hash and c.code_hash = k.new_hash
-		       and c.code_compare = 'same' and c.archived_at is null
+		       k.result in ('ai_ok', 'member_ok') and k.reverted_at is null and t.id is not null and t.ok_hash = k.new_hash and t.code_hash = k.new_hash
+		       and t.code_compare = 'same' and c.archived_at is null
 		from code_checks k join test_cases c on c.id = k.case_id join case_versions v on v.id = c.current_version_id
+		left join case_tests t on t.id = k.test_id
 		left join users u on u.id = k.member_id
 		where k.project_id = $1 and ($2 = '' or k.result = $2)
 		order by k.id desc limit $3 offset $4`, p.ID, result, limit, offset)
@@ -988,7 +1127,7 @@ func (s *Server) getCodeChecks(w http.ResponseWriter, r *http.Request) {
 		var k api.CodeCheck
 		var uid *int64
 		var uname *string
-		if err := rows.Scan(&k.ID, &k.CaseNumber, &k.CaseTitle, &k.Result, &k.Source, &k.Note, &k.Findings, &k.OldCode, &k.NewCode, &uid, &uname,
+		if err := rows.Scan(&k.ID, &k.CaseNumber, &k.CaseTitle, &k.File, &k.Result, &k.Source, &k.Note, &k.Findings, &k.OldCode, &k.NewCode, &uid, &uname,
 			&k.Model, &k.CreatedAt, &k.Reverted, &k.CanRevert); err != nil {
 			fail(w, r, err)
 			return
@@ -1055,21 +1194,17 @@ func (s *Server) codeIssueDraft(ctx context.Context, p api.Project, c codeCase) 
 	return api.CodeIssue{Title: fmt.Sprintf("The test of %s does not follow its test case", id), Body: scrub(b.String(), secrets)}, nil
 }
 
-// reviewCase gives the case of the request when its test waits for a person.
+// reviewCase gives the test of the request (caseTestFor) when it waits for a
+// person.
 func (s *Server) reviewCase(w http.ResponseWriter, r *http.Request) (codeCase, bool) {
 	p := currentProject(r)
-	var id int64
-	err := s.pool.QueryRow(r.Context(), `select id from test_cases where project_id = $1 and number = $2 and archived_at is null`, p.ID, caseNumber(r)).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "No such test case.")
-		return codeCase{}, false
-	}
+	id, err := caseTestFor(r.Context(), s.pool, p.ID, caseNumber(r), testParam(r))
 	var c codeCase
 	if err == nil {
 		c, _, err = loadCodeCase(r.Context(), s.pool, id, false)
 	}
 	if err != nil {
-		fail(w, r, err)
+		respondErr(w, r, err)
 		return c, false
 	}
 	if !c.checkable() || c.Compare != "differs" {
@@ -1128,7 +1263,7 @@ func (s *Server) postCodeIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	me := currentUser(r).ID
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `update test_cases set code_issue_url = $2 where id = $1`, c.ID, is.URL); err != nil {
+		if _, err := tx.Exec(ctx, `update case_tests set code_issue_url = $2 where id = $1`, c.TestID, is.URL); err != nil {
 			return err
 		}
 		logActivity(ctx, tx, &p.ID, &me, fmt.Sprintf("Raised the issue #%d to change the test of %s", is.Number, caseKey(c.Key, c.Number)))

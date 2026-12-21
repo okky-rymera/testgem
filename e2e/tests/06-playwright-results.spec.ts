@@ -276,13 +276,13 @@ test('a row tag reports for the row with its ID after a move, and a tag in an ol
   ])
   expect(receipt.unlinked).toBe(2)
 
-  // The run: the result is on Visa (row 2 now), not on the row at place 1.
+  // The run: the result is on Visa (row 2 now, ID ROWT-TC1-1), not on the row at place 1. Amex (ROWT-TC1-2) has
+  // no test, so the CI run leaves it out, and says so.
+  const run = await api.call<T.Run>('GET', `/projects/ROWT/runs/${receipt.run}`)
+  expect(run.items[0].results.map((r) => `${r.row_number}:${r.status}`)).toEqual(['1:passed'])
+  expect(run.items[0].left_out_rows).toEqual([2])
   await page.goto(`/p/ROWT/runs/${receipt.run}`)
-  const rows = page.getByRole('tablist', { name: 'Data rows' })
-  await expect(rows.getByRole('tab', { name: /Row 1/ })).toContainText('ROWT-TC1-2')
-  await expect(rows.getByRole('tab', { name: /Row 1/ })).toContainText('To do')
-  await expect(rows.getByRole('tab', { name: /Row 2/ })).toContainText('ROWT-TC1-1')
-  await expect(rows.getByRole('tab', { name: /Row 2/ })).toContainText('Passed')
+  await expect(page.getByRole('note')).toContainText('1 row has no test, so it is not in this run: ROWT-TC1-2.')
 
   // The case editor shows the ID of each row, and a click copies it. A new row has no ID until the save.
   await page.goto('/p/ROWT/cases/1')
@@ -360,7 +360,7 @@ test('the Automation page lists the CI pipelines, and a flaky case goes into qua
   await page.goto('/p/QUAR/cases')
   await expect(page.getByRole('link', { name: /^QUAR-TC2/ })).toContainText('Quarantined')
   await page.goto('/p/QUAR/search')
-  await page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Show 2 more' }).click()
+  await page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Show 3 more' }).click()
   await page.getByRole('group', { name: 'Status' }).getByRole('checkbox', { name: /^Quarantined/ }).click()
   await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/QUAR-TC2.*Quarantined/])
 

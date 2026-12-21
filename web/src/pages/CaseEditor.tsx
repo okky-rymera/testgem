@@ -24,13 +24,13 @@ import {
   useUsers,
   useStepImageUploading,
 } from '@/api/hooks'
-import type { Case, CaseContent, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
+import type { Case, CaseContent, CaseTestRows, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { CaseFolderPane } from '@/components/CaseFolderPane'
 import { Bar, SkeletonLines, SkeletonPage } from '@/components/Loading'
 import { CopyId } from '@/components/CopyId'
 import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
-import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
+import { FolderTagChip, Pill, RowGear, StatusPill } from '@/components/case-bits'
 import { FolderPath } from '@/components/FolderPath'
 import { TitleField } from '@/components/TitleField'
 import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
@@ -390,7 +390,7 @@ function Editor(props: {
   const { projectKey: key, saved, readOnly } = props
   const me = useMe()
   const navigate = useNavigate()
-  const [search] = useSearchParams()
+  const [search, setSearch] = useSearchParams()
   const users = useUsers()
   const folders = useFolders(key, 'case')
   const create = useCreateCase(key)
@@ -412,7 +412,19 @@ function Editor(props: {
     return out
   }, [results.data])
 
-  const [tab, setTab] = useState('steps')
+  // The tab is in the address (?tab=code), so that a link opens it; on the Automation tab also the test (?test=12).
+  // The other parts of the address (the list that the case was opened from) stay.
+  const tabParam = search.get('tab') ?? ''
+  const tab = saved && caseTabs.includes(tabParam) ? tabParam : 'steps'
+  const tabHref = (t: string, test?: number) => {
+    const next = new URLSearchParams(search)
+    if (t === 'steps') next.delete('tab')
+    else next.set('tab', t)
+    if (test) next.set('test', String(test))
+    else next.delete('test')
+    return `?${next.toString()}`
+  }
+  const setTab = (t: string) => setSearch(new URLSearchParams(tabHref(t).slice(1)), { replace: true })
   // An automated case shows the steps of its test first, and keeps its own steps one click away, as the
   // guide that the test must follow. A manual case, and a test with no steps to show, has the guide only.
   const automated = saved?.automation === 'automated'
@@ -422,6 +434,18 @@ function Editor(props: {
   // null: the default (the steps of the test when there are some).
   const [stepsView, setStepsView] = useState<'code' | 'guide' | null>(null)
   const showTestSteps = testSteps !== null && (stepsView ?? 'code') === 'code'
+  // Which test covers each data row (by its number), for the gear before the ID of the row. null: no test covers it.
+  // 'unknown': no known test covers it, and a test computes its row with no CI report yet, so it can cover it.
+  const rowTests = useMemo(() => {
+    const tests = code.data?.tests ?? []
+    if (!automated || tests.length === 0) return null
+    const out = new Map<number, number | null | 'unknown'>()
+    for (const n of code.data?.rows.numbers ?? []) {
+      const t = tests.find((t) => t.compare !== 'gone' && (t.all_rows || t.rows.includes(n)))
+      out.set(n, t ? t.id : code.data?.rows.unknown ? 'unknown' : null)
+    }
+    return out
+  }, [automated, code.data])
 
   const start = useMemo(() => (saved ? content(saved) : blank), [saved])
   const [draft, setDraft] = useState<CaseContent>(start)
@@ -566,6 +590,8 @@ function Editor(props: {
       lastRunLoading={!!saved && results.isLoading}
       projectKey={key}
       caseNumber={saved?.number}
+      rowTest={rowTests ? (n) => (rowTests.has(n) ? (rowTests.get(n) ?? null) : undefined) : undefined}
+      testHref={(test) => tabHref('code', test)}
       fill={saved && !readOnly ? { number: saved.number, unsaved: dirty } : undefined}
       dataSet={draft.data_set_id !== null ? { id: draft.data_set_id, name: draft.data_set_name } : null}
       onDataSet={(d) =>
@@ -742,7 +768,7 @@ function Editor(props: {
               {/* The height of the line with its button, so that the page does not move when the button goes away on the Automation tab. */}
               <span className="flex-1">
                 {saved.code_compare === 'gone' ? (
-                  <b className="font-semibold">testgem cannot find the automated test of this case in the repository.</b>
+                  <b className="font-semibold">testgem cannot find a test of this case in the repository.</b>
                 ) : (
                   <>
                     <b className="font-semibold">The test does not follow the guide.</b> A person must decide what to change.
@@ -1124,6 +1150,7 @@ function Editor(props: {
                 <Block
                   id="test-data"
                   title="Test data"
+                  note={rowTests && code.data && code.data.rows.total > 0 && <RowKey rows={code.data.rows} href={tabHref('code')} />}
                   actions={draft.params.length > 0 && <ExpandButton ref={expandRef} open={false} onClick={() => setDataOpen(true)} />}
                 >
                   {dataOpen ? <p className="text-[13px] text-muted-foreground">The test data is open in a large view.</p> : dataEditor(false)}
@@ -1226,12 +1253,51 @@ function Meta({ label, id, error, children }: { label: string; id: string; error
   )
 }
 
-function Block({ id: sectionId, title, hint, actions, children }: { id?: string; title: string; hint?: string; actions?: ReactNode; children: React.ReactNode }) {
+/** The count of the data rows with a test and with no test, next to the title "Test data", and a link to the tests. */
+function RowKey({ rows, href }: { rows: CaseTestRows; href: string }) {
+  const untested = rows.untested.length
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground">
+      <RowGear automated />
+      {rows.total - untested} automated
+      {untested > 0 && (
+        <>
+          <span aria-hidden>·</span>
+          {rows.unknown ? <RowGear unknown /> : <RowGear automated={false} />}
+          {untested} {rows.unknown ? 'not known yet' : 'not automated'}
+        </>
+      )}
+      <span aria-hidden>·</span>
+      <Link to={href} className="font-medium text-blue hover:underline">
+        See the tests
+      </Link>
+    </span>
+  )
+}
+
+/** The tabs of a saved case, as the address names them. */
+const caseTabs = ['steps', 'code', 'map', 'results', 'history']
+
+function Block({
+  id: sectionId,
+  title,
+  hint,
+  note,
+  actions,
+  children,
+}: {
+  id?: string
+  title: string
+  hint?: string
+  note?: ReactNode
+  actions?: ReactNode
+  children: React.ReactNode
+}) {
   const id = useId()
   return (
     // A section with an id can take the focus, for a link to it.
     <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-labelledby={id} className="flex flex-col gap-2.5 outline-none">
-      <SectionHead id={id} title={title} hint={hint} actions={actions || undefined} />
+      <SectionHead id={id} title={title} hint={hint} note={note} actions={actions || undefined} />
       {children}
     </section>
   )

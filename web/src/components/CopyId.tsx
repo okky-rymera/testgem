@@ -84,3 +84,24 @@ export function CopyIdButton({ id, className }: { id: string; className?: string
     </Tooltip>
   )
 }
+
+/** The ID of a data row as a chip that copies its tag (the ID with an "@"), to paste into a test. */
+export function CopyTag({ id }: { id: string }) {
+  const { copied, copy } = useCopy(`@${id}`)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={`Copy tag @${id}`}
+          className="group inline-flex h-6 items-center gap-1 rounded-md bg-muted px-1.5 font-mono text-xs whitespace-nowrap text-ink-soft outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {id}
+          <CopyIcon copied={copied} className={copied ? undefined : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'} />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top">Copy tag @{id}</TooltipContent>
+    </Tooltip>
+  )
+}

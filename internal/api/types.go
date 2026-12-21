@@ -485,7 +485,10 @@ type Case struct {
 	CodeCompare string `json:"code_compare"`
 	CodeFile    string `json:"code_file"`
 	CodeLine    *int   `json:"code_line"`
-	Archived    bool   `json:"archived"`
+	// UntestedRows is the number of data rows that no linked test covers.
+	// An automated case with such rows is "Partly automated".
+	UntestedRows int  `json:"untested_rows"`
+	Archived     bool `json:"archived"`
 	// Quarantined: the case does not count for the pass rule of a run.
 	Quarantined bool      `json:"quarantined"`
 	Version     int       `json:"version"`
@@ -504,20 +507,22 @@ type Case struct {
 
 // CaseSummary is one line of the case list.
 type CaseSummary struct {
-	Number      int       `json:"number"`
-	Title       string    `json:"title"`
-	FolderID    *int64    `json:"folder_id"`
-	Priority    string    `json:"priority"`
-	Tags        []string  `json:"tags"`
-	Automation  string    `json:"automation"`
-	ReviewState string    `json:"review_state"`
-	SyncState   string    `json:"sync_state"`
-	CodeCompare string    `json:"code_compare"` // as Case.CodeCompare
-	Owner       *UserRef  `json:"owner"`
-	StepCount   int       `json:"step_count"`
-	RowCount    int       `json:"row_count"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	Quarantined bool      `json:"quarantined"`
+	Number      int      `json:"number"`
+	Title       string   `json:"title"`
+	FolderID    *int64   `json:"folder_id"`
+	Priority    string   `json:"priority"`
+	Tags        []string `json:"tags"`
+	Automation  string   `json:"automation"`
+	ReviewState string   `json:"review_state"`
+	SyncState   string   `json:"sync_state"`
+	CodeCompare string   `json:"code_compare"` // as Case.CodeCompare
+	// UntestedRows as Case.UntestedRows.
+	UntestedRows int       `json:"untested_rows"`
+	Owner        *UserRef  `json:"owner"`
+	StepCount    int       `json:"step_count"`
+	RowCount     int       `json:"row_count"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	Quarantined  bool      `json:"quarantined"`
 	// LastRuns are the results of the case in its last 5 runs, oldest first.
 	LastRuns []string `json:"last_runs"`
 }
@@ -552,18 +557,20 @@ type SearchFolder struct {
 }
 
 type SearchCase struct {
-	Number      int       `json:"number"`
-	Title       string    `json:"title"`
-	FolderID    *int64    `json:"folder_id"`
-	Priority    string    `json:"priority"`
-	Tags        []string  `json:"tags"`
-	Automation  string    `json:"automation"`
-	ReviewState string    `json:"review_state"`
-	SyncState   string    `json:"sync_state"`
-	CodeCompare string    `json:"code_compare"`
-	Quarantined bool      `json:"quarantined"`
-	Owner       *UserRef  `json:"owner"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Number      int      `json:"number"`
+	Title       string   `json:"title"`
+	FolderID    *int64   `json:"folder_id"`
+	Priority    string   `json:"priority"`
+	Tags        []string `json:"tags"`
+	Automation  string   `json:"automation"`
+	ReviewState string   `json:"review_state"`
+	SyncState   string   `json:"sync_state"`
+	CodeCompare string   `json:"code_compare"`
+	// UntestedRows as Case.UntestedRows.
+	UntestedRows int       `json:"untested_rows"`
+	Quarantined  bool      `json:"quarantined"`
+	Owner        *UserRef  `json:"owner"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // SearchFacet is a filter of the search page (status, priority, owner, tag)
@@ -708,10 +715,22 @@ type CaseNeighbors struct {
 
 // CaseCode is the Playwright test of an automated case, as testgem read it
 // from the repository at the last sync.
+// CaseCode is the Automation tab of a case: its tests, the rows that they
+// cover, and one test with its steps and its check (the fields from File
+// on). A case can have more than one test, for example one for each data row.
 type CaseCode struct {
-	File  string `json:"file"`
-	Line  *int   `json:"line"`
-	Title string `json:"title"` // the title of the test in the code
+	// Tests are all tests that link the case, by file and line. Empty when
+	// no test is linked.
+	Tests []CaseTest `json:"tests"`
+	// Rows says which data rows of the case have a test.
+	Rows CaseTestRows `json:"rows"`
+	// TestID is the test that the fields below are about: the one of the
+	// request ("?test="), else the one that most needs a person. 0 when no
+	// test is linked.
+	TestID int64  `json:"test_id"`
+	File   string `json:"file"`
+	Line   *int   `json:"line"`
+	Title  string `json:"title"` // the title of the test in the code
 	// Kind is "playwright", "gherkin", or "" when no test is linked.
 	Kind string `json:"kind"`
 	// Code is empty when testgem did not read the code yet.
@@ -770,6 +789,40 @@ type CaseCode struct {
 	URL string `json:"url"`
 }
 
+// CaseTest is one test that links a case.
+type CaseTest struct {
+	ID    int64  `json:"id"`
+	File  string `json:"file"`
+	Line  *int   `json:"line"`
+	Title string `json:"title"` // the title of the test in the code
+	Kind  string `json:"kind"`  // playwright | gherkin | "" (not read yet)
+	// Compare as CaseCode.Compare, for this test.
+	Compare string `json:"compare"`
+	// AllRows: the test covers each data row (a tag of the whole case).
+	AllRows bool `json:"all_rows"`
+	// Rows are the numbers of the data rows that the test covers, when not
+	// AllRows.
+	Rows []int `json:"rows"`
+	// RowsUnknown: the test computes its row in the code (@KEY-TCn-${row}),
+	// and no Playwright report named its rows yet.
+	RowsUnknown bool `json:"rows_unknown"`
+	// URL is the test on GitHub, or empty when the project has no repository.
+	URL string `json:"url"`
+}
+
+// CaseTestRows says which data rows of a case have a test.
+type CaseTestRows struct {
+	// Total is the number of data rows of the case now (0: no rows).
+	Total int `json:"total"`
+	// Numbers are the numbers of the rows, in their order.
+	Numbers []int `json:"numbers"`
+	// Untested are the numbers of the rows that no test covers, in the order
+	// of the rows. A CI run leaves them out: a person tests them in a manual run.
+	Untested []int `json:"untested"`
+	// Unknown: a test computes its row, and no report named its rows yet.
+	Unknown bool `json:"unknown"`
+}
+
 // CodeFinding is one reason why a person must look at the test of a case.
 type CodeFinding struct {
 	// Kind: "check_gone", "step_gone" and "skip" come from the rules of
@@ -798,6 +851,9 @@ type CodeCheck struct {
 	ID         int64  `json:"id"`
 	CaseNumber int    `json:"case_number"`
 	CaseTitle  string `json:"case_title"`
+	// File is the file of the test that was checked, or empty when the test
+	// is not linked to the case any more.
+	File string `json:"file"`
 	// Result: "ai_ok" (the AI said that the test still follows the case),
 	// "review" (the change went to a person), "member_ok" (a person said that
 	// the test is fine), "update" (a person accepted an update of the case
@@ -1318,6 +1374,10 @@ type RunItem struct {
 	// which is unique in the run.
 	Definitions []RunDefinition `json:"definitions"`
 	Results     []RunResult     `json:"results"`
+	// LeftOutRows are the numbers of the data rows of the case that a CI run
+	// left out, because no test covers them. A person tests them in a manual
+	// run. Empty in other runs.
+	LeftOutRows []int `json:"left_out_rows"`
 }
 
 // RunDefinition is a definition as a run shows it. Name is the name with its
@@ -1481,10 +1541,16 @@ type PlaywrightReceipt struct {
 
 // Automation is the Playwright view of a project.
 type Automation struct {
-	Automated int            `json:"automated"` // cases that a Playwright test reports for
-	Manual    int            `json:"manual"`
-	LastRun   *RunSummary    `json:"last_run"` // the last run that CI reported
-	Unlinked  []UnlinkedTest `json:"unlinked"` // tests of that run with no case
+	// Automated: the cases with a test for each data row (and the cases with
+	// a test and no rows).
+	Automated int `json:"automated"`
+	// Partly: the cases with a test and data rows that no test covers.
+	Partly int `json:"partly"`
+	// PartlyCases are the first 200 of them, by case number.
+	PartlyCases []PartlyCase   `json:"partly_cases"`
+	Manual      int            `json:"manual"`
+	LastRun     *RunSummary    `json:"last_run"` // the last run that CI reported
+	Unlinked    []UnlinkedTest `json:"unlinked"` // tests of that run with no case
 	// Pipelines are the CI pipelines that report to the project.
 	Pipelines []Pipeline `json:"pipelines"`
 	// Flaky is how many cases are flaky now.
@@ -1492,6 +1558,17 @@ type Automation struct {
 	// AutoQuarantine: testgem quarantines a case when it becomes flaky.
 	AutoQuarantine bool              `json:"auto_quarantine"`
 	Quarantined    []QuarantinedCase `json:"quarantined"`
+}
+
+// PartlyCase is a case with a test and data rows that no test covers.
+type PartlyCase struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	// Tested and Untested are the numbers of its rows with a test and with
+	// none, in the order of the rows.
+	// A case with a test whose rows are not known yet is not in this list.
+	Tested   []int `json:"tested"`
+	Untested []int `json:"untested"`
 }
 
 // PickState is what "New run" shows for a run type that lets the AI pick its cases.
@@ -2029,11 +2106,14 @@ type Suggestion struct {
 	AcceptLabel string       `json:"accept_label"`
 	After       string       `json:"after"`       // what the accept does, in words
 	CaseNumber  *int         `json:"case_number"` // the case to open for "Edit first"
-	RunNumber   *int         `json:"run_number"`
-	DecidedBy   *UserRef     `json:"decided_by"`
-	DecidedAt   *time.Time   `json:"decided_at"`
-	UndoUntil   *time.Time   `json:"undo_until"`
-	CreatedAt   time.Time    `json:"created_at"`
+	// TestID is the test of the case that a warning about a changed or a gone
+	// test is about (the id of a CaseTest), or nil.
+	TestID    *int64     `json:"test_id"`
+	RunNumber *int       `json:"run_number"`
+	DecidedBy *UserRef   `json:"decided_by"`
+	DecidedAt *time.Time `json:"decided_at"`
+	UndoUntil *time.Time `json:"undo_until"`
+	CreatedAt time.Time  `json:"created_at"`
 	// Notice is true for a change that a rule accepted with "Accept and
 	// notify" and that no person marked as seen yet.
 	Notice bool `json:"notice"`

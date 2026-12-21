@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -46,20 +47,15 @@ func githubFileURL(repoURL, branch, file string, line *int) string {
 func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	ctx := r.Context()
-	out := api.CaseCode{Background: []string{}, Steps: []api.CodeStep{}, PreDiffs: []api.CodeRow{}, StepDiffs: []api.CodeRow{}, Findings: []api.CodeFinding{}}
+	out := api.CaseCode{Tests: []api.CaseTest{}, Rows: api.CaseTestRows{Numbers: []int{}, Untested: []int{}},
+		Background: []string{}, Steps: []api.CodeStep{}, PreDiffs: []api.CodeRow{}, StepDiffs: []api.CodeRow{}, Findings: []api.CodeFinding{}}
 	var vid, caseID int64
-	var branch string
-	var byID *int64
-	var byName *string
+	var branch, automation string
 	err := s.pool.QueryRow(ctx, `
-		select c.id, c.code_file, c.code_line, c.code_title, c.code_kind, c.code_text, c.sync_state, `+compareCol+`, c.code_warning,
-		       c.code_steps, c.code_background, c.current_version_id, pr.code_branch,
-		       c.code_findings, c.code_note, c.code_checked_how, c.code_checked_at, u.id, u.name, c.ok_text, c.code_issue_url, c.review_pair
-		from test_cases c join projects pr on pr.id = c.project_id left join users u on u.id = c.code_checked_by
+		select c.id, c.sync_state, c.code_warning, c.current_version_id, pr.code_branch, c.automation
+		from test_cases c join projects pr on pr.id = c.project_id
 		where c.project_id = $1 and c.number = $2`,
-		p.ID, caseNumber(r)).Scan(&caseID, &out.File, &out.Line, &out.Title, &out.Kind, &out.Code, &out.SyncState, &out.Compare, &out.Warning,
-		&out.Steps, &out.Background, &vid, &branch,
-		&out.Findings, &out.Note, &out.CheckedHow, &out.CheckedAt, &byID, &byName, &out.ApprovedCode, &out.IssueURL, &out.ReviewRev)
+		p.ID, caseNumber(r)).Scan(&caseID, &out.SyncState, &out.Warning, &vid, &branch, &automation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		respondErr(w, r, errStatus(http.StatusNotFound, "No such test case."))
 		return
@@ -67,6 +63,58 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, r, err)
 		return
+	}
+	// The tests and the rows that they cover. A manual case shows none: its
+	// tests (if a person made it manual) do not run in CI.
+	tests := []caseTest{}
+	if automation == "automated" {
+		if tests, err = loadCaseTests(ctx, s.pool, caseID); err != nil {
+			fail(w, r, err)
+			return
+		}
+	}
+	rows, err := caseRows(ctx, s.pool, caseID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	cover := coverOf(coversOf(tests))
+	out.Rows.Total, out.Rows.Numbers, out.Rows.Unknown = len(rows), orEmpty(rows), cover.Unknown
+	if len(tests) > 0 {
+		out.Rows.Untested = cover.untested(rows)
+	}
+	for _, t := range tests {
+		ct := api.CaseTest{ID: t.ID, File: t.File, Line: t.Line, Title: t.Title, Kind: t.Kind, Compare: t.apiCompare(),
+			Rows: []int{}, URL: githubFileURL(p.RepoURL, branch, t.File, t.Line)}
+		if own := t.Cover.rows(); own == nil {
+			ct.AllRows = true
+		} else {
+			ct.Rows = own
+			ct.RowsUnknown = t.Cover.Any && len(t.Cover.ReportRows) == 0
+		}
+		out.Tests = append(out.Tests, ct)
+	}
+	// One test with its steps and its check.
+	want := testParam(r)
+	if want != 0 && !slices.ContainsFunc(tests, func(t caseTest) bool { return t.ID == want }) {
+		respondErr(w, r, errStatus(http.StatusNotFound, "This case has no such test. Reload the page."))
+		return
+	}
+	// From the tests above, not caseTestFor: a case in the archive shows its tests too.
+	out.TestID = pickTest(tests, want)
+	var byID *int64
+	var byName *string
+	if out.TestID != 0 {
+		err = s.pool.QueryRow(ctx, `
+			select t.file, t.line, t.title, t.kind, t.code_text, `+testCompareCol+`, t.code_steps, t.code_background,
+			       t.code_findings, t.code_note, t.code_checked_how, t.code_checked_at, u.id, u.name, t.ok_text, t.code_issue_url, t.review_pair
+			from case_tests t left join users u on u.id = t.code_checked_by where t.id = $1`, out.TestID).
+			Scan(&out.File, &out.Line, &out.Title, &out.Kind, &out.Code, &out.Compare, &out.Steps, &out.Background,
+				&out.Findings, &out.Note, &out.CheckedHow, &out.CheckedAt, &byID, &byName, &out.ApprovedCode, &out.IssueURL, &out.ReviewRev)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
 	}
 	out.Findings = orEmpty(out.Findings)
 	if byID != nil && byName != nil {
@@ -94,10 +142,10 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 			var busy bool
 			var failed string
 			if err := s.pool.QueryRow(ctx, `
-				select exists(select 1 from ai_jobs where project_id = $1 and kind = 'check_code' and payload->>'case_id' = $2::text and status in ('queued', 'running')),
-				       coalesce((select error from ai_jobs where project_id = $1 and kind = 'check_code' and payload->>'case_id' = $2::text and status = 'failed'
+				select exists(select 1 from ai_jobs where project_id = $1 and kind = 'check_code' and payload->>'test_id' = $2::text and status in ('queued', 'running')),
+				       coalesce((select error from ai_jobs where project_id = $1 and kind = 'check_code' and payload->>'test_id' = $2::text and status = 'failed'
 				                 order by id desc limit 1), '')`,
-				p.ID, strconv.FormatInt(caseID, 10)).Scan(&busy, &failed); err != nil {
+				p.ID, strconv.FormatInt(out.TestID, 10)).Scan(&busy, &failed); err != nil {
 				fail(w, r, err)
 				return
 			}
@@ -199,14 +247,21 @@ func (s *Server) postCodeUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "The AI is off. An admin must add an AI key in Admin › AI.")
 		return
 	}
+	testID, err := caseTestFor(ctx, s.pool, p.ID, caseNumber(r), testParam(r))
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
 	var caseID, vid int64
 	var number int
 	var code, compare, review, automation, file, kind string
 	var codeSteps []api.CodeStep
 	var background []string
 	err = s.pool.QueryRow(ctx, `
-		select id, number, code_text, code_compare, review_state, automation, code_file, code_kind, code_steps, code_background, current_version_id
-		from test_cases where project_id = $1 and number = $2 and archived_at is null`, p.ID, caseNumber(r)).
+		select c.id, c.number, coalesce(t.code_text, ''), coalesce(t.code_compare, ''), c.review_state, c.automation, coalesce(t.file, ''),
+		       coalesce(t.kind, ''), coalesce(t.code_steps, '[]'), coalesce(t.code_background, '[]'), c.current_version_id
+		from test_cases c left join case_tests t on t.case_id = c.id and t.id = $3
+		where c.project_id = $1 and c.number = $2 and c.archived_at is null`, p.ID, caseNumber(r), testID).
 		Scan(&caseID, &number, &code, &compare, &review, &automation, &file, &kind, &codeSteps, &background, &vid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "No such test case.")
@@ -268,7 +323,7 @@ func (s *Server) postCodeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	me := currentUser(r).ID
-	if err := s.enqueue(ctx, "drift_case", p.ID, &me, jobPayload{CaseID: caseID}); err != nil {
+	if err := s.enqueue(ctx, "drift_case", p.ID, &me, jobPayload{CaseID: caseID, TestID: testID}); err != nil {
 		fail(w, r, err)
 		return
 	}

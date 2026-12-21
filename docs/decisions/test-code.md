@@ -118,3 +118,39 @@ Decisions from the code review of 2026-12-21 (9 findings, all fixed; the owner h
 - The issue link of a case goes away when the code of its test changes (the sync). The issue asked to change the test as it was.
 - "Show more" of the list of checks stops at 200, the limit of the route, with a line that says so.
 
+## Decisions from 2026-12-21 (owner confirmed): the tests of the data rows
+
+The owner asked how testgem shows which data rows of a case have a test. The owner approved the design on the canvas https://claude.ai/artifact/YCFvNXSMAxLBKQB6bGpnEX: a blue gear (automated) and a light gray gear (not automated) before the ID of each row, and the Automation tab with the rows and the tests of the case.
+
+- **A CI run leaves out the rows that no test covers (answer 1B).** The CI result of the case comes from its tested rows only. The run page says which rows it left out, and that a person tests them in a manual run. A manual run keeps each row.
+- **testgem checks each linked test against the case (answer 2A).** Before, it checked only the first test. The cost is 1 AI call for each changed test.
+
+Decisions made in the build (the owner has not reviewed these):
+
+- The new table `case_tests` holds one row for each test of a case: file, line, title, kind, the approved copy, the findings, the issue link and the rows. `test_cases` keeps a summary for the lists: the worst compare of its tests, the first test (file, line, title, kind), and `untested_rows`. `refreshCase` writes the summary after each change. Migration 0043 moves the one test of each case to `case_tests`, and its Down part puts the first test back.
+- The rows of a test:
+  - A tag of the whole case (`@KEY-TCn`) covers all rows.
+  - A row tag (`@KEY-TCn-m`) covers its row.
+  - A computed tag (`` `@KEY-TCn-${row}` ``) does not say its rows. The sync links the test, and the first CI report gives the rows. Until then each row with no other test is "not known yet" (a gray gear with an empty centre), and the case is not "Partly automated" (`untested_rows` is 0). The approved design had two gears; the third one is a build decision.
+  - A CI run holds the rows that a test covers or that its report names. It lists each other row as left out.
+  - The rows of a report are added to the rows that testgem knows. They go back to "not known" when the code of the test changes. They stay when only code outside the test changes, for example the list of a loop above it. This is a known limit: a row that leaves that list stays "automated" until the test code changes.
+  - A test that is gone from the code covers no row.
+- A case is "Partly automated" when it has a test and one row or more has none. In the sort by status, it comes after the cases that wait for a check and before the other automated cases. The search has the filter "Partly automated", at the end of the status options. The Automation page counts these cases in their own tile and lists the first 200.
+- One sync matches each test that it finds to a stored test of the case in this order: the same line, the same title, the same place among the tests of the case in that file, then (for a test with a tag) a test in another file. So a moved or renamed test keeps its approved copy.
+- A report of CI that names a test of the case in another file adds that test to the case. This replaces the rule of the code review of 2026-12-21 that cleared the stored code: the first test keeps its code, its findings and its warning.
+- The same tag in two Gherkin scenarios gives two tests and no warning.
+- A warning in the AI inbox and a line of the code checks name the file of the test (`Check the test of KEY-TCn in file: …`). The routes of the code of a case and their MCP tools take `?test=` (the id of a test of the case); with no value they use the first test. A wrong id gives 404.
+- "The test is not in the code any more" removes only that test. A case with other tests keeps them. A case with no other test becomes manual.
+- A save of a data set updates the rows of each automated case that uses it.
+- The tab of the case editor is in the address (`?tab=code`, and `&test=` for a test), so a link opens the right test.
+- `compareRule` is 6.
+- A bug from before this change: the title of a template string that ends with `${…}` was read too far (`skipString` in `codesteps.go`). It is fixed, with a unit test.
+
+Decisions from the code review of 2026-12-21 of the tests of the data rows (6 findings, all fixed; the owner asked for the fixes, and has not reviewed these details):
+
+- The Automation tab of an archived case shows its tests. The tab picks the test from the tests that it loaded (`pickTest`), not with the route helper that skips archived cases.
+- A click on another test keeps the tab on the screen while that test loads, and the list marks the clicked test with its spinner.
+- The sync forgets the rows of the reports of a test that it found by its tag each time the code of the test changes, not only for a computed tag: a tag of the whole case can become a row tag. A test that only a report links keeps them: the reports are its one source.
+- A report that names only row tags for a test with "each row" turns "each row" off. The upgrade gave "each row" to each test, and a draft case of the AI gives it to its test; before, only a sync of the code turned it off.
+- A report links its tests in this order, in the file of the test: the same line, the same title, a test whose tags or earlier reports name a reported row (or that computes its row), then a test that only a report links and that starts above it. Else the report adds a new test. A test whose known tags name other rows never gets the rows of another test (`matchReported`).
+- "The test is not in the code any more" removes only that test. The other tests of the case stay, also the gone ones, each with its own warning. The case becomes manual when its last test goes. The undo puts the test back as it was: its ID, its rows, its approved copy and its check (`removedTest` in the result of the proposal). An undo of an accept from before this change still adds back a test from the file and the line. An undo when the case is not there gives a message.

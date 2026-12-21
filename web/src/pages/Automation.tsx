@@ -26,7 +26,7 @@ import { Pill } from '@/components/case-bits'
 import { RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { ago, caseId, passRate, resultName, resultPill, showError, useSaveState } from '@/lib/helpers'
+import { ago, caseId, passRate, resultName, resultPill, rowId, showError, useSaveState } from '@/lib/helpers'
 import { toast } from 'sonner'
 
 export function AutomationPage() {
@@ -40,7 +40,7 @@ export function AutomationPage() {
   // The switch shows the new value at once, and "Saving…" until the page has it. A failed save shows the old value again.
   const autoOn = update.isPending && update.variables.auto_quarantine !== undefined ? update.variables.auto_quarantine : a?.auto_quarantine
   const switchStatus = useSaveState(update)
-  const total = a ? a.automated + a.manual : 0
+  const total = a ? a.automated + a.partly + a.manual : 0
 
   return (
     <>
@@ -78,8 +78,8 @@ export function AutomationPage() {
           {auto.isPending && (
             <Late>
               <div aria-busy="true" aria-label="Loading the automation" className="flex flex-col gap-8">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {['Automated', 'Manual only', 'In code, no case'].map((t) => (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {['Automated', 'Partly automated', 'Manual only', 'In code, no case'].map((t) => (
                     <div key={t} className="flex flex-col gap-1 rounded-xl border p-4">
                       <span className="flex h-9 items-center">
                         <Bar className="h-5 w-12" />
@@ -94,17 +94,20 @@ export function AutomationPage() {
             </Late>
           )}
           {a && (
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Tile n={a.automated} title="Automated" text="Cases that a Playwright test reports for" />
-              <Tile n={a.manual} title="Manual only" text="Cases with no Playwright test" />
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Tile n={a.automated} title="Automated" text="Each row has a test" />
+              <Tile n={a.partly} title="Partly automated" text="Some rows have no test" href={a.partly > 0 ? '#partly' : undefined} />
+              <Tile n={a.manual} title="Manual only" text="Cases with no test" />
               <Tile n={a.unlinked.length} title="In code, no case" text="Tests of the last CI run with no tag" warn={a.unlinked.length > 0} />
             </div>
           )}
           {a && total > 0 && (
             <p className="-mt-4 text-[13px] text-muted-foreground">
-              {Math.round((a.automated / total) * 100)}% of the {total} test cases are automated.
+              {Math.round(((a.automated + a.partly) / total) * 100)}% of the {total} test cases are automated{a.partly > 0 && `, ${a.partly} of them partly`}.
             </p>
           )}
+
+          {a && a.partly_cases.length > 0 && <PartlyCases projectKey={key} a={a} />}
 
           {a?.last_run && (
             <section className="flex flex-col gap-3">
@@ -409,6 +412,8 @@ function CheckRow({ projectKey: key, k, canManage }: { projectKey: string; k: Co
         <Link to={`/p/${key}/cases/${k.case_number}`} className="min-w-0 font-medium hover:underline">
           <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{id}</span> {k.case_title}
         </Link>
+        {/* A case can have more than one test: the file says which one. Empty when the test is not linked any more. */}
+        {k.file && <span className="font-mono text-xs break-all text-muted-foreground">{k.file}</span>}
         <span className="flex-1 text-right text-[13px] whitespace-nowrap text-muted-foreground">{ago(k.created_at)}</span>
       </div>
       {k.note && <p className="text-[13px] text-ink-soft">{k.note}</p>}
@@ -529,13 +534,90 @@ function QuarantineRow({ projectKey: key, c, canManage }: { projectKey: string; 
   )
 }
 
-function Tile({ n, title, text, warn }: { n: number; title: string; text: string; warn?: boolean }) {
-  return (
-    <div className="flex flex-col gap-1 rounded-xl border p-4">
+function Tile({ n, title, text, warn, href }: { n: number; title: string; text: string; warn?: boolean; href?: string }) {
+  const body = (
+    <>
       <span className={`font-display text-3xl font-semibold ${warn ? 'text-amber' : ''}`}>{n}</span>
       <span className="text-sm font-semibold">{title}</span>
       <span className="text-[13px] text-muted-foreground">{text}</span>
-    </div>
+    </>
+  )
+  // A tile with a list below it on the page is a link to the list.
+  if (href)
+    return (
+      <a href={href} className="flex flex-col gap-1 rounded-xl border p-4 transition-colors outline-none hover:border-line-strong focus-visible:ring-2 focus-visible:ring-ring">
+        {body}
+      </a>
+    )
+  return <div className="flex flex-col gap-1 rounded-xl border p-4">{body}</div>
+}
+
+/** The automated cases with data rows that no test covers: the rows with a test and the rows with none. */
+function PartlyCases({ projectKey, a }: { projectKey: string; a: Automation }) {
+  return (
+    <section id="partly" aria-labelledby="partly-h" tabIndex={-1} className="flex scroll-mt-4 flex-col gap-3 outline-none">
+      <div className="flex flex-col gap-1">
+        <h2 id="partly-h" className="font-display text-xl font-semibold">
+          Partly automated
+        </h2>
+        <p className="text-[13px] text-muted-foreground">
+          CI runs leave out the rows that are not automated. A person tests them in a manual run, or a test gets their tag.
+          {a.partly > a.partly_cases.length && ` The list shows the first ${a.partly_cases.length} of ${a.partly} cases, by ID.`}
+        </p>
+      </div>
+      <div className="overflow-x-auto rounded-xl border">
+        <table aria-labelledby="partly-h" className="w-full min-w-[640px] text-sm">
+          <thead>
+            <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
+              <th scope="col" className="w-[44%]">
+                Case
+              </th>
+              <th scope="col">Automated rows</th>
+              <th scope="col">Rows not automated</th>
+            </tr>
+          </thead>
+          <tbody>
+            {a.partly_cases.map((c) => {
+              const id = caseId(projectKey, c.number)
+              return (
+                <tr key={c.number} className="border-b border-line-soft align-top last:border-b-0 [&>td]:px-4 [&>td]:py-2.5">
+                  <td>
+                    <div className="flex flex-col gap-0.5">
+                      <Link to={`/p/${projectKey}/cases/${c.number}?tab=code`} className="w-fit font-mono text-xs text-blue hover:underline">
+                        {id}
+                      </Link>
+                      <span className="text-[13px] break-words">{c.title}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <div className="flex flex-wrap gap-1.5">
+                      {c.tested.map((n) => (
+                        <span key={n} className="rounded-md bg-green-soft px-1.5 py-px font-mono text-xs whitespace-nowrap text-green">
+                          {rowId(projectKey, c.number, n)}
+                        </span>
+                      ))}
+                      {c.tested.length === 0 && <span className="text-[13px] text-muted-foreground">None</span>}
+                    </div>
+                  </td>
+                  <td>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {c.untested.map((n) => (
+                        <span key={n} className="rounded-md bg-muted px-1.5 py-px font-mono text-xs whitespace-nowrap text-ink-soft">
+                          {rowId(projectKey, c.number, n)}
+                        </span>
+                      ))}
+                      <span className="text-xs whitespace-nowrap text-muted-foreground">
+                        {c.untested.length} of {c.tested.length + c.untested.length}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   )
 }
 

@@ -224,17 +224,17 @@ var mcpTools = []mcpTool{
 		{name: "folder", desc: `The list: a folder ID, "none" for cases with no folder, or "all" for all cases. Default: the folder of the case. A case that is not in it uses its own folder.`},
 		caseListQueryOf("sort"), caseListQueryOf("dir"),
 	}, desc: "Get the place of a case in the case list (position of total) and the previous and next case, in the order of sort and dir (by number by default)."},
-	{name: "get_case_code", method: mGet, path: "/projects/{key}/cases/{number}/code",
-		desc: "Get the test of an automated case (Playwright or a Gherkin scenario), as the last sync stored it, with a link to the file on GitHub. steps are the steps of the code; background is the lines of the Background of a Gherkin scenario. compare says if the test follows the case: same, differs (a person must look: findings say why), waiting (the check waits for the AI: wait says why), off, gone. testgem checks each change of the test against approved_code, the code at the last OK: fewer checks or steps, or a new skip, always go to a person; the AI judges each other change (note is its reason). pre_diffs and step_diffs are the rows whose words differ: the preconditions of the case (with the ones of its folders, in any order) next to the lines of the Background, and the steps of the case next to the steps of the code. Other words are no drift by themselves. same_rows counts the rows that are the same."},
+	{name: "get_case_code", method: mGet, path: "/projects/{key}/cases/{number}/code", query: []mcpQuery{testQuery},
+		desc: "Get the tests of an automated case (Playwright or Gherkin scenarios), as the last sync stored them. A case can have more than one test, for example one for each data row: tests lists each one with its rows (all_rows, or the row numbers; rows_unknown when the test computes its row and no CI report named it yet) and its compare. rows.untested are the data rows that no test covers: CI runs leave them out, and a person tests them in a manual run. The other fields are about one test (test_id): the one of the input test, else the one that most needs a person. steps are the steps of the code; background is the lines of the Background of a Gherkin scenario. compare says if the test follows the case: same, differs (a person must look: findings say why), waiting (the check waits for the AI: wait says why), off, gone. testgem checks each change of the test against approved_code, the code at the last OK: fewer checks or steps, or a new skip, always go to a person; the AI judges each other change (note is its reason). pre_diffs and step_diffs are the rows whose words differ: the preconditions of the case (with the ones of its folders, in any order) next to the lines of the Background, and the steps of the case next to the steps of the code. Other words are no drift by themselves. same_rows counts the rows that are the same."},
 	{name: "get_case_code_map", method: mGet, path: "/projects/{key}/cases/{number}/code-map",
 		desc: "Get the code of a case in the code map: each unit that links the case, with its range of lines, state, the other cases of the unit and a link to the lines on GitHub, and the last save of the map."},
-	{name: "update_case_from_code", method: mPost, path: "/projects/{key}/cases/{number}/code-update",
+	{name: "update_case_from_code", method: mPost, path: "/projects/{key}/cases/{number}/code-update", query: []mcpQuery{testQuery},
 		desc: "Ask the AI of testgem to change a case so that it says what its test code does, for a case whose compare is differs. The own preconditions of the case come from the Background of a Gherkin scenario, with no model call when only they differ. The proposal comes to the AI inbox and always waits for a lead or an admin: its accept takes the code now as the approved code. Tester, lead or admin."},
-	{name: "accept_case_code", method: mPost, path: "/projects/{key}/cases/{number}/code-ok", body: api.CodeAccept{},
+	{name: "accept_case_code", method: mPost, path: "/projects/{key}/cases/{number}/code-ok", body: api.CodeAccept{}, query: []mcpQuery{testQuery},
 		desc: "Say that the test of a case is right as it is (\"This is fine\"), for a case whose compare is differs. Send the review_rev that get_case_code gave: testgem refuses when the test or the case changed after that. testgem takes the code now as the approved code, and compares the next change with it. Use it only when a person decided so. Lead or admin."},
-	{name: "draft_code_issue", method: mPost, path: "/projects/{key}/cases/{number}/code-issue-draft",
+	{name: "draft_code_issue", method: mPost, path: "/projects/{key}/cases/{number}/code-issue-draft", query: []mcpQuery{testQuery},
 		desc: "Get a draft of a GitHub issue (title and body) that asks to change the test of a case, for a case whose compare is differs. It files nothing. Tester, lead or admin."},
-	{name: "file_code_issue", method: mPost, path: "/projects/{key}/cases/{number}/code-issue", body: api.CodeIssue{},
+	{name: "file_code_issue", method: mPost, path: "/projects/{key}/cases/{number}/code-issue", body: api.CodeIssue{}, query: []mcpQuery{testQuery},
 		desc: "File a GitHub issue in the repository of the project that asks to change the test of a case, and link it to the case. The case still shows differs until the test changes. Tester, lead or admin."},
 	{name: "get_case_results", method: mGet, path: "/projects/{key}/cases/{number}/results",
 		desc: "Get the results of a case in its last 50 runs, and the last result of each data row."},
@@ -458,3 +458,6 @@ var mcpNotOffered = map[string]string{
 	"GET /api/projects/{key}/step-images/{id}":                            "file download",
 	"POST /api/projects/{key}/cases/preview":                              "a preview for the case editor screen; get_case gives the case",
 }
+
+// testQuery is the input of the tools about one test of a case.
+var testQuery = mcpQuery{name: "test", desc: "The ID of a test of the case (tests[].id of get_case_code). Without it: the test that most needs a person."}
