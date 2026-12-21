@@ -747,8 +747,29 @@ J  K           next and previous case
                 the rows that its report names. A change of the code of the test forgets them until the next report.
               </li>
               <li>
-                Write the tag in the <Code>test(</Code> call, on its line or up to 6 lines below it. The sync does not see a tag in a variable (
-                <Code>{'{ tag: caseTag }'}</Code>); only a report links such a test.
+                Write the tag in the <Code>test(</Code> call, on its line or up to 6 lines below it, in the title or the options. A tag in the body of a{' '}
+                <Code>test.describe</Code> group, or after the end of a test, links no test.
+              </li>
+              <li>
+                A tag can come from a variable in the same file. testgem follows the name to the loop around the test, and reads that field in each row of the table
+                of the loop. The rows of such a test are known at once, with no CI run. A <Code>const</Code> with a tag works too.
+                <Block label="A tag from a table">{`const roles = [
+  { user: 'admin', caseTag: '@CHK-TC128-1' },
+  { user: 'shop_manager', caseTag: '@CHK-TC128-5' },
+]
+for (const { user, caseTag } of roles) {
+  test(\`\${user} sees the price\`, { tag: ['@smoke', caseTag] }, async ({ page }) => {
+    // …
+  })
+}`}</Block>
+                The loop can be <Code>for … of</Code>, <Code>forEach</Code> or <Code>map</Code>. The field can hold a tag or a list of tags, and the test can name it
+                as <Code>caseTag</Code>, <Code>{'...caseTags'}</Code> or <Code>row.caseTag</Code>. Each row makes its own test, so a row with the tag of the whole
+                case covers all rows.
+              </li>
+              <li>
+                Keep the table a <Code>const</Code> that the file does not export or change, and write each tag as plain text. testgem links nothing at the sync when
+                it cannot be sure of the rows: a table in another file, a table that a function makes or changes, a row whose tag is not plain text, a name that
+                the file declares twice, or a name that a function around the test takes as a parameter. A CI report still links such a test.
               </li>
               <li>When a test has the tag of the case and a row tag of the same case, the row tag wins: the test reports for that row only.</li>
               <li>

@@ -133,7 +133,11 @@ func findHits(kind, file, text string, keys []string) map[int][]codeHit {
 		return out
 	}
 	lines := strings.Split(text, "\n")
+	pairs := jsBrackets(text)
+	off := 0
 	for i, l := range lines {
+		lineStart := off
+		off += len(l) + 1
 		for _, t := range findCaseTags(l, keys) {
 			start := 0
 			for j := i; j >= 0 && j >= i-6; j-- {
@@ -142,14 +146,117 @@ func findHits(kind, file, text string, keys []string) map[int][]codeHit {
 					break
 				}
 			}
-			if start == 0 {
-				continue // a tag that is not at a test, for example in a comment at the top
+			if start == 0 || !inTestHead(text, lines, start, lineStart, pairs) {
+				continue // a tag that is not at a test, for example in a comment at the top or in a table
 			}
 			start = firstTestIn(text, start) // a tag on a group links its first test
 			add(t.Number, codeHit{Kind: kind, Path: file, Line: start, Title: testTitle(text, start)}, t)
 		}
 	}
+	// The tags that a test takes from a variable: a field of the rows of the
+	// table of its loop, or a const (code_tags.go).
+	byLine := varTags(text, lines, pairs)
+	starts := make([]int, 0, len(byLine))
+	for line := range byLine {
+		starts = append(starts, line)
+	}
+	slices.Sort(starts)
+	for _, line := range starts {
+		start := firstTestIn(text, line)
+		hit := codeHit{Kind: kind, Path: file, Line: start, Title: testTitle(text, start)}
+		for n, th := range tableHits(byLine[line], keys) {
+			// A row tag in the test itself wins in each test of the loop.
+			literalRows := false
+			for _, o := range out[n] {
+				literalRows = literalRows || (o.Path == file && o.Line == start && o.Valid && o.Row)
+			}
+			ts := slices.Clone(th.old)
+			switch {
+			case literalRows:
+				ts = append(ts, th.rows...)
+			case th.whole != nil:
+				ts = append(ts, *th.whole)
+			default:
+				ts = append(ts, th.rows...)
+			}
+			for _, t := range ts {
+				add(n, hit, t)
+			}
+		}
+	}
 	return out
+}
+
+// tableTags are the case tags of one case in the tests that a loop makes at
+// one line: the tag of the whole case when a test has it and no row tag of
+// the case (in each test a row tag wins, as in a report), the row tags of all
+// tests, and the old tags (for their warnings).
+type tableTags struct {
+	whole *caseTagHit
+	rows  []caseTagHit
+	old   []caseTagHit
+}
+
+// tableHits gives the tableTags of each case number, for the tags of each
+// test that a loop makes at one line.
+func tableHits(tests [][]string, keys []string) map[int]*tableTags {
+	out := map[int]*tableTags{}
+	get := func(n int) *tableTags {
+		if out[n] == nil {
+			out[n] = &tableTags{}
+		}
+		return out[n]
+	}
+	for _, tags := range tests {
+		inTest := map[int][]caseTagHit{}
+		for _, tag := range tags {
+			for _, t := range findCaseTags(tag, keys) {
+				if t.Old {
+					if g := get(t.Number); !slices.Contains(g.old, t) {
+						g.old = append(g.old, t)
+					}
+					continue
+				}
+				inTest[t.Number] = append(inTest[t.Number], t)
+			}
+		}
+		for n, ts := range inTest {
+			g, hasRow := get(n), false
+			for _, t := range ts {
+				if t.Row > 0 || t.AnyRow {
+					hasRow = true
+					g.rows = append(g.rows, t)
+				}
+			}
+			if !hasRow && g.whole == nil {
+				t := ts[0]
+				g.whole = &t
+			}
+		}
+	}
+	return out
+}
+
+// inTestHead says if a tag on the line that starts at the index tagAt belongs
+// to the test (or group) that starts at the line start (1-based): it is
+// inside the call of a test, or in the title or the options of a group. A tag
+// after the end of a short test, or in a table in the body of a group, belongs
+// to no test there. When testgem cannot read the call, the tag counts.
+func inTestHead(text string, lines []string, start, tagAt int, pairs map[int]int) bool {
+	m := testStartRe.FindStringIndex(lines[start-1])
+	off := lineOffset(text, start)
+	if m == nil || off < 0 {
+		return true
+	}
+	open := off + m[1] - 1
+	close, ok := pairs[open]
+	if !ok {
+		return true
+	}
+	if groupStartRe.MatchString(lines[start-1]) {
+		return tagAt < callHead(text, open, pairs)
+	}
+	return tagAt < close
 }
 
 // tagWarnings are the warnings of the tags of a case that link nothing: a tag

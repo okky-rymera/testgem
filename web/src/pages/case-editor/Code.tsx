@@ -235,7 +235,8 @@ function HowToAutomateRow({ id }: { id: string }) {
       <div className="flex max-w-2xl flex-col gap-2 pt-1.5">
         <p className="text-ink-soft">
           Put the tag of the row in its test. In a loop over the rows, write the ID of the case and compute only the number of the row. testgem learns
-          the rows of such a test from the next CI report.
+          the rows of such a test from the next CI report. A table of whole tags in the same file (<code className="font-mono">caseTag: '@{id}-1'</code>) gives
+          the rows at the next sync.
         </p>
         <pre aria-label="Example of row tags in a loop" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
           {`for (const { row, name } of rows) {\n  test(\`\${name} …\`, { tag: \`@${id}-\${row}\` }, async ({ page }) => {\n    …\n  })\n}`}

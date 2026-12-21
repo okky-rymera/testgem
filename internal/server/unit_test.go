@@ -1474,6 +1474,280 @@ test.describe('Checkout @CHK-TC1', () => {
 	}
 }
 
+// A test in a loop that takes its tag from the rows of a table: testgem
+// follows the name to the loop, and the loop to its table in the same file.
+func TestTagsFromATable(t *testing.T) {
+	hitsOf := func(file string) map[int][]codeHit {
+		t.Helper()
+		return findHits("playwright", "x.spec.js", file, []string{"CHK"})
+	}
+	one := func(hits map[int][]codeHit, n int) codeHit {
+		t.Helper()
+		if len(hits[n]) != 1 {
+			t.Fatalf("CHK-TC%d: %d tests, want 1: %+v", n, len(hits[n]), hits)
+		}
+		return hits[n][0]
+	}
+
+	// A const table and a for … of loop with { … } (WWP): one test with the rows of each row of the table, known now.
+	// A short test right above the table does not take its tags.
+	roles := `test('before', async () => {})
+const roles = [
+  { user: 'admin', caseTag: '@CHK-TC1-1' },
+  { user: 'shop', caseTag: '@CHK-TC1-5' },
+]
+
+for (const { user, caseTag } of roles) {
+  test(` + "`${user} sees the price`" + `, {
+    tag: ['@smoke', caseTag],
+  }, async () => {})
+}
+`
+	hits := hitsOf(roles)
+	if h := one(hits, 1); h.Line != 8 || !h.Valid || !h.Row || h.AnyRow || !reflect.DeepEqual(h.Rows, []int{1, 5}) || h.Title != "${user} sees the price" {
+		t.Errorf("the test of the table: %+v", h)
+	}
+	if got := tagWarnings("CHK", 1, hits[1], []int{1, 2, 3}); !reflect.DeepEqual(got, []string{"The tag @CHK-TC1-5 names a data row that CHK-TC1 does not have. (x.spec.js:8)"}) {
+		t.Errorf("a row of the table that the case does not have: %q", got)
+	}
+
+	// A table in the loop ([…].forEach), a spread of an array field, and a row with no tag (WWP-TC176).
+	inline := `[
+  { label: 'Wholesale', caseTags: ['@CHK-TC2', '@CHK-TC3'] },
+  { label: 'Regular', caseTags: [] },
+].forEach(({ label, caseTags }) => {
+  test(
+    ` + "`${label} sees the coupon`" + `,
+    { tag: ['@user', ...caseTags] },
+    async () => {},
+  )
+})
+`
+	hits = hitsOf(inline)
+	if h := one(hits, 2); h.Line != 5 || h.Row {
+		t.Errorf("an array field with a spread: %+v", h)
+	}
+	if h := one(hits, 3); h.Line != 5 {
+		t.Errorf("the second tag of the array: %+v", h)
+	}
+
+	// Rows over many lines, with functions and arrays in them; a field that names a case for each row; the whole row
+	// as a name (row.caseTag); and a renamed field.
+	long := `const products = [
+  {
+    type: 'simple',
+    caseTag: '@CHK-TC4',
+    create: (make) => make({ name: 'a', tags: ['@CHK-TC90'] }),
+  },
+  {
+    type: 'variable',
+    caseTag: '@CHK-TC5',
+    variations: [{ caseTag: '@CHK-TC91' }],
+  },
+]
+for (const p of products) {
+  test(` + "`a ${p.type} product`" + `, { tag: [p.caseTag] }, async () => {})
+}
+products.forEach(({ caseTag: tag }) => {
+  test('again', { tag }, async () => {})
+})
+products.map(function ({ type, caseTag }) {
+  test('once more', { tag: caseTag }, async () => {})
+})
+`
+	hits = hitsOf(long)
+	lines := func(hs []codeHit) []int {
+		out := []int{}
+		for _, h := range hs {
+			out = append(out, h.Line)
+		}
+		return out
+	}
+	if !reflect.DeepEqual(lines(hits[4]), []int{14, 17, 20}) || !reflect.DeepEqual(lines(hits[5]), []int{14, 17, 20}) {
+		t.Errorf("the field of each row, with row.field and a function: %+v", hits)
+	}
+	if len(hits[90]) != 0 || len(hits[91]) != 0 {
+		t.Errorf("a tag inside another value of a row is not the field: %+v %+v", hits[90], hits[91])
+	}
+
+	// A const with a tag, and two tables with the same field: each loop takes the rows of its own table.
+	two := `const TAG = '@CHK-TC6'
+test('const', { tag: TAG }, async () => {})
+const first = [{ caseTag: '@CHK-TC7' }]
+const second = [{ caseTag: '@CHK-TC8' }]
+for (const { caseTag } of second) {
+  test('second', { tag: caseTag }, async () => {})
+}
+for (const { caseTag } of first) {
+  test('first', { tag: caseTag }, async () => {})
+}
+`
+	hits = hitsOf(two)
+	if h := one(hits, 6); h.Line != 2 {
+		t.Errorf("a const: %+v", h)
+	}
+	if h7, h8 := one(hits, 7), one(hits, 8); h7.Line != 9 || h8.Line != 6 {
+		t.Errorf("each loop takes its own table: %+v %+v", h7, h8)
+	}
+
+	// A table in the body of a group, right below its start: the first test of the group does not take it.
+	group := `test.describe('cards', () => {
+  const cards = [{ caseTag: '@CHK-TC9' }]
+  test('no table', async () => {})
+})
+`
+	if hits := hitsOf(group); len(hits[9]) != 0 {
+		t.Errorf("a table in a group: %+v", hits[9])
+	}
+
+	// Names that testgem does not follow link nothing: an import, a call, a table that the file declares twice, a
+	// table that a call makes, and a name that no loop declares.
+	unknown := `import { importedTag } from './tags'
+const twice = [{ caseTag: '@CHK-TC10' }]
+test('import', { tag: importedTag }, async () => {})
+for (const { caseTag } of tagsFor('x')) {
+  test('call', { tag: caseTag }, async () => {})
+}
+for (const { caseTag } of twice) {
+  test('twice', { tag: caseTag }, async () => {})
+}
+for (const { caseTag } of twice.filter(Boolean)) {
+  test('filter', { tag: caseTag }, async () => {})
+}
+test('other', { tag: [caseTagOutside] }, async () => {})
+function again() { const twice = [{ caseTag: '@CHK-TC11' }] }
+`
+	if hits := hitsOf(unknown); len(hits) != 0 {
+		t.Errorf("names that testgem does not follow: %+v", hits)
+	}
+
+	// The name of a const that something closer to the test declares again (a parameter of a function, of a catch,
+	// of a function of one expression) is that other value: only the tests outside of them take the const.
+	params := `const caseTag = '@CHK-TC20'
+const tag = '@CHK-TC21'
+function suite(caseTag) {
+  test('param', { tag: caseTag }, async () => {})
+}
+const each = (tag) => {
+  test('arrow param', { tag }, async () => {})
+}
+const one = tag =>
+  test('expression arrow', { tag }, async () => {})
+try {} catch (caseTag) {
+  test('catch', { tag: caseTag }, async () => {})
+}
+test('the const', { tag: caseTag }, async () => {})
+test('the other const', { tag }, async () => {})
+`
+	hits = hitsOf(params)
+	if !reflect.DeepEqual(lines(hits[20]), []int{14}) || !reflect.DeepEqual(lines(hits[21]), []int{15}) {
+		t.Errorf("a const that a parameter hides: %+v", hits)
+	}
+
+	// A loop with a pattern that testgem does not read hides the const too. A const in a block that is not around
+	// the test is not its value. A const in the group around the test is.
+	scopes := `const loopTag = '@CHK-TC22'
+for (const [user, loopTag] of pairs) {
+  test('array pattern', { tag: loopTag }, async () => {})
+}
+function setup() {
+  const otherTag = '@CHK-TC23'
+}
+test('out of scope', { tag: otherTag }, async () => {})
+test.describe('group', () => {
+  const groupTag = '@CHK-TC24'
+  test('in scope', { tag: groupTag }, async () => {})
+})
+`
+	hits = hitsOf(scopes)
+	if len(hits[22]) != 0 || len(hits[23]) != 0 || !reflect.DeepEqual(lines(hits[24]), []int{11}) {
+		t.Errorf("the scope of a const: %+v", hits)
+	}
+
+	// A table that the code can change links nothing: a let, an export, a push, a set of a row, and a const list
+	// of tags with a push.
+	changed := `let lets = [{ caseTag: '@CHK-TC30-1' }]
+for (const { caseTag } of lets) {
+  test('let', { tag: caseTag }, async () => {})
+}
+const pushed = [{ caseTag: '@CHK-TC31-1' }]
+pushed.push({ caseTag: '@CHK-TC31-3' })
+for (const { caseTag } of pushed) {
+  test('push', { tag: caseTag }, async () => {})
+}
+export const shared = [{ caseTag: '@CHK-TC32-1' }]
+for (const { caseTag } of shared) {
+  test('export', { tag: caseTag }, async () => {})
+}
+const set = [{ caseTag: '@CHK-TC33-1' }]
+set[0] = { caseTag: '@CHK-TC33-2' }
+for (const { caseTag } of set) {
+  test('set', { tag: caseTag }, async () => {})
+}
+const TAGS = ['@CHK-TC34']
+TAGS.push('@CHK-TC35')
+test('const list', { tag: TAGS }, async () => {})
+`
+	if hits := hitsOf(changed); len(hits) != 0 {
+		t.Errorf("a table that the code changes: %+v", hits)
+	}
+
+	// A table with a row whose tag testgem cannot read links nothing (the rows that it reads would look complete): a
+	// const, a spread, a row that is a name, a template with ${…}, and a list with a name in it.
+	unread := `const ADMIN_TAG = '@CHK-TC40-2'
+const base = { user: 'b' }
+const named = [{ caseTag: '@CHK-TC40-1' }, { caseTag: ADMIN_TAG }]
+for (const { caseTag } of named) {
+  test('a const in a row', { tag: caseTag }, async () => {})
+}
+const spread = [{ caseTag: '@CHK-TC41-1' }, { ...base }]
+for (const { caseTag } of spread) {
+  test('a spread row', { tag: caseTag }, async () => {})
+}
+const byName = [{ caseTag: '@CHK-TC42-1' }, base]
+for (const { caseTag } of byName) {
+  test('a row that is a name', { tag: caseTag }, async () => {})
+}
+const tpl = [{ caseTag: '@CHK-TC43-1' }, { caseTag: ` + "`@CHK-TC43-${n}`" + ` }]
+for (const { caseTag } of tpl) {
+  test('a template', { tag: caseTag }, async () => {})
+}
+const lists = [{ caseTags: ['@CHK-TC44-1', ADMIN_TAG] }]
+for (const { caseTags } of lists) {
+  test('a list with a name', { tag: [...caseTags] }, async () => {})
+}
+`
+	if hits := hitsOf(unread); len(hits) != 0 {
+		t.Errorf("a table with a row that testgem cannot read: %+v", hits)
+	}
+
+	// Each row of a table makes its own test, so a row with the tag of the whole case covers all rows. A row tag in
+	// the test itself wins in each test of the loop, as in a report.
+	mixed := `const both = [{ user: 'admin', caseTag: '@CHK-TC50' }, { user: 'shop', caseTag: '@CHK-TC50-2' }]
+for (const { caseTag } of both) {
+  test('mixed', { tag: caseTag }, async () => {})
+}
+const rowsOnly = [{ caseTag: '@CHK-TC51-1' }, { caseTag: '@CHK-TC51-2' }]
+for (const { caseTag } of rowsOnly) {
+  test('a row tag of its own', { tag: ['@CHK-TC51-3', caseTag] }, async () => {})
+}
+const wholeFirst = [{ caseTag: '@CHK-TC52' }, { caseTag: '@CHK-TC52-2' }]
+for (const { caseTag } of wholeFirst) {
+  test('a row tag of its own and a whole row', { tag: ['@CHK-TC52-3', caseTag] }, async () => {})
+}
+`
+	hits = hitsOf(mixed)
+	if h := one(hits, 50); h.Row || len(h.Rows) != 0 {
+		t.Errorf("a row of the table with the tag of the whole case: %+v", h)
+	}
+	if h := one(hits, 51); !h.Row || !reflect.DeepEqual(h.Rows, []int{3, 1, 2}) {
+		t.Errorf("a row tag of the test and the rows of the table: %+v", h)
+	}
+	if h := one(hits, 52); !h.Row || !reflect.DeepEqual(h.Rows, []int{3, 2}) {
+		t.Errorf("a row tag of the test wins over a whole row of the table: %+v", h)
+	}
+}
+
 func TestWithTexts(t *testing.T) {
 	setup := []api.Step{{Kind: api.StepInline, Action: "Add the card."}}
 	old := []api.Precondition{{Text: "A card is saved.", Steps: setup}, {Text: "The cart is empty.", Steps: []api.Step{}}}

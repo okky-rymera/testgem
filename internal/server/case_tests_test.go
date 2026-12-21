@@ -382,7 +382,8 @@ func TestAReportOfRowTagsEndsEachRow(t *testing.T) {
 // its rows by its title (code review of 2026-12-21).
 func TestAReportOfAnotherTestInTheSameFile(t *testing.T) {
 	a, gh := rowsApp(t)
-	gh.set("e2e/cards.spec.ts", "const amexTag = '@CHK-TC2-2'\ntest('pays with Amex', { tag: amexTag }, async () => {})\n\n\ntest('pays with Visa', { tag: '@CHK-TC2-1' }, async () => {})\n")
+	// The sync cannot follow a tag from another file, so only a report links the Amex test.
+	gh.set("e2e/cards.spec.ts", "import { amexTag } from './tags'\ntest('pays with Amex', { tag: amexTag }, async () => {})\n\n\ntest('pays with Visa', { tag: '@CHK-TC2-1' }, async () => {})\n")
 	a.sync(t)
 	if _, code := a.caseState(t, 2); len(code.Tests) != 1 || *code.Tests[0].Line != 5 || !slices.Equal(code.Tests[0].Rows, []int{1}) {
 		t.Fatalf("the sync finds the Visa test only: %+v", code.Tests)
@@ -400,5 +401,39 @@ func TestAReportOfAnotherTestInTheSameFile(t *testing.T) {
 		if !slices.Equal(x.Rows, want) {
 			t.Fatalf("the rows of %q: %v, want %v", x.Title, x.Rows, want)
 		}
+	}
+}
+
+// A test in a loop takes its tag from a table of the same file: the sync
+// links it with the rows of the table at once, with no CI report.
+func TestASyncReadsTheTagsOfATable(t *testing.T) {
+	a, gh := rowsApp(t)
+	gh.set("e2e/roles.spec.ts", `const roles = [
+  { user: 'admin', caseTag: '@CHK-TC2-1' },
+  { user: 'shop', caseTag: '@CHK-TC2-3' },
+]
+for (const { user, caseTag } of roles) {
+  test(`+"`${user} pays`"+`, { tag: ['@smoke', caseTag] }, async () => {
+    await test.step('Pay with the card', async () => {})
+  })
+}
+`)
+	a.sync(t)
+	c, code := a.caseState(t, 2)
+	if c.Automation != "automated" || len(code.Tests) != 1 || code.Tests[0].Line == nil || *code.Tests[0].Line != 6 ||
+		code.Tests[0].AllRows || code.Tests[0].RowsUnknown || !slices.Equal(code.Tests[0].Rows, []int{1, 3}) {
+		t.Fatalf("the test of the table: %s, %+v", c.Automation, code.Tests)
+	}
+	if code.Rows.Unknown || !slices.Equal(code.Rows.Untested, []int{2}) || c.UntestedRows != 1 {
+		t.Fatalf("the rows of the case: %+v, %d untested", code.Rows, c.UntestedRows)
+	}
+	if len(code.Steps) != 1 || code.Steps[0].Action != "Pay with the card" {
+		t.Fatalf("the steps of the test: %+v", code.Steps)
+	}
+	var auto api.Automation
+	a.must(200, "GET", "/api/projects/CHK/automation", nil, &auto)
+	if auto.Partly != 1 || len(auto.PartlyCases) != 1 || !slices.Equal(auto.PartlyCases[0].Tested, []int{1, 3}) ||
+		!slices.Equal(auto.PartlyCases[0].Untested, []int{2}) {
+		t.Fatalf("the Automation page: %d partly, %+v", auto.Partly, auto.PartlyCases)
 	}
 }
