@@ -46,15 +46,20 @@ func githubFileURL(repoURL, branch, file string, line *int) string {
 func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	ctx := r.Context()
-	out := api.CaseCode{Background: []string{}, Steps: []api.CodeStep{}, PreDiffs: []api.CodeRow{}, StepDiffs: []api.CodeRow{}}
+	out := api.CaseCode{Background: []string{}, Steps: []api.CodeStep{}, PreDiffs: []api.CodeRow{}, StepDiffs: []api.CodeRow{}, Findings: []api.CodeFinding{}}
 	var vid, caseID int64
 	var branch string
+	var byID *int64
+	var byName *string
 	err := s.pool.QueryRow(ctx, `
-		select c.id, c.code_file, c.code_line, c.code_title, c.code_kind, c.code_text, c.sync_state, c.code_compare, c.code_warning,
-		       c.code_steps, c.code_background, c.current_version_id, pr.code_branch
-		from test_cases c join projects pr on pr.id = c.project_id where c.project_id = $1 and c.number = $2`,
+		select c.id, c.code_file, c.code_line, c.code_title, c.code_kind, c.code_text, c.sync_state, `+compareCol+`, c.code_warning,
+		       c.code_steps, c.code_background, c.current_version_id, pr.code_branch,
+		       c.code_findings, c.code_note, c.code_checked_how, c.code_checked_at, u.id, u.name, c.ok_text, c.code_issue_url, c.review_pair
+		from test_cases c join projects pr on pr.id = c.project_id left join users u on u.id = c.code_checked_by
+		where c.project_id = $1 and c.number = $2`,
 		p.ID, caseNumber(r)).Scan(&caseID, &out.File, &out.Line, &out.Title, &out.Kind, &out.Code, &out.SyncState, &out.Compare, &out.Warning,
-		&out.Steps, &out.Background, &vid, &branch)
+		&out.Steps, &out.Background, &vid, &branch,
+		&out.Findings, &out.Note, &out.CheckedHow, &out.CheckedAt, &byID, &byName, &out.ApprovedCode, &out.IssueURL, &out.ReviewRev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		respondErr(w, r, errStatus(http.StatusNotFound, "No such test case."))
 		return
@@ -63,8 +68,48 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	out.Findings = orEmpty(out.Findings)
+	if byID != nil && byName != nil {
+		out.CheckedBy = &api.UserRef{ID: *byID, Name: *byName}
+	}
+	if out.Compare != "differs" {
+		out.Findings, out.IssueURL, out.ReviewRev = []api.CodeFinding{}, "", ""
+	}
+	if out.Compare == "waiting" {
+		// Why the check waits: the AI works on it, or the AI cannot work.
+		st, err := s.aiStatus(ctx, 0)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		switch st.State {
+		case "off":
+			out.Wait = "off"
+		case "paused":
+			out.Wait, out.WaitReason = "paused", st.Reason
+		default:
+			out.Wait = "ai"
+			// No task waits or runs: the last one failed, and testgem gives
+			// a new one at a sync, 1 hour after the failure (waitForAI).
+			var busy bool
+			var failed string
+			if err := s.pool.QueryRow(ctx, `
+				select exists(select 1 from ai_jobs where project_id = $1 and kind = 'check_code' and payload->>'case_id' = $2::text and status in ('queued', 'running')),
+				       coalesce((select error from ai_jobs where project_id = $1 and kind = 'check_code' and payload->>'case_id' = $2::text and status = 'failed'
+				                 order by id desc limit 1), '')`,
+				p.ID, strconv.FormatInt(caseID, 10)).Scan(&busy, &failed); err != nil {
+				fail(w, r, err)
+				return
+			}
+			if !busy {
+				out.Wait, out.WaitReason = "failed", failed
+			}
+		}
+	}
 	out.URL = githubFileURL(p.RepoURL, branch, out.File, out.Line)
 	// The differences show only when the compare is on and the code has steps.
+	// The rows whose words differ. They are facts for a reader: other words
+	// are no drift by themselves (the AI reads the meaning).
 	if out.Code != "" && len(out.Steps) > 0 && out.Compare != "off" && out.Compare != "gone" {
 		content, err := loadContent(ctx, s.pool, vid)
 		if err == nil {
@@ -89,7 +134,11 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, err)
 			return
 		}
-		out.Code = scrub(out.Code, secrets)
+		out.Code, out.ApprovedCode, out.Note = scrub(out.Code, secrets), scrub(out.ApprovedCode, secrets), scrub(out.Note, secrets)
+		out.WaitReason = scrub(out.WaitReason, secrets)
+		for i := range out.Findings {
+			out.Findings[i].Text = scrub(out.Findings[i].Text, secrets)
+		}
 		for i, l := range out.Background {
 			out.Background[i] = scrub(l, secrets)
 		}
@@ -176,11 +225,17 @@ func (s *Server) postCodeUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "testgem has no code of the test of this case. Add the tag of the case to its test, then sync the project.")
 		return
 	case compare == "same":
-		writeError(w, http.StatusConflict, "The steps of the case follow its code already.")
+		writeError(w, http.StatusConflict, "The test follows the case already.")
 		return
-	case compare == "" || kind == "":
+	case kind == "":
 		// After the upgrade, a scenario waits for the sync to read its Background.
 		writeError(w, http.StatusConflict, "testgem did not compare this case with its code yet. Sync the project, then try again.")
+		return
+	case compare == "":
+		writeError(w, http.StatusConflict, "The check of this test waits for the AI. Try again when the case shows its result.")
+		return
+	case compare == "off":
+		writeError(w, http.StatusConflict, "The check of this kind of test is off in the project settings.")
 		return
 	}
 	// A precondition of a folder that the Background does not have is the

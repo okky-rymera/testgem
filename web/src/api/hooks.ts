@@ -19,6 +19,8 @@ import type {
   CaseBulk,
   CaseBulkResult,
   CaseCode,
+  CodeCheckList,
+  CodeIssue,
   CaseCodeMap,
   CaseCreate,
   CaseIssue,
@@ -607,8 +609,25 @@ export const useCaseNeighbors = (key: string, number: number | null, list: CaseL
     enabled: number !== null,
   })
 
-export const useCaseCode = (key: string, number: number) =>
-  useQuery({ queryKey: ['case-code', key, number], queryFn: () => api<CaseCode>('GET', `/projects/${key}/cases/${number}/code`) })
+export function useCaseCode(key: string, number: number, enabled = true) {
+  const qc = useQueryClient()
+  const code = useQuery({
+    enabled,
+    queryKey: ['case-code', key, number],
+    queryFn: () => api<CaseCode>('GET', `/projects/${key}/cases/${number}/code`),
+    // While the AI checks the test, ask again until its answer is there.
+    refetchInterval: (q) => (q.state.data?.compare === 'waiting' && q.state.data.wait === 'ai' ? 3000 : false),
+  })
+  // The result of a check changes the status of the case too: load the case again when the wait ends.
+  const compare = code.data?.compare
+  const waited = useRef(false)
+  useEffect(() => {
+    if (compare === undefined) return
+    if (waited.current && compare !== 'waiting') qc.invalidateQueries({ queryKey: ['case', key] })
+    waited.current = compare === 'waiting'
+  }, [compare, key, qc])
+  return code
+}
 
 /** The code map of a project: its totals, the case gap, the cases with no code and the work of the map tool. */
 export const useCodeMap = (key: string) => useQuery({ queryKey: ['code-map', key], queryFn: () => api<CodeMap>('GET', `/projects/${key}/code-map`) })
@@ -626,6 +645,51 @@ export function useCodeUpdate(key: string, number: number) {
       qc.invalidateQueries({ queryKey: ['ai-status'] })
       qc.invalidateQueries({ queryKey: ['inbox', key] })
     },
+  })
+}
+
+/**
+ * What a person does with a test that does not follow its case: "This is fine", the draft of an issue, and the
+ * issue on GitHub. Each changes the state of the case, the AI inbox and the list of checks.
+ */
+export function useCodeReview(key: string, number: number) {
+  const qc = useQueryClient()
+  const done = (code: CaseCode) => {
+    qc.setQueryData(['case-code', key, number], code)
+    for (const k of ['case', 'cases', 'inbox', 'code-checks', 'overview', 'case-versions']) qc.invalidateQueries({ queryKey: [k, key] })
+  }
+  return {
+    /** "This is fine". review_rev names the code and the case that the person saw. */
+    accept: useMutation({
+      mutationFn: (reviewRev: string) => api<CaseCode>('POST', `/projects/${key}/cases/${number}/code-ok`, { review_rev: reviewRev }),
+      onSuccess: done,
+      // A refusal means that the test or the case changed: show what it is now.
+      onError: () => qc.invalidateQueries({ queryKey: ['case-code', key, number] }),
+    }),
+    draftIssue: useMutation({ mutationFn: () => api<CodeIssue>('POST', `/projects/${key}/cases/${number}/code-issue-draft`) }),
+    fileIssue: useMutation({
+      mutationFn: (in_: CodeIssue) => api<CaseCode>('POST', `/projects/${key}/cases/${number}/code-issue`, in_),
+      onSuccess: done,
+    }),
+  }
+}
+
+/** The checks of the changed tests of a project, the newest first. result: "" for all, or one result. */
+export const useCodeChecks = (key: string, result: string, limit: number) =>
+  useQuery({
+    queryKey: ['code-checks', key, result, limit],
+    queryFn: () => api<CodeCheckList>('GET', `/projects/${key}/code-checks?result=${result}&limit=${limit}`),
+    refetchInterval: 15_000,
+    // A new filter or a longer list keeps the old rows on the screen until the new ones come.
+    placeholderData: (prev, q) => (q?.queryKey[1] === key ? prev : undefined),
+  })
+
+/** "Not OK": a lead or an admin takes back an OK of a changed test. */
+export function useCheckNotOK(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api<void>('POST', `/projects/${key}/code-checks/${id}/not-ok`),
+    onSettled: () => qc.invalidateQueries(),
   })
 }
 

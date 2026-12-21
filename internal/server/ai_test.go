@@ -455,6 +455,11 @@ func (g *fakeGitHub) handler() http.Handler {
 	mux.HandleFunc("POST /repos/acme/shop/issues", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		if g.refuse.Load() {
+			w.WriteHeader(401)
+			io.WriteString(w, `{"message":"Bad credentials"}`)
+			return
+		}
 		var in map[string]any
 		json.NewDecoder(r.Body).Decode(&in)
 		g.created = append(g.created, in)
@@ -479,13 +484,16 @@ func issue(n int, title, body, label string) map[string]any {
 		"html_url": fmt.Sprintf("https://github.test/acme/shop/issues/%d", n), "updated_at": "2026-11-20T10:00:00Z"}
 }
 
+// The test of CHK-TC1 has no step names, so the AI reads its code. The fake AI
+// says that a test follows its case when its code has "same meaning" in it.
 const specV1 = `import { test } from '@playwright/test'
 
 test('pays with a saved card', { tag: '@CHK-TC1' }, async ({ page }) => {
+  // same meaning as the case
   await page.getByRole('button', { name: 'Pay now' }).click()
 })
 
-test('other', async () => {})
+test('other', async () => { /* same meaning */ })
 `
 
 func TestGitHub(t *testing.T) {
@@ -604,25 +612,26 @@ func TestGitHub(t *testing.T) {
 	// is not the step of the case: the code does not follow the case.
 	gh.mu.Lock()
 	gh.issues[12]["body"] = "The default saved card is pre-selected. An expired card cannot be used."
-	gh.files["tests/checkout.spec.ts"] = strings.Replace(specV1, "  await page.getByRole('button', { name: 'Pay now' }).click()",
-		"  await test.step('Select Pay now and wait for the payment frame', async () => {\n    await page.getByRole('button', { name: 'Pay now' }).click()\n  })", 1)
+	gh.files["tests/checkout.spec.ts"] = specSteps
 	gh.mu.Unlock()
 	a.must(200, "POST", "/api/projects/CHK/sync", nil, &rep)
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
-	if c.SyncState != "drifted" || !slices.ContainsFunc(rep.Messages, func(m string) bool { return strings.Contains(m, "does not follow the steps") }) {
-		t.Fatalf("the code does not follow the steps: CHK-1 is %q, want drifted. Sync said: %v", c.SyncState, rep.Messages)
+	// The check of the changed test waits for the AI: the case is not green, and not drifted yet.
+	if c.CodeCompare != "waiting" || c.SyncState != "in_sync" || !slices.ContainsFunc(rep.Messages, func(m string) bool { return strings.Contains(m, "1 test is new or changed. The AI checks") }) {
+		t.Fatalf("the changed test waits for the AI: CHK-1 is %q %q. Sync said: %v", c.CodeCompare, c.SyncState, rep.Messages)
 	}
-	var code api.CaseCode
-	a.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
-	if code.Compare != "differs" || len(code.StepDiffs) != 1 || code.StepDiffs[0].Code.Action != "Select Pay now and wait for the payment frame" {
-		t.Fatalf("the Automation tab: %+v", code)
-	}
-	// The sync asks the AI about the story only. A code change makes no model
-	// call by itself.
+	// The sync asks the AI two times: about the story, and about the changed test.
 	calls := a.ai.calls
 	a.srv.WorkAll(ctx)
-	if a.ai.calls != calls+1 {
-		t.Fatalf("the sync must ask the AI one time (the story), got %d calls", a.ai.calls-calls)
+	if a.ai.calls != calls+2 {
+		t.Fatalf("the sync must ask the AI two times (the story, the changed test), got %d calls", a.ai.calls-calls)
+	}
+	// The fake AI says that the test does not follow the case: a person must look.
+	var code api.CaseCode
+	a.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
+	if code.Compare != "differs" || code.SyncState != "drifted" || len(code.Findings) != 1 || !strings.Contains(code.ApprovedCode, "same meaning") ||
+		len(code.StepDiffs) != 1 || code.StepDiffs[0].Code.Action != "Select Pay now and wait for the payment frame" {
+		t.Fatalf("the Automation tab: %+v", code)
 	}
 	// A person asks for "Update from the code".
 	a.must(202, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil)
@@ -655,41 +664,33 @@ func TestGitHub(t *testing.T) {
 		t.Fatalf("the model got %d updates for the issue, %d from the code and %d drafts, want each", issue, fromCode, drafts)
 	}
 
-	// Story change: the rule is "ask", so it waits. Update from the code: the
-	// rule is "accept and notify", so it is accepted. The story proposal was
-	// written for version 1 and cannot be accepted on top.
+	// Story change: the rule is "ask", so it waits. Update from the code: it
+	// always waits for a lead or an admin, because its accept approves the
+	// test. No rule accepts it.
 	in = a.inbox(t, "CHK", "")
-	done := a.inbox(t, "CHK", "done")
-	var auto *api.Suggestion
-	for i := range done.Items {
-		if done.Items[i].Status == "auto_accepted" {
-			auto = &done.Items[i]
-		}
+	upd := slices.IndexFunc(in.Items, func(x api.Suggestion) bool { return x.Type == "update" && x.Kind == "drift" })
+	if upd < 0 || in.Items[upd].Status != "pending" || slices.ContainsFunc(a.inbox(t, "CHK", "done").Items, func(x api.Suggestion) bool { return x.Status == "auto_accepted" }) {
+		t.Fatalf("the update from the code must wait for a person: %+v", in.Items)
 	}
-	if auto == nil || auto.Kind != "drift" {
-		t.Fatalf("the update from the code must be accepted automatically: waiting %+v", in.Items)
-	}
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", in.Items[upd].ID), nil, nil)
 	var history []api.Version
 	a.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &history)
-	if len(history) != 2 || history[0].AuthorKind != "ai" || history[0].Source != "code_drift" || history[0].Acceptance != "auto_accepted" || history[0].UndoUntil == nil {
-		t.Fatalf("history after the automatic accept: %+v", history[0])
+	if len(history) != 2 || history[0].AuthorKind != "ai" || history[0].Source != "code_drift" || history[0].Acceptance != "accepted" || history[0].AcceptedBy == nil {
+		t.Fatalf("history after the accept: %+v", history[0])
 	}
-	// The new steps follow the code: the case is in sync with no sync.
+	// The person took the code as the truth: the case is in sync with no
+	// sync, the code is the approved copy, and the warning is gone.
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
-	if c.SyncState != "in_sync" || !strings.Contains(c.Steps[0].Action, "payment frame") {
-		t.Fatalf("case after the update from the code: %s / %+v", c.SyncState, c.Steps)
+	a.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
+	if c.SyncState != "in_sync" || !strings.Contains(c.Steps[0].Action, "payment frame") || code.Compare != "same" || code.CheckedHow != "update" ||
+		code.CheckedBy == nil || code.ApprovedCode != code.Code {
+		t.Fatalf("case after the update from the code: %s / %+v / %+v", c.SyncState, c.Steps, code)
 	}
 	a.must(409, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil) // it follows the code now
-	// The rule is "Accept and notify". The change is done, and a notice stays
-	// in the waiting list until someone marks it as seen.
-	notice := slices.IndexFunc(in.Items, func(x api.Suggestion) bool { return x.Notice })
-	if len(in.Items) != 2 || notice < 0 || in.Items[notice].Kind != "drift" || in.Items[notice].Status != "auto_accepted" {
-		t.Fatalf("the notice of the automatic update: %+v", in.Items)
-	}
-	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox-seen/%d", in.Items[notice].ID), nil, nil)
-	in = a.inbox(t, "CHK", "")
 	// The story proposal was written for version 1. The update made version
 	// 2, so testgem dropped that proposal and asked the AI again.
+	a.srv.WorkAll(ctx)
+	in = a.inbox(t, "CHK", "")
 	if len(in.Items) != 1 || in.Items[0].Kind != "stale" {
 		t.Fatalf("the story change must wait in the inbox: %+v", in.Items)
 	}
@@ -701,23 +702,30 @@ func TestGitHub(t *testing.T) {
 		t.Fatalf("overview: %+v", ov)
 	}
 
-	// Undo the automatic change from the case history. The case gets version 3 with the old steps.
+	// Undo the AI change from the case history. The case gets version 3 with
+	// the old steps, and the approved copy of the test is the old one again.
 	a.must(409, "POST", "/api/projects/CHK/cases/1/versions/1/undo", nil, nil) // version 1 is not an AI change
 	a.must(200, "POST", "/api/projects/CHK/cases/1/versions/2/undo", nil, &c)
-	_ = auto
-	// The old steps do not follow the code: the case is "drifted" again.
-	if c.Version != 3 || c.Steps[0].Action != "Select Pay now." || c.SyncState != "drifted" {
-		t.Fatalf("after undo: version %d, %q, %s", c.Version, c.Steps[0].Action, c.SyncState)
+	a.must(200, "GET", "/api/projects/CHK/cases/1/code", nil, &code)
+	if c.Version != 3 || c.Steps[0].Action != "Select Pay now." || c.CodeCompare != "waiting" || !strings.Contains(code.ApprovedCode, "same meaning") {
+		t.Fatalf("after undo: version %d, %q, %s, approved: %s", c.Version, c.Steps[0].Action, c.CodeCompare, code.ApprovedCode)
+	}
+	// The AI checks the test again: the old steps do not follow the code, so the case is "drifted" again.
+	a.srv.WorkAll(ctx)
+	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
+	if c.SyncState != "drifted" {
+		t.Fatalf("after undo and the check: %s", c.SyncState)
 	}
 	// The undo made version 3. The story proposal for version 2 is out of
 	// date again: it cannot be accepted, and a new one comes for version 3.
 	a.must(409, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", stale.ID), nil, nil)
 	a.srv.WorkAll(ctx)
-	in = a.inbox(t, "CHK", "")
-	if len(in.Items) != 1 || in.Items[0].Kind != "stale" || in.Items[0].ID == stale.ID {
-		t.Fatalf("a new story proposal must wait: %+v", in.Items)
+	// The inbox holds the new story proposal, and the warning about the test of CHK-TC1.
+	waits := a.proposals(t)
+	if len(waits) != 1 || waits[0].Kind != "stale" || waits[0].ID == stale.ID || len(a.reviews(t)) != 1 {
+		t.Fatalf("a new story proposal must wait: %+v", a.inbox(t, "CHK", "").Items)
 	}
-	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", in.Items[0].ID), nil, nil)
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", waits[0].ID), nil, nil)
 	a.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &history)
 	if len(history) != 4 || history[0].Source != "story_change" || history[0].Acceptance != "accepted" {
 		t.Fatalf("history after the story change was accepted: %+v", history[0])
@@ -725,8 +733,8 @@ func TestGitHub(t *testing.T) {
 	// The next sync does not propose the same change again.
 	a.must(200, "POST", "/api/projects/CHK/sync", nil, &rep)
 	a.srv.WorkAll(ctx)
-	if in = a.inbox(t, "CHK", ""); len(in.Items) != 0 {
-		t.Fatalf("after an undo the sync proposed the same change again: %+v", in.Items)
+	if len(a.proposals(t)) != 0 {
+		t.Fatalf("after an undo the sync proposed the same change again: %+v", a.inbox(t, "CHK", "").Items)
 	}
 
 	// The test file is removed from the repository.

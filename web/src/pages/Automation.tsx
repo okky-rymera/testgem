@@ -1,12 +1,27 @@
 import { TriangleAlert } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { errorText } from '@/api/client'
-import type { Automation } from '@/api/types'
-import { canManage, useAIStatus, useAutomation, useAutomationRating, useMe, useProject, useQuarantine, useRateAutomation, useSync, useUpdateProject } from '@/api/hooks'
+import type { Automation, CodeCheck } from '@/api/types'
+import {
+  canManage,
+  useAIStatus,
+  useAutomation,
+  useAutomationRating,
+  useCheckNotOK,
+  useCodeChecks,
+  useMe,
+  useProject,
+  useQuarantine,
+  useRateAutomation,
+  useSync,
+  useUpdateProject,
+} from '@/api/hooks'
 import { PageBar } from '@/components/AppShell'
 import { GitHubBanner } from '@/components/GitHubNotice'
-import { Bar, Late, SaveStatus, SkeletonCount } from '@/components/Loading'
+import { CodeChange, CodeFindings } from '@/components/CodeReview'
+import { Bar, Late, Reloading, SaveStatus, SkeletonCount } from '@/components/Loading'
 import { Pill } from '@/components/case-bits'
 import { RunStatus } from '@/components/run-bits'
 import { Button } from '@/components/ui/button'
@@ -142,6 +157,8 @@ export function AutomationPage() {
             </section>
           )}
 
+          <CodeChecks projectKey={key} />
+
           {a && (
             <section aria-labelledby="flaky-policy" className="flex flex-col gap-3">
               <div className="flex flex-col gap-1">
@@ -272,6 +289,153 @@ export function AutomationPage() {
         </div>
       </div>
     </>
+  )
+}
+
+const checkFilters: [string, string][] = [
+  ['', 'All'],
+  ['ai_ok', 'Accepted by AI'],
+  ['review', 'Sent to a person'],
+]
+
+/**
+ * The checks of the changed tests: each time a test changes, testgem checks if it still follows its case.
+ * A lead or an admin can look at what the AI accepted, and take an OK back.
+ */
+/** The most checks that the list shows (the limit of the route). */
+const maxChecks = 200
+
+function CodeChecks({ projectKey: key }: { projectKey: string }) {
+  const me = useMe()
+  const [result, setResult] = useState('')
+  const [limit, setLimit] = useState(20)
+  const checks = useCodeChecks(key, result, limit)
+  const list = checks.data
+  return (
+    <section aria-labelledby="code-checks" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id="code-checks" className="font-display text-xl font-semibold">
+            Code checks
+          </h2>
+          <p className="max-w-2xl text-[13px] text-muted-foreground">
+            When a test changes, testgem checks if it still follows its case. A test with fewer checks or steps, or a new skip, always goes to a person. The AI judges each
+            other change.
+          </p>
+        </div>
+        <div role="radiogroup" aria-label="Which checks" className="flex rounded-lg border p-0.5 text-[13px]">
+          {checkFilters.map(([v, name]) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={result === v}
+              onClick={() => {
+                setResult(v)
+                setLimit(20)
+              }}
+              className="rounded-md px-2.5 py-1 whitespace-nowrap text-ink-soft transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-checked:bg-accent aria-checked:font-semibold aria-checked:text-foreground"
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      {checks.isError && <p className="text-sm text-red">{errorText(checks.error)}</p>}
+      {checks.isPending && (
+        <Late>
+          <div aria-busy="true" aria-label="Loading the code checks" className="flex flex-col gap-3 rounded-xl border px-4 py-3.5">
+            <Bar className="w-[45%]" />
+            <Bar className="w-[70%]" />
+          </div>
+        </Late>
+      )}
+      {list && list.checks.length === 0 && (
+        <p className="rounded-xl border px-4 py-3 text-[13px] text-muted-foreground">{result === '' ? 'No test changed yet.' : 'No check with this result.'}</p>
+      )}
+      {list && list.checks.length > 0 && (
+        <Reloading busy={checks.isPlaceholderData}>
+          <ul aria-label="Code checks" className="flex flex-col overflow-hidden rounded-xl border">
+            {list.checks.map((k) => (
+              <CheckRow key={k.id} projectKey={key} k={k} canManage={canManage(me)} />
+            ))}
+          </ul>
+        </Reloading>
+      )}
+      {list && list.total > list.checks.length && limit < maxChecks && (
+        <Button variant="outline" size="sm" className="w-fit" loading={checks.isPlaceholderData} onClick={() => setLimit((n) => Math.min(n + 50, maxChecks))}>
+          Show more · {list.checks.length} of {list.total}
+        </Button>
+      )}
+      {list && list.total > list.checks.length && limit >= maxChecks && (
+        <p className="text-[13px] text-muted-foreground">
+          The newest {list.checks.length} of {list.total} checks. Use the filter to see fewer kinds.
+        </p>
+      )}
+    </section>
+  )
+}
+
+/** The result of a check in a few words. */
+function checkResult(k: CodeCheck): { text: string; className: string } {
+  const who = k.by?.name ?? 'a person'
+  switch (k.result) {
+    case 'ai_ok':
+      return { text: 'Accepted by AI', className: 'bg-green-soft text-green' }
+    case 'member_ok':
+      return { text: `Accepted by ${who}`, className: 'bg-green-soft text-green' }
+    case 'update':
+      return { text: `Case updated by ${who}`, className: 'bg-blue-soft text-blue-dark' }
+    case 'not_ok':
+      return { text: `Not OK, by ${who}`, className: 'bg-amber-soft text-amber' }
+    default:
+      return { text: k.source === 'ai' ? 'Sent to a person by AI' : 'Sent to a person', className: 'bg-amber-soft text-amber' }
+  }
+}
+
+/**
+ * One check. Each row has its own request, so only the clicked row shows the spinner. The message uses the
+ * promise, not the callbacks of mutate: the row changes when the list loads again.
+ */
+function CheckRow({ projectKey: key, k, canManage }: { projectKey: string; k: CodeCheck; canManage: boolean }) {
+  const notOK = useCheckNotOK(key)
+  const res = checkResult(k)
+  const id = caseId(key, k.case_number)
+  return (
+    <li className="flex flex-col gap-2 border-b border-line-soft px-4 py-3 text-sm last:border-b-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Pill className={res.className}>{res.text}</Pill>
+        {k.reverted && <Pill className="bg-accent text-ink-soft">Taken back</Pill>}
+        <Link to={`/p/${key}/cases/${k.case_number}`} className="min-w-0 font-medium hover:underline">
+          <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{id}</span> {k.case_title}
+        </Link>
+        <span className="flex-1 text-right text-[13px] whitespace-nowrap text-muted-foreground">{ago(k.created_at)}</span>
+      </div>
+      {k.note && <p className="text-[13px] text-ink-soft">{k.note}</p>}
+      <CodeFindings findings={k.findings} label={`Findings of the check of ${id}`} />
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <CodeChange oldCode={k.old_code} newCode={k.new_code} />
+          {k.old_code === '' && <p className="text-xs text-muted-foreground">The first check of this test: there was no approved code before.</p>}
+        </div>
+        {canManage && k.can_revert && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Not OK: the change of the test of ${id}`}
+            loading={notOK.isPending}
+            onClick={() =>
+              notOK
+                .mutateAsync(k.id)
+                .then(() => toast.success(`The test of ${id} waits for a person again`))
+                .catch((err) => showError(err))
+            }
+          >
+            Not OK
+          </Button>
+        )}
+      </div>
+    </li>
   )
 }
 

@@ -4,15 +4,16 @@ import { Link, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canManage, canWrite, useAIStatus, useDecide, useInbox, useMarkSeen, useMe } from '@/api/hooks'
+import { canManage, canWrite, useAIStatus, useCaseCode, useDecide, useInbox, useMarkSeen, useMe } from '@/api/hooks'
 import type { Suggestion } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
+import { CodeChange, CodeFindings, ReviewActions } from '@/components/CodeReview'
 import { EditFirstDialog } from '@/components/EditFirstDialog'
-import { Bar, Late, Reloading, SkeletonCount } from '@/components/Loading'
+import { Bar, Late, Reloading, SkeletonCount, SkeletonLines } from '@/components/Loading'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { ago, showError } from '@/lib/helpers'
+import { ago, caseId, showError } from '@/lib/helpers'
 
 const kinds: [string, string, string][] = [
   ['draft', 'Case drafts', 'Case draft'],
@@ -182,6 +183,9 @@ function Card({ projectKey: key, s, mayDecide, onEdit }: { projectKey: string; s
     return { loading: mine, disabled: running && !mine, onClick: () => void act(action) }
   }
   const markSeen = () => void seen.mutateAsync(s.id).catch((err) => showError(err))
+  // A warning about a changed test that waits: the card shows the findings and the change of the case as
+  // they are now, with the same three actions as the Automation tab of the case.
+  const review = s.type === 'review' && s.status === 'pending' && s.case_number !== null
   return (
     <li className="flex flex-col gap-3 rounded-xl border p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -204,13 +208,13 @@ function Card({ projectKey: key, s, mayDecide, onEdit }: { projectKey: string; s
         </span>
       </div>
       <h2 className="text-base font-semibold">{s.title}</h2>
-      {s.why && (
+      {s.why && !review && (
         <p className="flex gap-2 text-[13px] text-ink-soft">
           <Sparkles className="mt-0.5 size-3.5 shrink-0 text-blue-dark" aria-hidden />
           {s.why}
         </p>
       )}
-      {s.change.length > 0 && (
+      {s.change.length > 0 && !review && (
         <div className="overflow-x-auto rounded-lg border bg-surface-soft py-2 text-[13px]">
           {s.change.map((line, i) => (
             <div
@@ -227,7 +231,9 @@ function Card({ projectKey: key, s, mayDecide, onEdit }: { projectKey: string; s
         </div>
       )}
 
-      {s.notice ? (
+      {review ? (
+        <ReviewPart projectKey={key} number={s.case_number!} />
+      ) : s.notice ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-[1_1_240px] text-[13px] text-muted-foreground">A rule accepted this change {s.decided_at && ago(s.decided_at)}. It is done. You can undo it for 7 days.</span>
           {mayDecide && (
@@ -287,5 +293,25 @@ function Card({ projectKey: key, s, mayDecide, onEdit }: { projectKey: string; s
         </div>
       )}
     </li>
+  )
+}
+
+/** The body of a warning about a changed test: why a person must look, the change, and what the person can do. */
+function ReviewPart({ projectKey, number }: { projectKey: string; number: number }) {
+  const code = useCaseCode(projectKey, number)
+  if (code.isPending) return <SkeletonLines lines={2} className="max-w-xl" label="Loading the findings" />
+  if (code.isError) return <p className="text-[13px] text-red">{errorText(code.error)}</p>
+  const c = code.data
+  // The test or the case changed after the warning: the list loads again without it.
+  if (c.compare !== 'differs') return null
+  return (
+    <>
+      <CodeFindings findings={c.findings} />
+      <CodeChange oldCode={c.approved_code} newCode={c.code} />
+      <ReviewActions projectKey={projectKey} number={number} c={c} />
+      <Link to={`/p/${projectKey}/cases/${number}`} className="w-fit text-[13px] font-medium text-blue hover:underline">
+        Open {caseId(projectKey, number)}
+      </Link>
+    </>
   )
 }

@@ -377,7 +377,7 @@ func (s *Server) searchProject(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := s.pool.Query(ctx, `
 		select c.number, v.title, c.folder_id, v.priority, v.tags, c.automation, c.review_state, c.sync_state,
-		       c.code_compare, c.quarantined_at is not null, v.created_at, u.id, u.name,
+		       `+compareCol+`, c.quarantined_at is not null, v.created_at, u.id, u.name,
 		       (c.automation = 'manual' and c.review_state = 'accepted' and `+rated+` and c.automation_rating = 'ready'),
 		       `+flakyCase+`
 		from test_cases c join case_versions v on v.id = c.current_version_id

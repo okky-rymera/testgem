@@ -441,7 +441,8 @@ func TestRuleKind(t *testing.T) {
 		"a new case":                 {sugPayload{Type: "case"}, "draft"},
 		"failure labels":             {sugPayload{Type: "label"}, "label"},
 		"a shared step":              {sugPayload{Type: "shared"}, "dup"},
-		"update for changed code":    {sugPayload{Type: "update", VerSource: "code_drift"}, "drift"},
+		"update for changed code":    {sugPayload{Type: "update", VerSource: "code_drift"}, ""}, // it approves the test: a person always decides
+		"a changed test":             {sugPayload{Type: "review"}, ""},
 		"update for a changed issue": {sugPayload{Type: "update", VerSource: "story_change"}, "stale"},
 		"the test is gone":           {sugPayload{Type: "deleted"}, ""}, // a person always decides
 		"an unknown type":            {sugPayload{Type: "something"}, ""},
@@ -1189,11 +1190,11 @@ func TestNormCodeStep(t *testing.T) {
 func TestCompareSteps(t *testing.T) {
 	testgem := []api.CodeStep{{Action: "Log in as a wholesale customer", Expected: "The shop shows"}, {Action: "Open the cart", Expected: "2 items"}}
 	// Playwright: the names follow the actions. The expected result is not compared.
-	if got := compareState("playwright", true, nil, testgem, nil, []api.CodeStep{{Action: "log in as a Wholesale customer."}, {Action: "OPEN the cart"}}); got != "same" {
-		t.Errorf("playwright same: %s", got)
+	if !sameWords("playwright", nil, testgem, nil, []api.CodeStep{{Action: "log in as a Wholesale customer."}, {Action: "OPEN the cart"}}) {
+		t.Error("playwright same")
 	}
-	if got := compareState("playwright", true, nil, testgem, nil, []api.CodeStep{{Action: "Log in as a wholesale customer"}}); got != "differs" {
-		t.Errorf("one step less: %s", got)
+	if sameWords("playwright", nil, testgem, nil, []api.CodeStep{{Action: "Log in as a wholesale customer"}}) {
+		t.Error("one step less")
 	}
 	rows := alignSteps("playwright", testgem, []api.CodeStep{{Action: "Log in as an admin"}, {Action: "Open the cart"}, {Action: "Pay"}})
 	if allSame(rows) || len(rows) != 3 || rows[0].Same || !rows[1].Same || rows[2].Same || rows[2].Case != nil || rows[2].Code == nil || rows[2].Place != 3 {
@@ -1201,18 +1202,16 @@ func TestCompareSteps(t *testing.T) {
 	}
 	// Gherkin compares the expected result too, line by line.
 	code := []api.CodeStep{{Action: "log in as a wholesale customer", Expected: "the shop shows"}, {Action: "open the cart", Expected: "2 items"}}
-	if got := compareState("gherkin", true, nil, testgem, nil, code); got != "same" {
-		t.Errorf("gherkin same: %s", got)
+	if !sameWords("gherkin", nil, testgem, nil, code) {
+		t.Error("gherkin same")
 	}
 	code[1].Expected = "3 items"
-	if got := compareState("gherkin", true, nil, testgem, nil, code); got != "differs" {
-		t.Errorf("gherkin with another result: %s", got)
+	if sameWords("gherkin", nil, testgem, nil, code) {
+		t.Error("gherkin with another result")
 	}
-	if got := compareState("gherkin", false, nil, testgem, nil, code); got != "off" {
-		t.Errorf("the switch is off: %s", got)
-	}
-	if got := compareState("playwright", true, nil, testgem, nil, nil); got != "no_steps" {
-		t.Errorf("no steps in the code: %s", got)
+	// A test with no steps has no words to compare: the AI reads its code.
+	if sameWords("playwright", nil, testgem, nil, nil) {
+		t.Error("no steps in the code must not count as the same words")
 	}
 	// The compare counts a shared step as one step with its title. The text
 	// of an embedding still writes its lines out.
@@ -1231,18 +1230,18 @@ func TestCompareSteps(t *testing.T) {
 	}
 	// Gherkin: the Then lines after the step of a shared step do not count.
 	gcode := []api.CodeStep{{Action: "Open the shop"}, {Action: "log in", Expected: "the account page shows"}}
-	if got := compareState("gherkin", true, nil, compareSteps(steps), nil, gcode); got != "same" {
-		t.Errorf("gherkin with a shared step: %s", got)
+	if !sameWords("gherkin", nil, compareSteps(steps), nil, gcode) {
+		t.Error("gherkin with a shared step")
 	}
-	if got := compareState("playwright", true, nil, compareSteps(steps), nil, []api.CodeStep{{Action: "Open the shop"}, {Action: "Open the sign-in page"}, {Action: "Type the password"}}); got != "differs" {
-		t.Errorf("the lines of a shared step are not its step: %s", got)
+	if sameWords("playwright", nil, compareSteps(steps), nil, []api.CodeStep{{Action: "Open the shop"}, {Action: "Open the sign-in page"}, {Action: "Type the password"}}) {
+		t.Error("the lines of a shared step are not its step")
 	}
 	// A shared step with no title (its content is not attached) is no
 	// shared step for the Then lines: a Then with no step before it still
 	// compares its expected result.
 	noTitle := []api.CodeStep{{SharedNumber: 4}}
-	if got := compareState("gherkin", true, nil, noTitle, nil, []api.CodeStep{{Expected: "the cart is empty"}}); got != "differs" {
-		t.Errorf("a shared step with no title must not hide the Then lines: %s", got)
+	if sameWords("gherkin", nil, noTitle, nil, []api.CodeStep{{Expected: "the cart is empty"}}) {
+		t.Error("a shared step with no title must not hide the Then lines")
 	}
 }
 
@@ -1312,14 +1311,14 @@ func TestComparePre(t *testing.T) {
 	}
 	// Gherkin: the preconditions count. Playwright has no Background, so they do not.
 	code := []api.CodeStep{{Action: "pay"}}
-	if got := compareState("gherkin", true, pre, code, nil, code); got != "differs" {
-		t.Errorf("preconditions and no Background: %s", got)
+	if sameWords("gherkin", pre, code, nil, code) {
+		t.Error("preconditions and no Background")
 	}
-	if got := compareState("gherkin", true, pre, code, []string{"Given the shop is open", "* the customer has a saved card"}, code); got != "same" {
-		t.Errorf("preconditions that the Background has: %s", got)
+	if !sameWords("gherkin", pre, code, []string{"Given the shop is open", "* the customer has a saved card"}, code) {
+		t.Error("preconditions that the Background has")
 	}
-	if got := compareState("playwright", true, pre, code, nil, code); got != "same" {
-		t.Errorf("playwright with preconditions: %s", got)
+	if !sameWords("playwright", pre, code, nil, code) {
+		t.Error("playwright with preconditions")
 	}
 }
 
@@ -2185,6 +2184,11 @@ func TestCaseListOrder(t *testing.T) {
 			t.Errorf("%q %q: got %q (%q), want %q", c.sort, c.dir, got, problem, c.want)
 		}
 	}
+	// The order of caseStatus (helpers.ts): AI draft, Drifted, Not checked, Follows steps, Automated, Manual.
+	if got, _ := caseListOrder("status", ""); !strings.Contains(got, "c.sync_state = 'drifted' then 1") || !strings.Contains(got, "= 'waiting' then 2") ||
+		!strings.Contains(got, "c.code_compare = 'same' then 3") || !strings.Contains(got, "then 4 else 5 end") {
+		t.Errorf("status: %q", got)
+	}
 	if got, _ := caseListOrder("status", "desc"); !strings.HasPrefix(got, "case when c.review_state = 'draft' then 0") || !strings.HasSuffix(got, "end desc, c.number") {
 		t.Errorf("status desc: %q", got)
 	}
@@ -2250,5 +2254,94 @@ func TestDiffContentMoves(t *testing.T) {
 	}
 	if o, n, moved := keptOrder([]string{"a", "b", "c"}, []string{"c", "a"}); !moved || !slices.Equal(o, []string{"a", "c"}) || !slices.Equal(n, []string{"c", "a"}) {
 		t.Errorf("keptOrder: %v %v %v", o, n, moved)
+	}
+}
+
+// The checks and the skips of a test, as the rules of the check count them:
+// only calls in the code, never a word in a comment, a text or a regex.
+func TestCodeChecksAndSkips(t *testing.T) {
+	code := "test('pays', async ({ page }) => {\n" +
+		"  // await expect(page).toHaveURL('/old')\n" +
+		"  const note = 'expect(1) and test.skip()' + `test.fixme()` + /expect\\(/.source\n" +
+		"  await expect(page.getByText('Cart')).toBeVisible()\n" +
+		"  await expect.soft(total).toHaveText('$20')\n" +
+		"  await expect\n    .poll(() => count()).toBe(2)\n" +
+		"  await myexpect(page)\n" +
+		"  page.expect(1)\n" +
+		"  /* test.fail() */\n" +
+		"})"
+	got := codeChecks("playwright", code, nil)
+	want := []string{"await expect(page.getByText('Cart')).toBeVisible()", "await expect.soft(total).toHaveText('$20')", "await expect"}
+	if !slices.Equal(got, want) {
+		t.Errorf("checks of a Playwright test: %q, want %q", got, want)
+	}
+	if got := codeSkips("playwright", code); len(got) != 0 {
+		t.Errorf("a skip in a comment or a text is no skip: %q", got)
+	}
+	skips := "test('pays', async ({ page, browserName }) => {\n  test.skip(browserName === 'firefox', 'later')\n  test.fixme()\n  test.fail ()\n  it.skip()\n  test.slow()\n  contest.skip()\n})"
+	if got, want := codeSkips("playwright", skips), []string{"test.skip", "test.fixme", "test.fail", "it.skip"}; !slices.Equal(got, want) {
+		t.Errorf("skips of a Playwright test: %q, want %q", got, want)
+	}
+
+	// A Gherkin scenario: the Then lines (with And and But) are the checks, as the parser gives them.
+	steps := []api.CodeStep{{Action: "the shopper pays", Expected: "the order is confirmed\nthe balance shows"}, {Action: "the shopper leaves"}, {Expected: "the mail is sent"}}
+	if got, want := codeChecks("gherkin", "", steps), []string{"the order is confirmed", "the balance shows", "the mail is sent"}; !slices.Equal(got, want) {
+		t.Errorf("checks of a scenario: %q, want %q", got, want)
+	}
+	feature := "@CHK-TC3 @Skip @slow\n@wip @fixme # @ignore in a comment\nScenario: Pay\n  When the user types \"@skip\"\n  Then @fail is no tag here"
+	if got, want := codeSkips("gherkin", feature), []string{"@Skip", "@fixme"}; !slices.Equal(got, want) {
+		t.Errorf("skips of a scenario: %q, want %q", got, want)
+	}
+}
+
+// The rules that send a changed test to a person: fewer checks, fewer steps,
+// a new skip. Each compares the test with its approved copy.
+func TestRuleFindings(t *testing.T) {
+	step := func(names ...string) []api.CodeStep {
+		out := []api.CodeStep{}
+		for _, n := range names {
+			out = append(out, api.CodeStep{Action: n})
+		}
+		return out
+	}
+	ok := "test('pays', async () => {\n  await expect(a).toBe(1)\n  await expect(b).toBe(2)\n})"
+	kinds := func(found []api.CodeFinding) string {
+		out := []string{}
+		for _, f := range found {
+			out = append(out, f.Kind)
+		}
+		return strings.Join(out, ",")
+	}
+	for name, tc := range map[string]struct {
+		text      string
+		okSteps   []api.CodeStep
+		steps     []api.CodeStep
+		want      string
+		wantWords string
+	}{
+		"the same code":             {ok, step("Open", "Pay"), step("Open", "Pay"), "", ""},
+		"another check, same count": {strings.Replace(ok, "toBe(2)", "toBeTruthy()", 1), nil, nil, "", ""}, // the AI judges a weaker check
+		"one more check":            {strings.Replace(ok, "})", "  await expect(c).toBe(3)\n})", 1), nil, nil, "", ""},
+		"one check less":            {strings.Replace(ok, "  await expect(b).toBe(2)\n", "", 1), nil, nil, "check_gone", `1 check is gone: the approved test had 2, the test has 1 now. Not in the test any more: "await expect(b).toBe(2)".`},
+		"a check in a comment now":  {strings.Replace(ok, "  await expect(b)", "  // await expect(b)", 1), nil, nil, "check_gone", "1 check is gone"},
+		"no checks":                 {"test('pays', async () => {})", nil, nil, "check_gone", "2 checks are gone: the approved test had 2, the test has 0 now."},
+		"one step less":             {ok, step("Open", "Pay", "Leave"), step("Open", "Leave"), "step_gone", `1 step is gone: the approved test had 3, the test has 2 now. Not in the test any more: "Pay".`},
+		"another step, same count":  {ok, step("Open", "Pay"), step("Open", "Buy"), "", ""},
+		"a skip":                    {strings.Replace(ok, "{\n", "{\n  test.skip()\n", 1), nil, nil, "skip", "(test.skip)"},
+		"all three":                 {"test('pays', async () => {\n  test.fixme()\n})", step("Open"), step(), "skip,check_gone,step_gone", "(test.fixme)"},
+	} {
+		got := ruleFindings("playwright", ok, tc.okSteps, tc.text, tc.steps)
+		if kinds(got) != tc.want {
+			t.Errorf("%s: %q, want %q (%+v)", name, kinds(got), tc.want, got)
+			continue
+		}
+		if tc.wantWords != "" && !strings.Contains(got[0].Text, tc.wantWords) {
+			t.Errorf("%s: the text %q has no %q", name, got[0].Text, tc.wantWords)
+		}
+	}
+	// A skip that the approved copy had already is not new.
+	skipped := strings.Replace(ok, "{\n", "{\n  test.skip()\n", 1)
+	if got := ruleFindings("playwright", skipped, nil, skipped+"\n// later", nil); len(got) != 0 {
+		t.Errorf("a skip of the approved copy is not new: %+v", got)
 	}
 }

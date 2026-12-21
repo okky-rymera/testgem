@@ -40,7 +40,9 @@ type jobPayload struct {
 	CaseIDs []int64 `json:"case_ids,omitempty"`
 	// pick_cases
 	RunTypeID int64 `json:"run_type_id,omitempty"`
-	// drift_case (a person asked for "Update from the code"), stale_case
+	// drift_case (a person asked for "Update from the code"), stale_case,
+	// check_code (NewHash is the pair of code and guide that the task was
+	// made for)
 	CaseID int64 `json:"case_id,omitempty"`
 	// OldCode is for old tasks only: testgem does not write it any more.
 	OldCode string `json:"old_code,omitempty"`
@@ -357,6 +359,8 @@ func (s *Server) runJob(ctx context.Context, j job, call *aiCall) error {
 		return s.jobTriage(ctx, j, call)
 	case "drift_case", "stale_case":
 		return s.jobUpdateCase(ctx, j, call)
+	case "check_code":
+		return s.jobCheckCode(ctx, j, call)
 	case "suggest_rows":
 		return s.jobSuggestRows(ctx, j, call)
 	case "check_criteria":
@@ -934,7 +938,9 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 			newPre, preDiffers = preFromBackground(content.Preconditions, pres, background), true
 		}
 		folderGaps = folderPreGaps(preRows)
-		stepsDiffer = !allSame(stepRows)
+		// The words of the steps can be the same while the test still does
+		// not follow the case (it lost a check): then the model reads the code.
+		stepsDiffer = !allSame(stepRows) || (compare == "differs" && !preDiffers && len(folderGaps) == 0)
 		if !stepsDiffer && !preDiffers {
 			if len(folderGaps) > 0 {
 				return &aiNoAnswer{folderOnlyMessage(folderGaps)}

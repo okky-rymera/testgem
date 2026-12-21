@@ -58,7 +58,10 @@ func defaultRules() map[string]api.AIRule {
 	return map[string]api.AIRule{
 		// Labels do not change cases or code, so the default is automatic.
 		"label": {Mode: "auto", MinConfidence: 90},
-		"drift": {Mode: "notify"},
+		// An update of a case from the code approves the test, so a person
+		// always decides it (owner, 2026-12-21). Before, the default was
+		// "Accept and notify".
+		"drift": {Mode: "ask", Locked: true},
 		"draft": {Mode: "ask"},
 		"stale": {Mode: "ask"},
 		// One shared step changes many cases, so a person always reviews it.
@@ -230,6 +233,7 @@ var jobNames = map[string]string{
 	"draft_test":      "case draft from a Playwright test",
 	"triage_run":      "failure labels",
 	"drift_case":      "update from the code",
+	"check_code":      "check of a changed test",
 	"stale_case":      "story change check",
 	"suggest_rows":    "data rows",
 	"check_criteria":  "acceptance check",

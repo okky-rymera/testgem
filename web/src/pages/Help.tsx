@@ -283,7 +283,7 @@ const sections: { title: string; topics: Topic[] }[] = [
               <li>
                 The list is sorted by title, A to Z. Click the heading ID, Title, Status, Priority or Owner to sort it another way; click it again for the other
                 direction. The arrow shows the sorted column. Status
-                sorts AI draft, Drifted, Follows steps, Automated, Manual; Priority sorts High, Medium, Low; Title and Owner sort A to Z in any letter case, and cases with
+                sorts AI draft, Drifted, Not checked, Follows steps, Automated, Manual; Priority sorts High, Medium, Low; Title and Owner sort A to Z in any letter case, and cases with
                 no owner come last. The order stays in the address, also for the next page and another folder.
               </li>
               <li>
@@ -803,56 +803,96 @@ J  K           next and previous case
       },
       {
         id: 'test-code',
-        title: 'Does the code follow the steps?',
-        summary: 'testgem compares the steps of a test with the steps of its case.',
+        title: 'Does the test follow the case?',
+        summary: 'testgem checks each change of a test against its case, and asks a person only when something looks wrong.',
         body: (
           <>
             <p>
               In the project settings, "Test code" says which branch testgem reads (empty: the default branch), the folders with Playwright tests, and the folders with
               Gherkin <Code>.feature</Code> files. testgem keeps a copy of each file and reads a file from GitHub again only when it changed.
             </p>
+            <p>
+              The case is the guide: its steps say what the test must do, and its expected results say what the test must check. testgem keeps the approved copy of each
+              test: its code at the last time that the AI or a person said that it follows the case. The check compares each change with that copy.
+            </p>
             <ul>
               <li>
-                Playwright: each <Code>test.step('…')</Code> name is a step. It must have the words of the action of the case step. The expected result is not compared.
+                A case with a test shows the steps of the test under "Steps", with the switch "Automation | Guide". "Guide" shows the steps of the case, which you
+                can change. A run, "Preview run", the search and the AI always use the guide.
               </li>
               <li>
-                Gherkin: a <Code>Given</Code> or <Code>When</Code> line is the action of a step. The <Code>Then</Code> lines after it (and the <Code>And</Code> or{' '}
-                <Code>But</Code> lines after them) are its expected result, one line each.
+                "Follows steps" (green): the test follows the case. The Automation tab says who checked it: the words of the steps are the same, the AI, or a person.
               </li>
               <li>
-                Gherkin: the lines of the <Code>Background</Code> are compared with the preconditions of the case, also the ones from its folders, in any order. A
-                precondition with no line, or a line with no precondition, is a difference. A line matches a precondition of a folder first: an own precondition with the
-                same words repeats it, and is the difference. A Playwright test has no Background, so its preconditions are not compared.
+                "Not checked" (gray): the test or the case changed, and the AI did not check it yet. With no AI key, or while the AI is paused, the case stays "Not
+                checked". When a check of the AI fails, the Automation tab says why, and testgem tries again at a sync, 1 hour after the failure. The case is
+                never green before a check.
               </li>
               <li>
-                The steps are compared in their order. A step that only one side has is one difference: the steps after it still match.
+                "Drifted" (amber): a person must decide. The Automation tab and the AI inbox show why, and "Show the change" compares the approved test with the
+                test now. A case whose test testgem cannot find is "Drifted" too.
+              </li>
+            </ul>
+            <p>What testgem does after a change of the test or of the case:</p>
+            <ul>
+              <li>
+                <b>The test has fewer checks or fewer steps than the approved copy, or a new skip: a person always decides.</b> testgem finds these itself, with no
+                AI, so the text of a test cannot talk the AI into an OK. A check is an <Code>expect</Code> call of a Playwright test, or a <Code>Then</Code> line
+                of a scenario (with its <Code>And</Code> and <Code>But</Code> lines). A skip is <Code>test.skip</Code>, <Code>test.fixme</Code> or{' '}
+                <Code>test.fail</Code>, or the tag <Code>@skip</Code>, <Code>@fixme</Code>, <Code>@fail</Code> or <Code>@ignore</Code> on a scenario.
               </li>
               <li>
-                These differences do not count: upper and lower case, spaces, the kind of quote, the punctuation at the end, and <Code>{'<name>'}</Code> or{' '}
-                <Code>{'${name}'}</Code> in place of <Code>{'{name}'}</Code>. The brackets of a mention and a colon before a space do not count either:{' '}
-                <Code>[[Product: Blue mug]]</Code> in the case is "product Blue mug" in the test.
+                The words of the steps are the same as the case, and no code changed: the test follows the case, with no AI call. A Playwright step is a{' '}
+                <Code>test.step('…')</Code> name. A Gherkin step is a <Code>Given</Code> or <Code>When</Code> line, with the <Code>Then</Code> lines after it as
+                its expected result; the lines of the <Code>Background</Code> are the preconditions of the case and of its folders, in any order. Upper and lower
+                case, spaces, the kind of quote, the punctuation at the end, and <Code>{'<name>'}</Code> or <Code>{'${name}'}</Code> in place of{' '}
+                <Code>{'{name}'}</Code> do not count. A shared step counts as one step, its title. A changed scenario with a data table or a doc string below a step
+                goes to the AI: the words of the step do not hold them.
               </li>
               <li>
-                A shared step counts as one step: its title must have the words of the step name. Its steps are not compared, because a test usually does them in one
-                step (a helper function, or one Gherkin line). In Gherkin, the <Code>Then</Code> lines after that step are not compared either: the steps of the shared step
-                hold the checks. In the differences, its row has the icon of shared steps, and its title opens the shared step.
+                Each other change goes to the AI, which reads the case, the approved test and the test now. Other words, other step names and another order of
+                small actions are fine. When the AI says that the test still follows the case, the approved copy moves, and the list "Code checks" of the Automation
+                page has a line. When it says no, or is not sure, a person decides. The AI does not see inside helpers, page objects or step definitions. It gets all of the
+                test: a test with more than 1,500 lines goes to a person.
+              </li>
+            </ul>
+            <p>A person has three answers to a "Drifted" test, in the Automation tab of the case and in the AI inbox:</p>
+            <ul>
+              <li>
+                "Update the guide from the code": the test is right, and the case is old. The AI changes the steps of the case so that they say what the test does.
+                The own preconditions of the case come from the lines of the Background that are not preconditions of its folders. The proposal comes to the AI
+                inbox and always waits for a lead or an admin: the accept takes the test as approved. testgem never changes the test code or the preconditions of a
+                folder.
               </li>
               <li>
-                A case whose code follows its steps shows "Follows steps". A case whose code does not follow its steps is "Drifted", and so is a case whose test testgem
-                cannot find. The Automation tab of the case shows the steps of the test. When they differ, the flag "Differs from the steps" opens the rows that differ.
-              </li>
-              <li>The compare runs at each sync, and at once when the case, a shared step that it uses, the preconditions of its folders, its folder, or a compare switch
-                changes. It makes no call to the AI.</li>
-              <li>
-                Each kind has a switch in the project settings. With the switch off, a test of that kind is linked and shown, but not compared. A test with no step names is
-                not compared either.
+                "Raise an issue": the test is wrong. testgem writes a GitHub issue with what it found and what the case says. You can change the text before you
+                create it. The case stays "Drifted" until the test changes.
               </li>
               <li>
-                "Update the case from the code" is in the window of the differences. It asks the AI to change the steps of the case so that they say what the test does. The
-                own preconditions of the case come from the lines of the Background that are not preconditions of its folders. When only the preconditions differ, testgem
-                makes the proposal with no call to the AI. The proposal comes to the AI inbox, with the rule "Updates from the code" of Admin › AI. testgem never changes the
-                test code or the preconditions of a folder. So when the only difference is a precondition of a folder that the Background does not have, the update
-                says so: change the preconditions of the folder, or add the line to the Background.
+                "This is fine" (a lead or an admin): the test and the case are both right as they are. testgem takes the test as approved. The undo is in the AI
+                inbox, under "Decided", for 7 days.
+              </li>
+            </ul>
+            <ul>
+              <li>
+                "Code checks" on the Automation page lists each check: what changed, the result and the reason. A lead or an admin can open what the AI accepted and
+                say "Not OK": the approved copy goes back, and the case waits for a person.
+              </li>
+              <li>
+                The check runs at each sync, and at once when the case, a shared step that it uses, the preconditions of its folders, its folder, or a switch
+                changes. A test that moves to another file, or comes back after it was gone, keeps its approved copy.
+              </li>
+              <li>Each kind of test has a switch in the project settings. With the switch off, a test of that kind is linked and shown, but not checked.</li>
+              <li>
+                The test of an archived case is not checked, and its warning leaves the AI inbox. A restore checks the test again.
+              </li>
+              <li>
+                A GitHub issue that you raised shows on the case while the test stays as it was. After the test changes, a new warning does not show the old
+                issue.
+              </li>
+              <li>
+                testgem reads the code of the test only. It does not see a change inside a helper, a page object or a step definition, or a skip on the group
+                around a test.
               </li>
             </ul>
           </>
@@ -1035,19 +1075,22 @@ J  K           next and previous case
         summary: 'Each AI change waits for a person, or a rule accepts it. Each accept can be undone.',
         body: (
           <>
-            <p>The AI inbox of a project lists the proposals of the AI: case drafts, failure causes, updates of cases, and shared steps for steps that repeat.</p>
+            <p>
+              The AI inbox of a project lists the proposals of the AI: case drafts, failure causes, updates of cases, and shared steps for steps that repeat. It also
+              lists each test that does not follow its case, with the reasons and the three answers (see "Does the test follow the case?").
+            </p>
             <ul>
               <li>A draft of the AI is a real case, but runs skip it until someone accepts it.</li>
               <li>A tester decides case drafts and failure causes. A lead or an admin decides the other kinds.</li>
               <li>
-                An admin sets a rule for each kind in Admin › AI: ask a person, accept and keep a notice in the inbox, or accept and only log. "The test is gone" always waits for a
-                person.
+                An admin sets a rule for each kind in Admin › AI: ask a person, accept and keep a notice in the inbox, or accept and only log. "The test is gone", a test that does not
+                follow its case, and an update of a case from its test code always wait for a person.
               </li>
               <li>A change that a rule accepted can be undone for 7 days. A tester cannot undo a change to a case.</li>
               <li>A proposal that a person rejected does not come back at the next sync.</li>
               <li>
-                A shared step for steps that repeat says when a case has a test that follows its steps. After the accept, that test needs one step with the title of the
-                shared step, or the case shows "Drifted".
+                A shared step for steps that repeat says when a case has a test that follows its steps. After the accept, the AI checks that test again: it must
+                still do those steps, in one step with the title of the shared step or in a helper.
               </li>
             </ul>
           </>

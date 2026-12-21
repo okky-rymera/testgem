@@ -28,6 +28,8 @@ export const roleName = (role: string) => roleNames[role] ?? role
 export function caseStatus(c: CaseState) {
   if (c.review_state === 'draft') return { text: 'AI draft', className: 'bg-blue-soft text-blue-dark' }
   if (c.sync_state === 'drifted') return { text: 'Drifted', className: 'bg-amber-soft text-amber' }
+  // The test or the case changed, and the AI did not check it yet: never green.
+  if (c.automation === 'automated' && c.code_compare === 'waiting') return { text: 'Not checked', className: 'bg-accent text-ink-soft' }
   // An automated case whose test code follows its steps.
   if (c.automation === 'automated' && c.code_compare === 'same') return { text: 'Follows steps', className: 'bg-green-soft text-green' }
   if (c.automation === 'automated') return { text: 'Automated', className: 'bg-green-soft text-green' }
@@ -761,4 +763,34 @@ export function textAnchor(el: Element, at?: { x: number; y: number }) {
       return new DOMRect(box.left + Math.min(dx, box.width), box.top, 0, box.height)
     },
   }
+}
+
+/** One line of a compare of two texts: in both ("same"), only in the old text ("del") or only in the new one ("add"). */
+export type DiffLine = { op: 'same' | 'del' | 'add'; text: string }
+
+/**
+ * Compares two texts line by line (the longest common list of lines). It is for the code of one test: a text
+ * that is too long for the table (over 2,000 lines on a side) shows as all old lines, then all new lines.
+ */
+export function lineDiff(oldText: string, newText: string): DiffLine[] {
+  const a = oldText.replace(/\n+$/, '').split('\n')
+  const b = newText.replace(/\n+$/, '').split('\n')
+  const n = a.length
+  const m = b.length
+  if (n > 2000 || m > 2000) return [...a.map((text) => ({ op: 'del' as const, text })), ...b.map((text) => ({ op: 'add' as const, text }))]
+  // lcs[i][j]: the length of the common list of a[i:] and b[j:].
+  const lcs = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1])
+  const out: DiffLine[] = []
+  let i = 0
+  let j = 0
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) {
+      out.push({ op: 'same', text: a[i] })
+      i++
+      j++
+    } else if (j >= m || (i < n && lcs[i + 1][j] >= lcs[i][j + 1])) out.push({ op: 'del', text: a[i++] })
+    else out.push({ op: 'add', text: b[j++] })
+  }
+  return out
 }

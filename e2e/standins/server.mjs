@@ -78,6 +78,13 @@ function aiAnswer(required, user) {
     }
     return { summary: 'The stand-in sorted the failures.', groups }
   }
+  if (has('follows')) {
+    // The check of a changed test: the test follows the case only when its code now has "same meaning" in it.
+    const follows = (user.split('<<<NOW')[1] ?? '').includes('same meaning')
+    return follows
+      ? { follows: true, why: 'The test does what the case says.', findings: [] }
+      : { follows: false, why: 'The test does not do what the case says.', findings: ['Step 1 of the guide is not in the test.'] }
+  }
   if (has('changed'))
     return {
       changed: !user.includes('no real change'),

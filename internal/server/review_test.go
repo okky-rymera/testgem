@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,7 +78,8 @@ func driftApp(t *testing.T) (*app, *fakeGitHub) {
 
 // specSteps is specV1 with one step name: the step that the fake AI writes
 // for an update from the code. The case of driftApp does not follow it.
-var specSteps = strings.Replace(specV1, "  await page.getByRole('button', { name: 'Pay now' }).click()",
+// It has no "same meaning" in it, so the fake AI says that it does not follow the case.
+var specSteps = strings.Replace(strings.Replace(specV1, "  // same meaning as the case\n", "", 1), "  await page.getByRole('button', { name: 'Pay now' }).click()",
 	"  await test.step('Select Pay now and wait for the payment frame', async () => {\n    await page.getByRole('button', { name: 'Pay now' }).click()\n  })", 1)
 
 // codeUpdate asks for "Update from the code" for CHK-1, and runs the AI.
@@ -360,7 +362,8 @@ func TestUndoKeepsLaterEdits(t *testing.T) {
 	a, gh := driftApp(t)
 	gh.set("tests/checkout.spec.ts", specSteps)
 	a.sync(t)
-	a.codeUpdate(t) // the default rule accepts the update from the code: version 2
+	a.codeUpdate(t)
+	acceptDrift(t, a) // a lead accepts the update from the code: version 2
 	var c api.Case
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
 	if c.Version != 2 {
@@ -370,11 +373,13 @@ func TestUndoKeepsLaterEdits(t *testing.T) {
 	edit.Steps = append(edit.Steps, api.Step{Kind: api.StepInline, Action: "Open the order page.", Expected: "The order is there."})
 	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 2, CaseContent: edit}, nil)
 
+	// The decided list has the update, and the warning that testgem dropped at the accept.
 	done := a.inbox(t, "CHK", "done")
-	if len(done.Items) != 1 {
+	upd := slices.IndexFunc(done.Items, func(x api.Suggestion) bool { return x.Type == "update" })
+	if len(done.Items) != 2 || upd < 0 {
 		t.Fatalf("decided proposals: %+v", done.Items)
 	}
-	a.must(409, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/undo", done.Items[0].ID), nil, nil)
+	a.must(409, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/undo", done.Items[upd].ID), nil, nil)
 	a.must(409, "POST", "/api/projects/CHK/cases/1/versions/2/undo", nil, nil)
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
 	if c.Version != 3 || len(c.Steps) != 2 {

@@ -764,6 +764,10 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 			where = append(where, f.col+" = "+arg(v))
 		}
 	}
+	if q.Get("sync_state") == "in_sync" {
+		// A test whose check waits for the AI is not in sync yet.
+		where = append(where, "("+compareCol+") <> 'waiting'")
+	}
 	if q.Get("flaky") == "1" {
 		where = append(where, flakyCase)
 	}
@@ -885,7 +889,7 @@ func (s *Server) listCases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		select c.number, v.title, c.folder_id, v.priority, v.tags, c.automation, c.review_state, c.sync_state, c.code_compare,
+		select c.number, v.title, c.folder_id, v.priority, v.tags, c.automation, c.review_state, c.sync_state, `+compareCol+`,
 		       u.id, u.name,
 		       (select count(*) from case_version_steps s where s.version_id = v.id),
 		       case when v.data_set_id is null then (select count(*) from case_version_rows x where x.version_id = v.id)
@@ -957,8 +961,9 @@ func caseListOrder(sort, dir string) (order, problem string) {
 	case "status":
 		// The same order as caseStatus in web/src/lib/helpers.ts.
 		return `case when c.review_state = 'draft' then 0 when c.sync_state = 'drifted' then 1
-			when c.automation = 'automated' and c.code_compare = 'same' then 2
-			when c.automation = 'automated' then 3 else 4 end` + d + ", c.number", ""
+			when (` + compareCol + `) = 'waiting' then 2
+			when c.automation = 'automated' and c.code_compare = 'same' then 3
+			when c.automation = 'automated' then 4 else 5 end` + d + ", c.number", ""
 	case "priority":
 		return "case v.priority when 'high' then 0 when 'medium' then 1 else 2 end" + d + ", c.number", ""
 	case "owner":
@@ -1086,7 +1091,7 @@ func (s *Server) readCase(ctx context.Context, p api.Project, number int, viewer
 	var vid int64
 	var ownerName *string
 	err := s.pool.QueryRow(ctx, `
-		select c.folder_id, c.automation, c.review_state, c.sync_state, c.code_compare, c.code_file, c.code_line,
+		select c.folder_id, c.automation, c.review_state, c.sync_state, `+compareCol+`, c.code_file, c.code_line,
 		       c.archived_at is not null, v.id, v.version, v.created_at, u.name,
 		       (select count(*) from case_versions x where x.case_id = c.id), c.quarantined_at is not null
 		from test_cases c join case_versions v on v.id = c.current_version_id
@@ -1424,6 +1429,22 @@ func moveCaseTx(ctx context.Context, tx pgx.Tx, projectID int64, number int, in 
 		if _, err := tx.Exec(ctx, `
 			update test_cases set archived_at = case when $2 then coalesce(archived_at, now()) else null end
 			where id = $1`, id, *in.Archived); err != nil {
+			return err
+		}
+		// No person answers a warning about the test of an archived case, so
+		// it leaves the AI inbox. A restore checks the test again, and the
+		// warning comes back when the test still does not follow the case.
+		if *in.Archived {
+			c, ok, err := loadCodeCase(ctx, tx, id, false)
+			if err != nil {
+				return err
+			}
+			if ok {
+				if err := dropReview(ctx, tx, c, "the case is archived"); err != nil {
+					return err
+				}
+			}
+		} else if err := recheckCode(ctx, tx, id); err != nil {
 			return err
 		}
 	}

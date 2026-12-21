@@ -70,3 +70,51 @@ Decisions about test code: the sync of test files, tags, the compare of code ste
 ## A colon before a space (2026-12-17, the owner has not reviewed this)
 
 - The compare does not count a colon before a space, on both sides and in the whole text of a step (`normCodeStep`, `compareRule` 4). Reason: a mention can start with the category of its definition, and `[[Product: Blue mug]]` must match "product Blue mug" in the test. See `definitions.md`, "Categories".
+
+## Decisions from 2026-12-21 (owner confirmed): the check of a changed test
+
+The owner asked for cases and tests that stay in sync with almost no upkeep, and for a guard against a change that only makes a test pass. The owner proposed the design (a hash for each test, the approved steps as a hidden guide, the AI as the judge, a person only on a problem), chose "always a person" for a lost check, and approved the plan. These decisions replace two of 2026-12-01: "testgem compares step names, with no AI" and "the sync starts no AI work".
+
+- testgem keeps the **approved copy** of each linked test: its code, steps and Background at the last time that the AI or a person said that it follows the case, with the hash of the guide of that time (`test_cases.ok_hash`, `ok_text`, `ok_steps`, `ok_background`, `ok_guide`, migration `0042`). The check compares each change with that copy. The copy moves only on an OK.
+- The guide is the case: its steps, its own preconditions and the preconditions of its folders (`loadGuide`). A change of the guide starts a check as a change of the test does. The pair "hash of the code : hash of the guide" names what was checked (`review_pair`; the API gives it as `review_rev`).
+- **Fewer checks, fewer steps or a new skip always go to a person.** Code decides this, not the AI (`ruleFindings`), so the text of a test cannot talk the AI into an OK. A check is an `expect` call of a Playwright test, or a Then line of a scenario. A skip is `test.skip`, `test.fixme` or `test.fail` (https://playwright.dev/docs/test-annotations), or the tag `@skip`, `@fixme`, `@fail` or `@ignore` on a scenario (https://github.com/vitalets/playwright-bdd/blob/main/docs/writing-features/special-tags.md). The plan named `test.skip`, `test.fixme`, `@skip` and `@ignore`; the build added `test.fail`, `@fixme` and `@fail`, because they also make a test stop being a check (the owner has not reviewed this addition).
+- The word compare of 2026-12-01 stays as the free first pass: a test whose steps have the words of the case, and whose code did not change after the approval, follows the case with no AI call. A changed test with the same words goes to the AI, because the body of a step can change under the same name. Exception: a Gherkin scenario with the same words, no shared step, and no data table or doc string below a step is approved free, because its step lines are all of its code.
+- Each other change is one AI task (`check_code`): the model gets the guide, the approved code and the code now, and answers `follows`, `why` and `findings`. "Follows" moves the approved copy and writes a line in the log of checks. "Does not follow", or no clear answer, sends the case to a person.
+- While the AI cannot check (no key, paused, the task waits), the case is **"Not checked"**, in gray, never green. The database keeps `code_compare = ''` for it; the API gives `waiting` (`compareCol`), because a new value in the check rule of the column needs a rebuild of the table on SQLite. `sync_state` stays `in_sync`, so the filter "in sync" of the case list leaves the waiting cases out. A failed task is not started again for the same pair within 1 hour (`waitForAI`).
+- A case that waits for a person is "Drifted" (`code_compare = 'differs'`), with the findings in `code_findings` and one warning in the AI inbox (payload type `review`). The warning always waits: no auto-accept rule, and a reject is refused. A person has three answers, in the Automation tab of the case and in the inbox:
+  - "Update the guide from the code" (tester and up asks, a lead or an admin accepts): the old "Update the case from the code". The rule "Test code" of Admin › AI is locked to "Always ask first" now, because the accept approves the test as it is.
+  - "Raise an issue" (tester and up): testgem writes a GitHub issue with the findings and the steps of the case, the person can change it, and the case stays "Drifted". Secret test data values are scrubbed from the text.
+  - "This is fine" (a lead or an admin): the test is the approved copy now. The request names the pair that the person saw (`review_rev`), and is refused when the test or the case changed after that. The decision shows in the inbox under "Decided", with an undo for 7 days.
+- The list "Code checks" of the Automation page shows each check (`code_checks`): accepted by the AI, accepted by a person, case updated, sent to a person. A lead or an admin can say "Not OK" to an accepted change: the approved copy goes back, and the case waits for a person.
+- The Steps block of a case with a test shows the steps of the test first, with the switch "Automation | Guide". A run, "Preview run", the search, the MCP case content and the AI prompts keep the steps of the case.
+- A test that moves to another file, or comes back after it was gone, keeps its approved copy. A case that goes back to manual loses it. When the test is gone, a waiting warning is dropped, and "the test is gone" takes its place.
+- Gone from the screens: the popup of the differences, and "No step names". The words "Follows steps" and "Drifted", the count of the Overview and the search filter stay.
+
+Limits that the owner accepted in the plan:
+
+- testgem reads the code of the test only. It does not see a change inside a helper, a page object or a Gherkin step definition, or a skip on the group around a test (`test.describe.skip`).
+- No comments on pull requests, no run data of the reporter in the check, and no steps written by the AI for a test with no step names.
+
+Decisions made in the build (the owner has not reviewed these):
+
+- At the first start after the upgrade, each automated case whose words match is approved free. Each other one costs 1 AI call, and gives 1 warning in the inbox when the AI says that the test does not follow the case (`RecheckCompareRule`, `compareRule` 5).
+- An accepted update from the code approves the test also when a person changed the text with "Edit first": the person read the code for it.
+- After "Not OK", an edit of the guide sends the case back to the AI, as each other change of the guide does.
+- A change of the Examples table of a Gherkin scenario with the same step words is approved free: the table is test data, not steps.
+- A proposal to make a shared step no longer says that the test must get one step with its title. After the accept, the AI checks the test again: it must still do those steps, in one step with that title or in a helper.
+- The AI panel at the end of a case does not list the warning of its test. The amber line at the top and the Automation tab show it, with the three answers.
+- The task tries 3 times when the case or the test changes while the model reads; then the next sync starts it again.
+- A check that a change of a case, a folder or a shared step starts wakes the AI worker at once (`checkQueued` in `inTx`), so the case is "Not checked" for seconds, not for one round of the worker.
+
+Decisions from the code review of 2026-12-21 (9 findings, all fixed; the owner has not reviewed these):
+
+- The AI gets all of the approved code and of the code now, not the first 150 lines (`modelCode` is for the other tasks). A test with 1,500 lines or more goes to a person with the finding `too_long` (`maxCheckLines`): the AI never approves code that it did not get.
+- A changed Gherkin scenario with a data table or a doc string below a step is not approved by its words (`gherkinData`): the words of a step do not hold them, and a value in a table can be what the step checks. The Examples of an outline do not count.
+- An archived case is not checked (`checkable`), and an archive drops its warning. A restore checks the test again (`moveCaseTx`).
+- A drifted case always has its warning: when the check finds the same code and guide again and no warning waits (the test was gone for a time, or the case was in the archive), it writes one (`ensureReview`).
+- A report of CI that links the case to a test in another file clears the stored code, the findings and the issue link, and drops the warning (`playwright.go`). The approved copy stays. A case with no code hash is not checked.
+- The accept of an update from the code logs the approved copy from before the new version, so the undo puts it back also when the check of the new version approved the scenario by its words.
+- While a check waits and no AI task waits or runs, the case says that the check failed, with the reason of the last failed task (`wait: "failed"`). The page does not ask the server every 3 seconds then.
+- The issue link of a case goes away when the code of its test changes (the sync). The issue asked to change the test as it was.
+- "Show more" of the list of checks stops at 200, the limit of the route, with a line that says so.
+

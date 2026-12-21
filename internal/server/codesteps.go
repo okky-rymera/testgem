@@ -738,18 +738,12 @@ func allSame(rows ...[]api.CodeRow) bool {
 	return true
 }
 
-// compareState gives the value of test_cases.code_compare for a test.
-func compareState(kind string, on bool, pre []casePre, testgem []api.CodeStep, background []string, code []api.CodeStep) string {
-	switch {
-	case !on:
-		return "off"
-	case len(code) == 0:
-		return "no_steps"
-	}
-	if allSame(codeDiff(kind, pre, testgem, background, code)) {
-		return "same"
-	}
-	return "differs"
+// sameWords says if the test has the words of the case: each step of the
+// code has the words of the step of the case at its place, and for a Gherkin
+// scenario each line of the Background has a precondition. A test with no
+// steps has no words to compare.
+func sameWords(kind string, pre []casePre, testgem []api.CodeStep, background []string, code []api.CodeStep) bool {
+	return len(code) > 0 && allSame(codeDiff(kind, pre, testgem, background, code))
 }
 
 // modelCode cuts the code of a test at 150 lines for the text for the model,

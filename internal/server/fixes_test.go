@@ -23,7 +23,8 @@ func TestTesterCannotUndoFromTheHistory(t *testing.T) {
 	a, gh := driftApp(t)
 	gh.set("tests/checkout.spec.ts", specSteps)
 	a.sync(t)
-	a.codeUpdate(t) // the default rule accepts the update from the code: version 2
+	a.codeUpdate(t)
+	acceptDrift(t, a) // a lead accepts the update from the code: version 2
 	var c api.Case
 	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
 	if c.Version != 2 || c.SyncState != "in_sync" {

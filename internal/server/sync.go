@@ -340,9 +340,10 @@ func (s *Server) syncProject(ctx context.Context, projectID int64) ([]string, er
 	return msgs, nil
 }
 
-// driftAfterShare warns that an accept makes a case drift when its test
-// follows its steps now: the compare counts a shared step as one step, its
-// title, and the test has a step for each of the steps that it replaces.
+// driftAfterShare says that an accept makes testgem check a case again when
+// its test follows its steps now: the check counts a shared step as one step,
+// its title, and the test has a step for each of the steps that it replaces.
+// The AI reads if the test still does them.
 func driftAfterShare(uses []sharedUse, followsCode map[int]bool, title string, size int) string {
 	n := 0
 	for _, u := range uses {
@@ -354,9 +355,9 @@ func driftAfterShare(uses []sharedUse, followsCode map[int]bool, title string, s
 	case 0:
 		return ""
 	case 1:
-		return fmt.Sprintf(" 1 of these cases has a test that follows its steps. After the accept, that test needs one step named %q in place of these %d steps, or the case shows Drifted.", title, size)
+		return fmt.Sprintf(" 1 of these cases has a test that follows its steps. After the accept, the AI checks that test again: it must still do these %d steps, in one step named %q or in a helper.", size, title)
 	}
-	return fmt.Sprintf(" %d of these cases have a test that follows their steps. After the accept, each of those tests needs one step named %q in place of these %d steps, or the cases show Drifted.", n, title, size)
+	return fmt.Sprintf(" %d of these cases have a test that follows their steps. After the accept, the AI checks those tests again: each must still do these %d steps, in one step named %q or in a helper.", n, size, title)
 }
 
 // findDuplicates looks for 2 or more steps in a row that are the same in 2 or

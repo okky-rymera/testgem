@@ -8,6 +8,7 @@ import {
   canManage,
   canWrite,
   useCase,
+  useCaseCode,
   useCaseNeighbors,
   useCaseResults,
   useCreateCase,
@@ -26,7 +27,7 @@ import {
 import type { Case, CaseContent, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { CaseFolderPane } from '@/components/CaseFolderPane'
-import { Bar, SkeletonPage } from '@/components/Loading'
+import { Bar, SkeletonLines, SkeletonPage } from '@/components/Loading'
 import { CopyId } from '@/components/CopyId'
 import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
 import { FolderTagChip, Pill, StatusPill } from '@/components/case-bits'
@@ -70,7 +71,7 @@ import { folderMentionOptions, mentionOptions, type ParamInfo, projectOptions } 
 import { moveItem } from '@/lib/reorder'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
-import { Code } from './case-editor/Code'
+import { Code, CodeSteps } from './case-editor/Code'
 import { CodeMapTab } from './case-editor/CodeMap'
 import { DataEditor, ExpandButton } from './case-editor/Data'
 import { History } from './case-editor/History'
@@ -411,6 +412,17 @@ function Editor(props: {
     return out
   }, [results.data])
 
+  const [tab, setTab] = useState('steps')
+  // An automated case shows the steps of its test first, and keeps its own steps one click away, as the
+  // guide that the test must follow. A manual case, and a test with no steps to show, has the guide only.
+  const automated = saved?.automation === 'automated'
+  const code = useCaseCode(key, saved?.number ?? 0, automated)
+  const testSteps =
+    automated && code.data && code.data.file !== '' && code.data.compare !== 'gone' && (code.data.steps.length > 0 || code.data.background.length > 0) ? code.data : null
+  // null: the default (the steps of the test when there are some).
+  const [stepsView, setStepsView] = useState<'code' | 'guide' | null>(null)
+  const showTestSteps = testSteps !== null && (stepsView ?? 'code') === 'code'
+
   const start = useMemo(() => (saved ? content(saved) : blank), [saved])
   const [draft, setDraft] = useState<CaseContent>(start)
   const [folderId, setFolderId] = useState<number | null>(saved ? saved.folder_id : Number(search.get('folder')) || null)
@@ -726,11 +738,22 @@ function Editor(props: {
             </div>
           )}
           {saved?.sync_state === 'drifted' && (
-            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-[13px] text-amber">
+            <div role="status" className="flex min-h-[58px] flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-[13px] text-amber">
+              {/* The height of the line with its button, so that the page does not move when the button goes away on the Automation tab. */}
               <span className="flex-1">
-                <b className="font-semibold">The automated test of this case does not follow its steps, or testgem cannot find the test.</b> The Automation tab shows the
-                steps of the code and what differs.
+                {saved.code_compare === 'gone' ? (
+                  <b className="font-semibold">testgem cannot find the automated test of this case in the repository.</b>
+                ) : (
+                  <>
+                    <b className="font-semibold">The test does not follow the guide.</b> A person must decide what to change.
+                  </>
+                )}
               </span>
+              {tab !== 'code' && (
+                <Button size="sm" variant="outline" className="text-foreground" onClick={() => setTab('code')}>
+                  {saved.code_compare === 'gone' ? 'Open the Automation tab' : 'See why'}
+                </Button>
+              )}
             </div>
           )}
 
@@ -845,7 +868,7 @@ function Editor(props: {
             </div>
           </div>
 
-          <Tabs defaultValue="steps">
+          <Tabs value={tab} onValueChange={setTab}>
             <TabsList>
               <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
               {saved && <TabsTrigger value="code">Automation</TabsTrigger>}
@@ -1036,7 +1059,47 @@ function Editor(props: {
                 )}
 
                 <ParamProvider value={paramInfo}>
-                  <Block title="Steps">
+                  <Block
+                    title="Steps"
+                    hint={testSteps ? (showTestSteps ? 'The steps of the automated test.' : 'The steps that the test must follow. A run shows them.') : undefined}
+                    actions={
+                      testSteps && (
+                        <div role="radiogroup" aria-label="Steps to show" className="flex rounded-lg border p-0.5 text-[13px]">
+                          {(['code', 'guide'] as const).map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              role="radio"
+                              aria-checked={showTestSteps === (v === 'code')}
+                              onClick={() => setStepsView(v)}
+                              className="rounded-md px-2.5 py-0.5 text-ink-soft transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-checked:bg-accent aria-checked:font-semibold aria-checked:text-foreground"
+                            >
+                              {v === 'code' ? 'Automation' : 'Guide'}
+                            </button>
+                          ))}
+                        </div>
+                      )
+                    }
+                  >
+                    {automated && code.isPending && <SkeletonLines lines={3} className="max-w-xl" label="Loading the steps" />}
+                    {showTestSteps && (
+                      <div className="flex flex-col gap-3">
+                        <CodeSteps c={testSteps} />
+                        <p className="text-xs text-muted-foreground">
+                          From{' '}
+                          {testSteps.url ? (
+                            <a href={testSteps.url} target="_blank" rel="noreferrer" className="font-mono text-blue hover:underline">
+                              {testSteps.file}
+                            </a>
+                          ) : (
+                            <span className="font-mono">{testSteps.file}</span>
+                          )}{' '}
+                          at the last sync. To change these steps, change the test.
+                        </p>
+                      </div>
+                    )}
+                    {/* The editor stays on the page while the steps of the test show: its open rows and its focus are kept. */}
+                    <div hidden={showTestSteps || (automated && code.isPending)} className="flex flex-col gap-2.5">
                     <StepsEditor
                       projectKey={key}
                       steps={draft.steps}
@@ -1054,6 +1117,7 @@ function Editor(props: {
                         ))}
                       </div>
                     )}
+                    </div>
                   </Block>
                 </ParamProvider>
 

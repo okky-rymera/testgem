@@ -462,7 +462,8 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		}
 		if _, err := s.pool.Exec(ctx, `
 			update test_cases set automation = 'automated', code_file = $2, code_line = $3, code_title = $4, code_kind = $5, code_warning = $6,
-				-- A test in another file is another test: compare from new.
+				-- A test in another file is read from new. The approved copy
+				-- (ok_*) stays: a test that moves must not lose checks unseen.
 				code_hash = case when code_file = $2 then code_hash else '' end
 			where id = $1`, c.ID, pick.Path, pick.Line, pick.Title, pick.Kind, warning); err != nil {
 			return nil, 0, err
@@ -503,7 +504,7 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		msgs = append(msgs, fmt.Sprintf("testgem found none of the %d test files in %s on %s (for example %s). Check the repository and the branch in the project settings, and that the reporter is version 0.2 or newer: it sends paths from the top folder of the repository.", len(missing), repo, branchName, one))
 	}
 
-	removed, differs := 0, 0
+	removed, differs, waits := 0, 0, 0
 	for _, c := range linked {
 		if missing[c.File] {
 			if !setupFault {
@@ -579,7 +580,9 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		}
 		if _, err := s.pool.Exec(ctx, `
 			update test_cases set code_line = $2, code_text = $3, code_hash = $4, code_steps = $5, code_kind = $6, code_background = $7,
-				code_compare = case when code_compare = 'gone' then '' else code_compare end
+				code_compare = case when code_compare = 'gone' then '' else code_compare end,
+				-- An issue asked to change the test as it was. The test changed: the link is not for the test now.
+				code_issue_url = case when code_hash = $4 then code_issue_url else '' end
 			where id = $1`, c.ID, line, code, hashOf(code), stepsJSON, kind, bgJSON); err != nil {
 			return nil, 0, err
 		}
@@ -594,13 +597,22 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		if after == "differs" && before != "differs" {
 			differs++
 		}
+		if after == "" && (before != "" || c.Hash != hashOf(code)) {
+			waits++
+		}
+	}
+	if waits > 0 {
+		// The AI task of each such test is in the queue (waitForAI).
+		s.wake()
+		msgs = append(msgs, fmt.Sprintf("%d %s new or changed. The AI checks if %s the case. Until then the case shows \"Not checked\".",
+			waits, plural(waits, "test is", "tests are"), plural(waits, "it still follows", "they still follow")))
 	}
 	if removed > 0 {
 		msgs = append(msgs, fmt.Sprintf("%d %s not in the code any more. See the AI inbox.", removed, plural(removed, "test is", "tests are")))
 	}
 	if differs > 0 {
-		msgs = append(msgs, fmt.Sprintf("The code of %d %s not follow the steps of %s. See the cases with the status \"Drifted\".",
-			differs, plural(differs, "test does", "tests do"), plural(differs, "its case", "their cases")))
+		msgs = append(msgs, fmt.Sprintf("%d %s for a person: %s fewer checks or steps, or a skip. See the AI inbox and the cases with the status \"Drifted\".",
+			differs, plural(differs, "test waits", "tests wait"), plural(differs, "it has", "they have")))
 	}
 	return msgs, len(linked), nil
 }
@@ -692,6 +704,14 @@ func (s *Server) testGone(ctx context.Context, projectID int64, key string, c li
 	if _, err := s.pool.Exec(ctx, `update test_cases set sync_state = 'drifted', code_compare = 'gone' where id = $1`, c.ID); err != nil {
 		return false, err
 	}
+	// A warning about the code of the test is out of date: there is no test.
+	// The approved copy stays, for a test that comes back.
+	if _, err := s.pool.Exec(ctx, `
+		update ai_suggestions set status = 'rejected', decided_at = now(), why = why || ' (Dropped: the test is not in the code any more.)'
+		where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'case_number')::int = $2`,
+		projectID, c.Number); err != nil {
+		return false, err
+	}
 	busy, err := s.hasOpenWork(ctx, projectID, "-", "-", "", `payload->>'type' = 'deleted' and (payload->>'case_number')::int = $5`, c.Number)
 	if err != nil || busy {
 		return busy, err
@@ -718,65 +738,16 @@ type dbtx interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-// recheckCode compares the steps of the code of each case with the steps of
-// its current version, and stores the result. It runs after each change of
-// either side: a sync, a new version of the case, a new version of a shared
-// step that the case uses, and a change of the compare switches.
-func recheckCode(ctx context.Context, q dbtx, caseIDs ...int64) error {
-	for _, id := range caseIDs {
-		var kind, compare, automation string
-		var steps []api.CodeStep
-		var background []string
-		var vid, projectID int64
-		var onPW, onGherkin, hasCode bool
-		err := q.QueryRow(ctx, `
-			select c.code_kind, c.code_compare, c.code_steps, c.code_background, c.current_version_id, c.project_id, c.automation, c.code_text <> '',
-			       p.compare_playwright, p.compare_gherkin
-			from test_cases c join projects p on p.id = c.project_id where c.id = $1`, id).
-			Scan(&kind, &compare, &steps, &background, &vid, &projectID, &automation, &hasCode, &onPW, &onGherkin)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		// A test that testgem did not read yet, or cannot find, has nothing to
-		// compare. The sync sets it.
-		if kind == "" || compare == "gone" || automation != "automated" || !hasCode {
-			continue
-		}
-		content, err := loadContent(ctx, q, vid)
-		if err != nil {
-			return err
-		}
-		if err := attachShared(ctx, q, projectID, content.Steps); err != nil {
-			return err
-		}
-		on := onPW
-		if kind == "gherkin" {
-			on = onGherkin
-		}
-		pre, err := casePres(ctx, q, id, content)
-		if err != nil {
-			return err
-		}
-		state := compareState(kind, on, pre, compareSteps(content.Steps), background, steps)
-		if _, err := q.Exec(ctx, `
-			update test_cases set code_compare = $2, sync_state = case when $2 = 'differs' then 'drifted' else 'in_sync' end
-			where id = $1 and (code_compare <> $2 or sync_state <> case when $2 = 'differs' then 'drifted' else 'in_sync' end)`, id, state); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // compareRule is the version of the rules of the compare. After a change of
 // the rules, the stored result of each case is old until the next sync, so
 // RecheckCompareRule compares each case again one time at start.
 // 2 (2026-12-09): a shared step counts as one step, its title.
 // 3 (2026-12-14): the brackets of a mention of a definition do not count.
 // 4 (2026-12-17): a colon before a space does not count (the category of a mention).
-const compareRule = 4
+// 5 (2026-12-21): the check of code_check.go: an approved copy of each test, the
+// rules for fewer checks and steps, and the AI for each other change. Other
+// words than the case are no drift by themselves any more.
+const compareRule = 5
 
 type compareRuleSetting struct {
 	Version int `json:"version"`

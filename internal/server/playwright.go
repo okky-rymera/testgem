@@ -307,9 +307,24 @@ func (s *Server) receivePlaywright(w http.ResponseWriter, r *http.Request) {
 					code_compare = case when code_file = $2 then code_compare else '' end,
 					code_steps = case when code_file = $2 then code_steps else '[]' end,
 					code_background = case when code_file = $2 then code_background else '[]' end,
-					code_hash = case when code_file = $2 then code_hash else '' end
+					code_hash = case when code_file = $2 then code_hash else '' end,
+					-- The code, the warning and the issue were for the test of the old file.
+					-- The approved copy stays: a test that moves keeps it.
+					code_text = case when code_file = $2 then code_text else '' end,
+					review_pair = case when code_file = $2 then review_pair else '' end,
+					code_findings = case when code_file = $2 then code_findings else '[]' end,
+					code_note = case when code_file = $2 then code_note else '' end,
+					code_issue_url = case when code_file = $2 then code_issue_url else '' end
 				where id = $1`, caseID, first.File, first.Line, lastTitle(first.Title), codeKind(first.File)); err != nil {
 				return err
+			}
+			if curFile != "" && curFile != first.File {
+				if _, err := tx.Exec(ctx, `
+					update ai_suggestions set status = 'rejected', decided_at = now(), why = why || ' (Dropped: a report linked the case to a test in another file.)'
+					where project_id = $1 and status = 'pending' and payload->>'type' = 'review' and (payload->>'case_number')::int = $2`,
+					p.ID, n); err != nil {
+					return err
+				}
 			}
 
 			var itemID int64

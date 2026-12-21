@@ -24,7 +24,7 @@ test.beforeAll(async () => {
   await api.aiSettings({ api_key: goodAIKey })
 })
 test.afterAll(async () => {
-  await api.aiSettings({ api_key: '', rules: { drift: { mode: 'notify', min_confidence: 0, locked: false } } })
+  await api.aiSettings({ api_key: '' })
   await api.call('PATCH', '/admin/github', { token: '' })
   await fakeGitHub.reset()
   await api.dispose()
@@ -247,187 +247,278 @@ test('the sync drafts cases for the issues with the story label that have no cas
 const stepSpec = (key: string, ...steps: string[]) =>
   spec(key, steps.map((name) => `  await test.step('${name}', async () => {\n  ${payNow}\n  })`).join('\n'))
 
-test('the code does not follow the steps: the Automation tab shows it, and a lead accepts the update from the code', async ({ page, browser }) => {
+/**
+ * A Playwright test file for the case KEY-TC1 with one step. The step has one check (an expect call), but not
+ * with check: false. note goes into the code as a comment: the AI stand-in says that a test follows its case
+ * when its code has "same meaning" in it.
+ */
+const checkSpec = (key: string, step: string, opts: { check?: boolean; note?: string } = {}) =>
+  spec(
+    key,
+    `  await test.step('${step}', async () => {${opts.note ? `\n    // ${opts.note}` : ''}\n  ${payNow}${
+      opts.check === false ? '' : `\n    await expect(page.getByText('Order confirmed')).toBeVisible()`
+    }\n  })`,
+  )
+
+/** Waits until the check of the test of KEY-TC1 has this result ("same", "differs", "waiting"). */
+async function compareIs(key: string, compare: string) {
+  await expect
+    .poll(async () => (await api.call<T.CaseCode>('GET', `/projects/${key}/cases/1/code`)).compare, { timeout: 20_000, message: `the check of ${key}-TC1` })
+    .toBe(compare)
+}
+
+/** The box of a test that does not follow its case, in the Automation tab of the case. */
+const review = (page: Page) => page.getByRole('region', { name: 'The test does not follow the case' })
+
+test('a changed test: the AI accepts a change that follows the case, a missing check goes to a person, and a lead decides', async ({ page, browser }) => {
   await api.project('GitHub Drift', 'GHC', { repo_url: 'acme/shop' })
   await api.newCase('GHC', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
   await api.member('Dee Tester', 'dee@example.test', 'tester', 'tester pass 1')
-  // For this test a person decides. On a new install the rule is "accept and notify".
-  await api.aiSettings({ rules: { drift: { mode: 'ask', min_confidence: 0, locked: false } } })
-  await fakeGitHub.files({ 'tests/ghc.spec.ts': stepSpec('GHC', 'Select Pay now'), 'src/app.ts': 'export const app = 1\n' })
+  await fakeGitHub.files({ 'tests/ghc.spec.ts': checkSpec('GHC', 'Select Pay now'), 'src/app.ts': 'export const app = 1\n' })
 
   // A lead says where the Playwright tests are.
   await page.goto('/p/GHC/settings')
   const code = page.getByRole('form', { name: 'Test code' })
   await code.getByLabel('Playwright folders').fill('tests')
-  await expect(code.getByLabel('Compare the steps of Playwright tests')).toBeChecked()
+  await expect(code.getByLabel('Check Playwright tests against their cases')).toBeChecked()
   await code.getByRole('button', { name: 'Save test code settings' }).click()
   await expect(page.getByText(/^Saved. The folders and the branch count from the next sync/)).toBeVisible()
 
-  // The sync finds the tag of the case in the code: the case is automated, with no report.
+  // The sync finds the tag of the case in the code: the case is automated, with no report. The step of the
+  // test has the words of the step of the case, so the test follows the case with no AI call.
+  await fakeAI.clear()
   let done = await syncNow(page, 'GHC')
   await expect(done).toContainText('1 case is automated now: testgem found its tags in the code.')
+  expect(await fakeAI.requests()).toHaveLength(0)
 
-  // The Automation tab of the case shows the test, and that it follows the steps.
+  // The Automation tab of the case shows the test, and that it follows the case.
   await page.goto('/p/GHC/cases/1')
   await page.getByRole('tab', { name: 'Automation' }).click()
   await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Select Pay now')
   await expect(page.getByRole('link', { name: 'tests/ghc.spec.ts:3' })).toHaveAttribute('href', 'https://github.com/acme/shop/blob/HEAD/tests/ghc.spec.ts#L3')
-  await expect(page.getByRole('tabpanel')).toContainText('Follows the steps')
-  // The flag is not a button when the code follows the steps.
-  await expect(page.getByRole('button', { name: /Follows the steps/ })).toHaveCount(0)
+  await expect(page.getByRole('tabpanel')).toContainText('Follows the case')
+  await expect(page.getByRole('tabpanel')).toContainText('The steps of the test have the words of the steps of the case')
   // The code is closed, because the steps say what the test does.
   await expect(page.getByLabel('Code of the test')).toBeHidden()
   await page.getByRole('button', { name: /^Show the code · \d+ lines$/ }).click()
   await expect(page.getByLabel('Code of the test')).toContainText("test.step('Select Pay now'")
   await expect(page.getByRole('button', { name: /^Hide the code/ })).toHaveAttribute('aria-expanded', 'true')
+
+  // "Steps & data" shows the steps of the test first. The steps of the case are the guide, one click away.
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  const view = page.getByRole('radiogroup', { name: 'Steps to show' })
+  await expect(view.getByRole('radio', { name: 'Automation' })).toBeChecked()
+  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Select Pay now')
+  await expect(page.getByLabel('Step 1 action')).toBeHidden()
+  await view.getByRole('radio', { name: 'Guide' }).click()
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now.')
+  await expect(page.getByRole('list', { name: 'Steps of the test' })).toBeHidden()
   // The case list shows the mark too.
   await page.goto('/p/GHC/cases')
   await expect(page.getByRole('link', { name: /^GHC-TC1\b/ })).toContainText('Follows steps')
 
-  // Someone changes the step of the test in the repository. The sync asks no model.
-  await fakeGitHub.files({ 'tests/ghc.spec.ts': stepSpec('GHC', 'Select Pay now and wait for the payment frame') })
+  // Someone gives the step of the test another name. No rule of testgem finds a problem, so the AI reads the
+  // case, the approved test and the test now. It says that the test still follows the case.
+  await fakeGitHub.files({ 'tests/ghc.spec.ts': checkSpec('GHC', 'Choose Pay now', { note: 'same meaning' }) })
   await fakeAI.clear()
   done = await syncNow(page, 'GHC')
-  await expect(done).toContainText('The code of 1 test does not follow the steps of its case.')
-  expect(await fakeAI.requests()).toHaveLength(0)
+  await expect(done).toContainText('1 test is new or changed. The AI checks if it still follows the case. Until then the case shows "Not checked".')
+  await compareIs('GHC', 'same')
+  const asked = (await fakeAI.requests()).at(-1)!
+  expect(asked.user).toContain('1. Select Pay now. => The order is confirmed.')
+  expect(asked.user).toContain('<<<APPROVED')
+  expect(asked.user).toContain("test.step('Choose Pay now'")
+  await waiting('GHC', 0)
 
-  // The case shows that its code does not follow it.
+  // The Automation page lists the check, with the change that the AI accepted.
+  await page.goto('/p/GHC/automation')
+  const checks = page.getByRole('list', { name: 'Code checks' })
+  const byAI = checks.getByRole('listitem').filter({ hasText: 'Accepted by AI' })
+  await expect(byAI).toContainText('GHC-TC1')
+  await expect(byAI).toContainText('The test does what the case says.')
+  await byAI.getByRole('button', { name: 'Show the change' }).click()
+  const change = byAI.getByRole('group', { name: 'Change of the test' })
+  await expect(change).toContainText("Removed:   await test.step('Select Pay now'")
+  await expect(change).toContainText("Added:   await test.step('Choose Pay now'")
+  await page.getByRole('radio', { name: 'Sent to a person' }).click()
+  await expect(page.getByText('No check with this result.')).toBeVisible()
+  await page.getByRole('radio', { name: 'Accepted by AI' }).click()
+
+  // A lead does not agree with the AI: "Not OK". The case waits for a person.
+  await byAI.getByRole('button', { name: 'Not OK: the change of the test of GHC-TC1' }).click()
+  await expect(page.getByText('The test of GHC-TC1 waits for a person again')).toBeVisible()
+  await expect(byAI).toContainText('Taken back')
+  await page.goto('/p/GHC/cases/1')
+  await expect(page.getByText('Drifted', { exact: true })).toBeVisible()
+  await expect(page.getByText('The test does not follow the guide.')).toBeVisible()
+  await page.getByRole('button', { name: 'See why' }).click()
+  await expect(review(page)).toContainText('Maya Admin said that this change is not OK.')
+  await review(page).getByRole('button', { name: 'Show the change' }).click()
+  await expect(review(page).getByRole('group', { name: 'Change of the test' })).toContainText("Added:   await test.step('Choose Pay now'")
+  // "This is fine": the test as it is now is the approved test.
+  await review(page).getByRole('button', { name: 'This is fine: the test of GHC-TC1' }).click()
+  await expect(page.getByText('The test of GHC-TC1 is approved as it is')).toBeVisible()
+  await expect(page.getByRole('tabpanel')).toContainText('Follows the case')
+  await expect(page.getByRole('tabpanel')).toContainText('Maya Admin said that the test is fine as it is')
+  await expect(page.getByText('Follows steps', { exact: true })).toBeVisible()
+
+  // The check of the test goes away. testgem finds that itself and asks no model: the code still says
+  // "same meaning", but a test with fewer checks always goes to a person.
+  await fakeGitHub.files({ 'tests/ghc.spec.ts': checkSpec('GHC', 'Choose Pay now', { note: 'same meaning', check: false }) })
+  await fakeAI.clear()
+  done = await syncNow(page, 'GHC')
+  await expect(done).toContainText('1 test waits for a person: it has fewer checks or steps, or a skip.')
+  expect(await fakeAI.requests()).toHaveLength(0)
   await page.goto('/p/GHC/cases')
   await expect(page.getByRole('link', { name: /^GHC-TC1\b/ })).toContainText('Drifted')
   // The search page has a filter for the drifted cases, with their count.
   await page.goto('/p/GHC/search?status=drifted')
   await expect(page.getByRole('group', { name: 'Status' }).locator('label', { hasText: 'Drifted' })).toContainText('1')
   await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/GHC-TC1/])
-  await page.goto('/p/GHC/cases')
-  await page.getByRole('link', { name: /^GHC-TC1\b/ }).click()
-  await expect(page.getByText('The automated test of this case does not follow its steps, or testgem cannot find the test.')).toBeVisible()
-  await page.getByRole('tab', { name: 'Automation' }).click()
-  // The tab shows the steps of the code with no marks. The flag opens the differences.
-  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Select Pay now and wait for the payment frame')
-  await expect(page.getByRole('button', { name: 'Update the case from the code' })).toBeHidden()
-  await page.getByRole('button', { name: 'Differs from the steps · 1 difference' }).click()
-  const diff = page.getByRole('dialog', { name: '1 difference between the case and the code' })
-  const table = diff.getByRole('table', { name: 'Steps that differ' })
-  await expect(table).toContainText('Select Pay now.')
-  await expect(table).toContainText('Select Pay now and wait for the payment frame')
-  await expect(table).toContainText('Different')
-  // Only the rows that differ: a Playwright test has no Background to compare.
-  await expect(diff.getByRole('table', { name: 'Preconditions that differ' })).toHaveCount(0)
 
-  // A lead asks the AI to update the case from the code.
-  await diff.getByRole('button', { name: 'Update the case from the code' }).click()
-  await expect(page.getByText(/^The AI reads the code now/)).toBeVisible()
-  await expect(diff).toBeHidden()
-  await waiting('GHC', 1)
-  // The model got the code and its step names.
-  const sent = (await fakeAI.requests()).at(-1)!
-  expect(sent.user).toContain('1. Select Pay now and wait for the payment frame')
-
-  // A tester cannot decide a change to an existing case.
+  // The AI inbox has the warning. A tester can raise an issue or ask for an update, but cannot say "This is fine".
   const tester = await pageAs(browser, 'dee@example.test', 'tester pass 1')
   await tester.goto('/p/GHC/inbox')
-  await expect(tester.getByRole('listitem').filter({ hasText: 'Test code' })).toContainText('A lead or an admin decides this kind.')
-  await expect(tester.getByRole('button', { name: 'Update case' })).toBeHidden()
+  const forTester = proposal(tester, 'Check the test of GHC-TC1: it has fewer checks')
+  await expect(forTester).toContainText('1 check is gone: the approved test had 1, the test has 0 now.')
+  await expect(forTester.getByRole('button', { name: 'Raise an issue for the test of GHC-TC1' })).toBeVisible()
+  await expect(forTester.getByRole('button', { name: /^This is fine/ })).toHaveCount(0)
   await tester.context().close()
 
-  // The proposal shows what goes away and what comes.
+  // A lead raises an issue from the warning. testgem wrote the text, and the lead changes the title.
   await page.goto('/p/GHC/inbox')
-  const drift = page.getByRole('listitem').filter({ hasText: 'Test code' })
-  await expect(drift).toContainText('Removed: ')
-  await expect(drift).toContainText('Select Pay now.')
-  await expect(drift).toContainText('Added: ')
-  await expect(drift).toContainText('Select Pay now and wait for the payment frame.')
-  await expect(drift).toContainText('Updates GHC-TC1. The old version stays in the case history.')
-  await drift.getByRole('button', { name: 'Update case' }).click()
-  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+  const warning = proposal(page, 'Check the test of GHC-TC1: it has fewer checks')
+  await expect(warning.getByRole('button', { name: 'Reject' })).toHaveCount(0)
+  await warning.getByRole('button', { name: 'Raise an issue for the test of GHC-TC1' }).click()
+  const issue = page.getByRole('dialog', { name: 'Raise an issue' })
+  await expect(issue.getByLabel('Title')).toHaveValue('The test of GHC-TC1 does not follow its test case')
+  await expect(issue.getByLabel('Description (Markdown)')).toHaveValue(/- 1 check is gone[\s\S]*1\. Select Pay now\.\n {3}- Expected: The order is confirmed\./)
+  await issue.getByLabel('Title').fill('Put the order check back')
+  await issue.getByRole('button', { name: 'Create GitHub issue' }).click()
+  await expect(page.getByText('The issue is on GitHub')).toBeVisible()
+  await expect(issue).toBeHidden()
+  const filed = (await fakeGitHub.created()).at(-1)!
+  expect(filed.title).toBe('Put the order check back')
+  expect(filed.body).toContain(`From testgem: ${baseURL}/p/GHC/cases/1`)
+  // The warning stays: the test did not change yet. The case names the issue.
+  await warning.getByRole('link', { name: 'Open GHC-TC1' }).click()
+  await page.getByRole('tab', { name: 'Automation' }).click()
+  await expect(review(page)).toContainText('An issue asks to change the test')
+  await expect(review(page).getByRole('button', { name: 'Raise another issue for the test of GHC-TC1' })).toBeVisible()
 
-  // The case has a new version from the AI, and its code follows it again, with no sync.
+  // The team decides that the test is right. A lead asks the AI to update the guide from the code.
+  await review(page).getByRole('button', { name: 'Update the guide from the code: GHC-TC1' }).click()
+  await expect(page.getByText(/^The AI reads the code now/)).toBeVisible()
+  await waiting('GHC', 2)
+  // The model got the code and its step names.
+  expect((await fakeAI.requests()).at(-1)!.user).toContain('1. Choose Pay now')
+
+  // The proposal shows what goes away and what comes. It waits for a lead: no rule accepts it.
+  await page.goto('/p/GHC/inbox')
+  const update = proposal(page, /^Update GHC-TC1/)
+  await expect(update).toContainText('Removed: ')
+  await expect(update).toContainText('Select Pay now.')
+  await expect(update).toContainText('Added: ')
+  await expect(update).toContainText('Select Pay now and wait for the payment frame.')
+  await expect(update).toContainText('Updates GHC-TC1. The old version stays in the case history.')
+  await update.getByRole('button', { name: 'Update case' }).click()
+  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+  // The accept takes the test as approved: the warning is gone with it.
+  await waiting('GHC', 0)
+
+  // The case has a new version from the AI, and its test follows it, with no sync.
   await page.goto('/p/GHC/cases/1')
+  await expect(page.getByText('Follows steps', { exact: true })).toBeVisible()
+  await page.getByRole('radio', { name: 'Guide' }).click()
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now and wait for the payment frame.')
   await expect(page.getByText(/Version 2 · saved/)).toBeVisible()
-  await expect(page.getByText('Follows steps', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Automation' }).click()
-  await expect(page.getByRole('tabpanel')).toContainText('Follows the steps')
+  await expect(page.getByRole('tabpanel')).toContainText('Follows the case')
+  await expect(page.getByRole('tabpanel')).toContainText('Maya Admin updated the case from this code')
   await page.getByRole('tab', { name: 'History · 2' }).click()
   await expect(page.getByRole('button', { name: /^v2/ })).toContainText('AI suggestion · accepted by Maya Admin')
   await expect(page.getByRole('button', { name: /^v2/ })).toContainText('Update from the code')
 
-  // A test that only moved to another line still follows the steps.
+  // A test that only moved to another line still follows the case.
   await fakeGitHub.files({
-    'tests/ghc.spec.ts': stepSpec('GHC', 'Select Pay now and wait for the payment frame').replace("test('pays", "test('a new test above', async () => {})\n\ntest('pays"),
+    'tests/ghc.spec.ts': checkSpec('GHC', 'Choose Pay now', { note: 'same meaning', check: false }).replace("test('pays", "test('a new test above', async () => {})\n\ntest('pays"),
   })
   done = await syncNow(page, 'GHC')
   await expect(done).toContainText('All in sync with acme/shop.')
   await waiting('GHC', 0)
 
-  // With the compare off, the tab shows the steps of the code with no flag to open, and the case is "Automated".
+  // With the check off, the tab shows the steps of the code with no result, and the case is "Automated".
   await page.goto('/p/GHC/settings')
-  await page.getByRole('form', { name: 'Test code' }).getByLabel('Compare the steps of Playwright tests').uncheck()
+  await page.getByRole('form', { name: 'Test code' }).getByLabel('Check Playwright tests against their cases').uncheck()
   await page.getByRole('form', { name: 'Test code' }).getByRole('button', { name: 'Save test code settings' }).click()
   await expect(page.getByText(/^Saved. The folders and the branch count from the next sync/)).toBeVisible()
   await page.goto('/p/GHC/cases/1')
   await expect(page.getByText('Automated', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Automation' }).click()
-  await expect(page.getByRole('tabpanel')).toContainText('Not compared')
-  await expect(page.getByText('The compare of Playwright tests is off in the project settings.')).toBeVisible()
-  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Select Pay now and wait for the payment frame')
-  await expect(page.getByRole('button', { name: /Differs from the steps/ })).toHaveCount(0)
+  await expect(page.getByRole('tabpanel')).toContainText('Check is off')
+  await expect(page.getByText('The check of Playwright tests is off in the project settings.')).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Choose Pay now')
 })
 
-test('update from the code with the rule of a new install: the update is done at once, and a person can undo it', async ({ page }) => {
+test('an update from the code always waits for a lead: no rule accepts it', async ({ page }) => {
+  // The rule of this kind is locked. A request for "accept and notify" changes nothing.
   await api.aiSettings({ rules: { drift: { mode: 'notify', min_confidence: 0, locked: false } } })
+  await page.goto('/admin/ai')
+  await expect(page.getByRole('listitem').filter({ hasText: 'An accept approves the test as it is, so a person always decides.' })).toContainText('Always ask first')
+
   await api.project('GitHub Drift Auto', 'GHA', { repo_url: 'acme/shop' })
   await api.newCase('GHA', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
   const token = await api.token('drift-auto')
   // No test folders: the report of CI links the test of the case.
   await fakeGitHub.files({ 'tests/gha.spec.ts': stepSpec('GHA', 'Select Pay now and wait for the payment frame') })
   await sendReport('GHA', token, [{ title: 'gha.spec.ts › pays with a saved card', tags: ['@GHA-TC1'], status: 'passed', file: 'tests/gha.spec.ts', line: 3 }])
+  // The step of the test has other words than the case, so the AI reads the test. The stand-in says that it
+  // does not follow the case: a warning waits for a person.
   await syncNow(page, 'GHA')
+  await compareIs('GHA', 'differs')
+  await waiting('GHA', 1)
 
   await page.goto('/p/GHA/cases/1')
-  await page.getByRole('tab', { name: 'Automation' }).click()
-  await page.getByRole('button', { name: /^Differs from the steps/ }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Update the case from the code' }).click()
-  // The rule accepts the update. A notice stays in the inbox.
-  await expect.poll(async () => (await api.inbox('GHA')).items.filter((i) => i.notice).length, { timeout: 20_000 }).toBe(1)
+  await page.getByRole('button', { name: 'See why' }).click()
+  await expect(review(page)).toContainText('The AI found this')
+  await expect(review(page)).toContainText('Step 1 of the guide is not in the test.')
+  // The first check of a test has no approved test to compare with.
+  await expect(review(page).getByRole('button', { name: 'Show the change' })).toHaveCount(0)
+  await review(page).getByRole('button', { name: 'Update the guide from the code: GHA-TC1' }).click()
+  await expect(page.getByText(/^The AI reads the code now/)).toBeVisible()
+  await waiting('GHA', 2)
 
+  // The update waits for a person, with no notice of a rule.
   await page.goto('/p/GHA/inbox')
-  const notice = page.getByRole('listitem').filter({ hasText: 'Test code' })
-  await expect(notice).toContainText(/A rule accepted this change .*You can undo it for 7 days\./)
-  await expect(notice.getByRole('button', { name: 'Mark as seen' })).toBeVisible()
+  const update = proposal(page, /^Update GHA-TC1/)
+  await expect(page.getByText(/A rule accepted this change/)).toHaveCount(0)
+  await update.getByRole('button', { name: 'Update case' }).click()
+  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+  await waiting('GHA', 0)
 
-  // The case has the new steps already. Its history offers the undo.
+  // The case has the new steps, and the test is approved with them.
   await page.goto('/p/GHA/cases/1')
+  await expect(page.getByText('The test does not follow the guide.')).toBeHidden()
+  await page.getByRole('radio', { name: 'Guide' }).click()
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now and wait for the payment frame.')
-  await expect(page.getByText('The automated test of this case does not follow its steps, or testgem cannot find the test.')).toBeHidden()
   await page.getByRole('tab', { name: 'History · 2' }).click()
-  await expect(page.getByRole('button', { name: /^v2/ })).toContainText('AI · accepted automatically')
-  await page.getByRole('button', { name: /^v2/ }).click()
-  await expect(page.getByText(/Can be undone for \d more days?/)).toBeVisible()
-  page.once('dialog', (d) => d.accept())
-  await page.getByRole('button', { name: 'Undo this change' }).click()
-  await expect(page.getByText('The change is undone')).toBeVisible()
-  // The undo is a new version with the old content, which does not follow the code.
-  await expect(page.getByRole('tab', { name: 'History · 3' })).toBeVisible()
-  await page.getByRole('tab', { name: 'Steps & data' }).click()
-  await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now.')
-  await expect(page.getByText('The automated test of this case does not follow its steps, or testgem cannot find the test.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^v2/ })).toContainText('AI suggestion · accepted by Maya Admin')
 })
 
 test('"Edit first": a lead changes the text of an update from the code, then accepts it', async ({ page }) => {
   await api.project('GitHub Edit First', 'GHE', { repo_url: 'acme/shop' })
   await api.newCase('GHE', 'Pay with a saved card', [['Select Pay now.', 'The order is confirmed.']])
   await api.call('POST', '/projects/GHE/shared-steps', { title: 'Sign in', steps: [{ action: 'Sign in as a customer.', expected: 'The account page shows.' }], params: [] })
-  await api.aiSettings({ rules: { drift: { mode: 'ask', min_confidence: 0, locked: false } } })
   await api.call('PATCH', '/projects/GHE', { playwright_dirs: ['tests'] })
-  // The test has two step names. The case has one step.
+  // The test has two step names. The case has one step: the AI stand-in says that the test does not follow it.
   await fakeGitHub.files({ 'tests/ghe.spec.ts': stepSpec('GHE', 'Select Pay now', 'Wait for the confirmation') })
   await syncNow(page, 'GHE')
+  await compareIs('GHE', 'differs')
   await api.call('POST', '/projects/GHE/cases/1/code-update')
-  await waiting('GHE', 1)
+  await waiting('GHE', 2)
 
   await page.goto('/p/GHE/inbox')
-  const drift = page.getByRole('listitem').filter({ hasText: 'Test code' })
+  const drift = proposal(page, /^Update GHE-TC1/)
   await drift.getByRole('button', { name: /^Edit first/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit the proposal for GHE-TC1' })
   // The dialog starts with the text of the AI.
@@ -452,17 +543,18 @@ test('"Edit first": a lead changes the text of an update from the code, then acc
   await expect(page.getByText('Updated GHE-TC1 with your changes')).toBeVisible()
   await expect(drift).toBeHidden()
 
-  // The case has the text of the person, as one new version. Its code follows it now.
+  // The case has the text of the person, as one new version. The person read the code for it, so the test is approved.
   await page.goto('/p/GHE/cases/1')
+  await page.getByRole('radio', { name: 'Guide' }).click()
   await expect(page.getByLabel('Step 1 expected result')).toHaveValue('The payment frame shows "Ready".')
   await expect(page.getByLabel('Step 2 action')).toHaveValue('Wait for the confirmation.')
   await expect(page.getByText(/Version 2 · saved/)).toBeVisible()
-  await expect(page.getByText('The automated test of this case does not follow its steps, or testgem cannot find the test.')).toBeHidden()
+  await expect(page.getByText('The test does not follow the guide.')).toBeHidden()
   await page.getByRole('tab', { name: 'History · 2' }).click()
   await expect(page.getByRole('button', { name: /^v2/ })).toContainText('a person changed the proposal before the accept')
 })
 
-test('a Gherkin scenario: the Background is compared with the preconditions, and the flag opens the differences', async ({ page }) => {
+test('a Gherkin scenario: the Background and the scenario show as the code has them, and a Then line that goes away needs a person', async ({ page }) => {
   await api.project('GitHub Gherkin', 'GHG', { repo_url: 'acme/shop' })
   await api.call('PATCH', '/projects/GHG', { gherkin_dirs: ['features'] })
   const folder = await api.call<T.Folder>('POST', '/projects/GHG/folders', { name: 'Checkout', parent_id: null, kind: 'case', description: null })
@@ -474,11 +566,10 @@ test('a Gherkin scenario: the Background is compared with the preconditions, and
   })
   await api.newCase('GHG', 'Pay with a saved card', [['I select Pay now.', 'The order is confirmed.']], {
     folder_id: folder.id,
-    preconditions: [{ text: 'The customer has a saved card.', steps: [] }],
+    preconditions: [{ text: 'The customer is signed in.', steps: [] }],
   })
-  // The Background has the precondition of the folder on its second line, and one line that the case does not have.
-  await fakeGitHub.files({
-    'features/pay.feature': `Feature: Pay
+  // The Background has the precondition of the case and the one of the folder, in another order.
+  const feature = `Feature: Pay
 
   Background:
     Given the customer is signed in
@@ -488,40 +579,41 @@ test('a Gherkin scenario: the Background is compared with the preconditions, and
   Scenario: Pay with a saved card
     When I select Pay now
     Then the order is confirmed
-`,
-  })
+`
+  await fakeGitHub.files({ 'features/pay.feature': feature })
+  await fakeAI.clear()
   await syncNow(page, 'GHG')
 
-  // The tab shows the Background and the scenario as the code has them.
+  // The words are the same as the case and its preconditions: the scenario follows the case, with no AI call.
   await page.goto('/p/GHG/cases/1')
   await page.getByRole('tab', { name: 'Automation' }).click()
   await expect(page.getByRole('list', { name: 'Background of the scenario' })).toContainText('the customer is signed in')
   await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('I select Pay now')
   await expect(page.getByRole('list', { name: 'Steps of the test' })).toContainText('Then the order is confirmed')
+  await expect(page.getByRole('tabpanel')).toContainText('Follows the case')
+  expect(await fakeAI.requests()).toHaveLength(0)
+  // "Steps & data" shows the Background and the scenario too.
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  await expect(page.getByRole('radio', { name: 'Automation' })).toBeChecked()
+  await expect(page.getByRole('list', { name: 'Background of the scenario' })).toContainText('the shop has an item in stock')
 
-  // The steps are the same. Two preconditions differ: a line with no precondition, and a precondition with no line.
-  await page.getByRole('button', { name: 'Differs from the steps · 2 differences' }).click()
-  const diff = page.getByRole('dialog', { name: '2 differences between the case and the code' })
-  const pre = diff.getByRole('table', { name: 'Preconditions that differ' })
-  await expect(pre.getByRole('row')).toHaveCount(3)
-  await expect(pre.getByRole('row').nth(1)).toContainText('No precondition')
-  await expect(pre.getByRole('row').nth(1)).toContainText('the customer is signed in')
-  await expect(pre.getByRole('row').nth(2)).toContainText('The customer has a saved card.')
-  await expect(pre.getByRole('row').nth(2)).toContainText('No line')
-  // The line of the folder matches, in another order. The steps match too.
-  await expect(diff).not.toContainText('The shop has an item in stock.')
-  await expect(diff.getByRole('table', { name: 'Steps that differ' })).toHaveCount(0)
-  await expect(diff).toContainText('2 other rows are the same.')
-  await diff.getByRole('button', { name: 'Close' }).first().click()
-  await expect(diff).toBeHidden()
+  // The Then line goes away: the scenario has one check less. A person must decide, and the AI is not asked.
+  await fakeGitHub.files({ 'features/pay.feature': feature.replace('    Then the order is confirmed\n', '') })
+  const done = await syncNow(page, 'GHG')
+  await expect(done).toContainText('1 test waits for a person')
+  expect(await fakeAI.requests()).toHaveLength(0)
+  await page.goto('/p/GHG/cases/1')
+  await page.getByRole('button', { name: 'See why' }).click()
+  await expect(review(page)).toContainText('1 check is gone: the approved test had 1, the test has 0 now.')
+  await expect(review(page)).toContainText('the order is confirmed')
+  await expect(review(page)).toContainText('testgem found this with its own rules')
 
   // An edit that is not saved stops the update: the AI reads the saved case.
   await page.getByRole('tab', { name: 'Steps & data' }).click()
   await page.getByLabel('Title').fill('Pay with a saved Visa card')
   await page.getByRole('tab', { name: 'Automation' }).click()
-  await page.getByRole('button', { name: /^Differs from the steps/ }).click()
-  await expect(diff.getByRole('button', { name: 'Update the case from the code' })).toBeDisabled()
-  await expect(diff).toContainText('Save the case first: the AI reads the saved case.')
+  await expect(review(page).getByRole('button', { name: 'Update the guide from the code: GHG-TC1' })).toBeDisabled()
+  await expect(review(page)).toContainText('Save the case first: the AI reads the saved case.')
 })
 
 test('when the test is gone from the code, a person decides if the case is manual again', async ({ page }) => {
@@ -544,7 +636,9 @@ test('when the test is gone from the code, a person decides if the case is manua
   await expect(page.getByRole('link', { name: /^GHA-TC1\b/ })).toContainText('Manual')
 })
 
-test('when the text of a linked issue changes, the AI proposes an update of the case', async ({ page }) => {
+test('when the text of a linked issue changes, a rule accepts the update of the case, and a person can undo it', async ({ page }) => {
+  // The rule of this kind: accept, and keep a notice in the inbox.
+  await api.aiSettings({ rules: { stale: { mode: 'notify', min_confidence: 0, locked: false } } })
   // GHL-TC1 is linked to issue 12.
   let done = await syncNow(page, 'GHL')
   await expect(done).toContainText('testgem checked 1 linked issues')
@@ -553,20 +647,32 @@ test('when the text of a linked issue changes, the AI proposes an update of the 
   await fakeAI.clear()
   done = await syncNow(page, 'GHL')
   await expect(done).toContainText('1 linked issue changed. The AI checks the cases.')
-  await waiting('GHL', 1)
+  // The rule accepts the update. A notice stays in the inbox.
+  await expect.poll(async () => (await api.inbox('GHL')).items.filter((i) => i.notice).length, { timeout: 20_000 }).toBe(1)
   expect((await fakeAI.requests()).at(-1)!.user).toContain('An expired card cannot be used.')
 
-  await done.getByRole('link', { name: 'Open the AI inbox' }).click()
-  const change = page.getByRole('listitem').filter({ hasText: 'Story changed' })
-  await expect(change.getByRole('link', { name: /#12/ })).toBeVisible()
-  await expect(change).toContainText('Updates GHL-TC1. The old version stays in the case history.')
-  await change.getByRole('button', { name: 'Update case' }).click()
-  await expect(page.getByText(/^Accepted: /)).toBeVisible()
+  await page.goto('/p/GHL/inbox')
+  const notice = page.getByRole('listitem').filter({ hasText: 'Story changed' })
+  await expect(notice.getByRole('link', { name: /#12/ })).toBeVisible()
+  await expect(notice).toContainText(/A rule accepted this change .*You can undo it for 7 days\./)
+  await expect(notice.getByRole('button', { name: 'Mark as seen' })).toBeVisible()
 
+  // The case has the new steps already. Its history offers the undo.
   await page.goto('/p/GHL/cases/1')
   await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now and wait for the payment frame.')
   await page.getByRole('tab', { name: 'History · 2' }).click()
+  await expect(page.getByRole('button', { name: /^v2/ })).toContainText('AI · accepted automatically')
   await expect(page.getByRole('button', { name: /^v2/ })).toContainText('Story change')
+  await page.getByRole('button', { name: /^v2/ }).click()
+  await expect(page.getByText(/Can be undone for \d more days?/)).toBeVisible()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Undo this change' }).click()
+  await expect(page.getByText('The change is undone')).toBeVisible()
+  // The undo is a new version with the old content.
+  await expect(page.getByRole('tab', { name: 'History · 3' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+  await expect(page.getByLabel('Step 1 action')).toHaveValue('Select Pay now.')
+  await api.aiSettings({ rules: { stale: { mode: 'ask', min_confidence: 0, locked: false } } })
 })
 
 test('the sync finds steps that repeat, and a lead makes them a shared step', async ({ page }) => {
@@ -646,10 +752,12 @@ test('a tester files a bug on GitHub from a failed result', async ({ page }) => 
   await dialog.getByLabel('Title').fill('Checkout shows the total in EUR')
   await dialog.getByRole('button', { name: 'Create GitHub issue' }).click()
   await expect(page.getByText('The bug is filed on GitHub')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Bug on GitHub: #500' })).toHaveAttribute('href', 'https://github.test/acme/shop/issues/500')
+  // The stand-in numbers the issues from 500. The test of the changed test code raised #500.
+  await expect(page.getByRole('link', { name: 'Bug on GitHub: #501' })).toHaveAttribute('href', 'https://github.test/acme/shop/issues/501')
 
   // GitHub got the issue, with a link back to the run and with no secret value.
-  const created = await fakeGitHub.created()
+  // (The test of the changed test code raised an issue before this one.)
+  const created = (await fakeGitHub.created()).filter((c) => c.title !== 'Put the order check back')
   expect(created).toHaveLength(1)
   expect(created[0].title).toBe('Checkout shows the total in EUR')
   expect(created[0].body).toContain(`From testgem: ${baseURL}/p/GHB/runs/1`)

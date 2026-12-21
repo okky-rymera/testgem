@@ -1986,11 +1986,11 @@ func TestEditFirst(t *testing.T) {
 	gh.set("tests/checkout.spec.ts", specSteps)
 	a.sync(t)
 	a.codeUpdate(t)
-	in := a.inbox(t, "CHK", "")
-	if len(in.Items) != 1 || in.Items[0].Type != "update" || in.Items[0].Editable == nil {
-		t.Fatalf("the proposal must wait, with text to edit: %+v", in.Items)
+	in := a.proposals(t)
+	if len(in) != 1 || in[0].Type != "update" || in[0].Editable == nil {
+		t.Fatalf("the proposal must wait, with text to edit: %+v", in)
 	}
-	g := in.Items[0]
+	g := in[0]
 	if len(g.Editable.Steps) != 1 || g.Editable.Steps[0].Action != "Select Pay now and wait for the payment frame." || g.Editable.Title != "Pay with a saved card" {
 		t.Fatalf("text to edit: %+v", g.Editable)
 	}
@@ -2014,11 +2014,12 @@ func TestEditFirst(t *testing.T) {
 	if len(c.Rows) != 1 || c.Rows[0].Values["cvc"] != "7421" {
 		t.Fatalf("the test data of the case changed: %+v", c.Rows)
 	}
-	// The accept does what a normal accept does: the steps are compared with
-	// the code again, and the history says who did what. The person wrote 2
-	// steps, and the code has 1 step name: the code does not follow the case.
-	if c.SyncState != "drifted" {
-		t.Fatalf("after the accept of 2 steps for 1 step name the case must be drifted: %s", c.SyncState)
+	// The accept does what a normal accept does: the history says who did
+	// what, and the code of the test is the approved copy now. The person
+	// read the code and wrote these steps for it, so the case follows it,
+	// also with 2 steps for 1 step name.
+	if c.SyncState != "in_sync" || c.CodeCompare != "same" {
+		t.Fatalf("after the accept of an update from the code the test is approved: %s %s", c.SyncState, c.CodeCompare)
 	}
 	var versions []api.Version
 	a.must(200, "GET", "/api/projects/CHK/cases/1/versions", nil, &versions)
@@ -2891,15 +2892,14 @@ func TestSampleProjectEdges(t *testing.T) {
 // a plain accept, as before "Edit first" was there.
 func TestAcceptWithEmptyBody(t *testing.T) {
 	a, gh := driftApp(t)
-	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{Rules: map[string]api.AIRule{"drift": {Mode: "ask"}}}, nil)
 	gh.set("tests/checkout.spec.ts", specSteps)
 	a.sync(t)
 	a.codeUpdate(t)
-	in := a.inbox(t, "CHK", "")
-	if len(in.Items) != 1 || in.Items[0].Type != "update" {
-		t.Fatalf("one update must wait: %+v", in.Items)
+	in := a.proposals(t)
+	if len(in) != 1 || in[0].Type != "update" {
+		t.Fatalf("one update must wait: %+v", in)
 	}
-	path := fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", in.Items[0].ID)
+	path := fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", in[0].ID)
 	a.must(400, "POST", path, map[string]any{"nope": 1}, nil) // unknown fields are still refused
 	a.must(204, "POST", path, map[string]any{}, nil)
 	var c api.Case

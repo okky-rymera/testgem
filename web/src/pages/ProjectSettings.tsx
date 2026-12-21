@@ -417,18 +417,19 @@ function TestCode({ project, readOnly }: { project: Project; readOnly: boolean }
         <div className="flex items-start gap-2.5">
           <Checkbox id="ccpw" className="mt-0.5" checked={comparePW} disabled={readOnly} onCheckedChange={(on) => setComparePW(on === true)} />
           <div className="flex flex-col gap-0.5">
-            <Label htmlFor="ccpw">Compare the steps of Playwright tests</Label>
+            <Label htmlFor="ccpw">Check Playwright tests against their cases</Label>
             <span className="text-[13px] text-muted-foreground">
-              Each <span className="font-mono">test.step()</span> name must have the words of the action of the case step at the same place.
+              After each change, testgem checks if the test still follows its case. A test with fewer <span className="font-mono">expect</span> checks or steps, or a new
+              skip, goes to a person. The AI judges each other change.
             </span>
           </div>
         </div>
         <div className="flex items-start gap-2.5">
           <Checkbox id="ccgh" className="mt-0.5" checked={compareGH} disabled={readOnly} onCheckedChange={(on) => setCompareGH(on === true)} />
           <div className="flex flex-col gap-0.5">
-            <Label htmlFor="ccgh">Compare the steps of Gherkin scenarios</Label>
+            <Label htmlFor="ccgh">Check Gherkin scenarios against their cases</Label>
             <span className="text-[13px] text-muted-foreground">
-              A Given or When line is the action of a step. The Then lines after it are its expected result.
+              A Given or When line is the action of a step. The Then lines after it are its checks. A scenario with fewer of them, or a new skip tag, goes to a person.
             </span>
           </div>
         </div>

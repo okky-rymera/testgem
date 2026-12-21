@@ -229,6 +229,11 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/cases/{number}/neighbors", s.caseNeighbors)
 				r.Get("/cases/{number}/code", s.caseCode)
 				r.With(write).Post("/cases/{number}/code-update", s.postCodeUpdate)
+				r.With(manage).Post("/cases/{number}/code-ok", s.postCodeOK)
+				r.With(write).Post("/cases/{number}/code-issue-draft", s.postCodeIssueDraft)
+				r.With(write).Post("/cases/{number}/code-issue", s.postCodeIssue)
+				r.Get("/code-checks", s.getCodeChecks)
+				r.With(manage).Post("/code-checks/{id}/not-ok", s.postCheckNotOK)
 				r.Get("/cases/{number}/results", s.caseResults)
 				r.Get("/cases/{number}/step-suggestions", s.listStepSuggestions)
 				r.With(write).Post("/cases/{number}/step-suggestions", s.postStepSuggestion)
@@ -401,7 +406,15 @@ func (s *Server) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	// A change gave the AI a check of a test (waitForAI): the worker starts
+	// it now, and does not wait for its next round.
+	if checkQueued.Swap(false) {
+		s.wake()
+	}
+	return nil
 }
 
 // httpError is an error with a message that is safe to show to the person.

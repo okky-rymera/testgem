@@ -543,8 +543,8 @@ export interface Case extends CaseContent {
   review_state: string; // draft | accepted
   sync_state: string; // none | in_sync | drifted
   /**
-   * CodeCompare says if the code of the test follows the steps:
-   * "" (not compared yet), off, no_steps, same, differs, gone.
+   * CodeCompare says if the test follows the case: "" (no test read yet),
+   * waiting (the check waits for the AI), off, same, differs, gone.
    */
   code_compare: string;
   code_file: string;
@@ -814,10 +814,53 @@ export interface CaseCode {
   code: string;
   sync_state: string;
   /**
-   * Compare is the result of the compare of the steps:
-   * "" (not compared yet), "off", "no_steps", "same", "differs", "gone".
+   * Compare says if the test follows the case:
+   * "" (testgem did not read the test yet), "waiting" (the test or the case
+   * changed, and the check waits for the AI), "off", "same" (follows),
+   * "differs" (a person must look: see Findings), "gone".
    */
   compare: string;
+  /**
+   * Wait says why the check waits, when Compare is "waiting": "ai" (the AI
+   * checks it), "off" (no AI key), "paused" (the AI is paused: WaitReason),
+   * "failed" (the last check of the AI failed: WaitReason; testgem tries
+   * again at a sync, 1 hour after the failure).
+   */
+  wait: string;
+  wait_reason: string;
+  /**
+   * Findings say why a person must look, when Compare is "differs".
+   */
+  findings: CodeFinding[];
+  /**
+   * Note is the reason of the last check, in one sentence.
+   */
+  note: string;
+  /**
+   * CheckedHow says who made the last check: "ai", "words" (the words of
+   * the steps are the same), "member" (a person said that the test is
+   * fine), "update" (a person accepted an update of the case from the
+   * code), "rule" (a rule of testgem sent it to a person), "" (no check yet).
+   */
+  checked_how: string;
+  checked_at: string | null;
+  checked_by: UserRef | null;
+  /**
+   * ApprovedCode is the code of the test at the last time that the AI or a
+   * person said that it follows the case. Empty when there is none yet.
+   * The checks compare the code now with it.
+   */
+  approved_code: string;
+  /**
+   * IssueURL is the GitHub issue that a person raised to change the test.
+   */
+  issue_url: string;
+  /**
+   * ReviewRev names the code and the case that the findings are about,
+   * when Compare is "differs". "This is fine" sends it back, so that it
+   * never accepts code that the person did not see.
+   */
+  review_rev: string;
   /**
    * Warning says that the tag of the case is in more than one test.
    */
@@ -849,6 +892,76 @@ export interface CaseCode {
    * URL is the file on GitHub, or empty when the project has no repository.
    */
   url: string;
+}
+/**
+ * CodeFinding is one reason why a person must look at the test of a case.
+ */
+export interface CodeFinding {
+  /**
+   * Kind: "check_gone", "step_gone" and "skip" come from the rules of
+   * testgem (the test has fewer checks or steps than the approved code, or
+   * a new skip). "ai" comes from the AI. "not_ok" comes from a lead.
+   */
+  kind: string;
+  text: string;
+}
+/**
+ * CodeAccept is "This is fine" for the test of a case.
+ */
+export interface CodeAccept {
+  /**
+   * ReviewRev is the review_rev of the CaseCode that the person saw.
+   */
+  review_rev: string;
+}
+/**
+ * CodeIssue is the text of a GitHub issue that asks to change the test of a
+ * case: the draft that testgem writes, and what the person sends.
+ */
+export interface CodeIssue {
+  title: string;
+  body: string;
+}
+/**
+ * CodeCheck is one check of a change of a test: the AI or a person decided
+ * it, or it went to a person.
+ */
+export interface CodeCheck {
+  id: number /* int64 */;
+  case_number: number /* int */;
+  case_title: string;
+  /**
+   * Result: "ai_ok" (the AI said that the test still follows the case),
+   * "review" (the change went to a person), "member_ok" (a person said that
+   * the test is fine), "update" (a person accepted an update of the case
+   * from the code), "not_ok" (a lead said that a change is not OK).
+   */
+  result: string;
+  /**
+   * Source says who sent a "review" to a person: "rule" or "ai".
+   */
+  source: string;
+  note: string;
+  findings: CodeFinding[];
+  /**
+   * OldCode is the approved code before the check, NewCode the code that
+   * was checked.
+   */
+  old_code: string;
+  new_code: string;
+  by: UserRef | null;
+  model: string;
+  /**
+   * CanRevert is true when a lead can say "Not OK": the check accepted the
+   * code that the case still has as its approved code.
+   */
+  can_revert: boolean;
+  reverted: boolean;
+  created_at: string;
+}
+export interface CodeCheckList {
+  checks: CodeCheck[];
+  total: number /* int */;
 }
 /**
  * CodeStep is one step: of the code, or of a case with its shared steps
@@ -1574,7 +1687,7 @@ export interface PlaywrightTest {
   title: string; // "checkout.spec.ts › pays with a saved card"
   file: string;
   line: number /* int */;
-  tags: string[]; // "@CHK-TC128", or "@CHK-TC128:2" for data row 2 of the case (the old form "@CHK-128" works too)
+  tags: string[]; // "@CHK-TC128", or "@CHK-TC128-2" for the data row with the number 2 of the case
   browser: string; // the Playwright project name
   status: string; // passed | failed | skipped | flaky
   duration_ms: number /* int */;
@@ -2266,7 +2379,8 @@ export interface Suggestion {
   id: number /* int64 */;
   kind: string; // draft | gap | stale | label | dup | drift
   /**
-   * Type says what an accept does: case (a new case) | label | update | deleted | shared.
+   * Type says what an accept does: case (a new case) | label | update | deleted | shared |
+   * review (a person says that the changed test of a case is fine).
    */
   type: string;
   title: string;

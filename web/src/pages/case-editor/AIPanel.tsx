@@ -20,7 +20,8 @@ const panelId = 'ai-suggestions'
  */
 export function AIJump(props: { projectKey: string; number: number }) {
   const list = useCaseProposals(props.projectKey, props.number)
-  const n = list.data?.items.length ?? 0
+  // A warning about the test code is not a suggestion: the line at the top of the case and its Automation tab show it.
+  const n = list.data?.items.filter((s) => s.type !== 'review').length ?? 0
   if (n === 0) return null
   const go = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -54,7 +55,8 @@ export function AIPanel(props: { projectKey: string; number: number; dirty: bool
   const list = useCaseProposals(key, props.number)
   const decide = useDecide(key)
   const [editing, setEditing] = useState<Suggestion | null>(null)
-  const items = list.data?.items ?? []
+  // A warning about the test code has its own place, with its three answers: the Automation tab of the case.
+  const items = (list.data?.items ?? []).filter((s) => s.type !== 'review')
   if (items.length === 0) return null
   // The proposals change the same case, so one decision runs at a time: the clicked button shows
   // the spinner, and the buttons of the other proposals wait.

@@ -130,3 +130,14 @@ func SetAfterCodeMapRead(f func() error) (restore func()) {
 	afterCodeMapRead = f
 	return func() { afterCodeMapRead = nil }
 }
+
+// TakeWake says if the AI worker was told that there is new work, and clears
+// that signal.
+func (s *Server) TakeWake() bool {
+	select {
+	case <-s.wakeCh:
+		return true
+	default:
+		return false
+	}
+}

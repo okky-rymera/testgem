@@ -93,6 +93,31 @@ func (a *app) caseState(t *testing.T, n int) (api.Case, api.CaseCode) {
 	return c, code
 }
 
+// proposals gives the items that wait in the AI inbox, with no warnings about
+// changed tests ("review").
+func (a *app) proposals(t *testing.T) []api.Suggestion {
+	t.Helper()
+	out := []api.Suggestion{}
+	for _, it := range a.inbox(t, "CHK", "").Items {
+		if it.Type != "review" {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// reviews gives the warnings about changed tests that wait in the AI inbox.
+func (a *app) reviews(t *testing.T) []api.Suggestion {
+	t.Helper()
+	out := []api.Suggestion{}
+	for _, it := range a.inbox(t, "CHK", "").Items {
+		if it.Type == "review" {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 func TestCodeSteps(t *testing.T) {
 	a, gh := codeApp(t)
 
@@ -112,11 +137,13 @@ func TestCodeSteps(t *testing.T) {
 		t.Fatalf("the settings: %+v", p)
 	}
 
-	// The sync finds the tags in the folders. It makes no model call and no proposal.
+	// The sync finds the tags in the folders. A test with the words of its
+	// case follows it with no model call (CHK-1, CHK-3). The AI reads only
+	// the test with other words (CHK-2). It makes no proposal that changes a case.
 	calls := a.ai.calls
 	msgs := a.sync(t)
-	if a.ai.calls != calls || len(a.inbox(t, "CHK", "").Items) != 0 {
-		t.Fatalf("the code sync must not ask the AI: %d calls, %+v", a.ai.calls-calls, a.inbox(t, "CHK", "").Items)
+	if a.ai.calls != calls+1 || len(a.proposals(t)) != 0 {
+		t.Fatalf("the code sync must ask the AI for CHK-2 only: %d calls, %+v", a.ai.calls-calls, a.inbox(t, "CHK", "").Items)
 	}
 	if !slices.ContainsFunc(msgs, func(m string) bool { return strings.Contains(m, "3 cases are automated now") }) {
 		t.Fatalf("sync messages: %v", msgs)
@@ -128,8 +155,16 @@ func TestCodeSteps(t *testing.T) {
 		len(code.StepDiffs) != 0 || len(code.PreDiffs) != 0 || code.SameRows != 2 {
 		t.Fatalf("CHK-1: %s %s / %+v", c.Automation, c.SyncState, code)
 	}
-	// CHK-2: a manual case is automated by the tag in its test. Its step name is other words.
+	if code.CheckedHow != "words" || code.ApprovedCode != code.Code || len(code.Findings) != 0 {
+		t.Fatalf("CHK-1 is approved by its words: %+v", code)
+	}
+	// CHK-2: a manual case is automated by the tag in its test. Its step name
+	// is other words: the AI read it, and (in this test) said that the test
+	// does not follow the case. A warning waits for a person.
 	c, code = a.caseState(t, 2)
+	if code.CheckedHow != "ai" || len(code.Findings) != 1 || code.Findings[0].Kind != "ai" || code.ApprovedCode != "" || len(a.reviews(t)) != 1 {
+		t.Fatalf("CHK-2 waits for a person: %+v / %+v", code, a.reviews(t))
+	}
 	if c.Automation != "automated" || c.SyncState != "drifted" || code.Compare != "differs" || len(code.StepDiffs) != 1 ||
 		code.StepDiffs[0].Case.Action != "Type the coupon code." || code.StepDiffs[0].Code.Action != "Type the code" || code.StepDiffs[0].Place != 1 {
 		t.Fatalf("CHK-2: %s %s / %+v", c.Automation, c.SyncState, code)
@@ -170,7 +205,12 @@ func TestCodeSteps(t *testing.T) {
 	edit := c.CaseContent
 	edit.Steps[0].Action = "Open the basket."
 	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: c.Version, CaseContent: edit}, &c)
-	if c.SyncState != "drifted" {
+	// The words differ now: the check waits for the AI, and the case is not green.
+	if _, code = a.caseState(t, 1); c.SyncState != "in_sync" || c.CodeCompare != "waiting" || code.Compare != "waiting" || code.Wait != "ai" {
+		t.Fatalf("after the case changed, before the AI: %s %s %+v", c.SyncState, c.CodeCompare, code)
+	}
+	a.srv.WorkAll(ctx)
+	if c, _ = a.caseState(t, 1); c.SyncState != "drifted" {
 		t.Fatalf("after the case changed: %s", c.SyncState)
 	}
 	// The case uses a shared step for its first step: the title of the shared
@@ -194,6 +234,7 @@ func TestCodeSteps(t *testing.T) {
 	// Another title: the compare runs again, and the row of the case names the shared step.
 	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/shared-steps/%d", sh.Number), api.SharedSave{BaseVersion: sh.Version, SharedContent: api.SharedContent{
 		Title: "Open the basket", Steps: []api.SharedLine{{Action: "Open the basket"}}}}, nil)
+	a.srv.WorkAll(ctx)
 	c, code = a.caseState(t, 1)
 	if c.SyncState != "drifted" || len(code.StepDiffs) != 1 || code.StepDiffs[0].Case == nil ||
 		code.StepDiffs[0].Case.Action != "Open the basket" || code.StepDiffs[0].Case.SharedNumber != sh.Number {
@@ -210,15 +251,20 @@ func TestCodeSteps(t *testing.T) {
 		t.Fatalf("the steps with the compare off: %+v", code)
 	}
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{ComparePlaywright: ptr(true)}, nil)
+	a.srv.WorkAll(ctx)
 	if c, _ = a.caseState(t, 1); c.SyncState != "drifted" {
 		t.Fatalf("compare on again: %s", c.SyncState)
 	}
 
-	// The code changes to follow the case again.
-	gh.set("e2e/pay.spec.ts", strings.Replace(stepsSpec, "'Open the cart'", "'Open the basket'", 1))
+	// The code changes to follow the case again. The words are the same now,
+	// but the code of a Playwright test changed, so the AI reads it (the fake
+	// AI says "follows" for a test with "same meaning" in it).
+	gh.set("e2e/pay.spec.ts", strings.Replace(stepsSpec, "'Open the cart'", "'Open the basket' /* same meaning */", 1))
+	calls = a.ai.calls
 	a.sync(t)
-	if c, _ = a.caseState(t, 1); c.SyncState != "in_sync" {
-		t.Fatalf("after the code changed: %s", c.SyncState)
+	if c, code = a.caseState(t, 1); c.SyncState != "in_sync" || code.Compare != "same" || code.CheckedHow != "ai" || a.ai.calls != calls+1 ||
+		code.ApprovedCode != code.Code || len(a.reviews(t)) != 1 {
+		t.Fatalf("after the code changed: %s %+v, %d calls, %+v", c.SyncState, code, a.ai.calls-calls, a.reviews(t))
 	}
 
 	// The Gherkin switch: off for Gherkin, on for Playwright.
@@ -273,7 +319,8 @@ func TestCodeSteps(t *testing.T) {
 	if _, code = a.caseState(t, 1); code.Compare != "gone" {
 		t.Fatalf("CHK-1 after its file was removed: %s", code.Compare)
 	}
-	if in := a.inbox(t, "CHK", ""); !slices.ContainsFunc(in.Items, func(s api.Suggestion) bool { return s.AcceptLabel == "Mark manual" }) {
+	if in := a.inbox(t, "CHK", ""); !slices.ContainsFunc(in.Items, func(s api.Suggestion) bool { return s.AcceptLabel == "Mark manual" }) ||
+		slices.ContainsFunc(in.Items, func(s api.Suggestion) bool { return s.Type == "review" && *s.CaseNumber == 1 }) {
 		t.Fatalf("'the test is gone' must wait: %+v", in.Items)
 	}
 	a.must(409, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil) // no code to update from
@@ -428,7 +475,7 @@ func TestCodeSyncWithACutFileList(t *testing.T) {
 	gh.mu.Unlock()
 	msgs := a.sync(t)
 	_, code := a.caseState(t, 1)
-	if len(a.inbox(t, "CHK", "").Items) != 0 || code.File != "e2e/pay.spec.ts" || code.Compare == "gone" ||
+	if len(a.proposals(t)) != 0 || code.File != "e2e/pay.spec.ts" || code.Compare == "gone" ||
 		!slices.ContainsFunc(msgs, func(m string) bool { return strings.Contains(m, "too big for one list of files") }) {
 		t.Fatalf("a cut list of files: %+v, %s, %v", a.inbox(t, "CHK", "").Items, code.File, msgs)
 	}
@@ -447,7 +494,7 @@ func TestCodeUpdateWithNothingToDo(t *testing.T) {
 	if n := a.count(t, `select count(*) from ai_jobs where kind = 'drift_case' and status = 'failed' and error like '%found nothing to change%'`); n != 1 {
 		t.Fatalf("the task must fail with the reason: %d", n)
 	}
-	if len(a.inbox(t, "CHK", "").Items) != 0 {
+	if len(a.proposals(t)) != 0 {
 		t.Fatalf("no proposal: %+v", a.inbox(t, "CHK", "").Items)
 	}
 
@@ -455,11 +502,11 @@ func TestCodeUpdateWithNothingToDo(t *testing.T) {
 	// proposal is out of date, and its new task makes no model call.
 	gh.set("e2e/pay.spec.ts", stepsSpec)
 	a.sync(t)
-	a.must(200, "PATCH", "/api/admin/ai", api.AISettingsUpdate{Rules: map[string]api.AIRule{"drift": {Mode: "ask"}}}, nil)
 	a.must(202, "POST", "/api/projects/CHK/cases/2/code-update", nil, nil)
 	a.srv.WorkAll(ctx)
-	if in := a.inbox(t, "CHK", ""); len(in.Items) != 1 || in.Items[0].Type != "update" {
-		t.Fatalf("the proposal must wait: %+v", in.Items)
+	// An update from the code always waits for a person: it has no auto-accept rule.
+	if in := a.proposals(t); len(in) != 1 || in[0].Type != "update" {
+		t.Fatalf("the proposal must wait: %+v", in)
 	}
 	var c api.Case
 	a.must(200, "GET", "/api/projects/CHK/cases/2", nil, &c)
@@ -489,6 +536,10 @@ func TestCodeReviewFixes(t *testing.T) {
 	// A rejected "the test is gone" does not leave the green mark on a gone test.
 	gh.set("e2e/pay.spec.ts", "")
 	a.sync(t)
+	// The warning about the code of CHK-2 went away with its test.
+	if len(a.reviews(t)) != 0 {
+		t.Fatalf("a gone test has no warning about its code: %+v", a.reviews(t))
+	}
 	for _, it := range a.inbox(t, "CHK", "").Items {
 		a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/reject", it.ID), nil, nil)
 	}
@@ -584,8 +635,12 @@ func TestCodeBackground(t *testing.T) {
 	a, gh := codeApp(t)
 	a.must(200, "PATCH", "/api/projects/CHK", api.ProjectUpdate{GherkinDirs: &[]string{"features"}}, nil)
 	a.sync(t)
+	// The state after the AI checked what waits. A scenario with the words
+	// of its case follows it with no model call; for other words, the fake AI
+	// says that the test does not follow the case.
 	state := func() string {
 		t.Helper()
+		a.srv.WorkAll(ctx)
 		_, code := a.caseState(t, 3)
 		return code.Compare
 	}
@@ -617,6 +672,7 @@ func TestCodeBackground(t *testing.T) {
 		t.Fatalf("a folder with no preconditions changes nothing: %s", got)
 	}
 	setFolderPreconds(a.client, 204, folder.ID, 0, []api.Precondition{{Text: "The cart has one item.", Steps: []api.Step{}}})
+	a.srv.WorkAll(ctx)
 	_, code := a.caseState(t, 3)
 	if code.Compare != "differs" || len(code.PreDiffs) != 1 || code.PreDiffs[0].Folder != "Checkout" || code.PreDiffs[0].Code != nil ||
 		code.PreDiffs[0].Case.Action != "The cart has one item." || code.SameRows != 3 {
@@ -636,14 +692,21 @@ func TestCodeBackground(t *testing.T) {
 	in := c.CaseContent
 	in.Preconditions = extra
 	a.must(200, "PUT", "/api/projects/CHK/cases/3", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, &c)
+	// While the check of the changed case waits for the AI, an update is refused.
+	a.must(409, "POST", "/api/projects/CHK/cases/3/code-update", nil, &refused)
+	if !strings.Contains(refused.Error, "waits for the AI") {
+		t.Fatalf("an update while the check waits: %q", refused.Error)
+	}
+	a.srv.WorkAll(ctx)
 	a.must(202, "POST", "/api/projects/CHK/cases/3/code-update", nil, nil)
 	in = c.CaseContent
 	in.Preconditions = extra[:len(extra)-1]
 	a.must(200, "PUT", "/api/projects/CHK/cases/3", api.CaseSave{BaseVersion: c.Version, CaseContent: in}, nil)
 	calls := a.ai.calls
 	a.srv.WorkAll(ctx)
-	if a.ai.calls != calls {
-		t.Fatalf("a folder difference only must not ask the AI: %d calls", a.ai.calls-calls)
+	// One call: the check of the case that changed again. The update task asks no model.
+	if a.ai.calls != calls+1 {
+		t.Fatalf("a folder difference only must not ask the AI for an update: %d calls", a.ai.calls-calls)
 	}
 	if n := a.count(t, `select count(*) from ai_jobs where kind = 'drift_case' and status = 'failed' and error like '%of the folder Checkout%'`); n != 1 {
 		t.Fatalf("the task must fail with the folder reason: %d", n)
@@ -703,7 +766,7 @@ func TestCodeBackground(t *testing.T) {
 	var got *api.Suggestion
 	for _, list := range []api.Inbox{a.inbox(t, "CHK", ""), a.inbox(t, "CHK", "done")} {
 		for i := range list.Items {
-			if list.Items[i].Kind == "drift" {
+			if list.Items[i].Kind == "drift" && list.Items[i].Type == "update" {
 				got = &list.Items[i]
 			}
 		}
@@ -711,9 +774,11 @@ func TestCodeBackground(t *testing.T) {
 	if got == nil {
 		t.Fatal("no proposal to update the case from the code")
 	}
-	if got.Status == "pending" {
-		a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", got.ID), nil, nil)
+	// An update from the code always waits for a person.
+	if got.Status != "pending" || got.Type != "update" {
+		t.Fatalf("the update from the code must wait: %+v", got)
 	}
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", got.ID), nil, nil)
 	c, code = a.caseState(t, 3)
 	if len(c.Preconditions) != 2 || c.Preconditions[0].Text != "The cart has one item." || c.Preconditions[1].Text != "The shopper logs in." ||
 		code.Compare != "same" || len(c.Steps) != 2 {
@@ -791,9 +856,14 @@ func acceptDrift(t *testing.T, a *app) {
 			if s.Kind != "drift" {
 				continue
 			}
-			if s.Status == "pending" {
-				a.must(200, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", s.ID), nil, nil)
+			// An update from the code always waits for a person.
+			if s.Type != "update" {
+				continue
 			}
+			if s.Status != "pending" {
+				t.Fatalf("the update from the code must wait for a person: %+v", s)
+			}
+			a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", s.ID), nil, nil)
 			return
 		}
 	}
@@ -823,14 +893,19 @@ func TestShareProposalSaysTheCodeDrifts(t *testing.T) {
 	if share == nil {
 		t.Fatalf("no proposal for the shared step: %+v", a.inbox(t, "CHK", "").Items)
 	}
-	want := `1 of these cases has a test that follows its steps. After the accept, that test needs one step named "Open the cart" in place of these 2 steps, or the case shows Drifted.`
+	want := `1 of these cases has a test that follows its steps. After the accept, the AI checks that test again: it must still do these 2 steps, in one step named "Open the cart" or in a helper.`
 	if !strings.Contains(share.Why, want) {
 		t.Fatalf("the reason of the proposal: %s", share.Why)
 	}
-	// The warning is true: after the accept, CHK-TC1 differs from its test.
+	// The warning is true: after the accept, the check of CHK-TC1 waits for
+	// the AI (which says in this test that the test does not follow the case).
 	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", share.ID), nil, nil)
-	if c, _ := a.caseState(t, 1); c.CodeCompare != "differs" {
+	if c, _ := a.caseState(t, 1); c.CodeCompare != "waiting" {
 		t.Fatalf("after the accept: %s", c.CodeCompare)
+	}
+	a.srv.WorkAll(ctx)
+	if c, _ := a.caseState(t, 1); c.CodeCompare != "differs" {
+		t.Fatalf("after the accept and the check: %s", c.CodeCompare)
 	}
 }
 
@@ -878,6 +953,7 @@ func TestCodeBackgroundSharedPrecondition(t *testing.T) {
 	a.sync(t)
 	state := func() string {
 		t.Helper()
+		a.srv.WorkAll(ctx) // the AI checks what waits
 		_, code := a.caseState(t, 3)
 		return code.Compare
 	}

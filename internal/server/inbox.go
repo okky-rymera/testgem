@@ -37,7 +37,9 @@ type sharedUse struct {
 type sugPayload struct {
 	// Type: case (a draft case waits), label (failure labels), update (new
 	// content for a case), deleted (the test of a case is gone), shared
-	// (steps that repeat become a shared step).
+	// (steps that repeat become a shared step), review (the changed test of
+	// a case waits for a person: CodeHash is the pair of code and guide that
+	// the warning is about, see code_check.go).
 	Type string `json:"type"`
 
 	CaseNumber int       `json:"case_number,omitempty"`
@@ -73,6 +75,9 @@ type sugResult struct {
 	SharedNumber int    `json:"shared_number,omitempty"`
 	OldFile      string `json:"old_file,omitempty"`
 	OldLine      *int   `json:"old_line,omitempty"`
+	// CheckID is the row of the log of checks that the accept wrote, when it
+	// approved the code of a test. The undo takes that approval back.
+	CheckID int64 `json:"check_id,omitempty"`
 }
 
 type suggestion struct {
@@ -102,11 +107,16 @@ func ruleKind(p sugPayload) string {
 		return "dup"
 	case "update":
 		if p.VerSource == "code_drift" {
-			return "drift"
+			// An update of the case from the code says that the test is right
+			// and the case is old. That approves the test, so a person
+			// always decides it (owner, 2026-12-21).
+			return ""
 		}
 		return "stale"
 	}
-	return "" // "deleted": the test can have moved to another file, so a person looks
+	// "deleted": the test can have moved to another file, so a person looks.
+	// "review": a warning about a changed test is for a person by its nature.
+	return ""
 }
 
 // addSuggestion stores a proposal. Then it applies the auto-accept rule of
@@ -193,6 +203,9 @@ func (s *Server) decide(ctx context.Context, projectID, id int64, user *int64, a
 		case "reject":
 			if g.Status != "pending" {
 				return errStatus(http.StatusConflict, "This proposal is not waiting any more. Reload the inbox.")
+			}
+			if g.Payload.Type == "review" {
+				return errStatus(http.StatusConflict, "A warning about a test has no reject. Say that the test is fine, update the case from the code, or raise an issue to change the test.")
 			}
 			if g.Payload.Type == "case" {
 				// The draft case leaves the lists. Its number is not used again.
@@ -320,6 +333,16 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		if err != nil {
 			return res, err
 		}
+		// The approved copy and the findings from before the new version: the
+		// new version checks the test again, and a scenario with the words of
+		// the new steps is approved by that check already. The log of this
+		// accept must keep the old copy, so that an undo puts it back.
+		var before codeCase
+		if p.VerSource == "code_drift" && user != nil {
+			if before, _, err = loadCodeCase(ctx, tx, id, true); err != nil {
+				return res, err
+			}
+		}
 		if err := insertVersion(ctx, tx, id, version+1, content, sharedIDs, aiMeta(p.VerSource, summary, "", user)); err != nil {
 			return res, err
 		}
@@ -327,6 +350,38 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 			return res, err
 		}
 		res.FromVersion, res.ToVersion = version, version+1
+		if p.VerSource == "code_drift" && user != nil {
+			// The person took the code as the truth: the code that the
+			// proposal was written for is the approved copy now. Without
+			// this, the rules would find the same lost check again.
+			c, ok, err := loadCodeCase(ctx, tx, id, true)
+			if err != nil {
+				return res, err
+			}
+			c.OkHash, c.OkText, c.OkGuide, c.OkSteps, c.OkBackground, c.Findings = before.OkHash, before.OkText, before.OkGuide, before.OkSteps, before.OkBackground, before.Findings
+			if ok && c.checkable() && c.On && c.Hash == p.CodeHash {
+				guide, err := loadGuide(ctx, tx, c)
+				if err != nil {
+					return res, err
+				}
+				if res.CheckID, err = approveCode(ctx, tx, c, guide.Hash, approval{How: "update", Member: user,
+					Note: "A person accepted an update of the case from the code."}); err != nil {
+					return res, err
+				}
+			}
+		}
+
+	case "review":
+		c, err := lockCodeCase(ctx, tx, g.ProjectID, p.CaseNumber)
+		if err != nil {
+			return res, err
+		}
+		if c.ReviewPair != p.CodeHash {
+			return res, errStatus(http.StatusConflict, "The test or the case changed after you opened it. Reload the page, and look at the test as it is now.")
+		}
+		if res.CheckID, err = acceptAsFine(ctx, tx, c, user, g.ID); err != nil {
+			return res, err
+		}
 
 	case "deleted":
 		var caseID int64
@@ -335,7 +390,10 @@ func applySuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, u
 		if err == nil {
 			_, err = tx.Exec(ctx, `
 				update test_cases set automation = 'manual', sync_state = 'none', code_file = '', code_line = null, code_hash = '',
-					code_kind = '', code_compare = '', code_steps = '[]', code_background = '[]', code_warning = ''
+					code_kind = '', code_compare = '', code_steps = '[]', code_background = '[]', code_warning = '',
+					-- A manual case has no approved copy of a test.
+					ok_hash = '', ok_text = '', ok_steps = '[]', ok_background = '[]', ok_guide = '', review_pair = '',
+					code_findings = '[]', code_note = '', code_checked_how = '', code_issue_url = ''
 				where id = $1`, caseID)
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -477,6 +535,14 @@ func undoSuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, us
 				"%s has newer changes (it is at version %d now). An undo would remove them. To go back anyway, restore version %d in the case history.",
 				caseKey(key, p.CaseNumber), version, g.Result.FromVersion))
 		}
+		if g.Result.CheckID != 0 {
+			// The accept approved the code of the test. Take that back first,
+			// so that the check of the new version (insertVersion) compares
+			// the code with the copy that was approved before.
+			if err := unapprove(ctx, tx, g.Result.CheckID, id); err != nil {
+				return err
+			}
+		}
 		var vid int64
 		if err := tx.QueryRow(ctx, `select id from case_versions where case_id = $1 and version = $2`, id, g.Result.FromVersion).Scan(&vid); err != nil {
 			return err
@@ -510,6 +576,15 @@ func undoSuggestion(ctx context.Context, tx pgx.Tx, key string, g suggestion, us
 			update test_cases set automation = 'automated', code_file = $3, code_line = $4, code_kind = $5, code_compare = 'gone', sync_state = 'drifted'
 			where project_id = $1 and number = $2`, g.ProjectID, p.CaseNumber, g.Result.OldFile, g.Result.OldLine, codeKind(g.Result.OldFile))
 		return err
+	case "review":
+		// The undo of "This is fine": the test waits for a person again.
+		name := "A rule"
+		if user != nil {
+			if err := tx.QueryRow(ctx, `select name from users where id = $1`, *user).Scan(&name); err != nil {
+				return err
+			}
+		}
+		return revertCheck(ctx, tx, g.ProjectID, g.Result.CheckID, user, name+" took back \"This is fine\".")
 	}
 	return errStatus(http.StatusConflict, "This kind of proposal has no undo. Change it by hand.")
 }
@@ -660,6 +735,24 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 			}
 			g.Editable = &api.SuggestionEdit{Title: p.Content.Title, Preconditions: precondTexts(p.Content.Preconditions), Steps: steps}
 		}
+	case "review":
+		g.CaseNumber = &p.CaseNumber
+		g.AcceptLabel = "This is fine"
+		var findings []api.CodeFinding
+		var pair string
+		err := s.pool.QueryRow(ctx, `select code_findings, review_pair from test_cases where project_id = $1 and number = $2`,
+			projectID, p.CaseNumber).Scan(&findings, &pair)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		// The findings of the case now, while the warning is about them.
+		if g.Status == "pending" && pair == p.CodeHash {
+			for _, f := range findings {
+				// A finding is a fact about the test, not a line that goes away.
+				g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: f.Text})
+			}
+		}
+		g.After = "Says that the test is right as it is. testgem takes this code as the approved test, and compares the next change with it. To change the case or the test in place of this, open the case."
 	case "deleted":
 		g.CaseNumber = &p.CaseNumber
 		g.AcceptLabel = "Mark manual"
@@ -734,10 +827,26 @@ func (s *Server) getInbox(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	var secrets []string
 	for _, x := range list {
 		if err := s.present(ctx, p.Key, p.ID, &x.g, x.p); err != nil {
 			fail(w, r, err)
 			return
+		}
+		// A warning about a changed test quotes lines of the test. A viewer
+		// never gets a secret test data value, also not inside them.
+		if x.p.Type == "review" && hideSecrets(ctx, currentUser(r).Role) {
+			if secrets == nil {
+				if secrets, err = s.secretValues(ctx, p.ID); err != nil {
+					fail(w, r, err)
+					return
+				}
+				secrets = orEmpty(secrets)
+			}
+			x.g.Why = scrub(x.g.Why, secrets)
+			for i := range x.g.Change {
+				x.g.Change[i].Text = scrub(x.g.Change[i].Text, secrets)
+			}
 		}
 		out.Items = append(out.Items, x.g)
 	}
