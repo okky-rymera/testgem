@@ -201,13 +201,6 @@ func (f *fakeAI) Complete(_ context.Context, key string, req ai.Request) (ai.Res
 			}
 		}
 		out = map[string]any{"new_steps": steps}
-	case has("criteria"):
-		out = map[string]any{"criteria": []map[string]any{
-			{"text": "The default saved card is selected.", "step": 1, "note": "Step 1 selects the card."},
-			{"text": "An expired saved card cannot be used.", "step": 0, "note": "No step uses an expired card."},
-			{"text": "The order email is sent.", "step": 99, "note": "A step number that the case does not have."},
-			{"text": "  ", "step": 1, "note": "An empty criterion."},
-		}}
 	case has("rows"):
 		row := func(why string, pairs ...string) map[string]any {
 			values := []map[string]any{}

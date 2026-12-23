@@ -236,7 +236,7 @@ var jobNames = map[string]string{
 	"check_code":      "check of a changed test",
 	"stale_case":      "story change check",
 	"suggest_rows":    "data rows",
-	"check_criteria":  "acceptance check",
+	"check_criteria":  "acceptance check", // old jobs only
 	"write_steps":     "steps for a case",
 	"week_summary":    "weekly summary",
 	"rate_automation": "automation rating",

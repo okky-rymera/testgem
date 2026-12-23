@@ -241,16 +241,13 @@ var mcpTools = []mcpTool{
 	{name: "set_case_quarantine", method: mPut, path: "/projects/{key}/cases/{number}/quarantine", body: api.QuarantineRequest{},
 		desc: "Put a case in quarantine (on true) or take it out (on false). A case in quarantine runs, but it does not count for the pass rule. Lead or admin."},
 	{name: "list_case_issues", method: mGet, path: "/projects/{key}/cases/{number}/issues",
-		desc: "List the GitHub issues linked to a case, with the result of the last acceptance check."},
+		desc: "List the GitHub issues linked to a case, with their title and state."},
 	{name: "link_case_issue", method: mPost, path: "/projects/{key}/cases/{number}/issues", body: api.IssueLinkRequest{},
 		bodyDesc: `issue is "#12" or the address of the issue.`,
 		desc:     "Link a GitHub issue to a case. Tester, lead or admin."},
 	{name: "unlink_case_issue", method: mDelete, path: "/projects/{key}/cases/{number}/issues/{issue}",
 		query: []mcpQuery{{name: "repo", desc: "owner/name of the repository of the link, when the case has the same issue number in two repositories."}},
 		desc:  "Remove the link between a case and a GitHub issue. Tester, lead or admin."},
-	{name: "check_acceptance_criteria", method: mPost, path: "/projects/{key}/cases/{number}/issues/{issue}/check",
-		query: []mcpQuery{{name: "repo", desc: "owner/name of the repository of the link, when the case has the same issue number in two repositories."}},
-		desc:  "Ask the AI of testgem which step of the case covers each acceptance criterion of a linked issue. Read the result with list_case_issues. Tester, lead or admin."},
 
 	// ---- the AI of testgem, for one case -----------------------------------
 	{name: "ask_ai_for_steps", method: mPost, path: "/projects/{key}/cases/{number}/step-suggestions", body: api.StepRequest{},

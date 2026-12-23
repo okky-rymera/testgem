@@ -892,6 +892,8 @@ function Editor(props: {
                 />
               </Meta>
             </div>
+
+            {saved && <Issues projectKey={key} number={saved.number} readOnly={readOnly} />}
           </div>
 
           <Tabs value={tab} onValueChange={setTab}>
@@ -1077,12 +1079,6 @@ function Editor(props: {
                     )}
                   </Block>
                 </ParamProvider>
-
-                {saved && (
-                  <Block title="Linked issues">
-                    <Issues projectKey={key} number={saved.number} readOnly={readOnly} />
-                  </Block>
-                )}
 
                 <ParamProvider value={paramInfo}>
                   <Block

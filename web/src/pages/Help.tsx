@@ -819,7 +819,7 @@ for (const { user, caseTag } of roles) {
           <>
             <p>An admin sets a personal access token in Admin › Integrations. A lead or an admin of the install sets the repository of a project in the project settings. Then testgem:</p>
             <ul>
-              <li>Links GitHub issues to a case, and shows their title and state.</li>
+              <li>Links GitHub issues to a case. They show above the tabs of the case, with their title; closed issues are hidden until you click "N closed".</li>
               <li>Drafts cases for the open issues with the story label of the project that have no case.</li>
               <li>Reads the test code of the project, and compares the steps of each test with the steps of its case.</li>
               <li>Files a bug as a GitHub issue from a failed result.</li>

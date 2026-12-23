@@ -42,6 +42,7 @@ All 5 phases of version one are built. The Go tests and the browser tests (`make
 34. Long project keys (2026-12-18): a project key has 2 to 16 letters or digits (before: 2 to 6), and no `-`. The owner chose it in words (no canvas), and it is built.
 35. The check of a changed test (2026-12-21, branch `feat/code-checks`): testgem keeps the approved copy of each linked test. After a change, fewer checks or steps or a new skip go to a person; the AI judges each other change; a case shows "Not checked" while the AI cannot check. A person can update the guide from the code, raise an issue, or say "This is fine". The Automation page lists the checks. The owner approved the plan in words (no canvas), and it is built.
 36. The tests of the data rows (2026-12-21, branch `feat/row-tests`): a case has one or more tests, each with its rows and its own check (table `case_tests`). A gear before each row ID says if a test covers it, a CI run leaves out the rows with no test, and a case with such rows is "Partly automated". The owner approved the design (canvas https://claude.ai/artifact/YCFvNXSMAxLBKQB6bGpnEX), and it is built.
+37. Linked issues above the tabs (2026-12-23): the linked issues of a case are chips above the tabs, closed ones hidden behind "N closed"; the AI acceptance check is removed (screen, API, MCP, AI job, columns). The owner chose it in words (no canvas), and it is built.
 
 Never checked against the real service (only against local stand-ins and the real SDK):
 
