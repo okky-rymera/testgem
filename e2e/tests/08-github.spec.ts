@@ -874,6 +874,77 @@ test('the sync finds steps that repeat, and a lead makes them a shared step', as
   await expect(again).not.toContainText('repeats in more than one case')
 })
 
+test('"Reject all" clears the duplicates of the inbox, and the next sync does not bring them back', async ({ page }) => {
+  await api.project('GitHub Reject All', 'GHJ')
+  for (const group of ['Cart', 'Order']) {
+    const same: [string, string][] = [1, 2, 3].map((n) => [`${group} step ${n}.`, ''])
+    for (const n of [1, 2]) await api.newCase('GHJ', `${group} case ${n}`, [...same, [`${group} end ${n}.`, '']])
+  }
+  await syncNow(page, 'GHJ')
+  await page.goto('/p/GHJ/inbox')
+  await expect(proposal(page, /^Make ".*" a shared step$/)).toHaveCount(2)
+  // The button is for one kind, not for the tab "All".
+  await expect(page.getByRole('button', { name: /^Reject all/ })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Duplicates' }).click()
+  const all = page.getByRole('button', { name: 'Reject all 2' })
+  await all.click()
+
+  // Cancel changes nothing.
+  const dialog = page.getByRole('alertdialog', { name: 'Reject all 2 duplicates?' })
+  await expect(dialog).toContainText('You cannot undo this.')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(proposal(page, /^Make ".*" a shared step$/)).toHaveCount(2)
+
+  // A request that fails says why in the dialog, and a second try works.
+  await page.route('**/api/projects/GHJ/inbox/reject', (route) => route.fulfill({ status: 500, json: { error: 'Something went wrong.' } }), { times: 1 })
+  await all.click()
+  await dialog.getByRole('button', { name: 'Reject 2' }).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Reject 2' }).click()
+  await expect(page.getByText('Rejected 2 proposals')).toBeVisible()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('Nothing waiting here.')).toBeVisible()
+  await expect(all).toBeHidden()
+
+  const again = await syncNow(page, 'GHJ')
+  await expect(again).not.toContainText('in more than one case')
+})
+
+test('a tab of the inbox shows its proposals and says what is not shown, also with more than 200 of another kind', async ({ page }) => {
+  await api.project('GitHub Many', 'GHN')
+  await api.newCase('GHN', 'Old draft', [['Pay.', '']])
+  // Hundreds of proposals: too many for the sync of a test.
+  const many = (kind: string, count: number, title: string, payload: string) =>
+    sql(`with recursive n(i) as (select 1 union all select i + 1 from n where i < ${count})
+      insert into ai_suggestions (project_id, kind, title, why, source, source_url, model, payload)
+      select p.id, '${kind}', '${title} ' || n.i, '', '', '', '', '${payload}' from projects p, n where p.key = 'GHN'`)
+  many('label', 2, 'Old label', '{"type":"other"}')
+  many('dup', 203, 'Repeat', '{"type":"shared"}')
+
+  await page.goto('/p/GHN/inbox')
+  await expect(page.getByText('205 waiting · the newest 200 are shown')).toBeVisible()
+  // The old proposals are not in the newest 200, but their tab shows them.
+  await page.getByRole('tab', { name: 'Failure labels' }).click()
+  await expect(proposal(page, 'Old label 1')).toBeVisible()
+  await expect(page.getByText(/^2 waiting · oldest is from/)).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Duplicates' }).click()
+  await page.getByRole('button', { name: 'Reject all 203' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Reject all 203 duplicates?' })
+  await expect(dialog).toContainText('3 of them are older and not on this page.')
+  await dialog.getByRole('button', { name: 'Reject 203' }).click()
+  await expect(page.getByText('Rejected 203 proposals')).toBeVisible()
+  await expect(page.getByText('Nothing waiting here.')).toBeVisible()
+
+  // A count with no loaded proposal has no "Reject all": the person saw nothing.
+  await page.route('**/api/projects/GHN/inbox?*', (route) => route.fulfill({ json: { items: [], failed: [], counts: { label: 2 }, auto_today: 0 } }))
+  await page.getByRole('tab', { name: 'Failure labels' }).click()
+  await expect(page.getByText(/^2 waiting/)).toBeVisible()
+  await expect(page.getByText('Nothing waiting here.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Reject all/ })).toHaveCount(0)
+})
+
 test('a tester files a bug on GitHub from a failed result', async ({ page }) => {
   await api.project('GitHub Bugs', 'GHB', { repo_url: 'acme/shop' })
   await api.newCase('GHB', 'Pay with a card', [['Pay with {card} and the PIN {pin}.', 'The order is confirmed.']], {

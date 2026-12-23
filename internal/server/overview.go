@@ -91,10 +91,9 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	var kind string
 	var n int
-	names := map[string]string{"draft": "case drafts", "gap": "coverage gaps", "stale": "story changes", "label": "failure labels", "dup": "duplicates", "drift": "code drift"}
 	if _, err := pgx.ForEachRow(rows, []any{&kind, &n}, func() error {
 		waiting += n
-		kinds = append(kinds, fmt.Sprintf("%d %s", n, names[kind]))
+		kinds = append(kinds, fmt.Sprintf("%d %s", n, kindNames[kind]))
 		return nil
 	}); err != nil {
 		fail(w, r, err)

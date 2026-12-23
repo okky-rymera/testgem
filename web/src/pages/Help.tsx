@@ -1140,6 +1140,14 @@ for (const { user, caseTag } of roles) {
               <li>A change that a rule accepted can be undone for 7 days. A tester cannot undo a change to a case.</li>
               <li>A proposal that a person rejected does not come back at the next sync.</li>
               <li>
+                "Reject all" rejects all waiting proposals of the open tab, for example all duplicates. It has no undo. The tab "Test code" does not have it: each
+                of those proposals needs its own decision.
+              </li>
+              <li>
+                testgem proposes a shared step for 3 or more steps that are the same in 2 cases, or 2 steps that are the same in 3 cases. At most 20 of these
+                proposals wait at one time. The next ones come at a sync after you decide some.
+              </li>
+              <li>
                 A shared step for steps that repeat says when a case has a test that follows its steps. After the accept, the AI checks that test again: it must
                 still do those steps, in one step with the title of the shared step or in a helper.
               </li>

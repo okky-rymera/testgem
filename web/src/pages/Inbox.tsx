@@ -4,13 +4,22 @@ import { Link, useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { errorText } from '@/api/client'
-import { canManage, canWrite, useAIStatus, useCaseCode, useDecide, useInbox, useMarkSeen, useMe } from '@/api/hooks'
+import { canManage, canWrite, useAIStatus, useCaseCode, useDecide, useInbox, useMarkSeen, useMe, useRejectAll } from '@/api/hooks'
 import type { Suggestion } from '@/api/types'
 import { Empty, PageBar } from '@/components/AppShell'
 import { Pill } from '@/components/case-bits'
 import { CodeChange, CodeFindings, ReviewActions } from '@/components/CodeReview'
 import { EditFirstDialog } from '@/components/EditFirstDialog'
 import { Bar, Late, Reloading, SkeletonCount, SkeletonLines } from '@/components/Loading'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { ago, caseId, showError } from '@/lib/helpers'
@@ -24,6 +33,24 @@ const kinds: [string, string, string][] = [
   ['drift', 'Test code', 'Test code'],
 ]
 const kindName = Object.fromEntries(kinds.map(([k, , one]) => [k, one]))
+
+/** The kinds that a person can reject all at once, with what the reject does. Each test code proposal needs its own decision. */
+const rejectAllText: Record<string, string> = {
+  draft: 'The draft cases go to the archive.',
+  gap: 'The draft cases go to the archive.',
+  stale: 'No case changes.',
+  label: 'No failure gets a label.',
+  dup: 'No case changes. testgem does not propose the same steps again while the cases stay the same.',
+}
+
+interface RejectAll {
+  kind: string
+  name: string
+  count: number
+  /** How many of them are too old for the list, so the person did not see them. */
+  hidden: number
+  upTo: number
+}
 
 /** True when the time is still to come. */
 const isFuture = (at: string) => new Date(at) > new Date()
@@ -41,18 +68,26 @@ export function InboxPage() {
   const status = useAIStatus()
   const [show, setShow] = useState<'' | 'done'>('')
   const [kind, setKind] = useState('all')
-  const inbox = useInbox(key, show)
+  const inbox = useInbox(key, show, kind)
   const [editing, setEditing] = useState<Suggestion | null>(null)
+  const [rejecting, setRejecting] = useState<RejectAll | null>(null)
 
   const all = inbox.data?.items ?? []
   const items = all.filter((i) => kind === 'all' || i.kind === kind)
   const waiting = Object.values(inbox.data?.counts ?? {}).reduce((a, b) => a + b, 0)
-  // While a new tab loads, the old cards stay: the oldest of them is not the oldest of the new tab.
-  const oldest = show === '' && !inbox.isPlaceholderData && all.length > 0 ? all[all.length - 1].created_at : null
+  // The list has the newest 200 proposals of the tab. While a new tab loads, the old cards stay, and they say nothing about it.
+  const loaded = show === '' && !inbox.isPlaceholderData ? items.filter((i) => i.status === 'pending') : []
+  const ofTab = kind === 'all' ? waiting : (inbox.data?.counts[kind] ?? 0)
+  const hidden = loaded.length > 0 ? Math.max(0, ofTab - loaded.length) : 0
+  const oldest = loaded.length > 0 && hidden === 0 ? loaded[loaded.length - 1].created_at : null
 
   // A tester decides drafts of new cases and labels. The others change existing cases.
   // What counts is what the accept does: a draft for a Playwright test with no case has the kind "drift".
   const mayDecide = (s: Suggestion) => canManage(me) || (canWrite(me) && ['case', 'label'].includes(s.type))
+
+  // "Reject all" is for one kind. For one proposal, the button of its card is enough.
+  const mayRejectAll =
+    loaded.length > 0 && ofTab > 1 && kind in rejectAllText && (canManage(me) || (canWrite(me) && ['draft', 'gap', 'label'].includes(kind)))
 
   return (
     <>
@@ -65,11 +100,24 @@ export function InboxPage() {
       </PageBar>
 
       <div className="page-col flex flex-col gap-4 px-6 py-5">
-        <p className="text-sm text-muted-foreground">
-          {inbox.data === undefined ? <SkeletonCount /> : waiting} waiting
-          {oldest && ` · oldest is from ${ago(oldest)}`}
-          {inbox.data && inbox.data.auto_today > 0 && ` · ${inbox.data.auto_today} accepted automatically today`}
-        </p>
+        {/* The row keeps the height of the button, so a tab with no button does not move the tabs. */}
+        <div className="flex min-h-9 flex-wrap items-center gap-2">
+          <p className="flex-1 text-sm text-muted-foreground">
+            {inbox.data === undefined ? <SkeletonCount /> : ofTab} waiting
+            {hidden > 0 && ` · the newest ${loaded.length} are shown`}
+            {oldest && ` · oldest is from ${ago(oldest)}`}
+            {inbox.data && inbox.data.auto_today > 0 && ` · ${inbox.data.auto_today} accepted automatically today`}
+          </p>
+          {mayRejectAll && (
+            <Button
+              variant="outline"
+              // The list starts with the newest proposal: one that comes later stays.
+              onClick={() => setRejecting({ kind, name: (kinds.find(([k]) => k === kind)?.[1] ?? '').toLowerCase(), count: ofTab, hidden, upTo: loaded[0].id })}
+            >
+              Reject all {ofTab}
+            </Button>
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b">
           <div role="tablist" aria-label="Kind of proposal" className="flex flex-wrap gap-x-4">
@@ -123,7 +171,7 @@ export function InboxPage() {
           </div>
         )}
 
-        {inbox.isPending && (
+        {(inbox.isPending || (inbox.isPlaceholderData && items.length === 0)) && (
           <Late>
             <ul aria-busy="true" aria-label="Loading the proposals" className="flex flex-col gap-4">
               {[48, 62, 40].map((w, i) => (
@@ -160,7 +208,48 @@ export function InboxPage() {
         </Reloading>
       </div>
       {editing?.editable && <EditFirstDialog projectKey={key} suggestion={editing} start={editing.editable} onClose={() => setEditing(null)} />}
+      {rejecting && <RejectAllDialog projectKey={key} what={rejecting} onClose={() => setRejecting(null)} />}
     </>
+  )
+}
+
+/** Asks before all waiting proposals of one kind are rejected: a reject has no undo. */
+function RejectAllDialog({ projectKey, what, onClose }: { projectKey: string; what: RejectAll; onClose: () => void }) {
+  const reject = useRejectAll(projectKey)
+  const run = () =>
+    void reject
+      .mutateAsync({ kind: what.kind, up_to: what.upTo })
+      .then((done) => {
+        toast.success(`Rejected ${done.rejected} ${done.rejected === 1 ? 'proposal' : 'proposals'}`)
+        onClose()
+      })
+      .catch(() => undefined) // the dialog shows the error
+  return (
+    <AlertDialog open onOpenChange={(o) => !o && !reject.isPending && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            Reject all {what.count} {what.name}?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {what.hidden > 0 && `${what.hidden} of them are older and not on this page. `}
+            {rejectAllText[what.kind]} You cannot undo this.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {reject.isError && (
+          <p role="alert" className="text-[13px] text-red">
+            {errorText(reject.error)}
+          </p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={reject.isPending}>Cancel</AlertDialogCancel>
+          {/* A plain button, not AlertDialogAction: the dialog stays open while the reject runs, and shows its error. */}
+          <Button type="button" variant="destructive" loading={reject.isPending} onClick={run}>
+            Reject {what.count}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 

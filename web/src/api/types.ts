@@ -2635,6 +2635,25 @@ export interface Inbox {
   auto_today: number /* int */;
 }
 /**
+ * InboxReject rejects many waiting proposals: all of one kind, or the ones of
+ * a list. One of Kind and IDs is set.
+ */
+export interface InboxReject {
+  kind: string | null; // draft | gap | stale | label | dup
+  /**
+   * UpTo is the newest proposal that the person saw. With Kind, a newer one
+   * stays: a reject has no undo.
+   */
+  up_to: number /* int64 */ | null;
+  ids: number /* int64 */[] | null;
+}
+/**
+ * InboxRejected says how many proposals the request rejected.
+ */
+export interface InboxRejected {
+  rejected: number /* int */;
+}
+/**
  * DraftRequest asks the AI to draft cases from a text or from an issue.
  */
 export interface DraftRequest {

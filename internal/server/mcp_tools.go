@@ -275,10 +275,15 @@ var mcpTools = []mcpTool{
 		query: []mcpQuery{
 			{name: "show", desc: `"done": the proposals that were decided in the last 7 days, in place of the waiting ones.`, enum: []string{"done"}},
 			{name: "case", desc: "A case number: only the waiting proposals for that case."},
+			{name: "kind", desc: "Only the proposals of one kind. The list has the newest 200, so use it when counts says that more wait.", enum: []string{"draft", "gap", "stale", "label", "dup", "drift"}},
 		}},
 	{name: "decide_ai_proposal", method: mPost, path: "/projects/{key}/inbox/{id}/{action}", body: api.SuggestionEdit{}, bodyOptional: true,
 		bodyDesc: "Only for accept of a proposal that updates a case: the title, preconditions and steps to use in place of the proposal. Leave it out for a plain accept.",
 		desc:     "Accept, reject or undo a proposal of the AI of testgem. A tester decides case drafts and failure labels; a lead or admin decides the others."},
+	{name: "reject_ai_proposals", method: mPost, path: "/projects/{key}/inbox/reject", body: api.InboxReject{},
+		bodyDesc: `Give kind (draft, gap, stale, label or dup) for all waiting proposals of that kind, or ids for 500 proposals or less. With kind, up_to leaves the proposals with a higher ID.`,
+		desc: "Reject many waiting proposals of the AI inbox in one step. All of them change or none, and a reject has no undo. A reject of a case draft archives the draft. IDs that do not wait any more are skipped. " +
+			"The proposals about test code (kind drift) need a decision for each one. A tester rejects case drafts and failure labels; a lead or admin rejects the others."},
 	{name: "mark_ai_notice_seen", method: mPost, path: "/projects/{key}/inbox-seen/{id}",
 		desc: "Mark a notice of an auto-accepted change as seen. Tester, lead or admin."},
 

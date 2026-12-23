@@ -101,6 +101,9 @@ type suggestion struct {
 
 var labelNames = map[string]string{"product_bug": "Product bug", "test_issue": "Test issue", "environment": "Environment"}
 
+// kindNames are the kinds of proposals in words.
+var kindNames = map[string]string{"draft": "case drafts", "gap": "coverage gaps", "stale": "story changes", "label": "failure labels", "dup": "duplicates", "drift": "code drift"}
+
 // ruleKind gives the name of the auto-accept rule for a proposal. The rule
 // follows what the accept does, not where the proposal came from. An empty
 // name means that a person always decides.
@@ -835,16 +838,34 @@ func (s *Server) getInbox(w http.ResponseWriter, r *http.Request) {
 	// it, and the "shared step" proposals that use its steps. The case editor
 	// shows them.
 	args := []any{p.ID}
-	if n, err := strconv.Atoi(r.URL.Query().Get("case")); err == nil {
-		args = append(args, n)
+	caseNumber, err := strconv.Atoi(r.URL.Query().Get("case"))
+	ofCase := err == nil
+	if ofCase {
+		args = append(args, caseNumber)
 		where = `g.status = 'pending' and ((g.payload->>'case_number')::int = $2
 			or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(g.payload->'uses') = 'array' then g.payload->'uses' else '[]' end) as u(value)
 			           where (u.value->>'case_number')::int = $2))`
 	}
+	// "kind=dup" gives the proposals of one kind, so that many proposals of
+	// another kind do not take their place in the list.
+	if kind := r.URL.Query().Get("kind"); kind != "" {
+		if kindNames[kind] == "" {
+			respondErr(w, r, errField("kind", "Choose draft, gap, stale, label, dup or drift."))
+			return
+		}
+		args = append(args, kind)
+		where = fmt.Sprintf("(%s) and g.kind = $%d", where, len(args))
+	}
+	// The newest 200. The decided list also has each older proposal that a
+	// person can still undo: a "Reject all" must not push it out.
+	newest := `g.id in (select g.id from ai_suggestions g where g.project_id = $1 and ` + where + ` order by g.id desc limit 200)`
+	if r.URL.Query().Get("show") == "done" && !ofCase {
+		newest = `(` + newest + ` or (g.status in ('accepted', 'auto_accepted') and g.undo_until > now()))`
+	}
 	rows, err := s.pool.Query(ctx, `
 		select g.id, g.kind, g.title, g.why, g.source, g.source_url, g.model, g.confidence, g.status, g.payload,
 		       g.decided_by, g.decided_at, g.undo_until, g.created_at, g.notice and g.seen_at is null
-		from ai_suggestions g where g.project_id = $1 and `+where+` order by g.id desc limit 200`, args...)
+		from ai_suggestions g where g.project_id = $1 and `+where+` and `+newest+` order by g.id desc`, args...)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -965,6 +986,102 @@ func (s *Server) decideSuggestion(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// rejectSuggestions rejects many waiting proposals in one step: the ones of a
+// list, or all of one kind. All of them change or none, and the activity log
+// gets one line. There is no "accept many": an accept can change many cases,
+// so a person decides each one.
+func (s *Server) rejectSuggestions(w http.ResponseWriter, r *http.Request) {
+	p := currentProject(r)
+	me := currentUser(r)
+	var in api.InboxReject
+	if !readJSON(w, r, &in) {
+		return
+	}
+	switch {
+	case (in.Kind == "") == (len(in.IDs) == 0):
+		respondErr(w, r, errStatus(http.StatusBadRequest, "Give the kind of the proposals, or their IDs."))
+		return
+	case in.Kind == "drift":
+		respondErr(w, r, errField("kind", "The proposals about test code need a decision for each one."))
+		return
+	case in.Kind != "" && kindNames[in.Kind] == "":
+		respondErr(w, r, errField("kind", "Choose draft, gap, stale, label or dup."))
+		return
+	case len(in.IDs) > maxRejectIDs:
+		respondErr(w, r, errField("ids", fmt.Sprintf("Give %d proposals or less.", maxRejectIDs)))
+		return
+	}
+	where, args := `id = any($2)`, []any{p.ID, in.IDs}
+	if in.Kind != "" {
+		where, args = `kind = $2 and ($3::bigint = 0 or id <= $3::bigint)`, []any{p.ID, in.Kind, in.UpTo}
+	}
+	out := api.InboxRejected{}
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		// One lock order for all requests: no deadlock.
+		rows, err := tx.Query(ctx, `select id, kind, payload from ai_suggestions where project_id = $1 and status = 'pending' and `+where+` order by id for update`, args...)
+		if err != nil {
+			return err
+		}
+		ids := []int64{}
+		drafts := []int{}
+		list, err := pgx.CollectRows(rows, func(rw pgx.CollectableRow) (suggestion, error) {
+			var g suggestion
+			err := rw.Scan(&g.ID, &g.Kind, &g.Payload)
+			return g, err
+		})
+		if err != nil {
+			return err
+		}
+		for _, g := range list {
+			if g.Kind == "drift" {
+				return errStatus(http.StatusConflict, "The proposals about test code need a decision for each one. Take them out of the list.")
+			}
+			if me.Role == api.RoleTester && !testerDecides(g.Payload) {
+				return errStatus(http.StatusForbidden, "A lead or an admin must decide this kind of proposal.")
+			}
+			ids = append(ids, g.ID)
+			if g.Payload.Type == "case" {
+				drafts = append(drafts, g.Payload.CaseNumber)
+			}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		// The draft cases leave the lists, as with one reject.
+		if len(drafts) > 0 {
+			if _, err := tx.Exec(ctx, `update test_cases set archived_at = now() where project_id = $1 and number = any($2)`, p.ID, drafts); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `update ai_suggestions set status = 'rejected', decided_by = $2, decided_at = now() where id = any($1)`, ids, me.ID); err != nil {
+			return err
+		}
+		out.Rejected = len(ids)
+		text := fmt.Sprintf("Rejected %d AI %s", len(ids), plural(len(ids), "proposal", "proposals"))
+		if in.Kind != "" {
+			text += " (" + kindNames[in.Kind] + ")"
+		}
+		logActivity(ctx, tx, &p.ID, &me.ID, text)
+		return nil
+	})
+	if err != nil {
+		respondErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// maxRejectIDs is how many proposals one request can name.
+const maxRejectIDs = 500
+
+// testerDecides says if a tester can decide a proposal: a draft of a new case
+// or a failure label.
+func testerDecides(p sugPayload) bool {
+	rule := ruleKind(p)
+	return rule == "draft" || rule == "label"
+}
+
 // refuseTester answers 403 and gives true when the member is a tester and the
 // proposal is of a kind that a lead or an admin must decide. Each handler
 // that calls decide for a person calls this first.
@@ -974,7 +1091,7 @@ func (s *Server) refuseTester(w http.ResponseWriter, r *http.Request, id int64) 
 	}
 	var payload sugPayload
 	err := s.pool.QueryRow(r.Context(), `select payload from ai_suggestions where id = $1 and project_id = $2`, id, currentProject(r).ID).Scan(&payload)
-	if rule := ruleKind(payload); err == nil && rule != "draft" && rule != "label" {
+	if err == nil && !testerDecides(payload) {
 		writeError(w, http.StatusForbidden, "A lead or an admin must decide this kind of proposal.")
 		return true
 	}

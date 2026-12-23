@@ -52,6 +52,8 @@ import type {
   Group,
   GroupInput,
   Inbox,
+  InboxReject,
+  InboxRejected,
   InstallSettings,
   InstallUpdate,
   KeyCheck,
@@ -1209,10 +1211,11 @@ export const useCaseProposals = (key: string, number: number) =>
     refetchInterval: 20_000,
   })
 
-export const useInbox = (key: string, show: '' | 'done') =>
+/** The newest proposals: of one kind, or of all kinds ('all'). */
+export const useInbox = (key: string, show: '' | 'done', kind: string) =>
   useQuery({
-    queryKey: ['inbox', key, show],
-    queryFn: () => api<Inbox>('GET', `/projects/${key}/inbox?show=${show}`),
+    queryKey: ['inbox', key, show, kind],
+    queryFn: () => api<Inbox>('GET', `/projects/${key}/inbox?show=${show}${kind === 'all' ? '' : `&kind=${kind}`}`),
     refetchInterval: 15_000,
     // A new tab keeps the old cards on the screen until the new ones come.
     placeholderData: (prev, q) => (q?.queryKey[1] === key ? prev : undefined),
@@ -1225,6 +1228,16 @@ export function useDecide(key: string) {
     // edit: the text that a person changed before the accept ("Edit first").
     mutationFn: ({ id, action, edit }: { id: number; action: 'accept' | 'reject' | 'undo'; edit?: SuggestionEdit }) =>
       api<void>('POST', `/projects/${key}/inbox/${id}/${action}`, edit),
+    onSettled: () => qc.invalidateQueries(),
+  })
+}
+
+/** Rejects all waiting proposals of one kind, up to the newest one that the person saw. */
+export function useRejectAll(key: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (in_: Partial<InboxReject>) => api<InboxRejected>('POST', `/projects/${key}/inbox/reject`, in_),
+    // The request ends when the screen has the new list, so the dialog closes on an up-to-date inbox.
     onSettled: () => qc.invalidateQueries(),
   })
 }

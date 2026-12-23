@@ -264,6 +264,7 @@ func (s *Server) Handler() http.Handler {
 				r.With(write).Post("/cases/{number}/versions/{version}/undo", s.undoVersion)
 				r.Get("/shared-steps/{number}/versions", s.listSharedVersions)
 				r.Get("/inbox", s.getInbox)
+				r.With(write).Post("/inbox/reject", s.rejectSuggestions)
 				r.With(write).Post("/inbox/{id}/{action}", s.decideSuggestion)
 				r.With(write).Post("/inbox-seen/{id}", s.markSeen)
 				r.With(write).Post("/ai/draft", s.postDraft)

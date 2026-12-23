@@ -125,3 +125,17 @@ Decisions of the first build: the code review of 2026-11-30, the design gaps, an
 - A tester decides by what the accept does (a new case, a failure label), not by the kind of the proposal. The `type` field of a proposal says it.
 - A viewer gets a mask for the secret default of a shared step parameter, in the shared step and in each case that uses it.
 - One test can have tags for more than one data row of a case (`@KEY-TCn:1` and `@KEY-TCn:2`).
+
+## Decisions from 2026-12-23: many proposals in the AI inbox
+
+The owner approved the "reject many" request and a limit in words. Claude chose the details below; the owner did not review them.
+
+- Reason: one project had 678 "make a shared step" proposals. Each reject was one request, and the sync added up to 5 more each 15 minutes with no limit.
+- `POST /inbox/reject` (`rejectSuggestions` in `inbox.go`, MCP tool `reject_ai_proposals`) rejects all waiting proposals of one kind, or a list of 500 IDs at most. All change or none, and the activity log gets one line. IDs that do not wait any more are skipped.
+- The kind "drift" (Test code) is refused, also in a list of IDs: each of those proposals needs its own decision. There is no "accept many", because one accept can change many cases.
+- "Reject all" in the inbox shows on the tab of one kind with 2 or more proposals, not on "All" and not on "Test code". A dialog asks first, because a reject has no undo. The screen sends the newest ID that it loaded (`up_to`), so a proposal that came later stays. With no loaded proposal there is no button.
+- The inbox has the newest 200 proposals of the open tab (`kind` of `GET /inbox`). Before, a tab showed its part of the newest 200 of all kinds, so many duplicates hid the older drafts. The page and the dialog say how many are not shown.
+- "Decided, last 7 days" has the newest 200 and each older proposal that a person can still undo, so a large reject does not hide an undo.
+- The sync proposes a shared step for 3 or more steps in 2 cases, or 2 steps in 3 cases (`minDupCases` in `sync.go`). Before, 2 steps in 2 cases were enough.
+- At most 20 of these proposals wait in a project (`maxWaitingDups`). Proposals that waited before this change stay until a person decides them.
+- Each sync drops a waiting proposal whose steps are not in its cases any more. An accept of it was refused already, and it would take a place of the limit. When the same steps still repeat in other places, the new proposal takes the place of the old one, also when 20 or more wait.

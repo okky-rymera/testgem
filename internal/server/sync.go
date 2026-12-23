@@ -360,8 +360,23 @@ func driftAfterShare(uses []sharedUse, followsCode map[int]bool, title string, s
 	return fmt.Sprintf(" %d of these cases have a test that follows their steps. After the accept, the AI checks those tests again: each must still do these %d steps, in one step named %q or in a helper.", n, size, title)
 }
 
-// findDuplicates looks for 2 or more steps in a row that are the same in 2 or
-// more cases, and proposes a shared step for them. It needs no AI.
+// maxWaitingDups is how many "make a shared step" proposals wait at most. The
+// sync adds the next ones after a person decided some. With no limit, a
+// project with many cases got hundreds that no one read.
+const maxWaitingDups = 20
+
+// minDupCases is how many cases must have the same steps before testgem
+// proposes a shared step: 2 steps in only 2 cases are too small to share.
+func minDupCases(steps int) int {
+	if steps >= 3 {
+		return 2
+	}
+	return 3
+}
+
+// findDuplicates looks for steps in a row that are the same in more than one
+// case (3 or more steps in 2 cases, or 2 steps in 3 cases), and proposes a
+// shared step for them. It needs no AI.
 func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, error) {
 	rows, err := s.pool.Query(ctx, `
 		select c.number, st.position, st.kind, st.action, st.expected, c.code_compare = 'same'
@@ -397,9 +412,48 @@ func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, erro
 		return 0, err
 	}
 
+	// A proposal whose steps are not in its cases any more cannot be accepted.
+	// It leaves the inbox at the end, so that it does not take a place of the
+	// limit. When its steps still repeat in other places, the loop below puts
+	// a new proposal in its place first.
+	prows, err := s.pool.Query(ctx, `select id, payload from ai_suggestions where project_id = $1 and kind = 'dup' and status = 'pending'`, projectID)
+	if err != nil {
+		return 0, err
+	}
+	waiting := 0
+	gone := []int64{}
+	wait, err := pgx.CollectRows(prows, func(rw pgx.CollectableRow) (suggestion, error) {
+		var g suggestion
+		err := rw.Scan(&g.ID, &g.Payload)
+		return g, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, g := range wait {
+		fits := func(u sharedUse) bool {
+			steps := byCase[u.CaseNumber]
+			if u.From < 0 || u.Count != len(g.Payload.Steps) || u.From+u.Count > len(steps) {
+				return false
+			}
+			for i, l := range g.Payload.Steps {
+				if steps[u.From+i].norm != normStep(l.Action, l.Expected) {
+					return false
+				}
+			}
+			return true
+		}
+		if slices.ContainsFunc(g.Payload.Uses, func(u sharedUse) bool { return !fits(u) }) {
+			gone = append(gone, g.ID)
+		} else {
+			waiting++
+		}
+	}
+
 	used := map[[2]int]bool{} // case number and step index that a group has already
 	found := 0
-	for size := 6; size >= 2 && found < 5; size-- {
+	added := 0 // the new ones that take no place of an old one: 5 at most in one sync
+	for size := 6; size >= 2; size-- {
 		groups := map[string][]sharedUse{}
 		keys := []string{}
 		for _, n := range order {
@@ -426,7 +480,7 @@ func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, erro
 		}
 		for _, k := range keys {
 			uses := groups[k]
-			if len(uses) < 2 || found >= 5 {
+			if len(uses) < minDupCases(size) {
 				continue
 			}
 			free := true
@@ -493,8 +547,19 @@ func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, erro
 					return found, err
 				}
 			}
-			if known {
+			// A proposal that takes the place of an old one does not add to
+			// the ones that wait.
+			if known || (len(stale) == 0 && (added >= 5 || waiting >= maxWaitingDups)) {
 				continue
+			}
+			if len(stale) == 0 {
+				added++
+			}
+			waiting++
+			for _, id := range stale {
+				if !slices.Contains(gone, id) { // a gone one was not counted
+					waiting--
+				}
 			}
 			title := fmt.Sprintf("Make \"%s\" a shared step", name)
 			why := fmt.Sprintf("%d cases write these same %d steps out by hand. With a shared step you change them in one place.", len(uses), size)
@@ -504,6 +569,14 @@ func (s *Server) findDuplicates(ctx context.Context, projectID int64) (int, erro
 				return found, err
 			}
 			found++
+		}
+	}
+	if len(gone) > 0 {
+		if _, err := s.pool.Exec(ctx, `
+			update ai_suggestions set status = 'rejected', decided_at = now(),
+				why = why || ' (Dropped: a case changed before someone decided.)'
+			where id = any($1) and status = 'pending'`, gone); err != nil {
+			return found, err
 		}
 	}
 	return found, nil

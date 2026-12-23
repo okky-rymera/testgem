@@ -896,9 +896,11 @@ func TestShareProposalSaysTheCodeDrifts(t *testing.T) {
 	if c, _ := a.caseState(t, 1); c.CodeCompare != "same" {
 		t.Fatalf("CHK-TC1 must follow its test first: %s", c.CodeCompare)
 	}
-	// A second case with the same 2 steps, and no test.
-	a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: "Pay again", Preconditions: []api.Precondition{},
-		Steps: []api.Step{{Kind: api.StepInline, Action: "Open the cart."}, {Kind: api.StepInline, Action: "Select 'Pay now'.", Expected: "The order is confirmed."}}}}, nil)
+	// Two more cases with the same 2 steps, and no test.
+	for _, title := range []string{"Pay again", "Pay later"} {
+		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, Preconditions: []api.Precondition{},
+			Steps: []api.Step{{Kind: api.StepInline, Action: "Open the cart."}, {Kind: api.StepInline, Action: "Select 'Pay now'.", Expected: "The order is confirmed."}}}}, nil)
+	}
 	a.sync(t)
 	var share *api.Suggestion
 	for _, it := range a.inbox(t, "CHK", "").Items {

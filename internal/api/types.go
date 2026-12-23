@@ -2193,6 +2193,21 @@ type Inbox struct {
 	AutoToday int `json:"auto_today"`
 }
 
+// InboxReject rejects many waiting proposals: all of one kind, or the ones of
+// a list. One of Kind and IDs is set.
+type InboxReject struct {
+	Kind string `json:"kind,omitempty"` // draft | gap | stale | label | dup
+	// UpTo is the newest proposal that the person saw. With Kind, a newer one
+	// stays: a reject has no undo.
+	UpTo int64   `json:"up_to,omitempty"`
+	IDs  []int64 `json:"ids,omitempty"`
+}
+
+// InboxRejected says how many proposals the request rejected.
+type InboxRejected struct {
+	Rejected int `json:"rejected"`
+}
+
 // DraftRequest asks the AI to draft cases from a text or from an issue.
 type DraftRequest struct {
 	Text     string `json:"text"`

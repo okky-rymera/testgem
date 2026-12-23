@@ -299,6 +299,7 @@ func TestSharedStepProposalComesBackAfterAChange(t *testing.T) {
 	signIn := []api.Step{
 		{Kind: api.StepInline, Action: "Open the login page.", Expected: "The sign-in form is shown."},
 		{Kind: api.StepInline, Action: "Enter the email and the password.", Expected: "The account menu shows the name."},
+		{Kind: api.StepInline, Action: "Close the welcome message.", Expected: "The start page is shown."},
 	}
 	for _, title := range []string{"Pay", "Refund", "Search"} {
 		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title,
@@ -412,6 +413,7 @@ func TestTwoSharedStepProposalsWithTheSameFirstStep(t *testing.T) {
 		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, Steps: []api.Step{
 			{Kind: api.StepInline, Action: "Open the login page."},
 			{Kind: api.StepInline, Action: second},
+			{Kind: api.StepInline, Action: "Close the welcome message."},
 			{Kind: api.StepInline, Action: title + "."},
 		}}}, nil)
 	}

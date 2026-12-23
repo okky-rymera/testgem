@@ -211,11 +211,12 @@ func TestLongTextWithWideCharacters(t *testing.T) {
 		}
 	}
 
-	// Two cases with the same two steps. The first action is longer than the
+	// Two cases with the same three steps. The first action is longer than the
 	// 60 bytes of the shared step name, in Cyrillic.
 	steps := []api.Step{
 		{Kind: api.StepInline, Action: "я" + strings.Repeat("Откройте страницу входа ", 4), Expected: "Форма входа"},
 		{Kind: api.StepInline, Action: "Введите пароль", Expected: "Меню"},
+		{Kind: api.StepInline, Action: "Закройте сообщение", Expected: "Главная страница"},
 	}
 	for _, title := range []string{"One", "Two"} {
 		a.must(201, "POST", "/api/projects/CHK/cases", api.CaseCreate{CaseContent: api.CaseContent{Title: title, Steps: steps}}, nil)
