@@ -170,9 +170,9 @@ test('the reporter sends a CI run, and testgem shows its results on each case', 
   await expect(page.getByRole('group', { name: 'Status' }).locator('label', { hasText: 'Flaky' })).toContainText('1')
   await expect(page.getByRole('list', { name: 'Results' }).getByRole('listitem')).toHaveText([/PW-TC4/])
 
-  // The case shows the test file that reports for it.
-  await page.goto('/p/PW/cases/1')
-  await expect(page.getByTitle('The Playwright test that reports for this case')).toContainText('tests/checkout.spec.ts:')
+  // The Automation tab of the case shows the test file that reports for it, also before testgem read its code.
+  await page.goto('/p/PW/cases/1?tab=code')
+  await expect(page.getByRole('region', { name: 'Check of the test' })).toContainText('tests/checkout.spec.ts:')
 
   // The token shows that it was used.
   await page.goto('/settings')

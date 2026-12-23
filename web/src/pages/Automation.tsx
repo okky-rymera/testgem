@@ -107,6 +107,7 @@ export function AutomationPage() {
             </p>
           )}
 
+          {a && a.clashing_cases.length > 0 && <ClashingCases projectKey={key} a={a} />}
           {a && a.partly_cases.length > 0 && <PartlyCases projectKey={key} a={a} />}
 
           {a?.last_run && (
@@ -550,6 +551,70 @@ function Tile({ n, title, text, warn, href }: { n: number; title: string; text: 
       </a>
     )
   return <div className="flex flex-col gap-1 rounded-xl border p-4">{body}</div>
+}
+
+/** The automated cases with a data row that more than one test covers: the rows, and the tests of each. */
+function ClashingCases({ projectKey, a }: { projectKey: string; a: Automation }) {
+  return (
+    <section id="several" aria-labelledby="several-h" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 id="several-h" className="font-display text-xl font-semibold">
+          More than one test for a row
+        </h2>
+        <p className="text-[13px] text-muted-foreground">
+          One row must have one test. Merge the tests, split the row, or make a separate case. The Automation tab of the case says when to use each.
+          {a.clashing > a.clashing_cases.length && ` The list shows the first ${a.clashing_cases.length} of ${a.clashing} cases, by ID.`}
+        </p>
+      </div>
+      <div className="overflow-x-auto rounded-xl border">
+        <table aria-labelledby="several-h" className="w-full min-w-[640px] text-sm">
+          <thead>
+            <tr className="border-b bg-surface-soft text-left text-xs text-muted-foreground [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
+              <th scope="col" className="w-[36%]">
+                Case
+              </th>
+              <th scope="col">Rows and their tests</th>
+            </tr>
+          </thead>
+          <tbody>
+            {a.clashing_cases.map((c) => (
+              <tr key={c.number} className="border-b border-line-soft align-top last:border-b-0 [&>td]:px-4 [&>td]:py-2.5">
+                <td>
+                  <div className="flex flex-col gap-0.5">
+                    <Link to={`/p/${projectKey}/cases/${c.number}?tab=code`} className="w-fit font-mono text-xs text-blue hover:underline">
+                      {caseId(projectKey, c.number)}
+                    </Link>
+                    <span className="text-[13px] break-words">{c.title}</span>
+                  </div>
+                </td>
+                <td>
+                  <ul className="flex flex-col gap-3">
+                    {c.clashes.map((x) => (
+                      <li key={x.tests.map((t) => t.id).join()} className="flex flex-col gap-1">
+                        <span className="flex flex-wrap gap-1.5">
+                          {x.rows.map((n) => (
+                            <span key={n} className="rounded-md bg-amber-soft px-1.5 py-px font-mono text-xs whitespace-nowrap text-amber">
+                              {rowId(projectKey, c.number, n)}
+                            </span>
+                          ))}
+                          {x.rows.length === 0 && <span className="text-[13px] text-ink-soft">The case has no data rows</span>}
+                        </span>
+                        {x.tests.map((t) => (
+                          <Link key={t.id} to={`/p/${projectKey}/cases/${c.number}?tab=code&test=${t.id}`} className="w-fit text-[13px] break-words text-blue hover:underline">
+                            {t.title || t.file}
+                          </Link>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
 }
 
 /** The automated cases with data rows that no test covers: the rows with a test and the rows with none. */

@@ -797,6 +797,13 @@ for (const { user, caseTag } of roles) {
                 case on its own.
               </li>
               <li>
+                One data row has one test, and a case with no data rows has one test. When a row has more, its gear is amber, the Automation tab of the case has a warning icon, and the
+                Automation page lists the case. Merge the tests when they use the same data in the same situation. Split the row when the steps are the same but
+                the data is not. Make a separate case when a test has other steps or starts in another state. Until then all the tests stay linked, and a failure
+                of one of them fails the row. The same test in more than one browser is one test. A test that only a CI report links counts after testgem read its
+                code.
+              </li>
+              <li>
                 A data row with no test is "not automated": a gray gear before its ID in the test data. A CI run leaves it out, and its note names it: a person
                 tests it in a manual run. An automated case with such rows is "Partly automated", and the Automation page lists it. A row with a test has a blue
                 gear, which opens its test.
@@ -850,11 +857,12 @@ for (const { user, caseTag } of roles) {
             </p>
             <ul>
               <li>
-                A case with a test shows the steps of the test under "Steps", with the switch "Automation | Guide". "Guide" shows the steps of the case, which you
-                can change. A run, "Preview run", the search and the AI always use the guide.
+                "Steps & data" always shows the steps of the case: the guide, which you can change. The line next to "Steps" says how many tests the case has and
+                how many rows they cover. "See the tests" opens the Automation tab.
               </li>
               <li>
                 "Follows steps" (green): the test follows the case. The Automation tab says who checked it: the words of the steps are the same, the AI, or a person.
+                "What the test does" and "Code" open its steps and its code.
               </li>
               <li>
                 A case with more than one test has the state of the test that most needs a person: "Drifted" when one of its tests is drifted. Each test has its own
@@ -866,8 +874,8 @@ for (const { user, caseTag } of roles) {
                 never green before a check.
               </li>
               <li>
-                "Drifted" (amber): a person must decide. The Automation tab and the AI inbox show why, and "Show the change" compares the approved test with the
-                test now. A case whose test testgem cannot find is "Drifted" too.
+                "Drifted" (amber): a person must decide. The Automation tab shows the steps of the case with a mark on each: the test does the step, or
+                what is wrong with it. "Show the change" compares the approved test with the test now. A case whose test testgem cannot find is "Drifted" too.
               </li>
             </ul>
             <p>What testgem does after a change of the test or of the case:</p>
@@ -887,26 +895,32 @@ for (const { user, caseTag } of roles) {
                 goes to the AI: the words of the step do not hold them.
               </li>
               <li>
-                Each other change goes to the AI, which reads the case, the approved test and the test now. Other words, other step names and another order of
+                Each other change goes to the AI, which reads the case, the data rows that the test covers, the approved test and the test now. A new value in a data row
+                starts a new check of the tests of that row; a move of a row does not. A secret value never goes to the AI. Other words, other step names and another order of
                 small actions are fine. When the AI says that the test still follows the case, the approved copy moves, and the list "Code checks" of the Automation
                 page has a line. When it says no, or is not sure, a person decides. The AI does not see inside helpers, page objects or step definitions. It gets all of the
-                test: a test with more than 1,500 lines goes to a person.
+                test: a test with more than 1,500 lines, or with more than 30 data rows, goes to a person.
+              </li>
+              <li>
+                <b>The code before a Playwright test counts as a part of it.</b> testgem reads each <Code>beforeEach</Code> and <Code>beforeAll</Code> of the same file that runs
+                for the test. A step of the case that this code does, for example the login, is done. A change of this code starts a new check of each test that it runs
+                for. "Code" in the Automation tab shows it above the test, below the line "Before the test".
               </li>
             </ul>
             <p>A person has three answers to a "Drifted" test, in the Automation tab of the case and in the AI inbox:</p>
             <ul>
               <li>
-                "Update the guide from the code": the test is right, and the case is old. The AI changes the steps of the case so that they say what the test does.
+                "The test: update the guide": the test is right, and the case is old. The AI changes the steps of the case so that they say what the test does.
                 The own preconditions of the case come from the lines of the Background that are not preconditions of its folders. The proposal comes to the AI
                 inbox and always waits for a lead or an admin: the accept takes the test as approved. testgem never changes the test code or the preconditions of a
                 folder.
               </li>
               <li>
-                "Raise an issue": the test is wrong. testgem writes a GitHub issue with what it found and what the case says. You can change the text before you
+                "The guide: raise an issue": the test is wrong. testgem writes a GitHub issue with what it found and what the case says. You can change the text before you
                 create it. The case stays "Drifted" until the test changes.
               </li>
               <li>
-                "This is fine" (a lead or an admin): the test and the case are both right as they are. testgem takes the test as approved. The undo is in the AI
+                "This is fine", in the menu "…" (a lead or an admin): the test and the case are both right as they are. testgem takes the test as approved. The undo is in the AI
                 inbox, under "Decided", for 7 days.
               </li>
             </ul>
@@ -928,8 +942,8 @@ for (const { user, caseTag } of roles) {
                 issue.
               </li>
               <li>
-                testgem reads the code of the test only. It does not see a change inside a helper, a page object or a step definition, or a skip on the group
-                around a test.
+                testgem reads the test and the code before it in the same file. It does not see a change in another file (a helper, a fixture, a page object, a step
+                definition), a saved login (<Code>test.use</Code>), or a skip on the group around a test.
               </li>
             </ul>
           </>

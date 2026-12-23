@@ -78,12 +78,16 @@ function aiAnswer(required, user) {
     }
     return { summary: 'The stand-in sorted the failures.', groups }
   }
-  if (has('follows')) {
+  if (has('guide_steps')) {
     // The check of a changed test: the test follows the case only when its code now has "same meaning" in it.
+    // Else step 1 is the problem.
     const follows = (user.split('<<<NOW')[1] ?? '').includes('same meaning')
-    return follows
-      ? { follows: true, why: 'The test does what the case says.', findings: [] }
-      : { follows: false, why: 'The test does not do what the case says.', findings: ['Step 1 of the guide is not in the test.'] }
+    const guide = (user.split('\nSteps:\n')[1] ?? '').split('\n\n')[0]
+    return {
+      guide_steps: [...guide.matchAll(/^(\d+)\. /gm)].map((m, i) => ({ step: Number(m[1]), ok: follows || i > 0, problem: follows || i > 0 ? '' : 'Not in the test.' })),
+      other: [],
+      why: follows ? 'The test does what the case says.' : 'The test does not do what the case says.',
+    }
   }
   if (has('changed'))
     return {

@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Eye, MoreHorizontal, PanelLeftOpen } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Eye, MoreHorizontal, PanelLeftOpen, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -24,13 +24,13 @@ import {
   useUsers,
   useStepImageUploading,
 } from '@/api/hooks'
-import type { Case, CaseContent, CaseTestRows, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, Step } from '@/api/types'
+import type { Case, CaseContent, CaseTestRows, Definition, DefinitionEntry, Folder, FolderPrecondition, FolderTag, RowClash, Step } from '@/api/types'
 import { PageBar, SplitPage } from '@/components/AppShell'
 import { CaseFolderPane } from '@/components/CaseFolderPane'
-import { Bar, SkeletonLines, SkeletonPage } from '@/components/Loading'
+import { Bar, SkeletonCount, SkeletonPage } from '@/components/Loading'
 import { CopyId } from '@/components/CopyId'
 import { MoveToFolderDialog } from '@/components/MoveToFolderDialog'
-import { FolderTagChip, Pill, RowGear, StatusPill } from '@/components/case-bits'
+import { FolderTagChip, Pill, RowGear, type RowTest, StatusPill } from '@/components/case-bits'
 import { FolderPath } from '@/components/FolderPath'
 import { TitleField } from '@/components/TitleField'
 import { DefinitionDialog, DefinitionLines, DefinitionViewDialog } from '@/components/Definitions'
@@ -66,12 +66,13 @@ import {
   sharedPrecondOf,
   showError,
   suggestedValues,
+  clashText,
 } from '@/lib/helpers'
 import { folderMentionOptions, mentionOptions, type ParamInfo, projectOptions } from '@/lib/mentions'
 import { moveItem } from '@/lib/reorder'
 
 import { AIJump, AIPanel } from './case-editor/AIPanel'
-import { Code, CodeSteps } from './case-editor/Code'
+import { Code } from './case-editor/Code'
 import { CodeMapTab } from './case-editor/CodeMap'
 import { DataEditor, ExpandButton } from './case-editor/Data'
 import { History } from './case-editor/History'
@@ -425,24 +426,21 @@ function Editor(props: {
     return `?${next.toString()}`
   }
   const setTab = (t: string) => setSearch(new URLSearchParams(tabHref(t).slice(1)), { replace: true })
-  // An automated case shows the steps of its test first, and keeps its own steps one click away, as the
-  // guide that the test must follow. A manual case, and a test with no steps to show, has the guide only.
+  // The tests of an automated case. This page shows the steps of the case only, and a link to its tests: a case can have
+  // a test for each data row, each with its own steps, and the Automation tab shows them one by one.
   const automated = saved?.automation === 'automated'
   const code = useCaseCode(key, saved?.number ?? 0, automated)
-  const testSteps =
-    automated && code.data && code.data.file !== '' && code.data.compare !== 'gone' && (code.data.steps.length > 0 || code.data.background.length > 0) ? code.data : null
-  // null: the default (the steps of the test when there are some).
-  const [stepsView, setStepsView] = useState<'code' | 'guide' | null>(null)
-  const showTestSteps = testSteps !== null && (stepsView ?? 'code') === 'code'
-  // Which test covers each data row (by its number), for the gear before the ID of the row. null: no test covers it.
+  // Which test covers each data row (by its number), for the gear before the ID of the row, and how many tests do
+  // (more than one is a mistake: one row, one test). null: no test covers it.
   // 'unknown': no known test covers it, and a test computes its row with no CI report yet, so it can cover it.
   const rowTests = useMemo(() => {
     const tests = code.data?.tests ?? []
     if (!automated || tests.length === 0) return null
-    const out = new Map<number, number | null | 'unknown'>()
+    const out = new Map<number, RowTest>()
     for (const n of code.data?.rows.numbers ?? []) {
       const t = tests.find((t) => t.compare !== 'gone' && (t.all_rows || t.rows.includes(n)))
-      out.set(n, t ? t.id : code.data?.rows.unknown ? 'unknown' : null)
+      const clash = code.data?.clashes.find((x) => x.rows.includes(n))
+      out.set(n, clash ? { id: clash.tests[0].id, count: clash.tests.length } : t ? { id: t.id, count: 1 } : code.data?.rows.unknown ? 'unknown' : null)
     }
     return out
   }, [automated, code.data])
@@ -763,26 +761,6 @@ function Editor(props: {
               </Button>
             </div>
           )}
-          {saved?.sync_state === 'drifted' && (
-            <div role="status" className="flex min-h-[58px] flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-[13px] text-amber">
-              {/* The height of the line with its button, so that the page does not move when the button goes away on the Automation tab. */}
-              <span className="flex-1">
-                {saved.code_compare === 'gone' ? (
-                  <b className="font-semibold">testgem cannot find a test of this case in the repository.</b>
-                ) : (
-                  <>
-                    <b className="font-semibold">The test does not follow the guide.</b> A person must decide what to change.
-                  </>
-                )}
-              </span>
-              {tab !== 'code' && (
-                <Button size="sm" variant="outline" className="text-foreground" onClick={() => setTab('code')}>
-                  {saved.code_compare === 'gone' ? 'Open the Automation tab' : 'See why'}
-                </Button>
-              )}
-            </div>
-          )}
-
           <div className="flex flex-col gap-3">
             <div className="flex min-h-8 flex-wrap items-center gap-2">
               {/* folderId follows "Move to folder…": a move shows the new path at once, a failed one keeps the old path. */}
@@ -829,12 +807,6 @@ function Editor(props: {
                 {saved && (
                   <span className="text-xs text-muted-foreground">
                     Version {saved.version} · saved {ago(saved.updated_at)}
-                  </span>
-                )}
-                {saved?.code_file && (
-                  <span className="font-mono text-xs text-muted-foreground" title="The Playwright test that reports for this case">
-                    {saved.code_file}
-                    {saved.code_line !== null && `:${saved.code_line}`}
                   </span>
                 )}
               </div>
@@ -899,7 +871,7 @@ function Editor(props: {
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList>
               <TabsTrigger value="steps">Steps &amp; data</TabsTrigger>
-              {saved && <TabsTrigger value="code">Automation</TabsTrigger>}
+              {saved && <AutomationTab problems={testProblems(saved, code.data?.clashes ?? [])} />}
               {saved && <TabsTrigger value="map">Code</TabsTrigger>}
               {saved && (
                 <TabsTrigger value="results">
@@ -1083,45 +1055,8 @@ function Editor(props: {
                 <ParamProvider value={paramInfo}>
                   <Block
                     title="Steps"
-                    hint={testSteps ? (showTestSteps ? 'The steps of the automated test.' : 'The steps that the test must follow. A run shows them.') : undefined}
-                    actions={
-                      testSteps && (
-                        <div role="radiogroup" aria-label="Steps to show" className="flex rounded-lg border p-0.5 text-[13px]">
-                          {(['code', 'guide'] as const).map((v) => (
-                            <button
-                              key={v}
-                              type="button"
-                              role="radio"
-                              aria-checked={showTestSteps === (v === 'code')}
-                              onClick={() => setStepsView(v)}
-                              className="rounded-md px-2.5 py-0.5 text-ink-soft transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-checked:bg-accent aria-checked:font-semibold aria-checked:text-foreground"
-                            >
-                              {v === 'code' ? 'Automation' : 'Guide'}
-                            </button>
-                          ))}
-                        </div>
-                      )
-                    }
+                    note={automated && <TestsNote code={code} href={tabHref('code')} />}
                   >
-                    {automated && code.isPending && <SkeletonLines lines={3} className="max-w-xl" label="Loading the steps" />}
-                    {showTestSteps && (
-                      <div className="flex flex-col gap-3">
-                        <CodeSteps c={testSteps} />
-                        <p className="text-xs text-muted-foreground">
-                          From{' '}
-                          {testSteps.url ? (
-                            <a href={testSteps.url} target="_blank" rel="noreferrer" className="font-mono text-blue hover:underline">
-                              {testSteps.file}
-                            </a>
-                          ) : (
-                            <span className="font-mono">{testSteps.file}</span>
-                          )}{' '}
-                          at the last sync. To change these steps, change the test.
-                        </p>
-                      </div>
-                    )}
-                    {/* The editor stays on the page while the steps of the test show: its open rows and its focus are kept. */}
-                    <div hidden={showTestSteps || (automated && code.isPending)} className="flex flex-col gap-2.5">
                     <StepsEditor
                       projectKey={key}
                       steps={draft.steps}
@@ -1139,14 +1074,13 @@ function Editor(props: {
                         ))}
                       </div>
                     )}
-                    </div>
                   </Block>
                 </ParamProvider>
 
                 <Block
                   id="test-data"
                   title="Test data"
-                  note={rowTests && code.data && code.data.rows.total > 0 && <RowKey rows={code.data.rows} href={tabHref('code')} />}
+                  note={rowTests && code.data && code.data.rows.total > 0 && <RowKey rows={code.data.rows} clashes={code.data.clashes} />}
                   actions={draft.params.length > 0 && <ExpandButton ref={expandRef} open={false} onClick={() => setDataOpen(true)} />}
                 >
                   {dataOpen ? <p className="text-[13px] text-muted-foreground">The test data is open in a large view.</p> : dataEditor(false)}
@@ -1185,7 +1119,9 @@ function Editor(props: {
 
             {saved && (
               <TabsContent value="code" className="pt-4">
-                <Code projectKey={key} number={saved.number} dirty={dirty} />
+                <MentionProvider options={mentionList} project={projectOptions(outerDefs.data)} ready={outerDefs.data !== undefined}>
+                  <Code projectKey={key} number={saved.number} dirty={dirty} />
+                </MentionProvider>
               </TabsContent>
             )}
             {saved && (
@@ -1249,13 +1185,87 @@ function Meta({ label, id, error, children }: { label: string; id: string; error
   )
 }
 
-/** The count of the data rows with a test and with no test, next to the title "Test data", and a link to the tests. */
-function RowKey({ rows, href }: { rows: CaseTestRows; href: string }) {
+/** Next to "Steps" of an automated case: how much of the case its tests cover, with a link to them. */
+function TestsNote({ code, href }: { code: ReturnType<typeof useCaseCode>; href: string }) {
+  if (code.isPending) return <SkeletonCount className="w-52" />
+  if (code.isError) return <span className="text-[13px] text-red">testgem could not load the tests of this case. {errorText(code.error)}</span>
+  const { tests, rows } = code.data
+  const live = tests.filter((t) => t.compare !== 'gone').length
+  const what = `${live} ${live === 1 ? 'test' : 'tests'}`
+  const covered = rows.total - rows.untested.length
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted-foreground">
+      {live === 0
+        ? 'No test found in the code'
+        : rows.total === 0
+          ? `${what} for this case`
+          : rows.unknown && covered === 0
+            ? `${what}, rows not known yet`
+            : `${what} for ${covered} of ${rows.total} ${rows.total === 1 ? 'row' : 'rows'}`}
+      <span aria-hidden>·</span>
+      <Link to={href} className="font-medium text-blue hover:underline">
+        See the tests
+      </Link>
+    </span>
+  )
+}
+
+/** What is wrong with the tests of the case, one sentence for each problem. */
+function testProblems(saved: Case, clashes: RowClash[]) {
+  const out: string[] = []
+  if (saved.sync_state === 'drifted') out.push(saved.code_compare === 'gone' ? 'testgem cannot find a test of this case in the repository.' : 'The test does not follow the guide.')
+  if (!saved.archived && clashes.length > 0) out.push(clashText(clashes))
+  return out
+}
+
+/**
+ * The Automation tab, with a warning icon when something is wrong with the tests of the case. Hover and keyboard focus
+ * show what is wrong, and a click opens the details.
+ */
+function AutomationTab({ problems }: { problems: string[] }) {
+  if (problems.length === 0) return <TabsTrigger value="code">Automation</TabsTrigger>
+  return (
+    <Tooltip>
+      {/* The tooltip has its own element: on the tab itself, its data-state would take the place of the one of the tab. */}
+      <TooltipTrigger asChild>
+        <span className="inline-flex h-full flex-1 items-center max-sm:h-auto max-sm:flex-none">
+          <TabsTrigger value="code">
+            Automation
+            <TriangleAlert className="size-3.5 text-amber" aria-hidden />
+            <span className="sr-only">Warning: {problems.join(' ')}</span>
+          </TabsTrigger>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" sideOffset={4}>
+        {problems.map((p) => (
+          <p key={p}>{p}</p>
+        ))}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** The key of the gears of the test data, with the number of rows of each kind. */
+function RowKey({ rows, clashes }: { rows: CaseTestRows; clashes: RowClash[] }) {
   const untested = rows.untested.length
+  const several = clashes.reduce((n, x) => n + x.rows.length, 0)
+  // Each row counts one time, so the numbers add up to the rows of the table.
+  const automated = rows.total - untested - several
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground">
-      <RowGear automated />
-      {rows.total - untested} automated
+      {(automated > 0 || several === 0) && (
+        <>
+          <RowGear automated />
+          {automated} automated
+        </>
+      )}
+      {several > 0 && (
+        <>
+          {automated > 0 && <span aria-hidden>·</span>}
+          <RowGear clash />
+          {several} with more than one test
+        </>
+      )}
       {untested > 0 && (
         <>
           <span aria-hidden>·</span>
@@ -1263,10 +1273,6 @@ function RowKey({ rows, href }: { rows: CaseTestRows; href: string }) {
           {untested} {rows.unknown ? 'not known yet' : 'not automated'}
         </>
       )}
-      <span aria-hidden>·</span>
-      <Link to={href} className="font-medium text-blue hover:underline">
-        See the tests
-      </Link>
     </span>
   )
 }

@@ -810,6 +810,26 @@ export interface CaseNeighbors {
   next: number /* int */ | null;
 }
 /**
+ * RowClash is a group of data rows that the same two or more tests cover.
+ */
+export interface RowClash {
+  /**
+   * Rows are the numbers of the rows. Empty for a case with no data rows:
+   * the tests all cover the case itself.
+   */
+  rows: number /* int */[];
+  tests: ClashTest[];
+}
+/**
+ * ClashTest names one test of a RowClash.
+ */
+export interface ClashTest {
+  id: number /* int64 */;
+  file: string;
+  line: number /* int */ | null;
+  title: string;
+}
+/**
  * CaseCode is the Playwright test of an automated case, as testgem read it
  * from the repository at the last sync.
  * CaseCode is the Automation tab of a case: its tests, the rows that they
@@ -827,6 +847,11 @@ export interface CaseCode {
    */
   rows: CaseTestRows;
   /**
+   * Clashes are the data rows with more than one test. One row has one
+   * test: a person merges the tests, splits the row, or makes a new case.
+   */
+  clashes: RowClash[];
+  /**
    * TestID is the test that the fields below are about: the one of the
    * request ("?test="), else the one that most needs a person. 0 when no
    * test is linked.
@@ -840,7 +865,9 @@ export interface CaseCode {
    */
   kind: string;
   /**
-   * Code is empty when testgem did not read the code yet.
+   * Code is empty when testgem did not read the code yet. For a Playwright
+   * test it starts with the beforeAll and beforeEach blocks of the file that
+   * run for the test, below the line "// Before the test".
    */
   code: string;
   sync_state: string;
@@ -863,6 +890,12 @@ export interface CaseCode {
    * Findings say why a person must look, when Compare is "differs".
    */
   findings: CodeFinding[];
+  /**
+   * Guide are the steps of the case that the test must follow, a shared step
+   * as one step with its title. A finding names its step. Empty when no
+   * test is linked.
+   */
+  guide: CodeStep[];
   /**
    * Note is the reason of the last check, in one sentence.
    */
@@ -897,7 +930,8 @@ export interface CaseCode {
    */
   warning: string;
   /**
-   * Background is the lines of the Background of a Gherkin scenario, as the
+   * Background is the lines of the Background of a Gherkin scenario (empty
+   * for a Playwright test), as the
    * code has them (with Given, And …). The compare puts them next to the
    * preconditions of the case.
    */
@@ -937,6 +971,10 @@ export interface CaseTest {
    * Compare as CaseCode.Compare, for this test.
    */
   compare: string;
+  /**
+   * Problems counts the findings of this test, when Compare is "differs".
+   */
+  problems: number /* int */;
   /**
    * AllRows: the test covers each data row (a tag of the whole case).
    */
@@ -988,6 +1026,11 @@ export interface CodeFinding {
    * a new skip). "ai" comes from the AI. "not_ok" comes from a lead.
    */
   kind: string;
+  /**
+   * Step is the number of the step of the guide that the finding is about
+   * (CaseCode.Guide, from 1), or 0: the finding is about the whole test.
+   */
+  step: number /* int */;
   text: string;
 }
 /**
@@ -1825,6 +1868,14 @@ export interface Automation {
    * PartlyCases are the first 200 of them, by case number.
    */
   partly_cases: PartlyCase[];
+  /**
+   * Clashing: the cases with a data row that more than one test covers.
+   */
+  clashing: number /* int */;
+  /**
+   * ClashingCases are the first 200 of them, by case number.
+   */
+  clashing_cases: ClashingCase[];
   manual: number /* int */;
   last_run: RunSummary | null; // the last run that CI reported
   unlinked: UnlinkedTest[]; // tests of that run with no case
@@ -1841,6 +1892,14 @@ export interface Automation {
    */
   auto_quarantine: boolean;
   quarantined: QuarantinedCase[];
+}
+/**
+ * ClashingCase is a case with a data row that more than one test covers.
+ */
+export interface ClashingCase {
+  number: number /* int */;
+  title: string;
+  clashes: RowClash[];
 }
 /**
  * PartlyCase is a case with a test and data rows that no test covers.

@@ -777,7 +777,7 @@ func (s *Server) present(ctx context.Context, key string, projectID int64, g *ap
 		if g.Status == "pending" && pair == p.CodeHash {
 			for _, f := range findings {
 				// A finding is a fact about the test, not a line that goes away.
-				g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: f.Text})
+				g.Change = append(g.Change, api.ChangeLine{Op: "ctx", Text: findingLine(f)})
 			}
 		}
 		g.After = "Says that the test is right as it is. testgem takes this code as the approved test, and compares the next change with it. To change the case or the test in place of this, open the case."

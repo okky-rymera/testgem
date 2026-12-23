@@ -868,7 +868,7 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 	p := j.Payload
 	var number, version int
 	var vid int64
-	var key, file, code, codeKind, compare, automation string
+	var key, file, code, hash, codeKind, compare, automation string
 	var codeSteps []api.CodeStep
 	var background []string
 	if j.Kind == "drift_case" && p.TestID == 0 {
@@ -884,11 +884,11 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 	// The test of a drift_case task. A stale_case task reads no code: no test
 	// matches, and the fields of the code stay empty.
 	err := s.pool.QueryRow(ctx, `
-		select c.number, v.version, v.id, pr.key, coalesce(t.file, ''), coalesce(t.code_text, ''), coalesce(t.kind, ''),
+		select c.number, v.version, v.id, pr.key, coalesce(t.file, ''), coalesce(t.code_text, ''), coalesce(t.code_hash, ''), coalesce(t.kind, ''),
 		       coalesce(t.code_steps, '[]'), coalesce(t.code_background, '[]'), coalesce(t.code_compare, 'gone'), c.automation
 		from test_cases c join case_versions v on v.id = c.current_version_id join projects pr on pr.id = c.project_id
 		left join case_tests t on t.case_id = c.id and t.id = $2
-		where c.id = $1 and c.archived_at is null`, p.CaseID, p.TestID).Scan(&number, &version, &vid, &key, &file, &code, &codeKind, &codeSteps, &background, &compare, &automation)
+		where c.id = $1 and c.archived_at is null`, p.CaseID, p.TestID).Scan(&number, &version, &vid, &key, &file, &code, &hash, &codeKind, &codeSteps, &background, &compare, &automation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the case was removed
 	}
@@ -975,16 +975,25 @@ func (s *Server) jobUpdateCase(ctx context.Context, j job, call *aiCall) error {
 		}
 		verSource, kind = "code_drift", "drift"
 		source = file + " · update from the code"
-		p.NewHash = hashOf(code)
+		p.NewHash = hash
+		before := ""
+		if setupRead(hash) && len(background) > 0 {
+			before = fmt.Sprintf(`
+This code runs before the test. It gives no new step. But when a step of the case says what this code does, for example the login, keep that step in its place, also when no step name has it.
+<<<BEFORE
+%s
+BEFORE>>>
+`, modelCode(strings.Join(background, "\n\n")))
+		}
 		user = fmt.Sprintf(`A person asked to change this test case so that it says what its automated test does.
 Set "changed" to false only when the case says exactly what the test does already.
 When "changed" is true, give ALL steps of the case as they must be now, and say in "summary" what you changed in 10 words or less.
 %s
 The test case now:
-%s
+%s%s
 <<<CODE
 %s
-CODE>>>`, codeStepRules(codeKind, codeSteps), now.String(), modelCode(code))
+CODE>>>`, codeStepRules(codeKind, codeSteps), now.String(), before, modelCode(code))
 	} else {
 		verSource, kind = "story_change", "stale"
 		source, url = fmt.Sprintf("GitHub issue #%d · %s", p.Issue.Number, p.Issue.Title), p.Issue.URL

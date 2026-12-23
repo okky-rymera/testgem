@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // SetMaxPickCases changes how many cases the model gets in a pick, for a
@@ -141,3 +143,29 @@ func (s *Server) TakeWake() bool {
 		return false
 	}
 }
+
+// OldGuideHash is the hash of the guide of a test as compareRule 6 or 8
+// made it, or as it is made now.
+func (s *Server) OldGuideHash(ctx context.Context, testID int64, rule int) (hash string, err error) {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		c, _, err := loadCodeCase(ctx, tx, testID, false)
+		if err != nil {
+			return err
+		}
+		g, err := loadGuide(ctx, tx, c)
+		switch rule {
+		case 6:
+			hash = g.OldHash
+		case 8:
+			hash = g.RowsTextHash
+		default:
+			hash = g.Hash
+		}
+		return err
+	})
+	return hash, err
+}
+
+// OldCodeHash is the hash of a Playwright test as testgem made it before it
+// read the code that runs before the test.
+func OldCodeHash(code string) string { return hashOf(code) }

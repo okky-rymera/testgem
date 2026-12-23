@@ -796,3 +796,14 @@ export function lineDiff(oldText: string, newText: string): DiffLine[] {
   }
   return out
 }
+
+/** "Row 1", "Rows 1 and 2", "Rows 1, 2 and 3". */
+export const rowList = (ns: number[]) => (ns.length === 1 ? `Row ${ns[0]}` : `Rows ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]}`)
+
+/** Which data rows have more than one test, in one sentence. No row numbers: the case has no data rows. */
+export function clashText(clashes: { rows: number[]; tests: unknown[] }[]) {
+  const rows = clashes.flatMap((x) => x.rows).sort((a, b) => a - b)
+  if (rows.length === 0) return `This case has ${clashes[0]?.tests.length ?? 0} tests.`
+  if (rows.length === 1) return `${rowList(rows)} has ${clashes[0].tests.length} tests.`
+  return `${rowList(rows)} have more than one test.`
+}

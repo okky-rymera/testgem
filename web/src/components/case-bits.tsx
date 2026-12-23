@@ -64,12 +64,23 @@ export function Avatar({ name, id }: { name: string; id?: number }) {
 const gearPath =
   'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'
 
+/** The tests of a data row for its gear: the first one and how many there are, null for none, or not known yet. */
+export type RowTest = { id: number; count: number } | null | 'unknown'
+
 /**
  * The sign of a data row: a blue gear with a check when a test covers the row, a gray gear with an X when no
- * test covers it. The shape differs too, not only the colour. It is decoration: the control or the text next to
+ * test covers it, an amber gear with "!" when more than one test covers it. The shape differs too, not only the colour. It is decoration: the control or the text next to
  * it says the state in words.
  */
-export function RowGear({ automated, unknown, className }: { automated?: boolean; unknown?: boolean; className?: string }) {
+export function RowGear({ automated, unknown, clash, className }: { automated?: boolean; unknown?: boolean; clash?: boolean; className?: string }) {
+  if (clash)
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden className={cn('size-[18px] shrink-0 text-amber', className)}>
+        <path d={gearPath} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+        <circle cx="12" cy="12" r="5" fill="currentColor" />
+        <path d="M12 9.4v3M12 14.6v.01" fill="none" className="stroke-background" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    )
   // Not known yet: a test computes its row, and no CI report named its rows. A gray gear with an empty centre.
   if (unknown)
     return (

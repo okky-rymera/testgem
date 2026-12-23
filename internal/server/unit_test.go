@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -2663,6 +2664,48 @@ func TestCoverOf(t *testing.T) {
 	}
 }
 
+// One data row has one test (owner decision of 2026-12-23).
+func TestRowClashes(t *testing.T) {
+	tag := func(id int64, c testCover) caseTest { return caseTest{ID: id, FoundBy: "tag", Cover: c} }
+	all := testCover{All: true}
+	row := func(n ...int) testCover { return testCover{TagRows: n} }
+	report := func(read bool) caseTest {
+		return caseTest{ID: 9, FoundBy: "report", Read: read, Cover: testCover{ReportRows: []int{1}}}
+	}
+	cases := []struct {
+		name  string
+		tests []caseTest
+		rows  []int
+		want  string // the rows and the tests of each clash
+	}{
+		{"one test for each row", []caseTest{tag(1, row(1)), tag(2, row(2))}, []int{1, 2}, ""},
+		{"one test for all rows", []caseTest{tag(1, all)}, []int{1, 2}, ""},
+		{"two tests on one row", []caseTest{tag(1, row(1)), tag(2, row(1)), tag(3, row(2))}, []int{1, 2}, "[1]:1,2 "},
+		{"two rows with the same tests", []caseTest{tag(1, row(1, 3)), tag(2, all)}, []int{3, 2, 1}, "[3 1]:1,2 "},
+		{"two rows with other tests", []caseTest{tag(1, row(1)), tag(2, row(1, 2)), tag(3, row(2))}, []int{1, 2}, "[1]:1,2 [2]:2,3 "},
+		{"a row that the case does not have", []caseTest{tag(1, row(7)), tag(2, row(7))}, []int{1}, ""},
+		{"no rows, two tests", []caseTest{tag(1, all), tag(2, all)}, nil, "[]:1,2 "},
+		{"no rows, one test", []caseTest{tag(1, all)}, nil, ""},
+		{"a gone test", []caseTest{tag(1, row(1)), tag(2, testCover{TagRows: []int{1}, Gone: true})}, []int{1}, ""},
+		{"a computed row before a report", []caseTest{tag(1, row(1)), tag(2, testCover{Any: true})}, []int{1}, ""},
+		{"a reported test that testgem did not read", []caseTest{tag(1, row(1)), report(false)}, []int{1}, ""},
+		{"a reported test that testgem read", []caseTest{tag(1, row(1)), report(true)}, []int{1}, "[1]:1,9 "},
+	}
+	for _, c := range cases {
+		got := ""
+		for _, x := range rowClashes(c.tests, c.rows) {
+			ids := []string{}
+			for _, y := range x.Tests {
+				ids = append(ids, fmt.Sprint(y.ID))
+			}
+			got += fmt.Sprintf("%v:%s ", x.Rows, strings.Join(ids, ","))
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // A stored test keeps its place (and its approved copy) when it moves.
 func TestMatchTests(t *testing.T) {
 	ln := func(n int) *int { return &n }
@@ -2726,5 +2769,143 @@ func TestMatchReported(t *testing.T) {
 		if got := matchReported(stored, c.rep, c.rows); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
+	}
+}
+
+// No step of the guide counts as done with no answer for it.
+func TestCheckAnswerFindings(t *testing.T) {
+	read := func(text string) string {
+		t.Helper()
+		var a checkAnswer
+		if err := json.Unmarshal([]byte(text), &a); err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, f := range a.findings(3) {
+			out = append(out, findingLine(f))
+		}
+		return strings.Join(out, " | ")
+	}
+	for in, want := range map[string]string{
+		`{"guide_steps":[{"step":1,"ok":true},{"step":2,"ok":true},{"step":3,"ok":true}],"other":[" "]}`:                                                                                       "",
+		`{"guide_steps":[{"step":3,"ok":false,"problem":"Never checked"},{"step":1,"ok":true},{"step":2,"ok":false}]}`:                                                                         "Step 2: The test does not do this step. | Step 3: Never checked",
+		`{"guide_steps":[{"step":1,"ok":true},{"step":3,"ok":true}]}`:                                                                                                                          "Step 2: The AI gave no answer for this step.",
+		`{"guide_steps":[{"step":1,"ok":true},{"step":1,"ok":false,"problem":"No"},{"step":2,"ok":true},{"step":3,"ok":true},{"step":9,"ok":false,"problem":"Far"}],"other":["Another page"]}`: "Step 1: No | Far | Another page",
+	} {
+		if got := read(in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestGuideRows(t *testing.T) {
+	c := api.CaseContent{Params: []api.Param{{Key: "card", Type: api.ParamText}, {Key: "pin", Type: api.ParamSecret}}}
+	if got := guideRows(c, testCover{All: true}); got != "" {
+		t.Errorf("no rows: %q", got)
+	}
+	for i := 1; i <= 40; i++ {
+		c.Rows = append(c.Rows, api.DataRow{Number: i, Values: map[string]string{"card": fmt.Sprintf("card%d", i), "pin": "4321"}})
+	}
+	all, loop := guideRows(c, testCover{All: true}), guideRows(c, testCover{Any: true})
+	if !strings.Contains(all, "for each of these") || !strings.Contains(all, "- and 10 more rows") || strings.Contains(all, "card31") || strings.Contains(all, "4321") {
+		t.Errorf("all rows: %s", all)
+	}
+	// The rows of the reports of a loop do not count, or each new report starts a check.
+	if loop != guideRows(c, testCover{Any: true, ReportRows: []int{1, 2}}) || !strings.Contains(loop, "can cover any") {
+		t.Errorf("a loop: %s", loop)
+	}
+	if own := guideRows(c, testCover{TagRows: []int{35}}); own != "The test covers only these data rows. Other tests cover the other rows:\n- Row 35: {card} = card35; {pin} = (secret)\n" {
+		t.Errorf("one row: %q", own)
+	}
+	if gone := guideRows(c, testCover{TagRows: []int{99}}); !strings.Contains(gone, "no such row") {
+		t.Errorf("a row that is not there: %q", gone)
+	}
+}
+
+// The code that runs before a test: only the hooks of its file and of the
+// groups that hold it, in the order in which Playwright runs them.
+func TestSetupCode(t *testing.T) {
+	file := `import { test } from './lib'
+// test.beforeEach(() => comment())
+const note = 'test.beforeEach(() => text())'
+
+test.describe('Cart', { tag: '@cart' }, () => {
+  for (const label of ['a', 'b']) {
+    test.describe.serial(label, () => {
+      test.beforeEach('log in', async ({ loginAs }) => {
+        await test.step('Log in', async () => {
+          await loginAs('admin') // a ")" here
+        })
+      })
+      test(label + ' first', async () => {})
+      test.beforeAll(async () => { await seed() })
+    })
+  }
+  test.describe('Other', () => {
+    test.beforeEach(async () => { await other() })
+    test('second', async () => {})
+  })
+  test.afterEach(async () => { await clean() })
+})
+test('third', async () => {})
+test.beforeEach(async () => {
+  await file()
+})
+`
+	line := func(text string) int {
+		return strings.Count(file[:strings.Index(file, text)], "\n") + 1
+	}
+	login := "test.beforeEach('log in', async ({ loginAs }) => {\n  await test.step('Log in', async () => {\n    await loginAs('admin') // a \")\" here\n  })\n})"
+	all, each, other := "test.beforeAll(async () => { await seed() })", "test.beforeEach(async () => {\n  await file()\n})", "test.beforeEach(async () => { await other() })"
+	for at, want := range map[string][]string{
+		"test(label": {all, each, login}, "test('second'": {each, other}, "test('third'": {each},
+	} {
+		if got := setupCode(file, line(at)); !slices.Equal(got, want) {
+			t.Errorf("%s:\n got %q\nwant %q", at, got, want)
+		}
+	}
+	if got := setupCode(file, 9999); len(got) != 0 {
+		t.Errorf("a line that is not in the file: %q", got)
+	}
+	// A hook that never ends must not stop the sync.
+	if got := setupCode("test.beforeEach(async () => {\n  await go()\n", 1); len(got) != 1 {
+		t.Errorf("a hook with no end: %q", got)
+	}
+}
+
+// The rules count the code before a test with the test.
+func TestRuleFindingsWithSetup(t *testing.T) {
+	make := func(setup, text string) codeCase {
+		c := codeCase{Kind: "playwright", Text: text, Background: []string{setup}, Steps: playwrightSteps(text)}
+		c.Hash = codeHash(c.Kind, c.Text, c.Background)
+		return c
+	}
+	login := "  await test.step('Log in', async () => { await expect(name).toBeVisible() })\n"
+	hook := func(body string) string { return "test.beforeEach(async () => {\n" + body + "})" }
+	pay := "test('pays', async () => {\n  await test.step('Pay', async () => { await expect(ok).toBeVisible() })\n})"
+	kinds := func(old, now codeCase) string {
+		now.OkHash, now.OkText, now.OkBackground, now.OkSteps = old.Hash, old.Text, old.Background, old.Steps
+		out := []string{}
+		for _, f := range now.ruleFindings() {
+			out = append(out, f.Kind)
+		}
+		return strings.Join(out, ",")
+	}
+	inTest := make(hook(""), strings.Replace(pay, "{\n", "{\n"+login, 1))
+	inHook := make(hook(login), pay)
+	if got := kinds(inTest, inHook); got != "" {
+		t.Errorf("a login that moves into the hook is not gone: %s", got)
+	}
+	if got := kinds(inHook, make(hook(""), pay)); got != "check_gone,step_gone" {
+		t.Errorf("a login that goes away from the hook: %q", got)
+	}
+	if got := kinds(inHook, make(hook(login+"  test.skip()\n"), pay)); got != "skip" {
+		t.Errorf("a new skip in the hook: %q", got)
+	}
+	// The approved copy is from before testgem read the hooks.
+	old := inHook
+	old.Hash, old.Background = hashOf(old.Text), nil
+	if got := kinds(old, make(hook(login+"  test.skip()\n"), pay+" // new")); got != "" {
+		t.Errorf("a hook that testgem did not read before is not new: %q", got)
 	}
 }

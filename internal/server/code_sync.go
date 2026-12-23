@@ -656,6 +656,7 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 			if ok {
 				code = testCode(text, line)
 				steps = playwrightSteps(code)
+				background = setupCode(text, line)
 			}
 		}
 		if !ok {
@@ -692,6 +693,13 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 			projectID, t.Number, t.ID); err != nil {
 			return nil, 0, err
 		}
+		hash := codeHash(kind, code, background)
+		if kind == "playwright" && t.Hash == hashOf(code) {
+			if err := s.takeSetup(ctx, t.ID, hash, background); err != nil {
+				return nil, 0, err
+			}
+			t.Hash = hash
+		}
 		stepsJSON, err := json.Marshal(steps)
 		if err != nil {
 			return nil, 0, err
@@ -709,8 +717,9 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 				-- others now (a tag of the whole case that became a row tag). The
 				-- sync reads the tags of a test that it found by tag; for a test
 				-- that only a report links, the reports are the one source.
-				report_rows = case when code_hash = $4 or found_by <> 'tag' then report_rows else '[]' end
-			where id = $1`, t.ID, line, code, hashOf(code), stepsJSON, kind, bgJSON); err != nil {
+				-- A change of the code before the test changes no tag.
+				report_rows = case when code_text = $3 or found_by <> 'tag' then report_rows else '[]' end
+			where id = $1`, t.ID, line, code, hash, stepsJSON, kind, bgJSON); err != nil {
 			return nil, 0, err
 		}
 		before := t.Compare
@@ -724,7 +733,7 @@ func (s *Server) syncTree(ctx context.Context, projectID int64, gh *github.Clien
 		if after == "differs" && before != "differs" {
 			differs++
 		}
-		if after == "" && (before != "" || t.Hash != hashOf(code)) {
+		if after == "" && (before != "" || t.Hash != hash) {
 			waits++
 		}
 	}
@@ -911,7 +920,16 @@ type dbtx interface {
 // 6 (2026-12-21): each test of a case has its own check (case_tests), and the
 // case counts its rows with no test. Each case is checked again one time, so
 // that the count is there after the upgrade.
-const compareRule = 6
+// 7 (2026-12-23): the AI gets the data rows of the test and answers for each
+// step of the guide. An approved test and a decision of a person stay
+// (keepDecision); the AI checks again each test that it said no to.
+// 8 (2026-12-23): the code before a Playwright test (beforeAll, beforeEach) is
+// a part of the test. testgem reads it at the next sync, so the new check of a
+// test starts there (takeSetup). An approved test and a decision of a person stay.
+// 9 (2026-12-23): the order of the data rows and the rows of the CI reports do
+// not count any more, and each row counts, also after the 30th (rowsKey).
+// Each approved test and each warning stays.
+const compareRule = 9
 
 type compareRuleSetting struct {
 	Version int `json:"version"`

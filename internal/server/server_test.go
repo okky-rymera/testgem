@@ -143,15 +143,27 @@ func (f *fakeAI) Complete(_ context.Context, key string, req ai.Request) (ai.Res
 			groups = append(groups, map[string]any{"label": label, "confidence": conf, "title": "Cause", "why": "The error says so.", "failures": []int{id}})
 		}
 		out = map[string]any{"summary": "One failure is an environment problem.", "groups": groups}
-	case has("follows"):
+	case has("guide_steps"):
 		// The check of a changed test: the test follows the case only when
 		// its code now has "same meaning" in it (a comment in the test code).
 		_, now, _ := strings.Cut(req.User, "<<<NOW")
 		follows := strings.Contains(now, "same meaning")
-		out = map[string]any{"follows": follows, "why": "The test does what the case says.", "findings": []string{}}
-		if !follows {
-			out = map[string]any{"follows": false, "why": "The test does not do what the case says.", "findings": []string{"Step 1 of the guide is not in the test."}}
+		// When it does not follow, step 1 is the problem.
+		_, guide, _ := strings.Cut(req.User, "\nSteps:\n")
+		guide, _, _ = strings.Cut(guide, "\n\n")
+		steps := []map[string]any{}
+		for i := range regexp.MustCompile(`(?m)^\d+\. `).FindAllString(guide, -1) {
+			problem := ""
+			if i == 0 && !follows {
+				problem = "Not in the test."
+			}
+			steps = append(steps, map[string]any{"step": i + 1, "ok": problem == "", "problem": problem})
 		}
+		why := "The test does what the case says."
+		if !follows {
+			why = "The test does not do what the case says."
+		}
+		out = map[string]any{"guide_steps": steps, "other": []string{}, "why": why}
 	case has("changed"):
 		out = map[string]any{"changed": !strings.Contains(req.User, "no real change"), "summary": "Added the wait for the payment frame", "why": "The test waits now.",
 			"steps": []map[string]any{{"action": "Select Pay now and wait for the payment frame.", "expected": "The order is confirmed.", "shared_number": nil}}}

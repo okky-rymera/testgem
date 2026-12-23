@@ -1,5 +1,5 @@
-import { Check, ChevronRight, CircleDashed, ExternalLink, Loader2, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink, Loader2, TriangleAlert } from 'lucide-react'
+import { type ReactNode, useId, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { errorText } from '@/api/client'
@@ -9,10 +9,15 @@ import { RowGear } from '@/components/case-bits'
 import { CopyTag } from '@/components/CopyId'
 import { CodeChange, CodeFindings, ReviewActions } from '@/components/CodeReview'
 import { SkeletonLines } from '@/components/Loading'
-import { ago, caseId, rowId } from '@/lib/helpers'
+import { TextChips } from '@/components/Mentions'
+import { ago, caseId, clashText, rowId, rowList } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
 
 const kindName: Record<string, string> = { playwright: 'Playwright', gherkin: 'Gherkin' }
+
+/** The look of a line that opens a part of the tab. */
+const toggle =
+  '-ml-1.5 flex h-7 w-fit items-center gap-1.5 rounded-md px-1.5 text-[13px] text-ink-soft transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
 
 /** The words that start a Gherkin line. They show in gray. */
 const keyword = /^(Given|When|Then|And|But|\*)\s+/
@@ -33,33 +38,31 @@ function plural(n: number, one: string, many: string) {
 
 const pillBase = 'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold whitespace-nowrap'
 
-/** Who said that the test follows the case, and why. */
-function CheckedBy({ c }: { c: CaseCode }) {
-  const when = c.checked_at ? ` · ${ago(c.checked_at)}` : ''
-  switch (c.checked_how) {
-    case 'ai':
-      return (
-        <p className="text-[13px] text-ink-soft">
-          The AI checked the test{when}.{c.note && ` ${c.note}`}
-        </p>
-      )
-    case 'words':
-      return <p className="text-[13px] text-ink-soft">The steps of the test have the words of the steps of the case{when}.</p>
-    case 'member':
-      return (
-        <p className="text-[13px] text-ink-soft">
-          {c.checked_by?.name ?? 'A person'} said that the test is fine as it is{when}.
-        </p>
-      )
-    case 'update':
-      return (
-        <p className="text-[13px] text-ink-soft">
-          {c.checked_by?.name ?? 'A person'} updated the case from this code{when}.
-        </p>
-      )
-    default:
-      return null
+/** Who made the last check, and when, in a few words. */
+function checkedBy(c: CaseCode) {
+  const who = c.checked_by?.name ?? 'a person'
+  const how: Record<string, string> = {
+    ai: 'Checked by AI',
+    words: 'The steps have the same words',
+    rule: 'Found by the rules of testgem',
+    member: c.compare === 'same' ? `Approved by ${who}` : `Not OK, by ${who}`,
+    update: `Guide updated by ${who}`,
   }
+  return [how[c.checked_how], c.checked_at && ago(c.checked_at)].filter(Boolean).join(' · ')
+}
+
+/** The result of the check in one line: a mark, a short sentence, and who checked it. */
+function Verdict({ good, children, by }: { good: boolean; children: ReactNode; by: string }) {
+  const Icon = good ? CircleCheck : TriangleAlert
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+      <h2 className="flex items-start gap-2 text-[15px] leading-6 font-semibold">
+        <Icon className={cn('mt-1 size-4 shrink-0', good ? 'text-green' : 'text-amber')} aria-hidden />
+        {children}
+      </h2>
+      {by && <span className="text-xs text-muted-foreground">{by}</span>}
+    </div>
+  )
 }
 
 /** Why the check of a test waits, and who can change that. */
@@ -97,19 +100,49 @@ function WaitNote({ c }: { c: CaseCode }) {
   )
 }
 
-/** A test that does not follow its case: why, what changed, and what a person can do. */
-function Review({ projectKey, number, c, dirty }: { projectKey: string; number: number; c: CaseCode; dirty: boolean }) {
+/**
+ * The steps of the guide with a mark on each: the test does it, or what is wrong with it. Only the AI answers for
+ * each step, so only its check has marks. A step with a problem shows its expected result too.
+ */
+function GuideSteps({ c }: { c: CaseCode }) {
   return (
-    <section aria-label="The test does not follow the case" className="flex flex-col gap-3 rounded-xl border border-amber/40 bg-amber-soft/40 px-4 py-3.5">
-      <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-semibold">The test does not follow the case. A person must decide.</h3>
-        <p className="text-xs text-muted-foreground">
-          {c.checked_how === 'rule' ? 'testgem found this with its own rules' : c.checked_how === 'member' ? `${c.checked_by?.name ?? 'A lead'} said so` : 'The AI found this'}
-          {c.checked_at && ` · ${ago(c.checked_at)}`}
-          {c.checked_how === 'ai' && c.note && ` · ${c.note}`}
-        </p>
-      </div>
-      <CodeFindings findings={c.findings} />
+    <ol aria-label="Steps of the guide" className="flex flex-col divide-y divide-line-soft rounded-xl border bg-card text-sm">
+      {c.guide.map((st, i) => {
+        const problems = c.findings.filter((f) => f.step === i + 1)
+        const bad = problems.length > 0
+        return (
+          <li key={i} className={cn('grid grid-cols-[16px_20px_minmax(0,1fr)] gap-x-2 gap-y-1 px-3.5 py-2.5', bad ? 'bg-amber-soft/40 sm:grid-cols-[16px_20px_minmax(0,1fr)_minmax(0,15rem)]' : 'text-ink-soft')}>
+            {bad ? <CircleX className="mt-0.5 size-4 text-amber" aria-hidden /> : <CircleCheck className="mt-0.5 size-4 text-green" aria-hidden />}
+            <span className="text-right text-[13px] leading-5 text-muted-foreground tabular-nums">{i + 1}</span>
+            <span className="min-w-0 break-words">
+              <span className="sr-only">{bad ? 'Problem: ' : 'Done: '}</span>
+              <TextChips text={st.action} />
+              {bad && st.expected && (
+                <span className="mt-0.5 block text-[13px] whitespace-pre-line text-ink-soft">
+                  → <TextChips text={st.expected} />
+                </span>
+              )}
+            </span>
+            {bad && <span className="col-start-3 text-[13px] leading-5 font-medium break-words text-amber sm:col-start-4">{problems.map((f) => f.text).join(' ')}</span>}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+/** A test that does not follow its case: which steps, what changed, and what a person can do. */
+function Review({ projectKey, number, c, dirty }: { projectKey: string; number: number; c: CaseCode; dirty: boolean }) {
+  const marks = c.checked_how === 'ai' && c.guide.length > 0
+  const missed = new Set(c.findings.map((f) => f.step).filter((n) => n > 0)).size
+  return (
+    <>
+      <Verdict good={false} by={checkedBy(c)}>
+        {marks && missed > 0 ? `This test misses ${missed} of ${plural(c.guide.length, 'guide step', 'guide steps')}` : 'This test does not follow the guide'}
+      </Verdict>
+      {/* A finding about the whole test has no step to stand next to. */}
+      <CodeFindings findings={marks ? c.findings.filter((f) => f.step === 0) : c.findings} />
+      {marks && <GuideSteps c={c} />}
       <CodeChange oldCode={c.approved_code} newCode={c.code} />
       {c.issue_url && (
         <p className="text-[13px] text-ink-soft">
@@ -120,7 +153,7 @@ function Review({ projectKey, number, c, dirty }: { projectKey: string; number: 
         </p>
       )}
       <ReviewActions projectKey={projectKey} number={number} c={c} dirty={dirty} />
-    </section>
+    </>
   )
 }
 
@@ -160,8 +193,11 @@ function CodeStepText({ step }: { step: CodeStep }) {
   )
 }
 
-/** The steps of the test as the code has them, and for a Gherkin scenario the lines of its Background. */
-export function CodeSteps({ c }: { c: CaseCode }) {
+/**
+ * The steps of the test as the code has them, and for a Gherkin scenario the lines of its Background. The line that
+ * opens them names them: only the two parts of a Gherkin test get a heading of their own.
+ */
+function CodeSteps({ c }: { c: CaseCode }) {
   const gherkin = c.kind === 'gherkin'
   return (
     <>
@@ -179,7 +215,7 @@ export function CodeSteps({ c }: { c: CaseCode }) {
       )}
       {c.steps.length > 0 && (
         <>
-          <h3 className={sectionLabel}>{gherkin ? 'Scenario' : 'Steps'}</h3>
+          {gherkin && <h3 className={sectionLabel}>Scenario</h3>}
           <ol aria-label="Steps of the test" className="flex flex-col gap-1.5 text-sm leading-normal">
             {c.steps.map((s, i) => (
               <li key={i} className="grid grid-cols-[24px_minmax(0,1fr)] gap-1">
@@ -194,19 +230,19 @@ export function CodeSteps({ c }: { c: CaseCode }) {
   )
 }
 
-/** The pill of a test in the list: does it follow the case. The selected test says more below the list. */
-function TestFlag({ compare }: { compare: string }) {
-  switch (compare) {
+/** The pill of a test in the list: does it follow the guide. The selected test says more below the list. */
+function TestFlag({ t }: { t: CaseTest }) {
+  switch (t.compare) {
     case 'same':
       return (
         <span className={cn(pillBase, 'bg-green-soft text-green')}>
-          <Check className="size-3.5" aria-hidden /> Follows the case
+          <Check className="size-3.5" aria-hidden /> Follows the guide
         </span>
       )
     case 'differs':
       return (
         <span className={cn(pillBase, 'bg-amber-soft text-amber')}>
-          <TriangleAlert className="size-3.5" aria-hidden /> Drifted
+          <TriangleAlert className="size-3.5" aria-hidden /> {plural(t.problems, 'problem', 'problems')}
         </span>
       )
     case 'waiting':
@@ -254,7 +290,6 @@ function RowCover({ projectKey, number, c }: { projectKey: string; number: numbe
   const { numbers, untested, unknown } = c.rows
   const done = numbers.length - untested.length
   const id = caseId(projectKey, number)
-  const list = (ns: number[]) => (ns.length === 1 ? `Row ${ns[0]}` : `Rows ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]}`)
   const tested = numbers.filter((n) => !untested.includes(n))
   const rest = unknown ? 'not known yet' : 'not automated'
   const barLabel =
@@ -264,7 +299,7 @@ function RowCover({ projectKey, number, c }: { projectKey: string; number: numbe
         ? unknown
           ? 'Not known yet which rows are automated.'
           : 'No row is automated.'
-        : `${list(tested)} ${tested.length === 1 ? 'is' : 'are'} automated. ${list(untested)}: ${rest}.`
+        : `${rowList(tested)} ${tested.length === 1 ? 'is' : 'are'} automated. ${rowList(untested)}: ${rest}.`
   return (
     <section aria-labelledby="cover-h" className="flex flex-col gap-2.5">
       <h2 id="cover-h" className="text-[15px] leading-6 font-semibold">
@@ -302,17 +337,60 @@ function RowCover({ projectKey, number, c }: { projectKey: string; number: numbe
   )
 }
 
+/**
+ * The data rows with more than one test, in one line. "How to fix" opens the three ways. One row has one test, so
+ * that a result of the row has one cause. testgem does not write to the repository: a person changes the test code.
+ */
+function Clashes({ c }: { c: CaseCode }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const hasRows = c.rows.total > 0
+  return (
+    <section aria-labelledby="clash-h" className="flex flex-col gap-2 rounded-xl border border-amber/40 bg-amber-soft px-3.5 py-2 text-[13px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 id="clash-h" className="flex flex-1 items-start gap-2 text-amber">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <span>
+            <b className="font-semibold">{clashText(c.clashes)}</b> {hasRows ? 'Each row needs one.' : 'It needs one.'}
+          </span>
+        </h2>
+        <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className={toggle}>
+          <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} aria-hidden />
+          How to fix
+        </button>
+      </div>
+      {open && (
+        <div id={id} className="flex max-w-2xl flex-col gap-1.5 pb-1.5 pl-[22px]">
+          <p>Change the test code in one of these ways:</p>
+          <ul className="flex list-disc flex-col gap-1 pl-4 text-ink-soft">
+            <li>
+              <b className="font-semibold text-foreground">Merge the tests</b> when they use the same data in the same situation.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">{hasRows ? 'Split the row' : 'Add data rows'}</b> when only the data is different. Give each test the tag of its own row.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">Make a separate case</b> when a test has other steps or starts in another state.
+            </li>
+          </ul>
+          <p className="text-ink-soft">Until then, a failure of one test fails the {hasRows ? 'row' : 'case'}.</p>
+        </div>
+      )}
+    </section>
+  )
+}
+
 /** The rows of one test in the list: all rows, the IDs of its rows, or "known after the next CI run". */
-function TestRows({ projectKey, number, t, hasRows }: { projectKey: string; number: number; t: CaseTest; hasRows: boolean }) {
+function TestRows({ projectKey, number, t, hasRows, clash }: { projectKey: string; number: number; t: CaseTest; hasRows: boolean; clash: number[] }) {
   if (!hasRows) return null
   return (
     <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-      Rows
+      <span className="sr-only">Rows</span>
       {t.all_rows ? (
         <span className="text-ink-soft">All rows</span>
       ) : t.rows.length > 0 ? (
         t.rows.map((n) => (
-          <span key={n} className="rounded-md bg-green-soft px-1.5 py-px font-mono text-green">
+          <span key={n} className={cn('rounded-md px-1.5 py-px font-mono', clash.includes(n) ? 'bg-amber-soft text-amber' : 'bg-green-soft text-green')}>
             {rowId(projectKey, number, n)}
           </span>
         ))
@@ -325,50 +403,107 @@ function TestRows({ projectKey, number, t, hasRows }: { projectKey: string; numb
   )
 }
 
-/** The tests of the case. A click shows the steps and the check of that test below the list. */
+/** What names a test on the screen: its title, or its file when testgem did not read the title. */
+const testName = (t: { title: string; file: string }) => t.title || t.file
+
+const testPlace = (t: { file: string; line: number | null }) => `${t.file}${t.line !== null ? `:${t.line}` : ''}`
+
+/** The tests of the case. A click shows the check of that test below the list. The name of one test alone is no button. */
 function TestList(props: { projectKey: string; number: number; c: CaseCode; selected: number | null; busy: boolean; onPick: (test: number) => void }) {
   const { c } = props
+  const clash = c.clashes.flatMap((x) => x.rows)
+  const rows = (t: CaseTest) => <TestRows projectKey={props.projectKey} number={props.number} t={t} hasRows={c.rows.total > 0} clash={clash} />
+  if (c.tests.length === 1) {
+    const t = c.tests[0]
+    return (
+      <div role="group" aria-label="The test of this case" className="flex flex-col gap-1.5">
+        <p className="text-sm break-words" title={testPlace(t)}>
+          <span className="text-muted-foreground">Test:</span> {testName(t)}
+        </p>
+        {rows(t)}
+      </div>
+    )
+  }
   return (
-    <section aria-labelledby="tests-h" className="flex flex-col gap-2">
-      <h2 id="tests-h" className={sectionLabel}>
-        Tests · {c.tests.length}
-      </h2>
-      <ul className="flex flex-col gap-2">
-        {c.tests.map((t) => {
-          const selected = t.id === props.selected
-          return (
-            <li key={t.id}>
-              <button
-                type="button"
-                aria-pressed={selected}
-                onClick={() => props.onPick(t.id)}
-                className={cn(
-                  'grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5 rounded-[10px] border px-3.5 py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  selected ? 'border-blue-line bg-blue-faint' : 'bg-card hover:bg-surface-soft',
-                )}
-              >
-                <span className="flex min-w-0 flex-col gap-1.5">
-                  <span className="flex flex-wrap items-center gap-2.5 text-[13px]">
-                    {t.kind && <span className={sectionLabel}>{kindName[t.kind] ?? t.kind}</span>}
-                    <span className="font-mono break-all">
-                      {t.file}
-                      {t.line !== null && `:${t.line}`}
-                    </span>
-                  </span>
-                  {t.title && <span className="text-sm break-words">{t.title}</span>}
-                  <TestRows projectKey={props.projectKey} number={props.number} t={t} hasRows={c.rows.total > 0} />
-                </span>
-                <span className="flex items-start gap-2 self-start">
-                  {/* The test that loads after a click. The space stays, so the pill does not move. */}
-                  <Loader2 aria-hidden className={cn('mt-1 size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none', !(selected && props.busy) && 'invisible')} />
-                  <TestFlag compare={t.compare} />
-                </span>
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-    </section>
+    <ul aria-label="Tests of this case" className="divide-y divide-line-soft overflow-hidden rounded-xl border bg-card">
+      {c.tests.map((t) => {
+        const selected = t.id === props.selected
+        return (
+          <li key={t.id}>
+            <button
+              type="button"
+              aria-pressed={selected}
+              title={testPlace(t)}
+              onClick={() => props.onPick(t.id)}
+              className={cn(
+                'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-l-2 px-3.5 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+                selected ? 'border-l-blue bg-blue-faint' : 'border-l-transparent hover:bg-surface-soft',
+              )}
+            >
+              <span className="flex min-w-0 flex-col gap-1">
+                <span className="text-sm break-words">{testName(t)}</span>
+                {rows(t)}
+              </span>
+              <span className="flex items-center gap-2">
+                {/* The test that loads after a click. The space stays, so the pill does not move. */}
+                <Loader2 aria-hidden className={cn('size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none', !(selected && props.busy) && 'invisible')} />
+                <TestFlag t={t} />
+              </span>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** The parts that stay closed until a click: what the test does, and its code with its place in the repository. */
+function TestDetails({ c, startOpen }: { c: CaseCode; startOpen: boolean }) {
+  const hasSteps = c.steps.length > 0 || (c.kind === 'gherkin' && c.background.length > 0)
+  const [stepsOpen, setStepsOpen] = useState(startOpen)
+  const [codeOpen, setCodeOpen] = useState(startOpen && !hasSteps)
+  const id = useId()
+  const github = c.url && (
+    <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[13px] font-medium text-blue hover:underline">
+      Open on GitHub <ExternalLink className="size-3" aria-hidden />
+    </a>
+  )
+  if (!c.code)
+    return (
+      <div className="flex flex-col gap-1.5">
+        <p className="font-mono text-xs break-all text-muted-foreground">{testPlace(c)}</p>
+        <p className="text-[13px] text-muted-foreground">
+          testgem did not read the code of this test yet. It reads the code at the next sync, when the project has a repository and an admin set the GitHub token. {github}
+        </p>
+      </div>
+    )
+  const part = (open: boolean, setOpen: (v: boolean) => void, controls: string, text: string) => (
+    <button type="button" aria-expanded={open} aria-controls={controls} onClick={() => setOpen(!open)} className={toggle}>
+      <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} aria-hidden />
+      {text}
+    </button>
+  )
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+        {hasSteps && part(stepsOpen, setStepsOpen, `${id}-steps`, `What the test does · ${plural(c.steps.length, 'step', 'steps')}`)}
+        {part(codeOpen, setCodeOpen, `${id}-code`, `Code · ${plural(c.code.replace(/\n+$/, '').split('\n').length, 'line', 'lines')}`)}
+        {github}
+      </div>
+      {hasSteps && stepsOpen && (
+        <div id={`${id}-steps`} className="flex flex-col gap-3">
+          <CodeSteps c={c} />
+        </div>
+      )}
+      {codeOpen && (
+        <div id={`${id}-code`} className="flex flex-col gap-1.5">
+          <p className="font-mono text-xs break-all text-muted-foreground">{testPlace(c)}</p>
+          <pre aria-label="Code of the test" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
+            {c.code}
+          </pre>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -377,15 +512,12 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
   const [search, setSearch] = useSearchParams()
   const want = Number(search.get('test')) || null
   const code = useCaseCode(props.projectKey, props.number, true, want)
-  // null: the default (closed when the test has steps to show).
-  const [codeOpen, setCodeOpen] = useState<boolean | null>(null)
   const tag = `@${caseId(props.projectKey, props.number)}`
   const pick = (test: number | null) => {
     const next = new URLSearchParams(search)
     if (test) next.set('test', String(test))
     else next.delete('test')
     setSearch(next, { replace: true })
-    setCodeOpen(null)
   }
 
   if (code.isPending) return <SkeletonLines lines={5} className="max-w-2xl" label="Loading the test code" />
@@ -427,19 +559,15 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
       </div>
     )
 
-  const where = `${c.file}${c.line !== null ? `:${c.line}` : ''}`
-  const hasSteps = c.steps.length > 0 || (c.kind === 'gherkin' && c.background.length > 0)
-  const showCode = codeOpen ?? !hasSteps
-  const codeLines = c.code.replace(/\n+$/, '').split('\n').length
-
   return (
-    <div className="flex max-w-[900px] flex-col gap-7">
+    <div className="flex max-w-[900px] flex-col gap-6">
       {c.warning && (
         <p role="status" className="rounded-lg border border-amber/40 bg-amber-soft px-3 py-2 text-[13px] text-amber">
           {c.warning}
         </p>
       )}
-      {hasRows && <RowCover projectKey={props.projectKey} number={props.number} c={c} />}
+      {c.clashes.length > 0 && <Clashes c={c} />}
+      {c.rows.untested.length > 0 && <RowCover projectKey={props.projectKey} number={props.number} c={c} />}
       {/* While a clicked test loads, the list marks it, with its spinner; the rest shows the test before it. */}
       <TestList
         projectKey={props.projectKey}
@@ -449,59 +577,17 @@ export function Code(props: { projectKey: string; number: number; dirty: boolean
         busy={code.isPlaceholderData}
         onPick={pick}
       />
-      <section aria-labelledby="sel-h" className="flex flex-col gap-3">
-        <h2 id="sel-h" className={cn(sectionLabel, 'flex flex-wrap items-center gap-x-1.5')}>
-          Steps of the test
-          {c.tests.length > 1 && (
-            <>
-              <span aria-hidden>·</span>
-              <span className="font-mono tracking-normal normal-case">{where}</span>
-            </>
-          )}
-        </h2>
-        {c.compare === 'same' && <CheckedBy c={c} />}
+      <section aria-label="Check of the test" className="flex flex-col gap-3.5">
+        {c.compare === 'same' && (
+          <Verdict good by={checkedBy(c)}>
+            This test follows the guide
+          </Verdict>
+        )}
         {c.compare === 'waiting' && <WaitNote c={c} />}
         {c.compare !== 'same' && c.compare !== 'differs' && c.compare !== 'waiting' && <p className="text-[13px] text-ink-soft">{compareNote(c)}</p>}
         {c.compare === 'differs' && <Review projectKey={props.projectKey} number={props.number} c={c} dirty={props.dirty} />}
-        <CodeSteps c={c} />
-        {c.code ? (
-          <>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <button
-                type="button"
-                aria-expanded={showCode}
-                onClick={() => setCodeOpen(!showCode)}
-                className="-ml-1.5 flex h-7 w-fit items-center gap-1.5 rounded-md px-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                <ChevronRight className={cn('size-3.5 transition-transform', showCode && 'rotate-90')} aria-hidden />
-                {showCode ? 'Hide the code' : 'Show the code'} · {plural(codeLines, 'line', 'lines')}
-              </button>
-              {c.url && (
-                <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[13px] font-medium text-blue hover:underline">
-                  Open on GitHub <ExternalLink className="size-3" aria-hidden />
-                </a>
-              )}
-            </div>
-            {showCode && (
-              <pre aria-label="Code of the test" className="overflow-x-auto rounded-[10px] bg-code px-4 py-3 font-mono text-[13px] leading-relaxed text-code-fg">
-                {c.code}
-              </pre>
-            )}
-            <p className="text-xs text-muted-foreground">testgem reads the repository at each sync, and does not write to it.</p>
-          </>
-        ) : (
-          <p className="text-[13px] text-muted-foreground">
-            testgem did not read the code of this test yet. It reads the code at the next sync, when the project has a repository and an admin set the GitHub token.
-            {c.url && (
-              <>
-                {' '}
-                <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-blue hover:underline">
-                  Open on GitHub <ExternalLink className="size-3" aria-hidden />
-                </a>
-              </>
-            )}
-          </p>
-        )}
+        {/* A new test, or a new result: the parts start again as that result wants them. */}
+        <TestDetails key={`${c.test_id}-${c.compare}`} c={c} startOpen={c.compare !== 'same' && c.compare !== 'differs'} />
       </section>
     </div>
   )

@@ -516,6 +516,10 @@ func (s *Server) getAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.PartlyCases = partly
+	if out.Clashing, out.ClashingCases, err = clashingCases(ctx, s.pool, p.ID); err != nil {
+		fail(w, r, err)
+		return
+	}
 	if err := s.pool.QueryRow(ctx, `select count(*) from test_cases c where c.project_id = $1 and c.archived_at is null and `+flakyCase,
 		p.ID).Scan(&out.Flaky); err != nil {
 		fail(w, r, err)

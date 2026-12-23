@@ -7,7 +7,7 @@ import { errorText } from '@/api/client'
 import { canManage, useDataSetActions, useDataSets, useDefinitions, useMe, useRowSuggestionActions, useRowSuggestions } from '@/api/hooks'
 import type { DataRow, DataSet, Param, ParamType } from '@/api/types'
 import { CopyId } from '@/components/CopyId'
-import { RowGear } from '@/components/case-bits'
+import { RowGear, type RowTest } from '@/components/case-bits'
 import { DragHandle, DropLine, MoveStatus } from '@/components/DragHandle'
 import { Field } from '@/components/Field'
 import { Bar, Late, SkeletonLines, SkeletonList } from '@/components/Loading'
@@ -65,10 +65,10 @@ export function DataEditor(props: {
   /** The number of a saved case: the table shows the ID of each row (CHK-TC12-2). */
   caseNumber?: number
   /**
-   * The test of a row of an automated case, by the number of the row: its ID, null when no test covers the row, or
+   * The test of a row of an automated case, by the number of the row: null when no test covers the row, or
    * undefined for a row that the saved case does not have yet. Without it, the rows show no gear.
    */
-  rowTest?: (row: number) => number | null | 'unknown' | undefined
+  rowTest?: (row: number) => RowTest | undefined
   /** The address of the Automation tab at a test. */
   testHref?: (test: number) => string
   /** The data set that the case uses, or null. Without onDataSet the table has no data set actions. */
@@ -562,9 +562,9 @@ const firstCell = 'sticky left-0 z-[1] bg-card'
 /** "Expand" opens the test data in a large view; "Shrink" makes it small again. */
 /**
  * The gear before the ID of a row of an automated case: blue with a check, a link to the test of the row; or gray
- * with an X when no test covers the row. Nothing for a row that the saved case does not have yet.
+ * with an X when no test covers the row; or amber when more than one test does. Nothing for a row that the saved case does not have yet.
  */
-function RowAutomation({ id, test, href }: { id: string; test: number | null | 'unknown' | undefined; href?: (test: number) => string }) {
+function RowAutomation({ id, test, href }: { id: string; test: RowTest | undefined; href?: (test: number) => string }) {
   if (test === undefined) return null
   if (test === 'unknown')
     return (
@@ -580,12 +580,12 @@ function RowAutomation({ id, test, href }: { id: string; test: number | null | '
     )
   return (
     <Link
-      to={href?.(test) ?? '?tab=code'}
-      aria-label={`${id} is automated. Open its test`}
-      title="Automated"
+      to={href?.(test.id) ?? '?tab=code'}
+      aria-label={test.count > 1 ? `${id} has ${test.count} tests. Open its tests` : `${id} is automated. Open its test`}
+      title={test.count > 1 ? `${test.count} tests: a row must have one` : 'Automated'}
       className="inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none hover:bg-blue-soft focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <RowGear automated />
+      <RowGear automated clash={test.count > 1} />
     </Link>
   )
 }

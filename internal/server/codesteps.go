@@ -13,6 +13,7 @@ package server
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -244,6 +245,104 @@ func lineOffset(file string, line int) int {
 		off += i + 1
 	}
 	return off
+}
+
+// ---- The code that runs before a Playwright test ----------------------------
+
+var (
+	setupCallRe = regexp.MustCompile(`^(test\.)?before(All|Each)\s*\(`)
+	groupCallRe = regexp.MustCompile(`^(test\.)?describe(\.(only|skip|fixme|serial|parallel))*\s*\(`)
+)
+
+// setupCode gives the code of each beforeAll and beforeEach of the file that
+// runs for the test at the line (1-based), in the order in which Playwright
+// runs them: beforeAll before beforeEach, and an outer group before the
+// groups inside it. A hook of a group that does not hold the test does not
+// run for it. A hook below the test does. Setup in another file (a fixture, a
+// helper, a saved login) is not here.
+func setupCode(file string, line int) []string {
+	at := lineOffset(file, line)
+	if at < 0 {
+		return []string{}
+	}
+	type call struct {
+		start, end int
+		all        bool // beforeAll
+		depth      int  // how many groups hold it
+	}
+	groups, hooks := []call{}, []call{}
+	scanCode(file, func(i int) {
+		head := file[i:min(len(file), i+80)]
+		if m := setupCallRe.FindStringSubmatch(head); m != nil {
+			hooks = append(hooks, call{start: i, end: skipCode(file, i+len(m[0]), ')'), all: m[2] == "All"})
+		} else if g := groupCallRe.FindString(head); g != "" {
+			groups = append(groups, call{start: i, end: skipCode(file, i+len(g), ')')})
+		}
+	})
+	own := []call{}
+	for _, h := range hooks {
+		runs := true
+		for _, g := range groups {
+			if g.start < h.start && h.start < g.end {
+				h.depth++
+				runs = runs && g.start <= at && at < g.end
+			}
+		}
+		if runs {
+			own = append(own, h)
+		}
+	}
+	slices.SortStableFunc(own, func(a, b call) int {
+		if a.all != b.all {
+			if a.all {
+				return -1
+			}
+			return 1
+		}
+		return a.depth - b.depth
+	})
+	out := []string{}
+	for _, h := range own {
+		from := strings.LastIndexByte(file[:h.start], '\n') + 1
+		if file[h.end-1] != ')' {
+			// The call has no end that testgem can read: as for a test.
+			out = append(out, testCode(file, strings.Count(file[:h.start], "\n")+1))
+			continue
+		}
+		lines := strings.Split(file[from:h.end], "\n")
+		if from < h.start { // dedent is for indented lines only
+			lines = dedent(lines)
+		}
+		out = append(out, strings.Join(lines, "\n"))
+	}
+	return out
+}
+
+// setupMark starts the hash of a Playwright test whose setup code testgem
+// read. A hash with no mark is of a Gherkin scenario, or from before
+// 2026-12-23, when testgem read only the test itself (takeSetup).
+const setupMark = "s"
+
+// codeHash is the hash of the code of a test. For a Playwright test it holds
+// the code that runs before it, so a change there is a change of the test.
+// The text of a Gherkin scenario has its Background already.
+func codeHash(kind, code string, setup []string) string {
+	if kind != "playwright" {
+		return hashOf(code)
+	}
+	return setupMark + hashOf(strings.Join(append(slices.Clone(setup), code), "\x00"))
+}
+
+func setupRead(hash string) bool { return strings.HasPrefix(hash, setupMark) }
+
+// wholeTest is the code of a test with the code that runs before it, for a
+// person and for the AI. hash says if the background is setup code: the lines
+// of a Gherkin Background are in the code already.
+func wholeTest(hash string, background []string, code string) string {
+	if !setupRead(hash) || len(background) == 0 {
+		return code
+	}
+	return "// Before the test\n" + strings.Join(background, "\n\n") + "\n\n// The test\n" + code
 }
 
 // ---- Gherkin ---------------------------------------------------------------

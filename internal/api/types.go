@@ -713,6 +713,22 @@ type CaseNeighbors struct {
 	Next     *int `json:"next"`
 }
 
+// RowClash is a group of data rows that the same two or more tests cover.
+type RowClash struct {
+	// Rows are the numbers of the rows. Empty for a case with no data rows:
+	// the tests all cover the case itself.
+	Rows  []int       `json:"rows"`
+	Tests []ClashTest `json:"tests"`
+}
+
+// ClashTest names one test of a RowClash.
+type ClashTest struct {
+	ID    int64  `json:"id"`
+	File  string `json:"file"`
+	Line  *int   `json:"line"`
+	Title string `json:"title"`
+}
+
 // CaseCode is the Playwright test of an automated case, as testgem read it
 // from the repository at the last sync.
 // CaseCode is the Automation tab of a case: its tests, the rows that they
@@ -724,6 +740,9 @@ type CaseCode struct {
 	Tests []CaseTest `json:"tests"`
 	// Rows says which data rows of the case have a test.
 	Rows CaseTestRows `json:"rows"`
+	// Clashes are the data rows with more than one test. One row has one
+	// test: a person merges the tests, splits the row, or makes a new case.
+	Clashes []RowClash `json:"clashes"`
 	// TestID is the test that the fields below are about: the one of the
 	// request ("?test="), else the one that most needs a person. 0 when no
 	// test is linked.
@@ -733,7 +752,9 @@ type CaseCode struct {
 	Title  string `json:"title"` // the title of the test in the code
 	// Kind is "playwright", "gherkin", or "" when no test is linked.
 	Kind string `json:"kind"`
-	// Code is empty when testgem did not read the code yet.
+	// Code is empty when testgem did not read the code yet. For a Playwright
+	// test it starts with the beforeAll and beforeEach blocks of the file that
+	// run for the test, below the line "// Before the test".
 	Code      string `json:"code"`
 	SyncState string `json:"sync_state"`
 	// Compare says if the test follows the case:
@@ -749,6 +770,10 @@ type CaseCode struct {
 	WaitReason string `json:"wait_reason"`
 	// Findings say why a person must look, when Compare is "differs".
 	Findings []CodeFinding `json:"findings"`
+	// Guide are the steps of the case that the test must follow, a shared step
+	// as one step with its title. A finding names its step. Empty when no
+	// test is linked.
+	Guide []CodeStep `json:"guide"`
 	// Note is the reason of the last check, in one sentence.
 	Note string `json:"note"`
 	// CheckedHow says who made the last check: "ai", "words" (the words of
@@ -770,7 +795,8 @@ type CaseCode struct {
 	ReviewRev string `json:"review_rev"`
 	// Warning says that the tag of the case is in more than one test.
 	Warning string `json:"warning"`
-	// Background is the lines of the Background of a Gherkin scenario, as the
+	// Background is the lines of the Background of a Gherkin scenario (empty
+	// for a Playwright test), as the
 	// code has them (with Given, And …). The compare puts them next to the
 	// preconditions of the case.
 	Background []string `json:"background"`
@@ -798,6 +824,8 @@ type CaseTest struct {
 	Kind  string `json:"kind"`  // playwright | gherkin | "" (not read yet)
 	// Compare as CaseCode.Compare, for this test.
 	Compare string `json:"compare"`
+	// Problems counts the findings of this test, when Compare is "differs".
+	Problems int `json:"problems"`
 	// AllRows: the test covers each data row (a tag of the whole case).
 	AllRows bool `json:"all_rows"`
 	// Rows are the numbers of the data rows that the test covers, when not
@@ -829,6 +857,9 @@ type CodeFinding struct {
 	// testgem (the test has fewer checks or steps than the approved code, or
 	// a new skip). "ai" comes from the AI. "not_ok" comes from a lead.
 	Kind string `json:"kind"`
+	// Step is the number of the step of the guide that the finding is about
+	// (CaseCode.Guide, from 1), or 0: the finding is about the whole test.
+	Step int    `json:"step"`
 	Text string `json:"text"`
 }
 
@@ -1547,10 +1578,14 @@ type Automation struct {
 	// Partly: the cases with a test and data rows that no test covers.
 	Partly int `json:"partly"`
 	// PartlyCases are the first 200 of them, by case number.
-	PartlyCases []PartlyCase   `json:"partly_cases"`
-	Manual      int            `json:"manual"`
-	LastRun     *RunSummary    `json:"last_run"` // the last run that CI reported
-	Unlinked    []UnlinkedTest `json:"unlinked"` // tests of that run with no case
+	PartlyCases []PartlyCase `json:"partly_cases"`
+	// Clashing: the cases with a data row that more than one test covers.
+	Clashing int `json:"clashing"`
+	// ClashingCases are the first 200 of them, by case number.
+	ClashingCases []ClashingCase `json:"clashing_cases"`
+	Manual        int            `json:"manual"`
+	LastRun       *RunSummary    `json:"last_run"` // the last run that CI reported
+	Unlinked      []UnlinkedTest `json:"unlinked"` // tests of that run with no case
 	// Pipelines are the CI pipelines that report to the project.
 	Pipelines []Pipeline `json:"pipelines"`
 	// Flaky is how many cases are flaky now.
@@ -1558,6 +1593,13 @@ type Automation struct {
 	// AutoQuarantine: testgem quarantines a case when it becomes flaky.
 	AutoQuarantine bool              `json:"auto_quarantine"`
 	Quarantined    []QuarantinedCase `json:"quarantined"`
+}
+
+// ClashingCase is a case with a data row that more than one test covers.
+type ClashingCase struct {
+	Number  int        `json:"number"`
+	Title   string     `json:"title"`
+	Clashes []RowClash `json:"clashes"`
 }
 
 // PartlyCase is a case with a test and data rows that no test covers.

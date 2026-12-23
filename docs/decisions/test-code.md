@@ -86,7 +86,7 @@ The owner asked for cases and tests that stay in sync with almost no upkeep, and
   - "Raise an issue" (tester and up): testgem writes a GitHub issue with the findings and the steps of the case, the person can change it, and the case stays "Drifted". Secret test data values are scrubbed from the text.
   - "This is fine" (a lead or an admin): the test is the approved copy now. The request names the pair that the person saw (`review_rev`), and is refused when the test or the case changed after that. The decision shows in the inbox under "Decided", with an undo for 7 days.
 - The list "Code checks" of the Automation page shows each check (`code_checks`): accepted by the AI, accepted by a person, case updated, sent to a person. A lead or an admin can say "Not OK" to an accepted change: the approved copy goes back, and the case waits for a person.
-- The Steps block of a case with a test shows the steps of the test first, with the switch "Automation | Guide". A run, "Preview run", the search, the MCP case content and the AI prompts keep the steps of the case.
+- (Replaced on 2026-12-23, see "One row, one test".) The Steps block of a case with a test shows the steps of the test first, with the switch "Automation | Guide". A run, "Preview run", the search, the MCP case content and the AI prompts keep the steps of the case.
 - A test that moves to another file, or comes back after it was gone, keeps its approved copy. A case that goes back to manual loses it. When the test is gone, a waiting warning is dropped, and "the test is gone" takes its place.
 - Gone from the screens: the popup of the differences, and "No step names". The words "Follows steps" and "Drifted", the count of the Overview and the search filter stay.
 
@@ -171,3 +171,66 @@ WWP-TC1 was not linked: its test takes the tag from a field of the rows of a tab
 - The line reader is stricter: a tag links the test above it only when it is inside the call of that test, or, for a group, in its title or options. Before, a tag in a table up to 6 lines below a short test, or in the body of a group, linked that test.
 - Checked on the 21 test files of WWP (branch `testgem`): the 84 links of before stay the same, and the 6 cases of a table link (WWP-TC1 with rows 1 and 5, TC176, TC197, TC1588, TC1589, TC1590).
 - `compareRule` stays: this changes which test a tag links, not the compare.
+
+## One row, one test (2026-12-23, owner confirmed)
+
+The owner asked about the switch "Automation | Guide" of the Steps block, and then set the rule: "A row shouldn't have multiple automation. So it's either we need to merge the automation or split the row." The owner approved both parts in words (no canvas).
+
+- **The switch "Automation | Guide" is gone.** "Steps & data" always shows the steps of the case with its test data. The switch showed the steps of one test only, with no rows, although each row can have a test with its own steps. A line next to "Steps" says how many tests the case has and how many rows they cover, with the link "See the tests" to the Automation tab. That tab shows the steps of each test.
+- **One data row has one test. A case with no data rows has one test.** testgem warns and does not block: all the tests stay linked, and a failure of one of them fails the row. A dropped test could hide a real failure.
+- There are three ways to fix it: merge the tests (the same data in the same situation), split the row (the same steps, other data), or make a separate case (other steps, or another starting state). A person changes the test code: testgem does not write to the repository.
+- The same test in more than one browser is one test.
+
+Decisions made in the build (the owner has not reviewed these):
+
+- `rowClashes` (`case_tests.go`) finds the rows from the stored tests at each read. There is no new column and no migration. The API gives `clashes` in the code of a case, and `clashing` with `clashing_cases` (the first 200) on the Automation page. The rows with the same tests are one group.
+- A tag of the whole case next to a row tag in another test is a clash on that row.
+- These tests do not count: a test that is gone, a test that computes its row before the first report, and a test that only a report links while testgem did not read its code. The last one can be a test that moved to another file: its old place stays until the next sync. So a project that testgem cannot read from GitHub gets no warning for such tests.
+- The same tag in two Gherkin scenarios gives a warning now, because they are two tests for one row (before: no warning).
+- The headings "Background" and "Scenario" show for a Gherkin test only. A Playwright test had a second heading "Steps".
+- Not built, named to the owner: the AI check does not get the values of the data rows, and the steps come from the code, not from a real run (so `${label}` shows as it is in the code).
+
+## The guide with a mark on each step (2026-12-23, owner confirmed)
+
+The owner said that the Automation tab was a wall of text, and approved a new design in words.
+
+- The tab answers one question: does this test do what the guide says, and what do I do now. It shows the steps of the case one time, with a mark on each step: done, or what is wrong with it. The steps of the test, the code and the path of its file are closed.
+- "Which one is right?" has two answers: "The guide: raise an issue" and "The test: update the guide". "This is fine" is in the menu "…", because it is the rare answer.
+- The rows with more than one test are one line. "How to fix" opens the three ways.
+- The case has no banner for the problems of its tests. The name of the Automation tab has an amber warning icon, and a hover or the keyboard focus shows what is wrong (owner, 2026-12-23: this took the place of one banner on the other tabs).
+- The path of the test is not next to the title of the case any more.
+
+Decisions made in the build (the owner has not reviewed these):
+
+- The AI answers for each step (`guide_steps`), and testgem decides from the answers: a step with no answer is a problem, never a mark "done" (`checkAnswer.findings`). `CodeFinding.Step` is the step of `CaseCode.Guide`; 0 is the whole test.
+- Only a check of the AI has marks. A rule or a person says no about the whole test, so the tab lists their findings with no marks.
+- The AI gets the data rows that the test covers, with their values (`guideRows`, 30 rows at most, a secret value as "(secret)"). Before, 10 of 15 checks of real WWP tests had a false complaint such as "covers only the regular customer". The rows are part of the hash of the guide, so a new value starts a new check of the tests of that row. A save of a data set starts it too.
+- A test that computes its row gets each row of the case, not the rows of its CI reports: else each new report starts a check.
+- For a Playwright test, a precondition or a product name that the AI does not see in the code is no problem: fixtures, other files and variables are outside the text that it gets. (Hooks of the same file are in it since later that day, see below.)
+- `compareRule` 7: an approved test and a decision of a person or a rule stay (`keepDecision`). The AI checks again each test that it said no to.
+- The list of tests is vertical, not a row of tabs: the titles are long, and a case can have 4 tests or more.
+
+## The code before a Playwright test (2026-12-23, owner confirmed)
+
+Before, testgem read only the test itself. The AI said that a test "does not open the settings page" when its `beforeEach` did it (WWP-TC12), and a login that went away from a `beforeEach` started no check. The owner chose to read this code too, and not to tell the AI to ignore missing setup steps.
+
+- Each `beforeAll` and `beforeEach` of the same file that runs for the test is a part of the test (`setupCode`). A hook of a group that does not hold the test does not count. The order is the order in which Playwright runs them.
+- A step of the guide that this code does is done. A change of this code starts a new check of each test that it runs for.
+
+Decisions made in the build (the owner has not reviewed these):
+
+- The hooks are in `code_background`, `ok_background` and `old_background`, the columns of the Gherkin Background, so there is no migration. `code_text` and `code_steps` stay the test alone. `wholeTest` puts the two together for the AI, the screens, the log and the API, below the lines "// Before the test" and "// The test".
+- The hash of a Playwright test (`codeHash`) starts with "s" and holds the hooks. A hash with no "s" is from before: the next sync moves it (`takeSetup`). An approved test and a decision of a person or a rule stay, with no AI call; the AI checks again only a test that it said no to. `compareRule` 8.
+- The rules (fewer checks, fewer steps, a new skip) count the hooks with the test, so a login step that moves from the test to a `beforeEach` is not a lost step.
+- "Update the guide" gives the AI the hooks apart: they give no new step, and a case step that they do stays.
+- A change of a hook does not clear the data rows of the CI reports: it changes no tag.
+- Not read: setup in another file (fixtures, helpers, the config), a saved login (`test.use({ storageState })`), `afterEach`, and the hooks for "draft a case from a test".
+
+## Fixes after the code review of the data rows (2026-12-23, owner asked for all)
+
+- A new value in a data row always goes to the AI. Before, a test whose step names have the words of the case was approved by its words, also when it can check the old value (`caseGuide.sameRows`).
+- The hash of the guide has two parts, the steps and the rows (`rowsKey`): all rows of the test by number, the values by the name of the column. A move of a row or a column is no change. The rows that CI reports name are not in it, so a report never ends a "Not OK".
+- A test that covers more than 30 data rows goes to a person after a change (finding `too_many_rows`), as a test that is too long does. Before, the AI could approve rows that it did not get.
+- `takeSetup` moves the code hash of the updates of the guide that wait in the AI inbox, so their accept still approves the test (`moveUpdates`).
+- A viewer gets no secret value in the steps of the guide, also when testgem did not read the code of the test yet.
+- `compareRule` 9. Each approved test and each warning stays, also a warning of the AI: it had the rows since rule 7 (`keepDecision`).

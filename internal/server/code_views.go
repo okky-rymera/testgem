@@ -47,8 +47,8 @@ func githubFileURL(repoURL, branch, file string, line *int) string {
 func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 	p := currentProject(r)
 	ctx := r.Context()
-	out := api.CaseCode{Tests: []api.CaseTest{}, Rows: api.CaseTestRows{Numbers: []int{}, Untested: []int{}},
-		Background: []string{}, Steps: []api.CodeStep{}, PreDiffs: []api.CodeRow{}, StepDiffs: []api.CodeRow{}, Findings: []api.CodeFinding{}}
+	out := api.CaseCode{Tests: []api.CaseTest{}, Rows: api.CaseTestRows{Numbers: []int{}, Untested: []int{}}, Clashes: []api.RowClash{},
+		Background: []string{}, Steps: []api.CodeStep{}, PreDiffs: []api.CodeRow{}, StepDiffs: []api.CodeRow{}, Findings: []api.CodeFinding{}, Guide: []api.CodeStep{}}
 	var vid, caseID int64
 	var branch, automation string
 	err := s.pool.QueryRow(ctx, `
@@ -82,9 +82,10 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 	out.Rows.Total, out.Rows.Numbers, out.Rows.Unknown = len(rows), orEmpty(rows), cover.Unknown
 	if len(tests) > 0 {
 		out.Rows.Untested = cover.untested(rows)
+		out.Clashes = rowClashes(tests, rows)
 	}
 	for _, t := range tests {
-		ct := api.CaseTest{ID: t.ID, File: t.File, Line: t.Line, Title: t.Title, Kind: t.Kind, Compare: t.apiCompare(),
+		ct := api.CaseTest{ID: t.ID, File: t.File, Line: t.Line, Title: t.Title, Kind: t.Kind, Compare: t.apiCompare(), Problems: t.Problems,
 			Rows: []int{}, URL: githubFileURL(p.RepoURL, branch, t.File, t.Line)}
 		if own := t.Cover.rows(); own == nil {
 			ct.AllRows = true
@@ -104,17 +105,27 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 	out.TestID = pickTest(tests, want)
 	var byID *int64
 	var byName *string
+	var hash, okHash string
+	var okBackground []string
 	if out.TestID != 0 {
 		err = s.pool.QueryRow(ctx, `
 			select t.file, t.line, t.title, t.kind, t.code_text, `+testCompareCol+`, t.code_steps, t.code_background,
-			       t.code_findings, t.code_note, t.code_checked_how, t.code_checked_at, u.id, u.name, t.ok_text, t.code_issue_url, t.review_pair
+			       t.code_findings, t.code_note, t.code_checked_how, t.code_checked_at, u.id, u.name, t.ok_text, t.code_issue_url, t.review_pair,
+			       t.code_hash, t.ok_hash, t.ok_background
 			from case_tests t left join users u on u.id = t.code_checked_by where t.id = $1`, out.TestID).
 			Scan(&out.File, &out.Line, &out.Title, &out.Kind, &out.Code, &out.Compare, &out.Steps, &out.Background,
-				&out.Findings, &out.Note, &out.CheckedHow, &out.CheckedAt, &byID, &byName, &out.ApprovedCode, &out.IssueURL, &out.ReviewRev)
+				&out.Findings, &out.Note, &out.CheckedHow, &out.CheckedAt, &byID, &byName, &out.ApprovedCode, &out.IssueURL, &out.ReviewRev,
+				&hash, &okHash, &okBackground)
 		if err != nil {
 			fail(w, r, err)
 			return
 		}
+	}
+	// The code before a Playwright test shows with the test. Only the
+	// Background of a Gherkin scenario is a list of lines.
+	out.Code, out.ApprovedCode = wholeTest(hash, out.Background, out.Code), wholeTest(okHash, okBackground, out.ApprovedCode)
+	if out.Kind != "gherkin" {
+		out.Background = []string{}
 	}
 	out.Findings = orEmpty(out.Findings)
 	if byID != nil && byName != nil {
@@ -158,7 +169,7 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 	// The differences show only when the compare is on and the code has steps.
 	// The rows whose words differ. They are facts for a reader: other words
 	// are no drift by themselves (the AI reads the meaning).
-	if out.Code != "" && len(out.Steps) > 0 && out.Compare != "off" && out.Compare != "gone" {
+	if out.TestID != 0 {
 		content, err := loadContent(ctx, s.pool, vid)
 		if err == nil {
 			err = attachShared(ctx, s.pool, p.ID, content.Steps)
@@ -171,12 +182,16 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, err)
 			return
 		}
-		preRows, stepRows := codeDiff(out.Kind, pre, compareSteps(content.Steps), out.Background, out.Steps)
-		out.PreDiffs, out.StepDiffs = diffsOnly(preRows, &out.SameRows), diffsOnly(stepRows, &out.SameRows)
+		out.Guide = compareSteps(content.Steps)
+		if out.Code != "" && len(out.Steps) > 0 && out.Compare != "off" && out.Compare != "gone" {
+			preRows, stepRows := codeDiff(out.Kind, pre, out.Guide, out.Background, out.Steps)
+			out.PreDiffs, out.StepDiffs = diffsOnly(preRows, &out.SameRows), diffsOnly(stepRows, &out.SameRows)
+		}
 	}
-	if hideSecrets(ctx, currentUser(r).Role) && out.Code != "" {
+	if hideSecrets(ctx, currentUser(r).Role) {
 		// A viewer never gets a secret test data value, also not inside the
-		// code, its step names or the lines of its Background.
+		// code, its step names, the lines of its Background or the guide. The
+		// guide shows also when testgem did not read the code yet.
 		secrets, err := s.secretValues(ctx, p.ID)
 		if err != nil {
 			fail(w, r, err)
@@ -201,6 +216,9 @@ func (s *Server) caseCode(w http.ResponseWriter, r *http.Request) {
 		}
 		for i := range out.Steps {
 			scrubStep(&out.Steps[i])
+		}
+		for i := range out.Guide {
+			scrubStep(&out.Guide[i])
 		}
 		for _, list := range [][]api.CodeRow{out.PreDiffs, out.StepDiffs} {
 			for i := range list {

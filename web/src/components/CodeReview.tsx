@@ -1,4 +1,4 @@
-import { Ban, ChevronRight, CircleMinus, Loader2, Sparkles, TriangleAlert, UserX } from 'lucide-react'
+import { Ban, ChevronRight, CircleMinus, Ellipsis, Loader2, Sparkles, TriangleAlert, UserX } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -9,6 +9,7 @@ import { Field } from '@/components/Field'
 import { RepoStatus } from '@/components/GitHubNotice'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { caseId, lineDiff, showError } from '@/lib/helpers'
 import { cn } from '@/lib/utils'
@@ -32,7 +33,10 @@ export function CodeFindings({ findings, label = 'Why a person must look' }: { f
       {findings.map((f, i) => (
         <li key={i} className="flex items-start gap-2">
           <span className="text-amber">{findingIcon[f.kind] ?? <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />}</span>
-          <span className="min-w-0 break-words">{f.text}</span>
+          <span className="min-w-0 break-words">
+            {f.step > 0 && `Step ${f.step}: `}
+            {f.text}
+          </span>
         </li>
       ))}
     </ul>
@@ -90,9 +94,9 @@ export function CodeChange({ oldCode, newCode, startOpen = false }: { oldCode: s
 }
 
 /**
- * What a person does with a test that does not follow its case: update the guide from the code, raise an
- * issue to change the test, or say that this is fine. Each button has its own request, and the others are
- * off while one runs.
+ * What a person does with a test that does not follow its case. The question is which side is right: the guide
+ * (raise an issue to change the test) or the test (update the guide from the code). "This is fine" is the rare
+ * answer, in the menu. Each answer has its own request, and the others are off while one runs.
  */
 export function ReviewActions({ projectKey, number, c, dirty = false }: { projectKey: string; number: number; c: CaseCode; dirty?: boolean }) {
   const me = useMe()
@@ -106,38 +110,39 @@ export function ReviewActions({ projectKey, number, c, dirty = false }: { projec
   const ask = () => update.mutateAsync().then((q) => toast.success(q.message), showError)
   const fine = () => accept.mutateAsync(c.review_rev).then(() => toast.success(`The test of ${id} is approved as it is`), showError)
   return (
-    <div className="flex flex-col gap-2">
+    <div role="group" aria-label={`Which one is right: the guide or the test of ${id}?`} className="flex flex-col gap-2">
+      {/* With no AI there is one answer, so there is no question. */}
+      {aiOn && <p className="text-[13px] font-semibold">Which one is right?</p>}
       <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`The guide: raise ${c.issue_url ? 'another' : 'an'} issue for the test of ${id}`}
+          disabled={update.isPending || accept.isPending}
+          onClick={() => setIssue(true)}
+        >
+          The guide: raise {c.issue_url ? 'another' : 'an'} issue
+        </Button>
         {aiOn && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="border-blue-line bg-blue-soft text-blue-dark hover:bg-blue-soft-hover hover:text-blue-dark"
-            aria-label={`Update the guide from the code: ${id}`}
-            disabled={dirty || accept.isPending}
-            loading={update.isPending}
-            onClick={() => void ask()}
-          >
-            <Sparkles aria-hidden /> Update the guide from the code
+          <Button type="button" variant="outline" size="sm" aria-label={`The test: update the guide of ${id}`} disabled={dirty || accept.isPending} loading={update.isPending} onClick={() => void ask()}>
+            <Sparkles aria-hidden /> The test: update the guide
           </Button>
         )}
-        <Button type="button" variant="outline" size="sm" aria-label={`${c.issue_url ? 'Raise another issue' : 'Raise an issue'} for the test of ${id}`} disabled={update.isPending || accept.isPending} onClick={() => setIssue(true)}>
-          {c.issue_url ? 'Raise another issue' : 'Raise an issue'}
-        </Button>
         {canManage(me) && (
-          <Button type="button" variant="outline" size="sm" aria-label={`This is fine: the test of ${id}`} disabled={update.isPending} loading={accept.isPending} onClick={() => void fine()}>
-            This is fine
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={`More answers for the test of ${id}`} disabled={update.isPending} loading={accept.isPending}>
+                <Ellipsis aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => void fine()}>This is fine: keep both as they are</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        {dirty
-          ? 'Save the case first: the AI reads the saved case.'
-          : canManage(me)
-            ? 'The test is right: update the guide, or say that this is fine. The test is wrong: raise an issue to change it.'
-            : 'The test is right: update the guide. The test is wrong: raise an issue to change it.'}
-      </p>
+      {dirty && aiOn && <p className="text-xs text-muted-foreground">To update the guide, save the case first: the AI reads the saved case.</p>}
       {issue && <CodeIssueDialog projectKey={projectKey} number={number} test={c.test_id} onClose={() => setIssue(false)} />}
     </div>
   )

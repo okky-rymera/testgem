@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/testgem/testgem/internal/api"
+	"github.com/testgem/testgem/internal/server"
 )
 
 // The test of CHK-TC1 with a check in each step. Its step names are the words
@@ -245,7 +246,7 @@ func TestCodeCheckByAI(t *testing.T) {
 	_, code = a.caseState(t, 1)
 	rv := a.reviews(t)
 	if code.Compare != "differs" || code.CheckedHow != "ai" || len(code.Findings) != 1 || code.Findings[0].Kind != "ai" ||
-		code.Findings[0].Text != "Step 1 of the guide is not in the test." || code.Note != "The test does not do what the case says." ||
+		code.Findings[0].Text != "Not in the test." || code.Findings[0].Step != 1 || code.Note != "The test does not do what the case says." ||
 		!strings.Contains(code.ApprovedCode, "Go to the cart") || len(rv) != 1 || rv[0].Title != "Check the test of CHK-TC1 in e2e/pay.spec.ts: it does not follow the case" || rv[0].Model == "" {
 		t.Fatalf("after the AI said no: %+v, %+v", code, rv)
 	}
@@ -826,5 +827,133 @@ func TestCodeIssueLinkGoesWithTheCode(t *testing.T) {
 	a.sync(t)
 	if _, code := a.caseState(t, 1); code.Compare != "differs" || code.IssueURL != "" || len(a.reviews(t)) != 1 {
 		t.Fatalf("a new drift must not show the old issue: %s %q", code.Compare, code.IssueURL)
+	}
+}
+
+// checksSpec with a login before each test, in the same file.
+func hookSpec(login string) string {
+	return strings.Replace(checksSpec, "test('pays", "test.beforeEach(async ({ page }) => {\n  "+login+"\n})\n\ntest('pays", 1)
+}
+
+// The beforeEach of a file is a part of its tests: the AI gets it, the screens
+// show it, and a change of it alone starts a new check.
+func TestCodeCheckReadsTheCodeBeforeTheTest(t *testing.T) {
+	a, gh := checkApp(t)
+	calls := a.ai.calls
+	gh.set(checksFile, hookSpec("await login(page) // same meaning"))
+	a.sync(t)
+	_, code := a.caseState(t, 1)
+	first := code.Code
+	if a.ai.calls != calls+1 || code.Compare != "same" || code.CheckedHow != "ai" || code.ApprovedCode != code.Code || len(code.Background) != 0 ||
+		!strings.HasPrefix(code.Code, "// Before the test\ntest.beforeEach(") || !strings.Contains(code.Code, "\n\n// The test\ntest('pays") || len(code.Steps) != 2 {
+		t.Fatalf("a new beforeEach: %d calls, %+v", a.ai.calls-calls, code)
+	}
+	if sent := a.ai.sent[len(a.ai.sent)-1]; !strings.Contains(sent, "<<<NOW\n// Before the test\ntest.beforeEach(") {
+		t.Fatalf("the AI must get the beforeEach: %s", sent)
+	}
+
+	// Only the beforeEach changes: the login is gone.
+	gh.set(checksFile, hookSpec("await page.goto('/')"))
+	a.sync(t)
+	_, code = a.caseState(t, 1)
+	if a.ai.calls != calls+2 || code.Compare != "differs" || code.ApprovedCode != first || !strings.Contains(code.Code, "goto('/')") {
+		t.Fatalf("a change of the beforeEach alone: %d calls, %+v", a.ai.calls-calls, code)
+	}
+	if sent := a.ai.sent[len(a.ai.sent)-1]; !strings.Contains(sent, "<<<APPROVED\n// Before the test\n") || !strings.Contains(sent, "await login(page)") {
+		t.Fatalf("the AI must get the approved beforeEach: %s", sent)
+	}
+	if k := a.checks(t, "review").Checks[0]; k.OldCode != first || k.NewCode != code.Code {
+		t.Fatalf("the log must show the change of the beforeEach: %+v", k)
+	}
+
+	// "The test: update the guide": the AI gets the beforeEach apart, and the
+	// accept approves the test with it.
+	a.must(202, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil)
+	a.srv.WorkAll(ctx)
+	if sent := a.ai.sent[len(a.ai.sent)-1]; !strings.Contains(sent, "<<<BEFORE\ntest.beforeEach(") || !strings.Contains(sent, "<<<CODE\ntest('pays") {
+		t.Fatalf("the update of the guide: %s", sent)
+	}
+	for _, it := range a.proposals(t) {
+		if it.Type == "update" {
+			a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", it.ID), nil, nil)
+		}
+	}
+	if _, code = a.caseState(t, 1); code.Compare != "same" || code.CheckedHow != "update" || code.ApprovedCode != code.Code {
+		t.Fatalf("after the accept: %+v", code)
+	}
+}
+
+// Before 2026-12-23 testgem did not read the beforeEach. After the upgrade an
+// approved test and a decision of a person stay, and the AI checks again only
+// a test that it said no to.
+func TestTheUpgradeToTheCodeBeforeTheTestKeepsDecisions(t *testing.T) {
+	a, gh := checkApp(t)
+	gh.set(checksFile, hookSpec("await login(page) // same meaning"))
+	a.sync(t)
+	// The rows as the old version made them: a hash of the test alone.
+	old := func() {
+		t.Helper()
+		_, code := a.caseState(t, 1)
+		hash := server.OldCodeHash(code.Code[strings.Index(code.Code, "test('pays"):])
+		for _, sql := range []string{
+			`update code_checks set new_hash = $2 where test_id = $1 and new_hash = (select code_hash from case_tests where id = $1)`,
+			`update case_tests set review_pair = replace(review_pair, code_hash, $2) where id = $1`,
+			`update case_tests set ok_background = case when ok_hash = code_hash then '[]' else ok_background end, ok_hash = case when ok_hash = code_hash then $2 else ok_hash end, code_hash = $2, code_background = '[]' where id = $1`,
+		} {
+			if _, err := a.pool.Exec(ctx, sql, code.TestID, hash); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	calls := a.ai.calls
+	old()
+	a.sync(t)
+	_, code := a.caseState(t, 1)
+	if code.Compare != "same" || a.ai.calls != calls || !strings.Contains(code.ApprovedCode, "login(page)") || code.ApprovedCode != code.Code {
+		t.Fatalf("an approved test: %d calls, %+v", a.ai.calls-calls, code)
+	}
+
+	// A lead still can say "Not OK" to the check from before, and it stays.
+	old()
+	a.sync(t)
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/code-checks/%d/not-ok", a.checks(t, "ai_ok").Checks[0].ID), nil, nil)
+	old()
+	a.sync(t)
+	if _, code = a.caseState(t, 1); code.Compare != "differs" || code.Findings[0].Kind != "not_ok" || a.ai.calls != calls || len(a.reviews(t)) != 1 {
+		t.Fatalf("a test that a lead refused: %d calls, %+v", a.ai.calls-calls, code)
+	}
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", a.reviews(t)[0].ID), nil, nil)
+
+	// The AI said no: it checks the test again.
+	gh.set(checksFile, hookSpec("await page.goto('/')"))
+	a.sync(t)
+	calls = a.ai.calls
+	old()
+	a.sync(t)
+	if _, code = a.caseState(t, 1); code.Compare != "differs" || a.ai.calls != calls+1 || len(a.reviews(t)) != 1 {
+		t.Fatalf("a warning of the AI: %d calls, %+v", a.ai.calls-calls, code)
+	}
+
+	// An update of the guide that waits: its accept still approves the test.
+	a.must(202, "POST", "/api/projects/CHK/cases/1/code-update", nil, nil)
+	a.srv.WorkAll(ctx)
+	_, code = a.caseState(t, 1)
+	now := server.OldCodeHash(code.Code[strings.Index(code.Code, "test('pays"):])
+	raw := dialect(`update ai_suggestions set payload = jsonb_set(payload, '{code_hash}', to_jsonb($1::text)) where payload->>'type' = 'update'`,
+		`update ai_suggestions set payload = json_set(payload, '$.code_hash', $1) where payload->>'type' = 'update'`)
+	if _, err := a.pool.Exec(ctx, raw, now); err != nil {
+		t.Fatal(err)
+	}
+	old()
+	a.sync(t)
+	accepted := false
+	for _, it := range a.proposals(t) {
+		if it.Type == "update" {
+			a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", it.ID), nil, nil)
+			accepted = true
+		}
+	}
+	if _, code = a.caseState(t, 1); !accepted || code.Compare != "same" || code.CheckedHow != "update" {
+		t.Fatalf("an update that waited: %v, %+v", accepted, code)
 	}
 }

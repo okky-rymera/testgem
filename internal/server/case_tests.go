@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -103,6 +104,7 @@ func (t testCover) rows() []int {
 // caseTest is a test of a case, as the summary and the screens read it.
 type caseTest struct {
 	ID      int64
+	CaseID  int64
 	File    string
 	Line    *int
 	Title   string
@@ -110,7 +112,9 @@ type caseTest struct {
 	Compare string // as the database has it
 	FoundBy string
 	Read    bool // testgem has the code of the test
-	Cover   testCover
+	// Problems counts the findings, when a person must look at the test.
+	Problems int
+	Cover    testCover
 }
 
 // apiCompare gives the state of the check of the test as the API says it
@@ -124,20 +128,30 @@ func (t caseTest) apiCompare() string {
 
 // loadCaseTests gives the tests of a case, in their order (file, line).
 func loadCaseTests(ctx context.Context, q querier, caseID int64) ([]caseTest, error) {
-	rows, err := q.Query(ctx, `
-		select id, file, line, title, kind, code_compare, found_by, code_text <> '', tag_all, tag_any, tag_rows, report_rows
-		from case_tests where case_id = $1 order by file, line, id`, caseID)
+	rows, err := q.Query(ctx, `select `+caseTestCols+` from case_tests where case_id = $1 order by file, line, id`, caseID)
 	if err != nil {
 		return nil, err
 	}
+	return scanCaseTests(rows)
+}
+
+const caseTestCols = `case_id, id, file, line, title, kind, code_compare, found_by, code_text <> '', tag_all, tag_any, tag_rows, report_rows, code_findings`
+
+// scanCaseTests reads the rows of a query for caseTestCols.
+func scanCaseTests(rows pgx.Rows) ([]caseTest, error) {
 	out := []caseTest{}
 	var t caseTest
-	_, err = pgx.ForEachRow(rows, []any{&t.ID, &t.File, &t.Line, &t.Title, &t.Kind, &t.Compare, &t.FoundBy, &t.Read,
-		&t.Cover.All, &t.Cover.Any, &t.Cover.TagRows, &t.Cover.ReportRows}, func() error {
+	var found []api.CodeFinding
+	_, err := pgx.ForEachRow(rows, []any{&t.CaseID, &t.ID, &t.File, &t.Line, &t.Title, &t.Kind, &t.Compare, &t.FoundBy, &t.Read,
+		&t.Cover.All, &t.Cover.Any, &t.Cover.TagRows, &t.Cover.ReportRows, &found}, func() error {
 		t.Cover.Gone = t.Compare == "gone"
 		// The scan reuses t: each test gets its own copy of the lists and
 		// of the line, or the next row writes over them.
 		one := t
+		if t.Compare == "differs" {
+			one.Problems = len(found)
+		}
+		found = nil
 		one.Cover.TagRows, one.Cover.ReportRows = orEmpty(slices.Clone(t.Cover.TagRows)), orEmpty(slices.Clone(t.Cover.ReportRows))
 		if t.Line != nil {
 			l := *t.Line
@@ -672,4 +686,114 @@ func partlyCases(ctx context.Context, q querier, projectID int64) ([]api.PartlyC
 		out = append(out, pc)
 	}
 	return out, nil
+}
+
+// maxClashingCases is how many cases with a clash the Automation page lists.
+const maxClashingCases = 200
+
+// rowClashes gives the data rows that more than one test covers (owner
+// decision of 2026-12-23: one row, one test). The rows with the same tests
+// are one group. A case with no data rows is one place: two tests with the
+// tag of the case are a clash with no row numbers. rows are the numbers of
+// the rows of the case, in their order.
+//
+// These tests do not count: a test that is gone, a test that computes its row
+// before a report named it, and a test that only a report links while testgem
+// did not read its code. The last one can be a test that moved: its old place
+// is still in the case until the next sync.
+func rowClashes(tests []caseTest, rows []int) []api.RowClash {
+	type live struct {
+		test caseTest
+		all  bool
+		rows []int
+	}
+	counts := []live{}
+	for _, t := range tests {
+		if t.Cover.Gone || (t.FoundBy == "report" && !t.Read) {
+			continue
+		}
+		own := t.Cover.rows()
+		counts = append(counts, live{test: t, all: own == nil, rows: own})
+	}
+	out := []api.RowClash{}
+	groups := map[string]int{} // the IDs of the tests: the place in out
+	add := func(row int, covers func(live) bool) {
+		names := []api.ClashTest{}
+		key := ""
+		for _, l := range counts {
+			if covers(l) {
+				names = append(names, api.ClashTest{ID: l.test.ID, File: l.test.File, Line: l.test.Line, Title: l.test.Title})
+				key += strconv.FormatInt(l.test.ID, 10) + ","
+			}
+		}
+		if len(names) < 2 {
+			return
+		}
+		at, ok := groups[key]
+		if !ok {
+			at = len(out)
+			groups[key] = at
+			out = append(out, api.RowClash{Rows: []int{}, Tests: names})
+		}
+		if row > 0 {
+			out[at].Rows = append(out[at].Rows, row)
+		}
+	}
+	if len(rows) == 0 {
+		add(0, func(l live) bool { return l.all })
+		return out
+	}
+	for _, n := range rows {
+		add(n, func(l live) bool { return l.all || slices.Contains(l.rows, n) })
+	}
+	return out
+}
+
+// clashingCases gives the automated cases with a data row that more than one
+// test covers: how many there are, and the first ones by number.
+func clashingCases(ctx context.Context, q querier, projectID int64) (int, []api.ClashingCase, error) {
+	const inPage = `c.project_id = $1 and c.archived_at is null and c.review_state = 'accepted' and c.automation = 'automated'`
+	// Only a case with two tests or more can have a clash.
+	const several = `c.id in (select case_id from case_tests where project_id = $1 and code_compare <> 'gone' group by case_id having count(*) > 1)`
+	rows, err := q.Query(ctx, `
+		select c.id, c.number, v.title from test_cases c join case_versions v on v.id = c.current_version_id
+		where `+inPage+` and `+several+` order by c.number`, projectID)
+	if err != nil {
+		return 0, nil, err
+	}
+	type one struct {
+		ID     int64
+		Number int
+		Title  string
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[one])
+	if err != nil || len(list) == 0 {
+		return 0, []api.ClashingCase{}, err
+	}
+	if rows, err = q.Query(ctx, `select `+caseTestCols+` from case_tests where project_id = $1 order by case_id, file, line, id`, projectID); err != nil {
+		return 0, nil, err
+	}
+	all, err := scanCaseTests(rows)
+	if err != nil {
+		return 0, nil, err
+	}
+	byCase := map[int64][]caseTest{}
+	for _, t := range all {
+		byCase[t.CaseID] = append(byCase[t.CaseID], t)
+	}
+	n, out := 0, []api.ClashingCase{}
+	for _, c := range list {
+		numbers, err := caseRows(ctx, q, c.ID)
+		if err != nil {
+			return 0, nil, err
+		}
+		clashes := rowClashes(byCase[c.ID], numbers)
+		if len(clashes) == 0 {
+			continue
+		}
+		if n++; len(out) < maxClashingCases {
+			out = append(out, api.ClashingCase{Number: c.Number, Title: c.Title, Clashes: clashes})
+		}
+	}
+	return n, out, nil
 }

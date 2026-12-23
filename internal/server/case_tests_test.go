@@ -437,3 +437,311 @@ for (const { user, caseTag } of roles) {
 		t.Fatalf("the Automation page: %d partly, %+v", auto.Partly, auto.PartlyCases)
 	}
 }
+
+// Two tests on one data row show on the case and on the Automation page, and
+// both stay linked. The warning goes when each test has its own row (owner
+// decision of 2026-12-23).
+func TestARowWithTwoTests(t *testing.T) {
+	a, gh := rowsApp(t)
+	one := func(title, tag string) string {
+		return fmt.Sprintf("test('%s', { tag: '%s' }, async () => {})\n", title, tag)
+	}
+	gh.set("e2e/one.spec.ts", one("pays", "@CHK-TC2-1"))
+	gh.set("e2e/two.spec.ts", one("pays again", "@CHK-TC2-1")+one("pays with Amex", "@CHK-TC2-2"))
+	a.sync(t)
+	_, code := a.caseState(t, 2)
+	if len(code.Tests) != 3 || len(code.Clashes) != 1 || !slices.Equal(code.Clashes[0].Rows, []int{1}) || len(code.Clashes[0].Tests) != 2 ||
+		code.Clashes[0].Tests[0].File != "e2e/one.spec.ts" || code.Clashes[0].Tests[1].Title != "pays again" {
+		t.Fatalf("two tests on row 1: %+v, %+v", code.Tests, code.Clashes)
+	}
+	var auto api.Automation
+	a.must(200, "GET", "/api/projects/CHK/automation", nil, &auto)
+	if auto.Clashing != 1 || len(auto.ClashingCases) != 1 || auto.ClashingCases[0].Number != 2 || len(auto.ClashingCases[0].Clashes) != 1 {
+		t.Fatalf("the Automation page: %d, %+v", auto.Clashing, auto.ClashingCases)
+	}
+
+	// A failure of one of the two tests fails the row, in any order.
+	pass := api.PlaywrightTest{Title: "pays", File: "e2e/one.spec.ts", Line: 1, Tags: []string{"@CHK-TC2-1"}, Status: "passed"}
+	fail := api.PlaywrightTest{Title: "pays again", File: "e2e/two.spec.ts", Line: 1, Tags: []string{"@CHK-TC2-1"}, Status: "failed"}
+	for i, tests := range [][]api.PlaywrightTest{{pass, fail}, {fail, pass}} {
+		_, rec := a.report(t, "CHK", api.PlaywrightReport{RunKey: fmt.Sprintf("ci-%d", i), Tests: tests})
+		var run api.Run
+		a.must(200, "GET", fmt.Sprintf("/api/projects/CHK/runs/%d", rec.Run), nil, &run)
+		if len(run.Items) != 1 || len(run.Items[0].Results) == 0 || run.Items[0].Results[0].Status != "failed" || run.Items[0].Status != "failed" {
+			t.Fatalf("one of two tests failed (order %d): %+v", i, run.Items)
+		}
+	}
+
+	gh.set("e2e/two.spec.ts", one("pays again", "@CHK-TC2-3")+one("pays with Amex", "@CHK-TC2-2"))
+	a.sync(t)
+	if _, code = a.caseState(t, 2); len(code.Tests) != 3 || len(code.Clashes) != 0 || len(code.Rows.Untested) != 0 {
+		t.Fatalf("each test has its own row: %+v, %+v", code.Rows, code.Clashes)
+	}
+	auto = api.Automation{}
+	a.must(200, "GET", "/api/projects/CHK/automation", nil, &auto)
+	if auto.Clashing != 0 || auto.ClashingCases == nil || len(auto.ClashingCases) != 0 {
+		t.Fatalf("the Automation page after the fix: %d, %+v", auto.Clashing, auto.ClashingCases)
+	}
+}
+
+// The check of a test gets the values of its own data rows, so that the AI
+// does not miss the rows of the other tests (owner decision of 2026-12-23).
+// A secret value never goes to the model. A new value starts a new check of
+// the tests of that row only.
+func TestTheCheckReadsTheDataRows(t *testing.T) {
+	a, gh := rowsApp(t)
+	c := a.getCase(t, 2)
+	c.Params = append(c.Params, api.Param{Key: "pin", Type: api.ParamSecret})
+	for i := range c.Rows {
+		c.Rows[i].Values["pin"] = fmt.Sprintf("77%d55", i)
+	}
+	a.must(200, "PUT", "/api/projects/CHK/cases/2", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, nil)
+	spec := func(row int) string {
+		return fmt.Sprintf("test('pays %d', { tag: '@CHK-TC2-%d' }, async () => {\n  // same meaning\n  await test.step('Pay', async () => {})\n})\n", row, row)
+	}
+	gh.set("e2e/one.spec.ts", spec(1))
+	gh.set("e2e/two.spec.ts", spec(2))
+	a.ai.sent = nil
+	a.sync(t)
+	about := func(row int) string {
+		t.Helper()
+		out := ""
+		for _, s := range a.ai.sent {
+			if strings.Contains(s, fmt.Sprintf("test('pays %d'", row)) {
+				out = s
+			}
+		}
+		return out
+	}
+	one := about(1)
+	if !strings.Contains(one, "covers only these data rows") || !strings.Contains(one, "- Row 1: {card} = Visa; {pin} = (secret)") || strings.Contains(one, "Amex") || strings.Contains(one, "77055") {
+		t.Fatalf("the request for the test of row 1:\n%s", one)
+	}
+	if two := about(2); !strings.Contains(two, "- Row 2: {card} = Amex") || strings.Contains(two, "Visa") {
+		t.Fatalf("the request for the test of row 2:\n%s", two)
+	}
+	if _, code := a.caseState(t, 2); code.Tests[0].Compare != "same" || code.Tests[1].Compare != "same" || len(code.Guide) == 0 {
+		t.Fatalf("after the check: %+v", code)
+	}
+
+	// Another value in row 2: the AI reads the test of row 2 again, not the one of row 1.
+	c = a.getCase(t, 2)
+	c.Rows[1].Values["card"] = "Maestro"
+	a.must(200, "PUT", "/api/projects/CHK/cases/2", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, nil)
+	a.ai.sent = nil
+	a.srv.WorkAll(context.Background())
+	if about(1) != "" || !strings.Contains(about(2), "{card} = Maestro") {
+		t.Fatalf("after a new value in row 2: %d requests, %q", len(a.ai.sent), about(2))
+	}
+}
+
+// The rows of a data set count too: a save of the data set starts the check.
+func TestTheCheckReadsTheDataSet(t *testing.T) {
+	a, gh := rowsApp(t)
+	var set api.DataSet
+	in := api.DataSetInput{Name: "Cards", Params: []api.Param{{Key: "card", Type: api.ParamText}}, Rows: cardRows("Visa")}
+	a.must(201, "POST", "/api/projects/CHK/data-sets", in, &set)
+	c := a.getCase(t, 2)
+	c.DataSetID, c.Params, c.Rows = &set.ID, []api.Param{}, []api.DataRow{}
+	a.must(200, "PUT", "/api/projects/CHK/cases/2", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, nil)
+	gh.set("e2e/one.spec.ts", "test('pays', { tag: '@CHK-TC2' }, async () => {\n  // same meaning\n  await test.step('Pay', async () => {})\n})\n")
+	a.sync(t)
+	set.Rows[0].Values["card"] = "Maestro"
+	in.Rows = set.Rows
+	a.ai.sent = nil
+	a.must(200, "PUT", fmt.Sprintf("/api/projects/CHK/data-sets/%d", set.ID), in, nil)
+	a.srv.WorkAll(context.Background())
+	if len(a.ai.sent) != 1 || !strings.Contains(a.ai.sent[0], "{card} = Maestro") {
+		t.Fatalf("after a save of the data set: %q", a.ai.sent)
+	}
+}
+
+// compareRule 7 put the data rows in the hash of the guide. An approved test
+// and a decision of a person stay after the upgrade, with no AI call. A
+// warning of the AI gets a new check.
+func TestTheUpgradeToTheDataRowsKeepsDecisions(t *testing.T) {
+	a, gh := rowsApp(t)
+	ctx := context.Background()
+	gh.set("e2e/one.spec.ts", "test('pays', { tag: '@CHK-TC2-1' }, async () => {\n  // same meaning\n  await test.step('Pay', async () => {})\n})\n")
+	a.sync(t)
+	_, code := a.caseState(t, 2)
+	if code.Compare != "same" || code.CheckedHow != "ai" {
+		t.Fatalf("the test before: %+v", code)
+	}
+	// The hash of compareRule 6 has no mark at the start and no rows.
+	rule := 6
+	old := func() {
+		t.Helper()
+		guide, err := a.srv.OldGuideHash(ctx, code.TestID, rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sql := range []string{
+			`update case_tests set ok_guide = $2 where id = $1 and ok_guide <> ''`,
+			`update case_tests set review_pair = code_hash || ':' || $2 where id = $1 and review_pair <> ''`,
+		} {
+			if _, err := a.pool.Exec(ctx, sql, code.TestID, guide); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := a.pool.Exec(ctx, `delete from settings where key = 'compare_rule'`); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.srv.RecheckCompareRule(ctx); err != nil {
+			t.Fatal(err)
+		}
+		a.srv.WorkAll(ctx)
+	}
+	calls := a.ai.calls
+	old()
+	if _, code = a.caseState(t, 2); code.Compare != "same" || code.CheckedHow != "ai" || a.ai.calls != calls {
+		t.Fatalf("an approved test after the upgrade: %s %s, %d AI calls", code.Compare, code.CheckedHow, a.ai.calls-calls)
+	}
+
+	// A lead said "Not OK". The fake AI would say yes, so it must not be asked.
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/code-checks/%d/not-ok", a.checks(t, "ai_ok").Checks[0].ID), nil, nil)
+	old()
+	_, code = a.caseState(t, 2)
+	if code.Compare != "differs" || code.Findings[0].Kind != "not_ok" || a.ai.calls != calls || len(a.reviews(t)) != 1 {
+		t.Fatalf("a test that a lead refused, after the upgrade: %+v, %d AI calls", code, a.ai.calls-calls)
+	}
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", a.reviews(t)[0].ID), nil, nil)
+
+	// The AI said no: it reads the test again, with the rows.
+	gh.set("e2e/one.spec.ts", "test('pays', { tag: '@CHK-TC2-1' }, async () => {\n  await test.step('Pay now', async () => {})\n})\n")
+	a.sync(t)
+	if _, code = a.caseState(t, 2); code.Compare != "differs" || code.CheckedHow != "ai" {
+		t.Fatalf("the AI says no: %+v", code)
+	}
+	calls = a.ai.calls
+	old()
+	if _, code = a.caseState(t, 2); code.Compare != "differs" || a.ai.calls != calls+1 || len(a.reviews(t)) != 1 {
+		t.Fatalf("a warning of the AI after the upgrade: %s, %d AI calls", code.Compare, a.ai.calls-calls)
+	}
+	// From rule 8, the AI had the rows already: its warning stays, with no new call.
+	calls, rule = a.ai.calls, 8
+	old()
+	if _, code = a.caseState(t, 2); code.Compare != "differs" || a.ai.calls != calls || len(a.reviews(t)) != 1 {
+		t.Fatalf("a warning of the AI from rule 8: %s, %d AI calls", code.Compare, a.ai.calls-calls)
+	}
+}
+
+// saveRows changes the data rows of CHK-TC2, and lets the AI work.
+func (a *app) saveRows(t *testing.T, change func(rows []api.DataRow) []api.DataRow) {
+	t.Helper()
+	c := a.getCase(t, 2)
+	c.Rows = change(c.Rows)
+	a.must(200, "PUT", "/api/projects/CHK/cases/2", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, nil)
+	a.srv.WorkAll(context.Background())
+}
+
+// The step names of the test are the words of the case, so the first check
+// needs no AI. A new value in a row does: the test can check the old value.
+func TestANewRowValueNeedsTheAIAlsoWithTheSameWords(t *testing.T) {
+	a, gh := rowsApp(t)
+	steps := ""
+	for _, st := range a.getCase(t, 2).Steps {
+		steps += fmt.Sprintf("  await test.step(%q, async () => {})\n", st.Action)
+	}
+	gh.set("e2e/one.spec.ts", "test('pays', { tag: '@CHK-TC2' }, async () => {\n"+steps+"})\n")
+	a.sync(t)
+	if _, code := a.caseState(t, 2); code.Compare != "same" || code.CheckedHow != "words" {
+		t.Fatalf("the first check: %+v", code)
+	}
+	calls := a.ai.calls
+	a.saveRows(t, func(rows []api.DataRow) []api.DataRow { rows[0], rows[1] = rows[1], rows[0]; return rows })
+	if _, code := a.caseState(t, 2); code.Compare != "same" || a.ai.calls != calls {
+		t.Fatalf("a row that moved: %d calls, %+v", a.ai.calls-calls, code)
+	}
+	a.saveRows(t, func(rows []api.DataRow) []api.DataRow { rows[0].Values["card"] = "Maestro"; return rows })
+	if _, code := a.caseState(t, 2); code.Compare != "differs" || code.CheckedHow != "ai" || a.ai.calls != calls+1 {
+		t.Fatalf("a new value: %d calls, %+v", a.ai.calls-calls, code)
+	}
+}
+
+// "Not OK" of a lead stays when a row moves and when a report names a new row.
+func TestARowThatMovesKeepsTheDecision(t *testing.T) {
+	a, gh := rowsApp(t)
+	gh.set("e2e/one.spec.ts", "test('pays', { tag: '@CHK-TC2' }, async () => {\n  // same meaning\n  await test.step('Pay', async () => {})\n})\n")
+	a.sync(t)
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/code-checks/%d/not-ok", a.checks(t, "ai_ok").Checks[0].ID), nil, nil)
+	calls := a.ai.calls
+	refused := func(when string) {
+		t.Helper()
+		if _, code := a.caseState(t, 2); code.Compare != "differs" || code.Findings[0].Kind != "not_ok" || a.ai.calls != calls || len(a.reviews(t)) != 1 {
+			t.Fatalf("%s: %d calls, %+v", when, a.ai.calls-calls, code)
+		}
+	}
+	a.saveRows(t, func(rows []api.DataRow) []api.DataRow { rows[0], rows[1] = rows[1], rows[0]; return rows })
+	refused("a row that moved")
+
+	// A new row in a report changes nothing in the guide: for a test that only
+	// its reports link, and for a test with the tag of a row.
+	guide := func(reported string) string {
+		t.Helper()
+		_, code := a.caseState(t, 2)
+		if _, err := a.pool.Exec(context.Background(), `update case_tests set report_rows = $2 where id = $1`, code.TestID, reported); err != nil {
+			t.Fatal(err)
+		}
+		hash, err := a.srv.OldGuideHash(context.Background(), code.TestID, 9)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+	for _, tags := range []string{"[]", "[1]"} {
+		if _, err := a.pool.Exec(context.Background(), dialect(
+			`update case_tests set tag_all = false, tag_rows = $1`, `update case_tests set tag_all = 0, tag_rows = $1`), tags); err != nil {
+			t.Fatal(err)
+		}
+		if one, two := guide("[1]"), guide("[1, 2]"); one != two || one == "" {
+			t.Errorf("tags %s: a report with a new row changes the guide: %s, %s", tags, one, two)
+		}
+	}
+}
+
+// The AI gets 30 rows at most, so a person looks at a test with more.
+func TestATestWithTooManyRowsGoesToAPerson(t *testing.T) {
+	a, gh := rowsApp(t)
+	names := make([]string, 35)
+	for i := range names {
+		names[i] = fmt.Sprintf("card%d", i+1)
+	}
+	a.saveRows(t, func([]api.DataRow) []api.DataRow { return cardRows(names...) })
+	gh.set("e2e/one.spec.ts", "test('pays', { tag: '@CHK-TC2' }, async () => {\n  // same meaning\n  await test.step('Pay', async () => {})\n})\n")
+	calls := a.ai.calls
+	a.sync(t)
+	_, code := a.caseState(t, 2)
+	if code.Compare != "differs" || code.Findings[0].Kind != "too_many_rows" || !strings.Contains(code.Findings[0].Text, "covers 35 data rows") || a.ai.calls != calls {
+		t.Fatalf("a test with 35 rows: %d calls, %+v", a.ai.calls-calls, code)
+	}
+	a.must(204, "POST", fmt.Sprintf("/api/projects/CHK/inbox/%d/accept", a.reviews(t)[0].ID), nil, nil)
+	a.saveRows(t, func(rows []api.DataRow) []api.DataRow { rows[34].Values["card"] = "new"; return rows })
+	if _, code = a.caseState(t, 2); code.Compare != "differs" || a.ai.calls != calls {
+		t.Fatalf("a new value in the last row: %d calls, %+v", a.ai.calls-calls, code)
+	}
+}
+
+// A viewer gets no secret value in the guide, also before testgem read the code.
+func TestTheGuideHidesSecretsBeforeTheCodeIsRead(t *testing.T) {
+	a, _ := rowsApp(t)
+	c := a.getCase(t, 2)
+	c.Params = append(c.Params, api.Param{Key: "pin", Type: api.ParamSecret})
+	c.Rows[0].Values["pin"] = "hunter2pin"
+	c.Steps[0].Action = "Type hunter2pin"
+	a.must(200, "PUT", "/api/projects/CHK/cases/2", api.CaseSave{BaseVersion: c.Version, CaseContent: c.CaseContent}, nil)
+	if _, err := a.pool.Exec(context.Background(), `
+		insert into case_tests (project_id, case_id, file, title, kind, found_by)
+		select project_id, id, 'e2e/new.spec.ts', 'new', 'playwright', 'report' from test_cases where number = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pool.Exec(context.Background(), `update test_cases set automation = 'automated' where number = 2`); err != nil {
+		t.Fatal(err)
+	}
+	viewer, _ := a.member(t, "Vic", api.RoleViewer)
+	var code api.CaseCode
+	viewer.must(200, "GET", "/api/projects/CHK/cases/2/code", nil, &code)
+	if code.Code != "" || len(code.Guide) == 0 || code.Guide[0].Action != "Type [secret]" {
+		t.Fatalf("the guide for a viewer: %+v", code)
+	}
+}
