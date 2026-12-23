@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -2084,129 +2085,28 @@ func TestProposalsOfOneCase(t *testing.T) {
 	}
 }
 
-// The acceptance check: the AI says which step of a case covers each
-// acceptance criterion of a linked issue.
-func TestAcceptanceCheck(t *testing.T) {
-	a, gh := driftApp(t) // CHK-1 has one step
+// The acceptance check of a linked issue is removed (2026-12-23): the list
+// gives only the link and its issue, and the route of the check is gone.
+func TestCaseIssuesHaveNoAcceptanceCheck(t *testing.T) {
+	a, gh := driftApp(t)
 	gh.mu.Lock()
-	gh.issues[12] = issue(12, "Pay with a saved card", "The default saved card is selected. An expired saved card cannot be used.", "")
+	gh.issues[12] = issue(12, "Pay with a saved card", "The default saved card is selected.", "")
 	gh.mu.Unlock()
 	a.must(200, "POST", "/api/projects/CHK/cases/1/issues", api.IssueLinkRequest{Issue: "#12"}, nil)
-	issues := func() []api.CaseIssue {
-		t.Helper()
-		var out []api.CaseIssue
-		a.must(200, "GET", "/api/projects/CHK/cases/1/issues", nil, &out)
-		return out
+	var out []map[string]any
+	a.must(200, "GET", "/api/projects/CHK/cases/1/issues", nil, &out)
+	if len(out) != 1 {
+		t.Fatalf("linked issues: %+v", out)
 	}
-	if got := issues(); len(got) != 1 || got[0].Criteria != nil || got[0].Stale || got[0].Checking {
-		t.Fatalf("a linked issue with no check: %+v", got)
+	keys := slices.Sorted(maps.Keys(out[0]))
+	if want := []string{"number", "repo", "state", "title", "url"}; !reflect.DeepEqual(keys, want) {
+		t.Fatalf("fields of a linked issue: %v, want %v", keys, want)
 	}
-
-	// A viewer cannot ask. An issue that is not linked has no check.
-	a.must(201, "POST", "/api/users", api.UserCreate{Name: "Vic", Email: "vic@example.test", Role: api.RoleViewer, Password: "viewer pass 1"}, nil)
-	vic := newClient(t, a.base)
-	vic.must(200, "POST", "/api/login", api.LoginRequest{Email: "vic@example.test", Password: "viewer pass 1"}, nil)
-	vic.must(403, "POST", "/api/projects/CHK/cases/1/issues/12/check", nil, nil)
-	a.must(404, "POST", "/api/projects/CHK/cases/1/issues/99/check", nil, nil)
-
-	calls := a.ai.calls
-	a.must(202, "POST", "/api/projects/CHK/cases/1/issues/12/check", nil, nil)
-	a.must(202, "POST", "/api/projects/CHK/cases/1/issues/12/check", nil, nil) // one task for two requests
-	if got := issues(); !got[0].Checking {
-		t.Fatal("the check must show as running")
+	if out[0]["title"] != "Pay with a saved card" || out[0]["state"] != "open" {
+		t.Fatalf("linked issue: %+v", out[0])
 	}
-	a.srv.WorkAll(t.Context())
-	if a.ai.calls != calls+1 {
-		t.Fatalf("the check must be one model call: %d", a.ai.calls-calls)
-	}
-	sent := a.ai.sent[len(a.ai.sent)-1]
-	if !strings.Contains(sent, "An expired saved card cannot be used.") || !strings.Contains(sent, "1. Select Pay now.") {
-		t.Fatalf("the model must get the issue and the steps: %s", sent)
-	}
-	got := issues()[0]
-	want := []api.Criterion{
-		{Text: "The default saved card is selected.", Step: 1, Note: "Step 1 selects the card."},
-		{Text: "An expired saved card cannot be used.", Step: 0, Note: "No step uses an expired card."},
-		// The case has one step: a step number that it does not have is "no step".
-		{Text: "The order email is sent.", Step: 0, Note: "A step number that the case does not have."},
-	}
-	if !reflect.DeepEqual(got.Criteria, want) || got.Stale || got.Checking || got.CheckedAt == nil {
-		t.Fatalf("result of the check: %+v", got)
-	}
-	// The check changes no case and makes no proposal.
-	var c api.Case
-	a.must(200, "GET", "/api/projects/CHK/cases/1", nil, &c)
-	if c.Version != 1 || len(a.inbox(t, "CHK", "").Items) != 0 {
-		t.Fatalf("the check changed the case or made a proposal: version %d", c.Version)
-	}
-
-	// A new version of the case makes the check old.
-	content := c.CaseContent
-	content.Steps = append(content.Steps, api.Step{Kind: api.StepInline, Action: "Use an expired card.", Expected: "The page refuses the card."})
-	a.must(200, "PUT", "/api/projects/CHK/cases/1", api.CaseSave{BaseVersion: 1, CaseContent: content}, nil)
-	if got := issues()[0]; !got.Stale || len(got.Criteria) != 3 {
-		t.Fatalf("after a change of the case the check must be old: %+v", got)
-	}
-	a.must(202, "POST", "/api/projects/CHK/cases/1/issues/12/check", nil, nil)
-	a.srv.WorkAll(t.Context())
-	if got := issues()[0]; got.Stale {
-		t.Fatalf("a new check is not old: %+v", got)
-	}
-	// A change of the issue text, that the sync finds, makes the check old too.
-	gh.mu.Lock()
-	gh.issues[12]["body"] = "The default saved card is selected. A refund goes to the saved card."
-	gh.issues[12]["updated_at"] = "2099-01-01T00:00:00Z"
-	gh.mu.Unlock()
-	a.sync(t)
-	if got := issues()[0]; !got.Stale {
-		t.Fatalf("after a change of the issue the check must be old: %+v", got)
-	}
-
-	// The case also has #12 of another repository: the project had that
-	// repository before. The check reads the issue of the link that the
-	// person chose, from the repository of that link.
-	gh.mu.Lock()
-	gh.webIssues = map[int]map[string]any{12: issue(12, "Dark mode", "The page has a dark mode switch.", "")}
-	gh.mu.Unlock()
-	if _, err := a.pool.Exec(t.Context(), `
-		insert into case_issues (case_id, repo, number, title, state, url)
-		select id, 'acme/web', 12, 'Dark mode', 'open', 'https://github.test/acme/web/issues/12' from test_cases where number = 1`); err != nil {
-		t.Fatal(err)
-	}
-	link := func(repo string) api.CaseIssue {
-		t.Helper()
-		for _, i := range issues() {
-			if i.Repo == repo {
-				return i
-			}
-		}
-		t.Fatalf("no link to %s", repo)
-		return api.CaseIssue{}
-	}
-	a.must(409, "POST", "/api/projects/CHK/cases/1/issues/12/check", nil, nil) // which #12?
-	a.must(404, "POST", "/api/projects/CHK/cases/1/issues/12/check?repo=acme/other", nil, nil)
-	shopAt := link("acme/shop").CheckedAt
-	a.must(202, "POST", "/api/projects/CHK/cases/1/issues/12/check?repo=acme/web", nil, nil)
-	if !link("acme/web").Checking || link("acme/shop").Checking {
-		t.Fatal("only the check of the chosen link runs")
-	}
-	a.srv.WorkAll(t.Context())
-	sent = a.ai.sent[len(a.ai.sent)-1]
-	if !strings.Contains(sent, "The page has a dark mode switch.") || strings.Contains(sent, "saved card is selected") {
-		t.Fatalf("the model must get the issue of acme/web: %s", sent)
-	}
-	if link("acme/web").CheckedAt == nil || !link("acme/shop").CheckedAt.Equal(*shopAt) {
-		t.Fatal("the result must be on the link of acme/web only")
-	}
-	// The remove takes away the chosen link only.
-	a.must(409, "DELETE", "/api/projects/CHK/cases/1/issues/12", nil, nil)
-	a.must(200, "DELETE", "/api/projects/CHK/cases/1/issues/12?repo=acme/web", nil, nil)
-	if got := issues(); len(got) != 1 || got[0].Repo != "acme/shop" {
-		t.Fatalf("after the remove of the acme/web link: %+v", got)
-	}
-	a.must(200, "DELETE", "/api/projects/CHK/cases/1/issues/12", nil, nil) // one link: no repository needed
-	if got := issues(); len(got) != 0 {
-		t.Fatalf("after the remove of the last link: %+v", got)
+	if code := a.do("POST", "/api/projects/CHK/cases/1/issues/12/check", nil, nil); code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+		t.Fatalf("the acceptance check must be gone: %d", code)
 	}
 }
 

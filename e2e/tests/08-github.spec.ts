@@ -130,8 +130,7 @@ test('a member links GitHub issues to a case', async ({ page }) => {
   await page.getByLabel('Issue to link').press('Enter')
   const issues = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Linked issues' }) })
   await expect(issues.getByRole('link', { name: '#12' })).toHaveAttribute('href', 'https://github.test/acme/shop/issues/12')
-  await expect(issues).toContainText('Pay with a saved card')
-  await expect(issues).toContainText('Open')
+  await expect(issues.getByRole('group', { name: 'Issue 12' })).toContainText('Pay with a saved card')
   await expect(page.getByLabel('Issue to link')).toHaveValue('')
   await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
 
@@ -146,44 +145,33 @@ test('a member links GitHub issues to a case', async ({ page }) => {
   await page.getByRole('button', { name: 'Add link' }).click()
   await expect(page.getByText('GitHub has no issue #999 in acme/shop that the token can see.')).toBeVisible()
 
+  // A closed issue is linked, but hidden until "1 closed" shows it.
+  await fakeGitHub.issues({ number: 31, title: 'The old checkout page', state: 'closed' })
+  await page.getByLabel('Issue to link').fill('#31')
+  await page.getByRole('button', { name: 'Add link' }).click()
+  await expect(page.getByText('Linked #31. It is closed, so it is hidden.')).toBeVisible()
+  await expect(issues.getByRole('group', { name: 'Issue 31' })).toBeHidden()
+  await issues.getByRole('button', { name: '1 closed' }).click()
+  await expect(issues.getByRole('group', { name: 'Issue 31' })).toContainText('The old checkout page')
+  await issues.getByRole('button', { name: 'Hide closed' }).click()
+  await expect(issues.getByRole('group', { name: 'Issue 31' })).toBeHidden()
+
+  // The linked issues are above the tabs, so they show on each tab.
+  await page.getByRole('tab', { name: 'History' }).click()
+  await expect(issues.getByRole('link', { name: '#12' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Steps & data' }).click()
+
+  // A shown closed issue can be removed; later tests count the links of this case.
+  await issues.getByRole('button', { name: '1 closed' }).click()
+  await page.getByRole('button', { name: 'Remove the link to issue 31' }).click()
+  await expect(issues.getByRole('group', { name: 'Issue 31' })).toBeHidden()
+  await expect(issues.getByRole('button', { name: 'Hide closed' })).toBeHidden()
+
   await page.getByRole('button', { name: 'Remove the link to issue 30' }).click()
   await expect(issues.getByRole('link', { name: '#30' })).toBeHidden()
   await page.reload()
   await expect(issues.getByRole('link', { name: '#12' })).toBeVisible()
   await expect(issues.getByRole('link', { name: '#30' })).toBeHidden()
-})
-
-test('the AI checks the acceptance criteria of a linked issue against the steps of the case', async ({ page }) => {
-  await page.goto('/p/GHL/cases/1')
-  const issue = page.getByRole('group', { name: 'Issue 12' })
-  await expect(issue).toBeVisible()
-  await fakeAI.clear()
-  await issue.getByRole('button', { name: 'Check acceptance criteria' }).click()
-  await expect(page.getByText('The AI reads the issue now.')).toBeVisible()
-
-  // The result shows below the issue: a step for a criterion that the case covers, and a gap.
-  const criteria = issue.getByRole('list', { name: 'Acceptance criteria of issue 12' })
-  await expect(criteria.getByRole('listitem')).toHaveCount(2, { timeout: 20_000 })
-  await expect(issue).toContainText('The AI read 2 acceptance criteria')
-  await expect(criteria.getByRole('listitem').nth(0)).toContainText('The default saved card is selected. · this case, step 1')
-  await expect(criteria.getByRole('listitem').nth(1)).toContainText('An expired saved card cannot be used. · no step of this case covers it')
-  // The model got the text of the issue and the steps of the case.
-  const [request] = (await fakeAI.requests()).filter((r) => r.required.includes('criteria'))
-  expect(request.user).toContain('The issue #12')
-  expect(request.user).toContain('The test case GHL-TC1')
-  // The check is not a change: the case has no new version, and the AI inbox has no proposal.
-  await expect(page.getByText(/Version 1 · saved/)).toBeVisible()
-  expect((await api.inbox('GHL')).items).toHaveLength(0)
-
-  // For a gap, the draft dialog opens with the issue. The drafts go to the AI inbox, and the case is not saved.
-  await issue.getByRole('button', { name: 'Draft cases for #12 with AI' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Draft cases with AI' })
-  await expect(dialog.getByRole('tab', { name: 'From a GitHub issue' })).toHaveAttribute('aria-selected', 'true')
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-
-  // The case of this project is used by later tests, so this test does not change it.
-  // The server test covers "a change of the case makes the check old".
-  await expect(issue.getByRole('button', { name: 'Check again' })).toBeVisible()
 })
 
 test('the AI drafts cases from a GitHub issue, and an accepted draft is linked to the issue', async ({ page }) => {

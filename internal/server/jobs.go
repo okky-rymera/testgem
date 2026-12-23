@@ -366,8 +366,6 @@ func (s *Server) runJob(ctx context.Context, j job, call *aiCall) error {
 		return s.jobCheckCode(ctx, j, call)
 	case "suggest_rows":
 		return s.jobSuggestRows(ctx, j, call)
-	case "check_criteria":
-		return s.jobCheckCriteria(ctx, j, call)
 	case "write_steps":
 		return s.jobWriteSteps(ctx, j, call)
 	case "week_summary":

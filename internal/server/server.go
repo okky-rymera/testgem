@@ -271,7 +271,6 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/cases/{number}/issues", s.listCaseIssues)
 				r.With(write).Post("/cases/{number}/issues", s.linkCaseIssue)
 				r.With(write).Delete("/cases/{number}/issues/{issue}", s.unlinkCaseIssue)
-				r.With(write).Post("/cases/{number}/issues/{issue}/check", s.postCriteriaCheck)
 				r.With(write, s.bigTransfer).Post("/runs/{number}/results/{result}/attachments", s.postAttachment)
 				r.With(write, s.bigTransfer).Post("/step-images", s.postStepImage)
 				r.With(write).Post("/step-images/links", s.postStepImageLink)

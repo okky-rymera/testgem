@@ -76,7 +76,7 @@ Decisions about screens and layout: the design sync of 2026-12-02 (folder headin
 
 ## Decisions of 2026-12-15 (owner asked): the section header of a case and of a folder
 
-- Each part of the "Steps & data" tab of a case (Definitions, Preconditions, Linked issues, Steps, Test data) and the parts Definitions and Preconditions of a folder have one header (`components/SectionHead.tsx`): a 15 px semibold title, the muted hint next to it, and the add links on the right of the title. On a narrow column the links wrap below the title. The 11 px uppercase gray title is gone.
+- Each part of the "Steps & data" tab of a case (Definitions, Preconditions, Steps, Test data; Linked issues until 2026-12-23) and the parts Definitions and Preconditions of a folder have one header (`components/SectionHead.tsx`): a 15 px semibold title, the muted hint next to it, and the add links on the right of the title. On a narrow column the links wrap below the title. The 11 px uppercase gray title is gone.
 - The parts of the tab are 40 px apart (`gap-10`); the parts of a folder have 32 px above them.
 - Since 2026-12-16 the lines of preconditions and of definitions share the row rhythm and one column of leading icons (`docs/decisions/preconditions.md`).
 - The lines of preconditions and of definitions use the full width (the 760 px cap is removed). The hover background spans the row, and the icons (add setup steps, delete) and the folder name of a folder line are at the right edge. A click on the empty part of a precondition row opens it too.
@@ -230,3 +230,12 @@ Build decisions (the owner has not reviewed these):
 
 - The router changes the address in a React transition (`startTransition`), so a tab that lives in the address changes a moment after the click. Enter in the title of a shared step right after a click on another tab read the old tab: the save did not switch to "Steps", and its error stayed in a hidden tab. The save of a saved shared step now always asks for "Steps".
 - After a save, the shared step page takes the saved version at once (`setQueryData` in `useSaveShared`), as the case editor does. Before, the page went back to the old version in edit mode until the reload came.
+
+## Linked issues above the tabs (2026-12-23, the owner asked)
+
+- The linked GitHub issues of a case are above the tab bar, under Priority / Owner / Tags, so they show on each tab (`case-editor/Issues.tsx`). A new case that is not saved has no block.
+- One row of chips (the pattern of the issue sidebars of Linear and GitHub): a dot for the state, `#12` and the title as one link to GitHub (the title cut at 16 rem, whole in the tooltip), and × to remove. Then the input "Paste a GitHub issue link, or type #12" and "Add link". The row wraps on a narrow column.
+- Closed issues are hidden by default: a text button "N closed" shows them (gray dot, muted), "Hide closed" hides them again. The screen filters; the API and MCP still give each link. Each page load starts hidden. A link to a closed issue that is hidden gives the message "Linked #N. It is closed, so it is hidden."
+- Read-only: the chips with no ×, no input; "No linked issues." or "No open linked issues." when no chip shows.
+- The sentence about the AI check of a changed issue moved to an info icon with a tooltip next to the label.
+- The AI acceptance check is removed (`general.md`).
